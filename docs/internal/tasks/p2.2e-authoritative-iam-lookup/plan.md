@@ -153,11 +153,11 @@ The final product source no longer contains the old admission helper, Group outc
 
 ### Human gate 2 - Independent review, operational acceptance and merge
 
-- [ ] Independent reviewer examines the complete current revision with approved specification, all affected call paths and test evidence. Resolve or explicitly justify findings, re-review and rerun affected checks; if behavior changes, repeat affected human acceptance and documentation reconciliation.
+- [x] Independent reviewer examines the complete current revision with approved specification, all affected call paths and test evidence. Resolve or explicitly justify findings, re-review and rerun affected checks; if behavior changes, repeat affected human acceptance and documentation reconciliation.
 - [x] Human reports successful disposable deployment smoke on the integrated revision (see gate 1 evidence). No smoke exception requested.
 - [x] Human reports completed manual browser acceptance and green full CI (see gate 1 evidence).
-- [ ] Confirm the exact integrated tested revision and retain detailed smoke command/environment, manual scenario results (including held-delivery first use or corresponding automated evidence) and CI/schema verification evidence in the merge request. Repeat affected checks if review changes executable behavior; no implicit waiver.
-- [ ] Human approves complete diff, independent review, validation and documentation. Mark P2.2e complete in a final focused backlog commit only after required gates pass; retain approved artifacts and acceptance record. Human authorizes merge into authoritative repository and, separately, local baseline merge. Until then keep branch unmerged.
+- [x] Confirm the exact integrated tested revision and retain detailed smoke command/environment, manual scenario results (including held-delivery first use or corresponding automated evidence) and CI/schema verification evidence in the merge request. Repeat affected checks if review changes executable behavior; no implicit waiver.
+- [x] Human approves complete diff, independent review, validation and documentation. Mark P2.2e complete in a final focused backlog commit only after required gates pass; retain approved artifacts and acceptance record. Human authorizes merge into authoritative repository and, separately, local baseline merge. Until then keep branch unmerged.
 
 ## Planning checkpoint record
 
