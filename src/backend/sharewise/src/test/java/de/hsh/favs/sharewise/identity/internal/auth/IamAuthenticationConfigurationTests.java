@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import de.hsh.favs.sharewise.identity.internal.IamClockConfiguration;
 import de.hsh.favs.sharewise.identity.internal.auth.token.PrimaryAccessTokenIssuer;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
 import java.nio.file.Files;
@@ -15,6 +16,7 @@ import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.spec.ECGenParameterSpec;
 import java.time.Instant;
+import java.time.Clock;
 import java.util.Base64;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -33,6 +35,19 @@ class IamAuthenticationConfigurationTests {
                     assertFalse(context.containsBean("iamPrimaryJwtCredentialCodec"));
                     assertFalse(context.containsBean("iamCredentialEncoder"));
                     assertFalse(context.containsBean("iamRegistrationService"));
+                });
+    }
+
+    @Test
+    void authorityClockIsAvailableWithoutIssuanceAndDoesNotCompeteWithDefaultClock() {
+        Clock other = Clock.fixed(Instant.EPOCH, java.time.ZoneOffset.UTC);
+        new ApplicationContextRunner().withUserConfiguration(IamClockConfiguration.class, IamAuthenticationConfiguration.class)
+                .withBean("otherClock", Clock.class, () -> other)
+                .run(context -> {
+                    assertNull(context.getStartupFailure());
+                    assertNotNull(context.getBean("iamClock", Clock.class));
+                    assertFalse(context.containsBean("iamPrimaryJwtCredentialCodec"));
+                    assertEquals(other, context.getBeanProvider(Clock.class).getIfAvailable());
                 });
     }
 

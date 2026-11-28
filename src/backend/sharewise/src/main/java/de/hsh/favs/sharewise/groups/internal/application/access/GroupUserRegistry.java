@@ -8,9 +8,6 @@ import java.util.UUID;
  */
 public interface GroupUserRegistry {
 
-    /** Whether the IAM user ID is registered locally. */
-    boolean isKnown(UUID userId);
-
     /**
      * Registers an IAM user ID supplied by a trusted source; registering a known ID has no effect.
      * This is the single write path for test fixtures, event projection and authoritative lookup.

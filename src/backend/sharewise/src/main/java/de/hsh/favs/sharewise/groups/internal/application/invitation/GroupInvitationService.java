@@ -1,11 +1,12 @@
 package de.hsh.favs.sharewise.groups.internal.application.invitation;
 
 import de.hsh.favs.sharewise.groups.internal.application.GroupFailure;
-import de.hsh.favs.sharewise.groups.internal.application.GroupOutcomes;
-import de.hsh.favs.sharewise.groups.internal.application.access.CallerAdmission;
+import de.hsh.favs.sharewise.groups.internal.application.GroupWriteFailure;
+import de.hsh.favs.sharewise.groups.internal.application.access.UserProjectionReconciler;
 import de.hsh.favs.sharewise.groups.internal.application.access.LockedGroup;
 import de.hsh.favs.sharewise.groups.internal.application.membership.GroupAccess;
 import de.hsh.favs.sharewise.groups.internal.application.membership.GroupMembershipPort;
+import de.hsh.favs.sharewise.identity.IdentityContext;
 import de.hsh.favs.sharewise.shared.infra.security.ApplicationToken;
 import de.hsh.favs.sharewise.shared.infra.security.ApplicationTokenGenerator.GeneratedToken;
 import de.hsh.favs.sharewise.shared.infra.security.ApplicationTokenGenerator;
@@ -32,7 +33,8 @@ public class GroupInvitationService {
     // Keep the HTTP timestamp within a portable ISO calendar range and PostgreSQL's supported range.
     private static final Instant MAX_EXPIRY = Instant.parse("9999-12-31T23:59:59.999999Z");
 
-    private final CallerAdmission admission;
+    private final UserProjectionReconciler reconciler;
+    private final IdentityContext identity;
     private final GroupAccess access;
     private final GroupMembershipPort members;
     private final GroupInvitationPort invitations;
@@ -40,10 +42,11 @@ public class GroupInvitationService {
     private final ApplicationTokenParser parser;
     private final Transactions transactions;
 
-    GroupInvitationService(CallerAdmission admission, GroupAccess access,
+    GroupInvitationService(IdentityContext identity, UserProjectionReconciler reconciler, GroupAccess access,
             GroupMembershipPort members, GroupInvitationPort invitations, ApplicationTokenGenerator generator,
             ApplicationTokenParser parser, Transactions transactions) {
-        this.admission = Objects.requireNonNull(admission);
+        this.identity = Objects.requireNonNull(identity);
+        this.reconciler = Objects.requireNonNull(reconciler);
         this.access = Objects.requireNonNull(access);
         this.members = Objects.requireNonNull(members);
         this.invitations = Objects.requireNonNull(invitations);
@@ -53,44 +56,46 @@ public class GroupInvitationService {
     }
 
     public Result<List<InvitationSummary>, GroupFailure> list(UUID groupId) {
-        UUID userId = admission.requireAuthenticated();
+        UUID userId = identity.requireUserId();
         Objects.requireNonNull(groupId);
-        return transactions.execute(() -> GroupOutcomes.read(admission.resolveProjection(
-            invitations.listForMember(groupId, userId), new GroupFailure.GroupNotFound())
+        return transactions.executeRead(() -> Result.<InvitationListing, GroupFailure>fromOptional(
+            invitations.listForMember(groupId, userId), GroupFailure.GroupNotFound::new)
             .flatMap(listing -> listing.callerRole().isAdministrator() ? Result.ok(listing.invitations())
-                : Result.err(new GroupFailure.AdministratorRequired()))));
+                : Result.err(new GroupFailure.AdministratorRequired())));
     }
 
     public Result<CreatedInvitation, GroupFailure> create(CreateInvitationCommand command) {
         Objects.requireNonNull(command);
-        UUID userId = admission.requireAuthenticated();
-        return transactions.execute(() -> GroupOutcomes.mutation(asAdministrator(command.groupId(), userId,
-            group -> createLocked(group, command))));
+        UUID userId = identity.requireUserId();
+        return transactions.executeWrite(() -> asAdministrator(command.groupId(), userId,
+            group -> createLocked(group, command)));
     }
 
     public Result<InvitationRevocationStatus, GroupFailure> revoke(UUID groupId, UUID selector) {
         Objects.requireNonNull(selector);
-        UUID userId = admission.requireAuthenticated();
-        return transactions.execute(() -> GroupOutcomes.mutation(asAdministrator(groupId, userId, group ->
+        UUID userId = identity.requireUserId();
+        return transactions.executeWrite(() -> asAdministrator(groupId, userId, group ->
             invitations.revoke(group, selector) ? Result.ok(InvitationRevocationStatus.REVOKED)
-                : Result.err(new GroupFailure.InvitationNotFound()))));
+                : Result.err(new GroupFailure.InvitationNotFound())));
     }
 
     public Result<InvitationPreview, GroupFailure> preview(String bearer) {
-        UUID userId = admission.requireAuthenticated();
+        identity.requireUserId();
         Optional<ApplicationToken> presented = parser.parse(bearer);
-        return transactions.execute(() -> GroupOutcomes.read(presented
-            .map(token -> validatePresentedInvitation(userId, token)
-                .map(context -> new InvitationPreview(context.groupName())))
-            .orElseGet(() -> admission.admit().flatMap(caller -> unavailable()))));
+        if (presented.isEmpty()) {
+            return unavailable();
+        }
+        return transactions.executeRead(() -> validatePresentedInvitation(presented.get())
+            .map(context -> new InvitationPreview(context.groupName())));
     }
 
     public Result<InvitationRedemption, GroupFailure> redeem(String bearer) {
-        UUID userId = admission.requireAuthenticated();
+        UUID userId = identity.requireUserId();
         Optional<ApplicationToken> presented = parser.parse(bearer);
-        return transactions.execute(() -> GroupOutcomes.mutation(presented
-            .map(token -> redeem(userId, token))
-            .orElseGet(() -> admission.admit().flatMap(caller -> unavailable()))));
+        if (presented.isEmpty()) {
+            return unavailable();
+        }
+        return reconciler.executeWrite(() -> redeem(userId, presented.get()));
     }
 
     private <T> Result<T, GroupFailure> asAdministrator(UUID groupId, UUID userId,
@@ -121,36 +126,38 @@ public class GroupInvitationService {
         return Result.ok(new CreatedInvitation(created, token));
     }
 
-    private Result<InvitationRedemption, GroupFailure> redeem(UUID userId, ApplicationToken token) {
+    private Result<InvitationRedemption, GroupWriteFailure> redeem(UUID userId, ApplicationToken token) {
         // Screen invalid credentials without entering the group synchronization boundary.
         // The pre-lock snapshot cannot authorize a write; revalidate after acquiring the lock.
-        return validatePresentedInvitation(userId, token)
-            .flatMap(verified -> admission.resolveProjection(invitations.lockGroupForRedemption(token.selector(), userId),
-                new GroupFailure.InvitationUnavailable()))
+        return validatePresentedInvitation(token)
+            .<GroupWriteFailure>mapError(failure -> failure)
+            .flatMap(verified -> Result.fromOptional(invitations.lockGroupForRedemption(token.selector()),
+                GroupFailure.InvitationUnavailable::new))
             .flatMap(group -> redeemLocked(group, userId, token));
     }
 
-    private Result<InvitationPreviewContext, GroupFailure> validatePresentedInvitation(UUID userId, ApplicationToken token) {
-        return admission.resolveProjection(invitations.previewContext(token.selector(), userId),
-            new GroupFailure.InvitationUnavailable()).flatMap(context ->
+    private Result<InvitationPreviewContext, GroupFailure> validatePresentedInvitation(ApplicationToken token) {
+        return Result.<InvitationPreviewContext, GroupFailure>fromOptional(invitations.previewContext(token.selector()),
+            GroupFailure.InvitationUnavailable::new).flatMap(context ->
                 valid(context.invitation(), context.evaluatedAt(), token) ? Result.ok(context) : unavailable());
     }
 
-    private Result<InvitationRedemption, GroupFailure> redeemLocked(LockedGroup group, UUID userId, ApplicationToken token) {
+    private Result<InvitationRedemption, GroupWriteFailure> redeemLocked(LockedGroup group, UUID userId, ApplicationToken token) {
         Optional<InvitationRedemptionContext> current = invitations.redemptionContext(group, token.selector(), userId);
         if (current.isEmpty()) {
-            return unavailable();
+            return Result.err(new GroupFailure.InvitationUnavailable());
         }
         InvitationRedemptionContext context = current.get();
         if (!valid(context.invitation(), context.evaluatedAt(), token)) {
-            return unavailable();
+            return Result.err(new GroupFailure.InvitationUnavailable());
         }
         if (context.alreadyMember()) {
             return Result.ok(new InvitationRedemption(group.id(), InvitationRedemption.Outcome.ALREADY_MEMBER));
         }
-        members.addMember(group, userId);
-        invitations.consume(group, token.selector());
-        return Result.ok(new InvitationRedemption(group.id(), InvitationRedemption.Outcome.JOINED));
+        return members.addMember(group, userId).map(added -> {
+            invitations.consume(group, token.selector());
+            return new InvitationRedemption(group.id(), InvitationRedemption.Outcome.JOINED);
+        });
     }
 
     private static boolean valid(StoredInvitation invitation, Instant evaluatedAt, ApplicationToken token) {

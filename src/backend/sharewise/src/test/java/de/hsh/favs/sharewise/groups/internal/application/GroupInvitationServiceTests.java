@@ -1,10 +1,12 @@
 package de.hsh.favs.sharewise.groups.internal.application;
 
 import static de.hsh.favs.sharewise.testsupport.identity.IdentityTestFixture.withUser;
+import static de.hsh.favs.sharewise.testsupport.identity.IdentityTestFixture.anonymously;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import de.hsh.favs.sharewise.groups.internal.application.invitation.CreateInvitationCommand;
 import de.hsh.favs.sharewise.groups.internal.application.invitation.CreatedInvitation;
@@ -16,6 +18,8 @@ import de.hsh.favs.sharewise.groups.internal.domain.GroupMetadata;
 import de.hsh.favs.sharewise.groups.internal.domain.GroupName;
 import de.hsh.favs.sharewise.groups.GroupRole;
 import de.hsh.favs.sharewise.shared.infra.di.OperationDispatcher;
+import de.hsh.favs.sharewise.identity.UnauthenticatedCallerException;
+import de.hsh.favs.sharewise.shared.infra.transactions.TransactionDecision;
 import de.hsh.favs.sharewise.shared.infra.security.ApplicationTokenGenerator;
 import de.hsh.favs.sharewise.shared.result.Result;
 import de.hsh.favs.sharewise.shared.test.ComponentTest;
@@ -46,11 +50,15 @@ class GroupInvitationServiceTests {
     @Autowired InMemoryGroups groups;
     @Autowired InMemoryInvitations invitations;
     @Autowired ApplicationTokenGenerator generator;
+    @Autowired RecordingTransactions.Log transactions;
+    @Autowired TestIdentityAuthority authority;
     private UUID group;
 
     @BeforeEach void reset() {
         groups.reset();
         invitations.reset();
+        transactions.reset();
+        authority.reset();
         groups.provision(ADMIN);
         groups.provision(MEMBER);
         groups.provision(OUTSIDER);
@@ -58,11 +66,25 @@ class GroupInvitationServiceTests {
             Map.of(ADMIN, GroupRole.ADMIN, MEMBER, GroupRole.MEMBER));
     }
 
+    @Test void previewAuthenticatesBeforeParsingAndDoesNotOpenASegmentForMalformedInput() {
+        groups.clearCalls();
+        assertThrows(UnauthenticatedCallerException.class, () -> anonymously(() ->
+            dispatcher.dispatch(GroupInvitationService.class, service -> service.preview("broken"))));
+        assertEquals(Result.err(new GroupFailure.InvitationUnavailable()),
+            call(UNKNOWN, service -> service.preview("broken")));
+        assertEquals(List.of(), groups.calls());
+        assertEquals(List.of(), transactions.decisions());
+        CreatedInvitation link = create(null, null);
+        transactions.reset();
+        assertEquals(Result.ok(new InvitationPreview("Trip")), call(UNKNOWN, service -> service.preview(link.token().value())));
+        assertEquals(List.of(TransactionDecision.ABSTAIN), transactions.decisions());
+    }
+
     @Test void administrationRequiresLiveMembershipAndAdministratorRole() {
         CreatedInvitation link = create(null, null);
         assertEquals(Result.err(new GroupFailure.AdministratorRequired()), call(MEMBER, service -> service.list(group)));
         assertEquals(Result.err(new GroupFailure.GroupNotFound()), call(OUTSIDER, service -> service.list(group)));
-        assertEquals(Result.err(new GroupFailure.UnknownUser()), call(UNKNOWN, service -> service.list(group)));
+        assertEquals(Result.err(new GroupFailure.GroupNotFound()), call(UNKNOWN, service -> service.list(group)));
         assertEquals(Result.err(new GroupFailure.AdministratorRequired()), call(MEMBER, service ->
             service.create(new CreateInvitationCommand(group, null, null))));
         assertEquals(Result.err(new GroupFailure.AdministratorRequired()), call(MEMBER, service ->
@@ -94,6 +116,31 @@ class GroupInvitationServiceTests {
         assertEquals(List.of("lock", "role", "revokeInvitation"), groups.calls());
     }
 
+    @Test void conditionalMembershipMissRollsBackWithoutConsumingInvitation() {
+        CreatedInvitation link = create(null, 2);
+        groups.missNextMembership();
+        groups.clearCalls();
+        transactions.reset();
+        assertEquals(Result.err(new GroupFailure.IdentityIneligible()), call(OUTSIDER, service -> service.redeem(link.token().value())));
+        assertEquals(List.of("previewContext", "redemptionLock", "redemptionContext", "addMember"), groups.calls());
+        assertEquals(List.of(TransactionDecision.ROLLBACK), transactions.decisions());
+        assertFalse(groups.stored(group).orElseThrow().members().containsKey(OUTSIDER));
+        assertEquals(0, ok(call(ADMIN, service -> service.list(group))).getFirst().useCount());
+    }
+
+    @Test void eligibleMissingCallerReconcilesAndConsumesOneUse() {
+        CreatedInvitation link = create(null, 2);
+        authority.allow();
+        groups.clearCalls();
+        transactions.reset();
+        assertEquals(InvitationRedemption.Outcome.JOINED, redeem(UNKNOWN, link).outcome());
+        assertEquals(List.of("previewContext", "redemptionLock", "redemptionContext", "addMember", "provision",
+            "previewContext", "redemptionLock", "redemptionContext", "addMember", "consumeInvitation"), groups.calls());
+        assertEquals(List.of(TransactionDecision.ROLLBACK, TransactionDecision.COMMIT, TransactionDecision.COMMIT), transactions.decisions());
+        assertEquals(1, authority.calls());
+        assertEquals(1, ok(call(ADMIN, service -> service.list(group))).getFirst().useCount());
+    }
+
     @Test void invalidConstraintsFailWithoutIssuingAnInvitation() {
         Result<CreatedInvitation, GroupFailure> result = call(ADMIN, service ->
             service.create(new CreateInvitationCommand(group, invitations.now, 0)));
@@ -121,8 +168,8 @@ class GroupInvitationServiceTests {
         Result<InvitationRedemption, GroupFailure> unavailable = Result.err(new GroupFailure.InvitationUnavailable());
         assertEquals(unavailable, call(OUTSIDER, service -> service.redeem("broken")));
         assertEquals(unavailable, call(OUTSIDER, service -> service.redeem(generator.generate(link.invitation().id()).value())));
-        assertEquals(Result.err(new GroupFailure.UnknownUser()), call(UNKNOWN, service -> service.redeem(link.token().value())));
-        assertEquals(Result.err(new GroupFailure.UnknownUser()), call(UNKNOWN, service -> service.redeem("broken")));
+        assertEquals(Result.err(new GroupFailure.IdentityIneligible()), call(UNKNOWN, service -> service.redeem(link.token().value())));
+        assertEquals(unavailable, call(UNKNOWN, service -> service.redeem("broken")));
         invitations.now = link.invitation().expiresAt();
         assertEquals(unavailable, call(OUTSIDER, service -> service.redeem(link.token().value())));
         assertEquals(0, ok(call(ADMIN, service -> service.list(group))).getFirst().useCount());
@@ -155,7 +202,12 @@ class GroupInvitationServiceTests {
         Result<InvitationPreview, GroupFailure> unavailable = Result.err(new GroupFailure.InvitationUnavailable());
         assertEquals(unavailable, call(OUTSIDER, service -> service.preview("broken")));
         assertEquals(unavailable, call(OUTSIDER, service -> service.preview(generator.generate(link.invitation().id()).value())));
-        assertEquals(Result.err(new GroupFailure.UnknownUser()), call(UNKNOWN, service -> service.preview(link.token().value())));
+        groups.clearCalls();
+        assertEquals(Result.ok(new InvitationPreview("Trip")), call(UNKNOWN, service -> service.preview(link.token().value())));
+        assertEquals(List.of("previewContext"), groups.calls());
+        groups.clearCalls();
+        assertEquals(unavailable, call(UNKNOWN, service -> service.preview("broken")));
+        assertEquals(List.of(), groups.calls());
         assertEquals(InvitationRedemption.Outcome.JOINED, redeem(OUTSIDER, link).outcome());
         assertEquals(unavailable, call(OUTSIDER, service -> service.preview(link.token().value())));
         CreatedInvitation expired = create(invitations.now.plusSeconds(10), null);

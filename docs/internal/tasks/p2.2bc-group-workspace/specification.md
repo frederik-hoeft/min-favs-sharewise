@@ -1,5 +1,7 @@
 # P2.2b/c - Group membership, invitations and workspace
 
+**Supersession note:** The historical local caller-admission and registration-lag rejection policy in this specification is superseded by [P2.2e](../p2.2e-authoritative-iam-lookup/specification.md). See [Group persistence](../../../architecture/persistence.md#group-persistence) for the current contract.
+
 **Status:** Approved by the maintainer (November 25, 2026). The [implementation plan](plan.md) and [task-local workflow](workflow.md) are review artifacts, not steady-state architecture. **Backlog:** [P2.2b and P2.2c](../backlog.md).
 
 ## Scope and starting point
