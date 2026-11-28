@@ -53,7 +53,7 @@ function BalanceContent({ data }: { data: BalanceView }) {
             <Stack component="section" aria-label="Remaining to settle" gap={2}><Text c="dimmed" size="sm">Remaining to settle</Text><Text fw={700} size="xl" className={styles.amount}>{data.remaining.toString()}</Text></Stack>
         </SimpleGrid></Card>
         <Stack gap="md">
-            <Title order={3} size="h4">Group balances</Title>
+            <Title order={3} size="h4" mt="md">Group balances</Title>
             <Text size="sm" c="dimmed">Net positions within the group, not amounts payable to particular participants.</Text>
             {rows.length === 0 ? <Text size="sm" c="dimmed">No financial actors yet.</Text> : <Stack component="ul" role="list" aria-label="Group balances" gap="md" p={0} m={0} style={{ listStyle: 'none' }}>
                 {rows.map(item => <Stack component="li" key={item.userId} gap="xs" className={styles.balanceRow}>

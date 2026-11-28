@@ -41,7 +41,7 @@
 
 .participantPill {
   flex: 0 0 auto;
-  width: fit-content;
+  width: min-content;
   max-width: 26rem;
   height: auto;
   min-height: var(--pill-height);
@@ -188,11 +188,21 @@
   .wizardSteps { padding-block: var(--mantine-spacing-xs); }
 }
 
+// Mantine autosizes the note; the compact layout retains a six-line cap.
+.expenseNoteInput {
+  max-height: calc(6lh + 2 * var(--input-padding-y, 0rem) + 2px);
+  overflow-y: auto;
+}
+
 .expenseFormLayout { container-type: inline-size; }
 .expenseFormColumns { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: var(--mantine-spacing-xl); }
 @container (min-width: 64rem) {
-  .expenseFormColumns { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+  .expenseFormColumns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .expenseFields { grid-template-columns: minmax(0, 1fr); }
+  .expenseFormColumns .expenseNoteInput {
+    min-height: calc(5lh + 2 * var(--input-padding-y, 0rem) + 2px);
+    max-height: none;
+  }
 }
 .navigationLink {
   display: inline-flex;
