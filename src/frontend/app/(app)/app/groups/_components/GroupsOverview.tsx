@@ -3,20 +3,17 @@
 import { Button, Card, Group, Paper, Stack, Text, TextInput, Title } from "@mantine/core";
 import { CaretRightIcon, MagnifyingGlassIcon, PlusIcon, UsersThreeIcon } from "@phosphor-icons/react";
 import Link from "next/link";
-import { useCallback, useState } from "react";
+import { useState } from "react";
 import type { GroupSummary } from "@/core/groups";
-import { useGroupsApi } from "@/app/use-groups-api";
 import { groupRoutes, groupViewHref } from "../../_components/app-routes";
 import { memberCountLabel } from "./group-format";
 import { GroupLoadingState, GroupProblemState } from "./GroupProblemState";
 import { GroupAvatar } from "./GroupAvatar";
-import { useGroupResource } from "@/app/use-group-resource";
+import { useGroupDirectory } from "../../_components/group-directory-context";
 import styles from "@/components/LinkedRecordList.module.scss";
 
 export function GroupsOverview() {
-  const api = useGroupsApi();
-  const load = useCallback(() => api.list(), [api]);
-  const { state, reload } = useGroupResource(load);
+  const { state, reload } = useGroupDirectory();
 
   return (
     <Stack gap="xl">

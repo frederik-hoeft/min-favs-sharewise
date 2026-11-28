@@ -18,7 +18,7 @@ const routes = [
   { path: "/invite", text: "<title>Join a group | ShareWise</title>" },
   { path: "/auth/login", text: "Welcome back." },
   { path: "/auth/register", text: "Start sharing clearly." },
-  { path: "/app", text: "Your workspace." },
+  { path: "/app", text: "<title>Groups | ShareWise</title>" },
   { path: "/app/account", text: "Your account" },
   // Group pages render their content client-side behind the workspace guard; their titles are exported.
   { path: "/app/groups", text: "<title>Groups | ShareWise</title>" },

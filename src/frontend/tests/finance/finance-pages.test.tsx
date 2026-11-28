@@ -1,3 +1,4 @@
+import { GroupDirectoryProvider } from "@/app/(app)/app/_components/group-directory-context";
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import axe from 'axe-core';
@@ -41,7 +42,7 @@ function roster(id = GROUP) {
     return { ...value, members: value.members.map((member, i) => ({ ...member, userId: [ALICE, BOB, CHARLIE][i] })) };
 }
 function page(detail = false) {
-    return <TestProviders><IdentityProvider runtime={runtime}><RequireAuthentication><GroupViewLayout>{path.endsWith('/expenses/new') ? <NewExpensePage /> : path.endsWith('/expenses/edit') ? <EditExpensePage /> : path.endsWith('/balances') ? <BalancesPage /> : path.endsWith('/history') ? <HistoryPage /> : detail ? <DetailPage /> : <ExpensesPage />}</GroupViewLayout></RequireAuthentication></IdentityProvider></TestProviders>;
+    return <TestProviders><IdentityProvider runtime={runtime}><RequireAuthentication><GroupDirectoryProvider><GroupViewLayout>{path.endsWith('/expenses/new') ? <NewExpensePage /> : path.endsWith('/expenses/edit') ? <EditExpensePage /> : path.endsWith('/balances') ? <BalancesPage /> : path.endsWith('/history') ? <HistoryPage /> : detail ? <DetailPage /> : <ExpensesPage />}</GroupViewLayout></GroupDirectoryProvider></RequireAuthentication></IdentityProvider></TestProviders>;
 }
 function detailRoute(key: string) { path = '/app/groups/view/expenses/detail'; search = `id=${GROUP}&expenseKey=${key}`; }
 async function seed(name = 'Dinner', description: string | null = 'Restaurant') {
@@ -50,7 +51,7 @@ async function seed(name = 'Dinner', description: string | null = 'Restaurant') 
 beforeEach(() => {
     // jsdom has no layout engine; real geometry is reserved for browser acceptance.
     vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
-    fixture = new FinanceFixture(); groups = scriptedClient(true); api = new FinanceApi(createApiClient([], fixture.fetch));
+    fixture = new FinanceFixture(); groups = scriptedClient(true, true); api = new FinanceApi(createApiClient([], fixture.fetch));
     groups.respond('GET', groupPath(), json(200, roster()));
     path = '/app/groups/view'; search = `id=${GROUP}`; hold = undefined; push.mockReset(); replace.mockReset();
     runtime = createIdentityRuntime({ fetchImpl: (input, init) => String(input).includes('/api/finance/') ? hold ?? fixture.fetch(input, init) : groups.fetchImpl(input, init) });

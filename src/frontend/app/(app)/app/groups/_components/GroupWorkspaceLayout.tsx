@@ -16,6 +16,7 @@ import { MemberActionConfirmation } from "./MemberActionConfirmation";
 import { executeMembershipAction, type MembershipAction } from "./membership-actions";
 import { useExclusiveOperation } from "@/lib/hooks/use-exclusive-operation";
 import { useGroupsApi } from "@/app/use-groups-api";
+import { useGroupDirectory } from "../../_components/group-directory-context";
 import { useGroupResource } from "@/app/use-group-resource";
 import styles from "./GroupInformationPanel.module.scss";
 import { useUserProfiles } from "@/app/use-user-profiles";
@@ -43,10 +44,14 @@ function membershipFailureMessage(problem: GroupProblem): string {
 
 function GroupWorkspaceOwner({ groupId, children }: { groupId: string; children: ReactNode }) {
   const api = useGroupsApi();
+  const { reload: refreshDirectory } = useGroupDirectory();
   const path = usePathname();
   const router = useRouter();
   const load = useCallback(() => api.getWorkspace(groupId), [api, groupId]);
   const { state, reload, replace } = useGroupResource(load);
+  useEffect(() => {
+    if (state.status === "failed" && (state.problem.kind === "not_found" || state.problem.kind === "unauthenticated")) void refreshDirectory();
+  }, [state, refreshDirectory]);
   const operation = useExclusiveOperation<"membership">();
   const { start: startAdmission } = useExclusiveOperation<"admission">();
   const [pageProblem, setPageProblem] = useState<GroupProblem | null>(null);
@@ -54,12 +59,12 @@ function GroupWorkspaceOwner({ groupId, children }: { groupId: string; children:
     startAdmission("admission", load, outcome => {
       if (outcome.status === "rejected") {
         const problem = classifyGroupProblem(outcome.error);
-        if (problem.kind === "not_found" || problem.kind === "unauthenticated") setPageProblem(problem);
+        if (problem.kind === "not_found" || problem.kind === "unauthenticated") { setPageProblem(problem); void refreshDirectory(); }
       }
       // A successful check confirms admission, but must not overwrite a newer roster or
       // remount the failed Finance resource (which would repeat its denial indefinitely).
     });
-  }, [startAdmission, load]);
+  }, [startAdmission, load, refreshDirectory]);
   const [view, setView] = useState<"overview" | "edit" | "invitations">("overview");
   const editing = view === "edit";
   const [confirmation, setConfirmation] = useState<{ action: MembershipAction; restoreFocus: () => void } | null>(null);
@@ -99,7 +104,7 @@ function GroupWorkspaceOwner({ groupId, children }: { groupId: string; children:
   const status = notice ? <Alert variant="light" role="status">{notice}</Alert> : null;
   if (left) return <ApplicationShell><GroupLoadingState label="Returning to your groups…" /></ApplicationShell>;
   if (pageProblem) return <ApplicationShell><Stack>{status}<GroupProblemState problem={pageProblem} /></Stack></ApplicationShell>;
-  if (state.status === "loading") return <ApplicationShell><GroupLoadingState label="Loading group…" /></ApplicationShell>;
+  if (state.status === "loading") return <ApplicationShell activeGroupId={groupId}><GroupLoadingState label="Loading group…" /></ApplicationShell>;
   if (state.status === "failed") return <ApplicationShell><Stack>{status}<GroupProblemState problem={state.problem} onRetry={() => void reload()} /></Stack></ApplicationShell>;
   const workspace = state.data;
   const group = workspace.group;
@@ -112,7 +117,7 @@ function GroupWorkspaceOwner({ groupId, children }: { groupId: string; children:
     if (problem.kind === "admin_required") {
       setNotice("You are no longer an admin of this group, so your changes were not saved.");
       void reload();
-    } else setPageProblem(problem);
+    } else { setPageProblem(problem); void refreshDirectory(); }
   }
 
   function confirmMembershipAction() {
@@ -120,6 +125,7 @@ function GroupWorkspaceOwner({ groupId, children }: { groupId: string; children:
     const { action } = confirmation;
     operation.start("membership", () => executeMembershipAction(api, groupId, action), outcome => {
       setConfirmation(null);
+      void refreshDirectory();
       if (outcome.status === "fulfilled") {
         if (action.kind === "leave") {
           // Do not keep private data visible while the navigation is in progress.
@@ -147,7 +153,7 @@ function GroupWorkspaceOwner({ groupId, children }: { groupId: string; children:
     <GroupAdmissionContext.Provider value={revalidateAdmission}>
     <GroupDraftGuardContext.Provider value={registerDraftGuard}>
     <FinancialAcknowledgmentContext.Provider value={{ acknowledgment, publish: setAcknowledgment }}>
-      <ApplicationShell breadcrumbs={breadcrumbs} aside={{
+      <ApplicationShell activeGroupId={groupId} breadcrumbs={breadcrumbs} aside={{
         label: "Group information",
         content: <GroupWorkspaceAside
           workspace={workspace}
@@ -178,8 +184,8 @@ function GroupWorkspaceOwner({ groupId, children }: { groupId: string; children:
           {editing && group.callerRole === "admin" ? <GroupEditor
             group={group}
             onCancel={() => setView("overview")}
-            onSaved={() => { setView("overview"); setNotice("Changes saved."); void reload(); }}
-            onRefreshed={current => { replace(current); if (current.group.callerRole !== "admin") setView("overview"); }}
+            onSaved={() => { setView("overview"); setNotice("Changes saved."); void refreshDirectory(); void reload(); }}
+            onRefreshed={current => { replace(current); void refreshDirectory(); if (current.group.callerRole !== "admin") setView("overview"); }}
             onProblem={handleMetadataProblem}
           /> : view === "invitations" && group.callerRole === "admin" ? <InvitationManagement
             groupId={groupId}
@@ -189,7 +195,7 @@ function GroupWorkspaceOwner({ groupId, children }: { groupId: string; children:
               if (problem.kind === "admin_required") {
                 setNotice("You are no longer an admin of this group.");
                 void reload();
-              } else setPageProblem(problem);
+              } else { setPageProblem(problem); void refreshDirectory(); }
             }}
           /> : <><FinanceSectionNavigation groupId={groupId} pathname={path} />{children}</>}
         </Stack>

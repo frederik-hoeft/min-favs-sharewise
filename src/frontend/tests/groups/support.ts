@@ -16,17 +16,21 @@ export type FakeResponse = Response | Error | Promise<Response | Error> | (() =>
  * A real `ApiClient` over a scripted fetch, so tests exercise ProblemDetail parsing too.
  * Responses are queued per "METHOD /path"; every request is recorded.
  */
-export function scriptedClient(withProfiles = false) {
+export function scriptedClient(withProfiles = false, withDirectory = false) {
   const queues = new Map<string, FakeResponse[]>();
   const requests: RecordedRequest[] = [];
   const profileRequests: RecordedRequest[] = [];
+  const directoryRequests: RecordedRequest[] = [];
   const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     const path = apiTarget(input);
     const request = { method, path, body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined };
     const profileLookup = withProfiles && method === "POST" && path === "/api/iam/v1/profiles/lookup";
-    (profileLookup ? profileRequests : requests).push(request);
     const next = queues.get(`${method} ${path}`)?.shift();
+    const directoryLookup = withDirectory && method === "GET" && path === "/api/groups/v1/groups";
+    if (directoryLookup) directoryRequests.push(request);
+    if (directoryLookup && !next) return json(200, { items: [] });
+    (profileLookup ? profileRequests : requests).push(request);
     if (!next && profileLookup) return json(200, { profiles: (request.body.userIds as string[]).map(userId => ({ userId, displayName: `Member ${userId.slice(-8)}` })) });
     if (!next) throw new Error(`Unexpected request ${method} ${path}`);
     const outcome = await (typeof next === "function" ? next() : next);
@@ -39,6 +43,7 @@ export function scriptedClient(withProfiles = false) {
     fetchImpl: fetchImpl as unknown as typeof fetch,
     requests,
     profileRequests,
+    directoryRequests,
     respond(method: string, path: string, ...responses: FakeResponse[]) {
       const key = `${method} ${path}`;
       queues.set(key, [...(queues.get(key) ?? []), ...responses]);
