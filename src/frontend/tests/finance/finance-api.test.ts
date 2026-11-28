@@ -1,0 +1,229 @@
+// @vitest-environment node
+import { describe, expect, it, vi } from 'vitest';
+import { createApiClient, type ApiRequestHandler } from '@/lib/api';
+import { createIdentityRuntime } from '@/core/identity';
+import { ATTESTATION_HEADER } from '@/lib/api/authorization-protocol';
+import { authenticationResponse, ControlledLocks, jsonResponse } from '../identity/support';
+import { FinanceApi } from '@/core/finance/finance-api';
+import { FinancialRevision } from '@/core/finance/identifiers';
+import { Money, MAX_INT8 } from '@/core/finance/money';
+import { classifyFinanceProblem } from '@/core/finance/finance-problems';
+import type { ExpenseInput } from '@/core/finance/models';
+import { ALICE, BOB, CHARLIE, GROUP, FinanceFixture } from './finance-fixture';
+
+const context = { groupId: GROUP };
+const rev = (value: string) => FinancialRevision.parse(value);
+const at = (value: string) => ({ ...context, maxRevision: rev(value) });
+const equal: ExpenseInput = { name: 'Dinner', description: null, total: new Money(BigInt(1000)), participantIds: [ALICE, BOB, CHARLIE], split: { strategy: 'equal' } };
+const wire = { name: 'Dinner', description: null, totalAmountMinor: '1000', participantIds: [ALICE, BOB, CHARLIE], splitStrategy: 'equal' };
+const base = `http://sharewise.invalid/api/finance/v1/groups/${GROUP}`;
+const snapshot = { groupId: GROUP, revision: '1', state: 'open' };
+const actors = [ALICE, BOB, CHARLIE].map(userId => ({ userId, status: 'active' }));
+const KEY = '30000000-0000-4000-8000-000000000001';
+const expense = { key: KEY, revision: '1', payerId: ALICE, name: 'Dinner', description: null, totalAmountMinor: '1000', splitStrategy: 'equal', participantCount: 3 };
+const allocations = [{ participantId: ALICE, amountMinor: '334' }, { participantId: BOB, amountMinor: '333' }, { participantId: CHARLIE, amountMinor: '333' }];
+const detail = { ...snapshot, actors, expense: { ...expense, allocations } };
+const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
+const apiFor = (value: unknown, status = 200) => new FinanceApi(createApiClient([], async () => response(value, status)));
+const fixtureApi = (fixture = new FinanceFixture()) => ({ fixture, api: new FinanceApi(createApiClient([], fixture.fetch)) });
+
+describe('Finance REST contract', () => {
+    it('uses the existing same-origin transport and canonical paths for all eight operations', async () => {
+        const { fixture, api } = fixtureApi();
+        await api.listActors(GROUP);
+        expect((await api.listExpenses(context)).revision.toString()).toBe('0');
+        const created = await api.createExpense(GROUP, equal);
+        const key = created.key;
+        await api.getExpense(at('1'), key);
+        await api.correctExpense(GROUP, key, { ...equal, expectedRevision: created.revision });
+        await api.getBalances(context);
+        await api.getHistory(at('2'));
+        await api.removeExpense(GROUP, key, rev('2'));
+        expect(fixture.requests).toEqual([
+            { method: 'GET', url: `${base}/actors`, body: undefined },
+            { method: 'GET', url: `${base}/expenses`, body: undefined },
+            { method: 'POST', url: `${base}/expenses`, body: wire },
+            { method: 'GET', url: `${base}/expenses/${key}?maxRevision=1`, body: undefined },
+            { method: 'PUT', url: `${base}/expenses/${key}`, body: { ...wire, expectedRevision: '1' } },
+            { method: 'GET', url: `${base}/balances`, body: undefined },
+            { method: 'GET', url: `${base}/history?maxRevision=2`, body: undefined },
+            { method: 'DELETE', url: `${base}/expenses/${key}?expectedRevision=2`, body: undefined },
+        ]);
+    });
+    it('uses exact fixed allocation DTOs rather than serializing domain objects or sending a payer', async () => {
+        const { fixture, api } = fixtureApi();
+        await api.createExpense(GROUP, { ...equal, total: new Money(MAX_INT8), participantIds: [BOB, ALICE], split: { strategy: 'fixed', allocations: [
+            { participantId: BOB, amount: new Money(MAX_INT8) }, { participantId: ALICE, amount: new Money(BigInt(0)) },
+        ] } });
+        expect(fixture.requests[0].body).toEqual({ name: 'Dinner', description: null, totalAmountMinor: '9223372036854775807', splitStrategy: 'fixed', allocations: [
+            { participantId: ALICE, amountMinor: '0' }, { participantId: BOB, amountMinor: '9223372036854775807' },
+        ] });
+    });
+    it('delegates recovery and cancellation to the existing transport', async () => {
+        const recover = vi.fn(async () => {});
+        const handler: ApiRequestHandler = { kind: 'primary', begin: () => ({ recover: () => ({ key: 'primary', run: recover }) }) };
+        const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(response({ code: 'expired' }, 401)).mockResolvedValueOnce(response({ ...snapshot, actors, items: [expense] }));
+        const api = new FinanceApi(createApiClient([handler], fetchImpl, 'https://sharewise.example'));
+        await expect(api.listExpenses(context)).resolves.toMatchObject({ groupId: GROUP });
+        expect(recover).toHaveBeenCalledOnce();
+        expect(fetchImpl.mock.calls.map(c => c[0])).toEqual([`https://sharewise.example/api/finance/v1/groups/${GROUP}/expenses`, `https://sharewise.example/api/finance/v1/groups/${GROUP}/expenses`]);
+        const controller = new AbortController(); controller.abort();
+        await expect(api.listExpenses(context, controller.signal)).rejects.toMatchObject({ code: 'request_aborted' });
+        expect(fetchImpl).toHaveBeenCalledTimes(2);
+    });
+    it('acquires real group-scoped supplementary credentials before replaying a Finance mutation', async () => {
+        const fixture = new FinanceFixture();
+        const trace: string[] = [];
+        const now = Date.parse('2026-11-28T12:00:00Z');
+        const runtime = createIdentityRuntime({ origin: 'https://sharewise.test', locks: () => new ControlledLocks().manager,
+            attestationCaches: { now: () => now }, fetchImpl: async (target, init) => {
+                const url = new URL(String(target));
+                trace.push(url.pathname);
+                const headers = new Headers(init?.headers);
+                expect(headers.get('Authorization')).toBe('Bearer primary');
+                if (url.pathname === '/api/groups/v1/domain-principal/attestations') {
+                    expect(headers.get(ATTESTATION_HEADER)).toBeNull();
+                    expect(JSON.parse(String(init?.body))).toEqual({ kind: 'membership', scope: GROUP });
+                    return jsonResponse({ attestation: 'header.payload.signature', expiresAt: new Date(now + 120000).toISOString() });
+                }
+                if (!headers.has(ATTESTATION_HEADER)) return jsonResponse({ code: 'attestation_required', authorization: {
+                    requirementId: 'member', credential: { authority: 'groups', kind: 'membership', scope: GROUP }, cache: { policy: 'path_affine' },
+                } }, 401);
+                expect(headers.get(ATTESTATION_HEADER)).toBe('header.payload.signature');
+                return fixture.fetch(target, init);
+            } });
+        try {
+            runtime.session.accept(authenticationResponse('primary'));
+            const api = new FinanceApi(runtime.forSession(runtime.session.getSessionId()!).api);
+            await expect(api.createExpense(GROUP, equal)).resolves.toMatchObject({ revision: rev('1') });
+            expect(trace).toEqual([`/api/finance/v1/groups/${GROUP}/expenses`, '/api/groups/v1/domain-principal/attestations', `/api/finance/v1/groups/${GROUP}/expenses`]);
+            expect(fixture.requests).toHaveLength(1);
+        } finally { runtime.dispose(); }
+    });
+    it('rejects invalid local identities, revisions and amounts without dispatch', async () => {
+        const fetchImpl = vi.fn<typeof fetch>();
+        const api = new FinanceApi(createApiClient([], fetchImpl));
+        await expect(api.listActors('../groups')).rejects.toThrow();
+        await expect(api.removeExpense(GROUP, KEY, rev('0'))).rejects.toThrow();
+        await expect(api.createExpense(GROUP, { ...equal, total: new Money(BigInt(0)) })).rejects.toMatchObject({ code: 'validation_failed' });
+        expect(fetchImpl).not.toHaveBeenCalled();
+    });
+    it('enforces exact success status and mutation identity/version', async () => {
+        const ack = { groupId: GROUP, key: KEY, revision: '2' };
+        await expect(apiFor(ack).createExpense(GROUP, equal)).rejects.toMatchObject({ code: 'unexpected_response' });
+        await expect(apiFor({ ...ack, key: BOB }).correctExpense(GROUP, KEY, { ...equal, expectedRevision: rev('1') })).rejects.toMatchObject({ code: 'invalid_response' });
+        await expect(apiFor({ ...ack, revision: '1' }).removeExpense(GROUP, KEY, rev('1'))).rejects.toMatchObject({ code: 'invalid_response' });
+    });
+    it.each([
+        { ...detail, groupId: BOB }, { ...detail, revision: '2' }, { ...detail, actors: [actors[0]] },
+        { ...detail, actors: [...actors, actors[0]] }, { ...detail, expense: { ...detail.expense, key: BOB } },
+        { ...detail, expense: { ...detail.expense, revision: '2' } }, { ...detail, expense: { ...detail.expense, splitStrategy: 'weighted' } },
+        { ...detail, expense: { ...detail.expense, totalAmountMinor: 1000 } }, { ...detail, expense: { ...detail.expense, totalAmountMinor: '01000' } },
+        { ...detail, expense: { ...detail.expense, participantCount: 2 } }, { ...detail, expense: { ...detail.expense, allocations: [...allocations.slice(0, 2), allocations[1]] } },
+        { ...detail, expense: { ...detail.expense, allocations: [...allocations.slice(0, 2), { ...allocations[2], amountMinor: '0' }] } },
+    ])('rejects malformed or contradictory detail %j', async value => {
+        await expect(apiFor(value).getExpense(at('1'), KEY)).rejects.toMatchObject({ code: 'invalid_response' });
+    });
+    it('rejects duplicate expenses and wrong journal order or discriminators', async () => {
+        await expect(apiFor({ ...snapshot, actors, items: [expense, expense] }).listExpenses(context)).rejects.toMatchObject({ code: 'invalid_response' });
+        const entry = { revision: '1', actorId: ALICE, createdAt: '2026-11-28T12:00:00Z', subject: 'expense', kind: 'create', expenseKey: KEY, expenseName: 'Dinner' };
+        await expect(apiFor({ ...snapshot, items: [entry, entry] }).getHistory(context)).rejects.toMatchObject({ code: 'invalid_response' });
+        await expect(apiFor({ ...snapshot, items: [{ ...entry, subject: 'group' }] }).getHistory(context)).rejects.toMatchObject({ code: 'invalid_response' });
+    });
+    it('accepts offset timestamps and rejects normalized impossible dates', async () => {
+        const entry = { revision: '1', actorId: ALICE, createdAt: '2026-11-28T13:00:00.123456789+01:00', subject: 'expense', kind: 'create', expenseKey: KEY, expenseName: 'Dinner' };
+        await expect(apiFor({ ...snapshot, items: [entry] }).getHistory(context)).resolves.toMatchObject({ items: [{ ...entry, revision: rev('1') }] });
+        await expect(apiFor({ ...snapshot, items: [{ ...entry, createdAt: '2026-02-31T12:00:00Z' }] }).getHistory(context)).rejects.toMatchObject({ code: 'invalid_response' });
+    });
+    it('counts Unicode code points and validates metadata consistently on commands and reads', async () => {
+        const { api } = fixtureApi();
+        const name = '😀'.repeat(128);
+        const created = await api.createExpense(GROUP, { ...equal, name });
+        expect((await api.getExpense(context, created.key)).expense.name).toBe(name);
+        await expect(api.createExpense(GROUP, { ...equal, name: name + '😀' })).rejects.toMatchObject({ code: 'validation_failed' });
+        await expect(api.createExpense(GROUP, { ...equal, name: 'Hi\nthere' })).rejects.toMatchObject({ code: 'validation_failed' });
+    });
+    it('checks exact balance conservation and remaining amount without int8 aggregate limits', async () => {
+        const value = '18446744073709551614';
+        const balance = { ...snapshot, totalExpensesMinor: value, remainingMinor: value, items: [
+            { ...actors[0], balanceMinor: value }, { ...actors[1], balanceMinor: `-${value}` },
+        ] };
+        await expect(apiFor(balance).getBalances(context)).resolves.toMatchObject({ remaining: { amountMinor: BigInt(value) } });
+        await expect(apiFor({ ...balance, remainingMinor: '0' }).getBalances(context)).rejects.toMatchObject({ code: 'invalid_response' });
+        await expect(apiFor({ ...balance, items: [balance.items[0]] }).getBalances(context)).rejects.toMatchObject({ code: 'invalid_response' });
+        await expect(apiFor({ ...balance, items: [...balance.items, { ...actors[0], balanceMinor: '0' }] }).getBalances(context)).rejects.toMatchObject({ code: 'invalid_response' });
+    });
+    it('does not trust Finance codes under incompatible status codes', async () => {
+        const error = await apiFor({ code: 'finance_payer_required' }, 404).listExpenses(context).catch(e => e);
+        expect(classifyFinanceProblem(error).kind).toBe('denied');
+        const payer = await apiFor({ code: 'finance_payer_required' }, 403).listExpenses(context).catch(e => e);
+        expect(classifyFinanceProblem(payer).kind).toBe('finance_payer_required');
+    });
+});
+
+describe('stateful REST fixture', () => {
+    it('preserves exact historical versions, tombstones, journal labels and balances', async () => {
+        const { api } = fixtureApi();
+        const { key } = await api.createExpense(GROUP, equal);
+        expect((await api.getExpense(context, key)).expense.allocations.map(a => a.amount.amountMinor.toString())).toEqual(['334', '333', '333']);
+        expect((await api.getBalances(context)).items.map(a => a.balance.amountMinor.toString())).toEqual(['666', '-333', '-333']);
+        await api.correctExpense(GROUP, key, { ...equal, name: 'Lunch', expectedRevision: rev('1') });
+        await api.removeExpense(GROUP, key, rev('2'));
+        expect((await api.listExpenses(at('0'))).items).toEqual([]);
+        expect((await api.getExpense(at('1'), key)).expense.name).toBe('Dinner');
+        expect((await api.getExpense(at('2'), key)).expense.name).toBe('Lunch');
+        expect((await api.listExpenses(context)).items).toEqual([]);
+        await expect(api.getExpense(context, key)).rejects.toMatchObject({ code: 'finance_expense_not_found' });
+        expect((await api.getBalances(context)).remaining.amountMinor).toBe(BigInt(0));
+        expect((await api.getHistory(context)).items.map(e => e.subject === 'expense' ? [e.kind, e.expenseName] : [])).toEqual([['delete', 'Lunch'], ['update', 'Lunch'], ['create', 'Dinner']]);
+        await expect(api.getHistory(at('4'))).rejects.toMatchObject({ code: 'finance_invalid_revision' });
+    });
+    it('distinguishes unrelated writes, stale versions, and non-payer attempts without allocating failed revisions', async () => {
+        const { fixture, api } = fixtureApi();
+        const first = await api.createExpense(GROUP, equal);
+        fixture.callerId = BOB;
+        await api.createExpense(GROUP, equal);
+        await expect(api.removeExpense(GROUP, first.key, first.revision)).rejects.toMatchObject({ code: 'finance_payer_required' });
+        fixture.callerId = ALICE;
+        const updated = await api.correctExpense(GROUP, first.key, { ...equal, expectedRevision: first.revision });
+        expect(updated.revision.toString()).toBe('3');
+        await expect(api.correctExpense(GROUP, first.key, { ...equal, expectedRevision: first.revision })).rejects.toMatchObject({ code: 'finance_expense_version_conflict' });
+        expect((await api.getHistory(context)).revision.toString()).toBe('3');
+    });
+    it('retains former actors in existing splits but cannot reintroduce a removed inactive participant', async () => {
+        const { fixture, api } = fixtureApi();
+        const first = await api.createExpense(GROUP, equal);
+        fixture.setActor(BOB, 'inactive');
+        await expect(api.createExpense(GROUP, equal)).rejects.toMatchObject({ code: 'finance_actor_inactive' });
+        await api.correctExpense(GROUP, first.key, { ...equal, expectedRevision: first.revision });
+        const second = await api.correctExpense(GROUP, first.key, { ...equal, participantIds: [ALICE, CHARLIE], expectedRevision: rev('2') });
+        await expect(api.correctExpense(GROUP, first.key, { ...equal, expectedRevision: second.revision })).rejects.toMatchObject({ code: 'finance_actor_inactive' });
+        expect((await api.getExpense(at('1'), first.key)).actors.find(a => a.userId === BOB)?.status).toBe('inactive');
+    });
+    it('permits reads during caller replication lag and rejects writes, readiness, lifecycle and admission appropriately', async () => {
+        const { fixture, api } = fixtureApi();
+        fixture.setReady(false);
+        await expect(api.listActors(GROUP)).rejects.toMatchObject({ code: 'finance_group_not_ready' });
+        fixture.setReady(true);
+        fixture.setActor(ALICE, null);
+        expect((await api.listExpenses(context)).actors).toEqual([]);
+        await expect(api.createExpense(GROUP, equal)).rejects.toMatchObject({ code: 'finance_actor_not_ready' });
+        fixture.setActor(ALICE, 'active');
+        fixture.setState('closed');
+        expect((await api.listExpenses(context)).state).toBe('closed');
+        expect((await api.listExpenses(at('0'))).state).toBe('open');
+        await expect(api.createExpense(GROUP, equal)).rejects.toMatchObject({ code: 'finance_group_not_open' });
+        fixture.denied = true;
+        await expect(api.listExpenses(context)).rejects.toMatchObject({ status: 404, code: 'group_not_found' });
+    });
+    it('does not replay an unknown mutation outcome and isolates group histories', async () => {
+        const { fixture, api } = fixtureApi();
+        const otherGroup = '10000000-0000-4000-8000-000000000002';
+        fixture.addGroup(otherGroup);
+        fixture.loseNextMutationResponse = true;
+        await expect(api.createExpense(GROUP, equal)).rejects.toMatchObject({ code: 'network_error' });
+        expect(fixture.requests).toHaveLength(1);
+        expect((await api.listExpenses(context)).items).toHaveLength(1);
+        expect((await api.listExpenses({ groupId: otherGroup })).items).toEqual([]);
+    });
+});

@@ -1,0 +1,216 @@
+import { FinancialRevision, isCanonicalUuid } from '@/core/finance/identifiers';
+import { Money, MAX_INT8, parseInteger } from '@/core/finance/money';
+import { calculateSplit, type SplitConfiguration } from '@/core/finance/splitting';
+import type { ActorRef, FinancialState } from '@/core/finance/models';
+import { validateExpenseMetadata } from '@/core/finance/metadata-validation';
+
+export const GROUP = '10000000-0000-4000-8000-000000000001';
+export const ALICE = '20000000-0000-4000-8000-000000000001';
+export const BOB = '20000000-0000-4000-8000-000000000002';
+export const CHARLIE = '20000000-0000-4000-8000-000000000003';
+
+interface Share { participantId: string; amountMinor: string }
+interface Version {
+    key: string; revision: string; payerId: string; name: string; description: string | null;
+    totalAmountMinor: string; splitStrategy: 'equal' | 'fixed'; participantCount: number; allocations: Share[];
+    deleted: boolean;
+}
+type Entry = { revision: string; actorId: string; createdAt: string } & (
+    { subject: 'expense'; kind: 'create' | 'update' | 'delete'; expenseKey: string; expenseName: string } |
+    { subject: 'group'; kind: 'update'; newState: FinancialState });
+interface Group {
+    ready: boolean; head: bigint; states: { revision: bigint; state: FinancialState }[];
+    actors: Map<string, ActorRef['status']>; versions: Version[]; history: Entry[];
+}
+function json(value: unknown, status = 200): Response {
+    return new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
+}
+class Rejection extends Error {
+    constructor(readonly status: number, readonly code: string) { super(code); }
+}
+function reject(status: number, code: string): never { throw new Rejection(status, code); }
+function invalid(): never { return reject(400, 'validation_failed'); }
+function object(value: unknown): Record<string, unknown> {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return invalid();
+    return value as Record<string, unknown>;
+}
+function array(value: unknown): unknown[] { if (!Array.isArray(value)) return invalid(); return value; }
+function uuid(value: unknown): string { if (!isCanonicalUuid(value)) return invalid(); return value; }
+function revision(value: unknown, positive = false): bigint {
+    try { return FinancialRevision.parse(value, positive).value; } catch { return invalid(); }
+}
+function amount(value: unknown): Money { try { return new Money(parseInteger(value)); } catch { return invalid(); } }
+function publicVersion(v: Version) {
+    const { deleted: _deleted, ...result } = v;
+    void _deleted;
+    return result;
+}
+function summary(v: Version) {
+    const { allocations: _allocations, ...result } = publicVersion(v);
+    void _allocations;
+    return result;
+}
+function effective(group: Group, bound: bigint): Version[] {
+    const latest = new Map<string, Version>();
+    for (const v of group.versions) if (BigInt(v.revision) <= bound) latest.set(v.key, v);
+    return [...latest.values()].filter(v => !v.deleted).sort((a, b) => BigInt(a.revision) > BigInt(b.revision) ? -1 : 1);
+}
+function refs(group: Group, ids?: ReadonlySet<string>): ActorRef[] {
+    return [...group.actors].filter(([id]) => !ids || ids.has(id)).map(([userId, status]) => ({ userId, status }));
+}
+function snapshot(groupId: string, group: Group, bound: bigint) {
+    const state = [...group.states].reverse().find(s => s.revision <= bound)!.state;
+    return { groupId, revision: bound.toString(), state };
+}
+
+/** Test-only HTTP provider. Each instance owns its state; no runtime mock fallback. */
+export class FinanceFixture {
+    private readonly groups = new Map<string, Group>();
+    private nextKey = 1;
+    callerId = ALICE;
+    denied = false;
+    loseNextMutationResponse = false;
+    readonly requests: { method: string; url: string; body: unknown }[] = [];
+
+    constructor() { this.addGroup(GROUP); }
+
+    addGroup(id: string): void {
+        this.groups.set(id, { ready: true, head: BigInt(0), states: [{ revision: BigInt(0), state: 'open' }],
+            actors: new Map([[ALICE, 'active'], [BOB, 'active'], [CHARLIE, 'active']]), versions: [], history: [] });
+    }
+    private group(id: string): Group { const group = this.groups.get(id); if (!group) throw new Error('Unknown fixture group'); return group; }
+    setReady(ready: boolean, id = GROUP): void { this.group(id).ready = ready; }
+    setActor(actorId: string, status: ActorRef['status'] | null, id = GROUP): void {
+        const group = this.group(id);
+        const actors = group.actors;
+        if (status === null && group.versions.some(v => v.payerId === actorId || v.allocations.some(a => a.participantId === actorId))) {
+            throw new Error('Replicated actors referenced by history must be retained');
+        }
+        if (status === null) actors.delete(actorId); else actors.set(actorId, status);
+    }
+    setState(state: FinancialState, id = GROUP): void {
+        const group = this.group(id);
+        const next = group.head + BigInt(1);
+        group.states.push({ revision: next, state });
+        group.history.push({ ...this.entry(next), subject: 'group', kind: 'update', newState: state });
+        group.head = next;
+    }
+    private entry(next: bigint) { return { revision: next.toString(), actorId: this.callerId, createdAt: '2026-11-28T12:00:00Z' }; }
+
+    readonly fetch: typeof fetch = async (input, init) => {
+        const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+        const method = init?.method ?? 'GET';
+        let body: unknown;
+        try { body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined; } catch { return json({ code: 'validation_failed' }, 400); }
+        this.requests.push({ method, url: url.href, body });
+        try {
+            return this.dispatch(url, method, body);
+        } catch (error) {
+            if (error instanceof Rejection) return json({ code: error.code, title: error.code, status: error.status }, error.status);
+            throw error;
+        }
+    };
+
+    private dispatch(url: URL, method: string, body: unknown): Response {
+        const match = /^\/api\/finance\/v1\/groups\/([^/]+)\/(expenses|actors|balances|history)(?:\/([^/]+))?$/.exec(url.pathname);
+        if (!match || this.denied || !this.groups.has(match[1])) return reject(404, 'group_not_found');
+        const [, groupId, resource, key] = match;
+        const group = this.group(groupId);
+        if (!group.ready) return reject(409, 'finance_group_not_ready');
+        if (method === 'GET') {
+            let bound = group.head;
+            if (url.searchParams.has('maxRevision')) {
+                try { bound = FinancialRevision.parse(url.searchParams.get('maxRevision')).value; }
+                catch { return reject(400, 'finance_invalid_revision'); }
+                if (bound > group.head || resource === 'actors') return reject(400, 'finance_invalid_revision');
+            }
+            const head = snapshot(groupId, group, bound);
+            const items = effective(group, bound);
+            if (resource === 'actors') return json({ ...head, items: refs(group) });
+            if (resource === 'history') return json({ ...head, items: group.history.filter(e => BigInt(e.revision) <= bound).reverse() });
+            if (resource === 'balances') {
+                const values = new Map<string, bigint>();
+                for (const [id, status] of group.actors) if (status === 'active' || id === this.callerId) values.set(id, BigInt(0));
+                let total = BigInt(0);
+                const add = (id: string, delta: bigint) => values.set(id, (values.get(id) ?? BigInt(0)) + delta);
+                for (const v of items) {
+                    const amount = BigInt(v.totalAmountMinor);
+                    total += amount;
+                    add(v.payerId, amount);
+                    for (const a of v.allocations) add(a.participantId, -BigInt(a.amountMinor));
+                }
+                let remaining = BigInt(0);
+                const balances = [...values].map(([userId, value]) => {
+                    if (value > BigInt(0)) remaining += value;
+                    return { userId, status: group.actors.get(userId), balanceMinor: value.toString() };
+                });
+                return json({ ...head, totalExpensesMinor: total.toString(), remainingMinor: remaining.toString(), items: balances });
+            }
+            const ids = new Set([this.callerId]);
+            if (key) {
+                const v = items.find(v => v.key === key);
+                if (!v) return reject(404, 'finance_expense_not_found');
+                ids.add(v.payerId);
+                for (const a of v.allocations) ids.add(a.participantId);
+                return json({ ...head, expense: publicVersion(v), actors: refs(group, ids) });
+            }
+            for (const v of items) ids.add(v.payerId);
+            return json({ ...head, items: items.map(summary), actors: refs(group, ids) });
+        }
+        if (resource !== 'expenses' || !['POST', 'PUT', 'DELETE'].includes(method) || (method === 'POST' ? key !== undefined : key === undefined)) return reject(404, 'http_error');
+        if (group.states.at(-1)?.state !== 'open') return reject(409, 'finance_group_not_open');
+        this.requireActive(group, this.callerId);
+        const existing = key ? effective(group, group.head).find(v => v.key === key) : undefined;
+        if (key && !existing) return reject(404, 'finance_expense_not_found');
+        if (existing && existing.payerId !== this.callerId) return reject(403, 'finance_payer_required');
+        const input = method === 'DELETE' ? undefined : object(body);
+        if (existing && revision(method === 'DELETE' ? url.searchParams.get('expectedRevision') : input?.expectedRevision, true) !== BigInt(existing.revision)) {
+            return reject(409, 'finance_expense_version_conflict');
+        }
+        const next = group.head + BigInt(1);
+        if (next > MAX_INT8) return reject(500, 'finance_aggregate_out_of_range');
+        const newKey = key ?? `30000000-0000-4000-8000-${this.nextKey.toString(16).padStart(12, '0')}`;
+        const v: Version = method === 'DELETE'
+            ? { ...existing!, revision: next.toString(), deleted: true }
+            : this.buildVersion(group, newKey, next, input!, existing);
+        // No state is changed before all checks finish.
+        if (method === 'POST') this.nextKey++;
+        group.versions.push(v);
+        group.history.push({ ...this.entry(next), subject: 'expense', kind: method === 'POST' ? 'create' : method === 'PUT' ? 'update' : 'delete', expenseKey: v.key, expenseName: v.name });
+        group.head = next;
+        if (this.loseNextMutationResponse) { this.loseNextMutationResponse = false; throw new Error('Simulated lost committed response'); }
+        return json({ groupId, key: v.key, revision: v.revision }, method === 'POST' ? 201 : 200);
+    }
+    private requireActive(group: Group, actorId: string): void {
+        const status = group.actors.get(actorId);
+        if (!status) reject(409, 'finance_actor_not_ready');
+        if (status !== 'active') reject(409, 'finance_actor_inactive');
+    }
+    private buildVersion(group: Group, key: string, next: bigint, input: Record<string, unknown>, existing?: Version): Version {
+        if (typeof input.name !== 'string' || (input.description !== null && typeof input.description !== 'string') || 'payerId' in input ||
+            Object.keys(validateExpenseMetadata(input.name, input.description)).length > 0) return invalid();
+        const total = amount(input.totalAmountMinor);
+        let ids: string[];
+        let configuration: SplitConfiguration;
+        if (input.splitStrategy === 'equal') {
+            ids = array(input.participantIds).map(uuid);
+            configuration = { strategy: 'equal' };
+        } else if (input.splitStrategy === 'fixed') {
+            const allocations = array(input.allocations).map(raw => { const a = object(raw); return { participantId: uuid(a.participantId), amount: amount(a.amountMinor) }; });
+            ids = allocations.map(a => a.participantId);
+            configuration = { strategy: 'fixed', allocations };
+        } else return invalid();
+        const result = calculateSplit(total, ids, configuration);
+        if (!result.ok) return invalid();
+        const previous = new Map(existing?.allocations.map(a => [a.participantId, a.amountMinor]));
+        for (const id of ids) {
+            if (!previous.has(id)) this.requireActive(group, id);
+            else if (!group.actors.has(id)) reject(409, 'finance_actor_not_ready');
+        }
+        const sameSplit = existing && existing.totalAmountMinor === total.amountMinor.toString() && existing.splitStrategy === configuration.strategy &&
+            previous.size === ids.length && ids.every(id => previous.has(id)) && (configuration.strategy === 'equal' || result.allocations.every(a => previous.get(a.participantId) === a.amount.amountMinor.toString()));
+        const allocations = sameSplit ? existing.allocations : result.allocations.map(a => ({ participantId: a.participantId, amountMinor: a.amount.amountMinor.toString() }));
+        return { key, revision: next.toString(), payerId: this.callerId, name: input.name, description: input.description,
+            totalAmountMinor: total.amountMinor.toString(), splitStrategy: configuration.strategy, participantCount: ids.length, allocations, deleted: false };
+    }
+}
