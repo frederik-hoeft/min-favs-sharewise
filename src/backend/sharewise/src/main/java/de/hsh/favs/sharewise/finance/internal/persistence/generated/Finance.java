@@ -5,6 +5,9 @@ package de.hsh.favs.sharewise.finance.internal.persistence.generated;
 
 
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Actors;
+import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Allocations;
+import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.ChangeRecords;
+import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Expenses;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Groups;
 
 import java.util.Arrays;
@@ -36,6 +39,21 @@ public class Finance extends SchemaImpl {
     public final Actors ACTORS = Actors.ACTORS;
 
     /**
+     * The table <code>finance.allocations</code>.
+     */
+    public final Allocations ALLOCATIONS = Allocations.ALLOCATIONS;
+
+    /**
+     * The table <code>finance.change_records</code>.
+     */
+    public final ChangeRecords CHANGE_RECORDS = ChangeRecords.CHANGE_RECORDS;
+
+    /**
+     * The table <code>finance.expenses</code>.
+     */
+    public final Expenses EXPENSES = Expenses.EXPENSES;
+
+    /**
      * The table <code>finance.groups</code>.
      */
     public final Groups GROUPS = Groups.GROUPS;
@@ -65,6 +83,9 @@ public class Finance extends SchemaImpl {
     public final List<Table<?>> getTables() {
         return Arrays.asList(
             Actors.ACTORS,
+            Allocations.ALLOCATIONS,
+            ChangeRecords.CHANGE_RECORDS,
+            Expenses.EXPENSES,
             Groups.GROUPS
         );
     }

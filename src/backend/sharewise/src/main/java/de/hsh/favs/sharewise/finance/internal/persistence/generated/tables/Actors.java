@@ -7,6 +7,9 @@ package de.hsh.favs.sharewise.finance.internal.persistence.generated.tables;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.Domains;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.Finance;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.Keys;
+import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Allocations.AllocationsPath;
+import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.ChangeRecords.ChangeRecordsPath;
+import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Expenses.ExpensesPath;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Groups.GroupsPath;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.ActorsRecord;
 
@@ -177,6 +180,45 @@ public class Actors extends TableImpl<ActorsRecord> {
             _groups = new GroupsPath(this, Keys.ACTORS__ACTORS_GROUP_ID_FKEY, null);
 
         return _groups;
+    }
+
+    private transient AllocationsPath _allocations;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>finance.allocations</code> table
+     */
+    public AllocationsPath allocations() {
+        if (_allocations == null)
+            _allocations = new AllocationsPath(this, null, Keys.ALLOCATIONS__ALLOCATIONS_GROUP_ID_PARTICIPANT_ID_FKEY.getInverseKey());
+
+        return _allocations;
+    }
+
+    private transient ChangeRecordsPath _changeRecords;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>finance.change_records</code> table
+     */
+    public ChangeRecordsPath changeRecords() {
+        if (_changeRecords == null)
+            _changeRecords = new ChangeRecordsPath(this, null, Keys.CHANGE_RECORDS__CHANGE_RECORDS_GROUP_ID_ACTOR_ID_FKEY.getInverseKey());
+
+        return _changeRecords;
+    }
+
+    private transient ExpensesPath _expenses;
+
+    /**
+     * Get the implicit to-many join path to the <code>finance.expenses</code>
+     * table
+     */
+    public ExpensesPath expenses() {
+        if (_expenses == null)
+            _expenses = new ExpensesPath(this, null, Keys.EXPENSES__EXPENSES_GROUP_ID_PAYER_ID_FKEY.getInverseKey());
+
+        return _expenses;
     }
 
     @Override
