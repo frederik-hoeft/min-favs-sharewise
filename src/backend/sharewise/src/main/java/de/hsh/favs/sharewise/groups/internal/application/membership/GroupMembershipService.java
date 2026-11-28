@@ -1,7 +1,7 @@
 package de.hsh.favs.sharewise.groups.internal.application.membership;
 
 import de.hsh.favs.sharewise.groups.internal.application.GroupFailure;
-import de.hsh.favs.sharewise.groups.internal.application.access.CallerAdmission;
+import de.hsh.favs.sharewise.identity.IdentityContext;
 import de.hsh.favs.sharewise.groups.internal.application.access.LockedGroup;
 import de.hsh.favs.sharewise.groups.GroupRole;
 import de.hsh.favs.sharewise.shared.infra.transactions.Transactions;
@@ -16,14 +16,14 @@ import org.springframework.stereotype.Component;
 @Component
 @Scope("operation")
 public class GroupMembershipService {
-    private final CallerAdmission admission;
+    private final IdentityContext identity;
     private final GroupAccess access;
     private final GroupMembershipPort members;
     private final Transactions transactions;
 
-    GroupMembershipService(CallerAdmission admission, GroupAccess access, GroupMembershipPort members,
+    GroupMembershipService(IdentityContext identity, GroupAccess access, GroupMembershipPort members,
             Transactions transactions) {
-        this.admission = Objects.requireNonNull(admission, "admission");
+        this.identity = Objects.requireNonNull(identity, "identity");
         this.access = Objects.requireNonNull(access, "access");
         this.members = Objects.requireNonNull(members, "members");
         this.transactions = Objects.requireNonNull(transactions, "transactions");
@@ -31,7 +31,7 @@ public class GroupMembershipService {
 
     public Result<MembershipChangeStatus, GroupFailure> change(MembershipChangeCommand command) {
         Objects.requireNonNull(command, "command");
-        UUID userId = admission.requireAuthenticated();
+        UUID userId = identity.requireUserId();
         return transactions.executeWrite(() -> access.lockForChange(
             command.groupId(), userId, command.membershipId())
             .flatMap(locked -> changeLocked(locked.group(), locked.context(), command)));

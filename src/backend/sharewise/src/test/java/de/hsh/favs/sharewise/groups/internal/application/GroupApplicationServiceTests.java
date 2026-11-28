@@ -3,7 +3,6 @@ package de.hsh.favs.sharewise.groups.internal.application;
 import static de.hsh.favs.sharewise.testsupport.identity.IdentityTestFixture.anonymously;
 import static de.hsh.favs.sharewise.testsupport.identity.IdentityTestFixture.withUser;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -110,17 +109,17 @@ class GroupApplicationServiceTests {
     }
 
     @Test
-    void unknownLocalUsersAreRejectedByEveryOperationWithoutWrites() {
+    void unknownLocalUsersHaveNoMembershipsAndCannotCreateUntilReconciliation() {
         UUID group = store.seedGroup(TRIP, 0, Map.of(ALICE, GroupRole.ADMIN));
 
         assertEquals(Result.err(new GroupFailure.UnknownUser()), create(UNKNOWN, new CreateGroupCommand("Trip", null)));
-        assertEquals(Result.err(new GroupFailure.UnknownUser()), list(UNKNOWN));
-        assertEquals(Result.err(new GroupFailure.UnknownUser()), get(UNKNOWN, group));
-        assertEquals(Result.err(new GroupFailure.UnknownUser()), replace(UNKNOWN, group, "Renamed", 0));
+        assertEquals(Result.ok(List.of()), list(UNKNOWN));
+        assertEquals(Result.err(new GroupFailure.GroupNotFound()), get(UNKNOWN, group));
+        assertEquals(Result.err(new GroupFailure.GroupNotFound()), replace(UNKNOWN, group, "Renamed", 0));
 
         assertEquals(0, store.writes());
-        assertFalse(store.calls().contains("create"));
-        assertEquals(List.of(TransactionDecision.ROLLBACK, TransactionDecision.ROLLBACK, TransactionDecision.ROLLBACK,
+        assertEquals(List.of("isKnown", "list", "find", "lock"), store.calls());
+        assertEquals(List.of(TransactionDecision.ROLLBACK, TransactionDecision.ABSTAIN, TransactionDecision.ROLLBACK,
             TransactionDecision.ROLLBACK), transactions.decisions());
     }
 
@@ -162,10 +161,10 @@ class GroupApplicationServiceTests {
         assertEquals(Result.err(new GroupFailure.GroupNotFound()), get(ALICE, UUID.randomUUID()));
         store.clearCalls();
         assertEquals(Result.err(new GroupFailure.GroupNotFound()), replace(STRANGER, group, "Renamed", 0));
-        assertEquals(List.of("lock", "isKnown"), store.calls());
+        assertEquals(List.of("lock"), store.calls());
         store.clearCalls();
         assertEquals(Result.err(new GroupFailure.GroupNotFound()), replace(ALICE, UUID.randomUUID(), "Renamed", 0));
-        assertEquals(List.of("lock", "isKnown"), store.calls());
+        assertEquals(List.of("lock"), store.calls());
         assertEquals(0, store.writes());
     }
 
@@ -233,7 +232,7 @@ class GroupApplicationServiceTests {
         assertEquals(memberId(workspace, BOB), workspace.callerMembershipId());
         assertEquals(Result.err(new GroupFailure.GroupNotFound()), workspace(STRANGER, group));
         assertEquals(Result.err(new GroupFailure.GroupNotFound()), workspace(BOB, UUID.randomUUID()));
-        assertEquals(Result.err(new GroupFailure.UnknownUser()), workspace(UNKNOWN, group));
+        assertEquals(Result.err(new GroupFailure.GroupNotFound()), workspace(UNKNOWN, group));
     }
 
     @Test
@@ -248,7 +247,7 @@ class GroupApplicationServiceTests {
         assertEquals(List.of("lock", "changeContext"), store.calls());
         assertEquals(Result.err(new GroupFailure.GroupNotFound()), change(STRANGER, group, bob,
             new MembershipChange.Remove()));
-        assertEquals(Result.err(new GroupFailure.UnknownUser()), change(UNKNOWN, group, bob,
+        assertEquals(Result.err(new GroupFailure.GroupNotFound()), change(UNKNOWN, group, bob,
             new MembershipChange.Remove()));
         assertEquals(Result.err(new GroupFailure.MemberNotFound()), change(ALICE, group, foreign,
             new MembershipChange.Remove()));

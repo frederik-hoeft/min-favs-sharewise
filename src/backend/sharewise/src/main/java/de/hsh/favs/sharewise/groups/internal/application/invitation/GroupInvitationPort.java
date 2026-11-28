@@ -10,8 +10,8 @@ public interface GroupInvitationPort {
     /** Member-scoped snapshot; only administrators receive invitation metadata. */
     Optional<InvitationListing> listForMember(UUID groupId, UUID userId);
 
-    /** Nonlocking, known-user-scoped snapshot for preview and preliminary redemption verification. */
-    Optional<InvitationPreviewContext> previewContext(UUID selector, UUID userId);
+    /** Nonlocking invitation snapshot for preview and preliminary redemption verification. */
+    Optional<InvitationPreviewContext> previewContext(UUID selector);
 
     /** Locks only the selected group root after preliminary credential validation by the application. Not authorization. */
     Optional<LockedGroup> lockGroupForRedemption(UUID selector, UUID userId);

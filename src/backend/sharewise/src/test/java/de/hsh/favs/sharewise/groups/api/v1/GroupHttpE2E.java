@@ -113,6 +113,10 @@ class GroupHttpE2E {
             assertEquals(200, previewed.statusCode(), previewed.body());
             assertTrue(previewed.headers().firstValue("Cache-Control").orElse("").contains("no-store"));
             assertEquals(Map.of("groupName", "Trip"), JsonPath.read(previewed.body(), "$"));
+            HttpResponse<String> unknownPreview = server.send("POST", preview, UNKNOWN, body);
+            assertEquals(200, unknownPreview.statusCode(), unknownPreview.body());
+            assertEquals(previewed.body(), unknownPreview.body());
+            assertEquals(404, server.send("POST", preview, UNKNOWN, "{\"token\":\"broken\"}").statusCode());
             assertEquals(404, server.send("POST", preview, BOB, "{\"token\":\"broken\"}").statusCode());
             assertEquals(404, server.send("GET", GROUPS + "/" + group, BOB, null).statusCode());
             HttpResponse<String> listed = server.send("GET", invitations, ALICE, null);
@@ -130,6 +134,7 @@ class GroupHttpE2E {
                 assertFalse(malformed.body().contains(token));
             }
             assertEquals(List.of(0), server.rows("SELECT use_count FROM groups.invitations", row -> row.getInt(1)));
+            assertEquals(List.of(0L), server.rows("SELECT count(*) FROM groups.users WHERE id = '" + UNKNOWN + "'", row -> row.getLong(1)));
             HttpResponse<String> joined = server.send("POST", redeem, BOB, body);
             assertEquals(200, joined.statusCode(), joined.body());
             assertEquals(group, JsonPath.read(joined.body(), "$.groupId"));
@@ -148,20 +153,24 @@ class GroupHttpE2E {
     }
 
     @Test
-    void callersUnknownToGroupManagementAreRejectedOnEveryEndpointWithoutWrites() throws Exception {
+    void callersUnknownToGroupManagementHaveNoMembershipsAndCannotCreateUntilReconciliation() throws Exception {
         withServer(server -> {
             GroupTestFixture.provision(server.fixture(), ALICE);
             String group = server.create(ALICE, "Trip");
 
+            HttpResponse<String> creation = server.send("POST", GROUPS, UNKNOWN, "{\"name\": \"Mine\"}");
+            assertEquals(403, creation.statusCode());
+            assertEquals(GroupProblems.USER_UNKNOWN, JsonPath.read(creation.body(), "$.code"));
+            HttpResponse<String> listed = server.send("GET", GROUPS, UNKNOWN, null);
+            assertEquals(200, listed.statusCode());
+            assertEquals("{\"items\":[]}", listed.body());
             List<HttpResponse<String>> responses = List.of(
-                server.send("POST", GROUPS, UNKNOWN, "{\"name\": \"Mine\"}"),
-                server.send("GET", GROUPS, UNKNOWN, null),
                 server.send("GET", GROUPS + "/" + group, UNKNOWN, null),
                 server.send("PUT", GROUPS + "/" + group, UNKNOWN, "{\"name\": \"Taken\", \"expectedVersion\": 0}"));
 
             for (HttpResponse<String> response : responses) {
-                assertEquals(403, response.statusCode(), response.body());
-                assertEquals(GroupProblems.USER_UNKNOWN, JsonPath.read(response.body(), "$.code"));
+                assertEquals(404, response.statusCode(), response.body());
+                assertEquals("group_not_found", JsonPath.read(response.body(), "$.code"));
             }
             assertEquals(List.of("Trip|0"), server.groups());
             assertEquals(List.of(ALICE.toString()), server.rows("SELECT id FROM groups.users", row -> row.getString(1)));
@@ -444,7 +453,7 @@ class GroupHttpE2E {
             HttpResponse<String> absent = server.send("GET", GROUPS + "/" + UUID.randomUUID() + "/workspace", CAROL, null);
             assertEquals(404, outsider.statusCode());
             assertEquals(absent.body(), outsider.body());
-            assertEquals(403, server.send("GET", route + "/workspace", UNKNOWN, null).statusCode());
+            assertEquals(404, server.send("GET", route + "/workspace", UNKNOWN, null).statusCode());
             String memberRoute = route + "/members/" + bobId;
             assertFieldErrors(server.send("PUT", memberRoute + "/role", ALICE, "{\"role\":\"owner\"}"), "role:invalid");
             assertEquals(403, server.send("PUT", memberRoute + "/role", BOB, "{\"role\":\"admin\"}").statusCode());

@@ -111,18 +111,15 @@ final class InMemoryGroups implements GroupUserRegistry, GroupCreationPort, Grou
     }
 
     @Override
-    public synchronized Optional<List<GroupSummary>> listForMember(UUID userId) {
+    public synchronized List<GroupSummary> listForMember(UUID userId) {
         calls.add("list");
-        if (!users.contains(userId)) {
-            return Optional.empty();
-        }
-        return Optional.of(groups.values().stream()
+        return groups.values().stream()
             .filter(group -> group.members().containsKey(userId))
             .sorted(Comparator.comparing((StoredGroup group) -> group.metadata().name().value().toLowerCase())
                 .thenComparing(StoredGroup::id))
             .map(group -> new GroupSummary(group.id(), group.metadata().name().value(), group.metadata().description().map(GroupDescription::value).orElse(null), group.members().size(),
                 group.members().get(userId)))
-            .toList());
+            .toList();
     }
 
     @Override

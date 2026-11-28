@@ -133,10 +133,10 @@ class GroupPersistenceIT extends IntegrationTestBase {
                 UUID gamma = creation.createWithAdministrator(bob, metadata("Gamma", null)).id();
                 creation.createWithAdministrator(bob, metadata("Bob only", null));
                 GroupTestFixture.addMember(jooq.dsl(), gamma, alice, GroupRole.MEMBER);
-                assertEquals(Optional.empty(), reads.listForMember(UUID.randomUUID()));
-                List<GroupSummary> aliceGroups = reads.listForMember(alice).orElseThrow();
+                assertEquals(List.of(), reads.listForMember(UUID.randomUUID()));
+                List<GroupSummary> aliceGroups = reads.listForMember(alice);
                 assertEquals(List.of(alpha, beta, gamma), aliceGroups.stream().map(GroupSummary::id).toList());
-                return TransactionOutcome.commit(List.of(aliceGroups, reads.listForMember(loner).orElseThrow()));
+                return TransactionOutcome.commit(List.of(aliceGroups, reads.listForMember(loner)));
             });
 
             List<GroupSummary> aliceGroups = lists.get(0);
@@ -162,7 +162,7 @@ class GroupPersistenceIT extends IntegrationTestBase {
                 for (String name : List.of("same", "Same", "SAME")) {
                     creation.createWithAdministrator(user, metadata(name, null));
                 }
-                return TransactionOutcome.commit(reads.listForMember(user).orElseThrow().stream().map(GroupSummary::id).toList());
+                return TransactionOutcome.commit(reads.listForMember(user).stream().map(GroupSummary::id).toList());
             });
 
             assertEquals(ordered.stream().sorted().toList(), ordered);
@@ -247,11 +247,11 @@ class GroupPersistenceIT extends IntegrationTestBase {
                 users.provision(outsider);
                 UUID group = creation.createWithAdministrator(admin, TRIP).id();
                 GroupTestFixture.addMember(actual.dsl(), group, member, GroupRole.MEMBER);
-                assertEquals(1, reads.listForMember(admin).orElseThrow().size());
+                assertEquals(1, reads.listForMember(admin).size());
                 assertEquals(1, statements.getAndSet(0));
-                assertEquals(List.of(), reads.listForMember(outsider).orElseThrow());
+                assertEquals(List.of(), reads.listForMember(outsider));
                 assertEquals(1, statements.getAndSet(0));
-                assertEquals(Optional.empty(), reads.listForMember(unknown));
+                assertEquals(List.of(), reads.listForMember(unknown));
                 assertEquals(1, statements.getAndSet(0));
                 assertEquals(group, reads.findForMember(group, member).orElseThrow().id());
                 assertEquals(1, statements.getAndSet(0));
@@ -285,9 +285,7 @@ class GroupPersistenceIT extends IntegrationTestBase {
                 assertEquals(1, statements.getAndSet(0));
                 assertEquals(Optional.empty(), invitations.listForMember(group, outsider));
                 assertEquals(1, statements.getAndSet(0));
-                assertEquals(TRIP.name().value(), invitations.previewContext(material.selector(), outsider).orElseThrow().groupName());
-                assertEquals(1, statements.getAndSet(0));
-                assertEquals(Optional.empty(), invitations.previewContext(material.selector(), unknown));
+                assertEquals(TRIP.name().value(), invitations.previewContext(material.selector()).orElseThrow().groupName());
                 assertEquals(1, statements.getAndSet(0));
                 assertEquals(Optional.empty(), invitations.lockGroupForRedemption(material.selector(), unknown));
                 assertEquals(1, statements.getAndSet(0));

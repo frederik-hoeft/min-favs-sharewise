@@ -209,6 +209,8 @@ class GroupOperationsE2E extends E2ETestBase {
                 new de.hsh.favs.sharewise.groups.internal.application.membership.MembershipChange.Remove()));
             assertEquals(Result.err(GroupAuthorizationVerificationFailure.INELIGIBLE), withUser(ALICE, () -> dispatcher(fixture)
                 .dispatch(GroupAuthorizationPort.class, port -> port.verifyCurrent(group))));
+            assertEquals(Result.err(GroupAuthorizationVerificationFailure.INELIGIBLE), withUser(UUID.randomUUID(), () -> dispatcher(fixture)
+                .dispatch(GroupAuthorizationPort.class, port -> port.verifyCurrent(group))));
         }, ProductionEntityScanConfiguration.class, IdentityTestConfiguration.class, BoundedStatementsConfiguration.class);
     }
 

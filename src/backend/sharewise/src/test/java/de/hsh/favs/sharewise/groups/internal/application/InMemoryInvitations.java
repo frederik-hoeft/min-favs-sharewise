@@ -36,9 +36,8 @@ final class InMemoryInvitations implements GroupInvitationPort {
         return new InvitationIssuanceMaterial(UUID.randomUUID(), now);
     }
 
-    @Override public Optional<InvitationPreviewContext> previewContext(UUID selector, UUID userId) {
+    @Override public Optional<InvitationPreviewContext> previewContext(UUID selector) {
         groups.recordCall("previewContext");
-        if (!groups.containsUser(userId)) return Optional.empty();
         return Optional.ofNullable(entries.get(selector)).flatMap(entry -> groups.stored(entry.groupId())
             .map(group -> new InvitationPreviewContext(new StoredInvitation(entry.summary(), entry.verifier()),
                 now, group.metadata().name().value())));
