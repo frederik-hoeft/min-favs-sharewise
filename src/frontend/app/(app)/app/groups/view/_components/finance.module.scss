@@ -38,3 +38,27 @@
   min-width: 0;
   flex: 1 1 12rem;
 }
+
+.participantPill {
+  max-width: 100%;
+  height: auto;
+  min-height: var(--pill-height);
+  padding-block: 0.125rem;
+}
+
+.shareInput {
+  flex: 1 1 9rem;
+  min-width: 0;
+  max-width: 15rem;
+}
+
+.wizardSteps {
+  min-width: 0;
+  gap: var(--mantine-spacing-xs);
+}
+
+.wizardLabel {
+  white-space: normal;
+  text-align: center;
+  font-size: var(--mantine-font-size-xs);
+}

@@ -1,10 +1,11 @@
 'use client';
-import { Card, Group, Stack, Text, TextInput, Title } from '@mantine/core';
-import { MagnifyingGlassIcon, CaretRightIcon } from '@phosphor-icons/react';
+import { Alert, Button, Card, Group, Stack, Text, TextInput, Title } from '@mantine/core';
+import { MagnifyingGlassIcon, CaretRightIcon, PlusIcon } from '@phosphor-icons/react';
 import Link from 'next/link';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { useFinancialAcknowledgment } from '../../_components/group-workspace-context';
 import { useFinanceApi } from '@/app/use-finance-api';
-import { expenseDetailHref } from '@/lib/navigation/group-routes';
+import { expenseCreateHref, expenseDetailHref } from '@/lib/navigation/group-routes';
 import type { ExpenseList } from '@/core/finance/models';
 import { FinanceIdentity, useFinanceIdentities } from './FinanceIdentity';
 import { useFinanceCaller, useFinancialReadContext } from './finance-context';
@@ -17,8 +18,12 @@ export function ExpenseLedger() {
     const api = useFinanceApi();
     const load = useCallback((signal: AbortSignal) => api.listExpenses(context, signal), [api, context]);
     const resource = useFinanceResource(load);
+    const { acknowledgment, publish } = useFinancialAcknowledgment();
+    const [notice] = useState(() => acknowledgment?.operation === 'missing' || acknowledgment?.operation === 'removed' ? acknowledgment : null);
+    useEffect(() => { if (notice) publish(null); }, [notice, publish]);
     return <Stack gap="md">
         <Title order={2} size="h3">Expenses</Title>
+        {notice && <Alert role="status" variant="light">{notice.operation === 'missing' ? 'The expense was committed but is no longer available.' : 'Expense removed.'}</Alert>}
         {resource.state.status === 'loading' ? <FinanceLoading label="Loading expenses…" />
             : resource.state.status === 'failed' ? <FinanceFailure problem={resource.state.problem} onRetry={() => void resource.reload()} />
             : <LedgerContent data={resource.state.data} reload={() => void resource.reload()} />}
@@ -30,11 +35,13 @@ function LedgerContent({ data, reload }: { data: ExpenseList; reload: () => void
     const caller = useFinanceCaller();
     const identities = useFinanceIdentities(data.actors.map(actor => actor.userId), caller);
     const status = new Map(data.actors.map(actor => [actor.userId, actor.status]));
+    const eligibility = writeEligibility(context, data.state, data.actors, caller);
     const [search, setSearch] = useState('');
     const query = search.trim().toLocaleLowerCase();
     const items = data.items.filter(item => `${item.name}\n${item.description ?? ''}`.toLocaleLowerCase().includes(query));
     return <Stack gap="md">
-        <WriteEligibilityNotice eligibility={writeEligibility(context, data.state, data.actors, caller)} onRetry={reload} />
+        <WriteEligibilityNotice eligibility={eligibility} onRetry={reload} />
+        {eligibility === 'eligible' && <Group justify="flex-end"><Button component={Link} href={expenseCreateHref(context.groupId)} leftSection={<PlusIcon aria-hidden />}>Add expense</Button></Group>}
         {data.items.length > 0 && <TextInput label="Search expenses" placeholder="Name or description" leftSection={<MagnifyingGlassIcon aria-hidden />} value={search} onChange={event => setSearch(event.currentTarget.value)} />}
         {data.items.length === 0 ? <Card padding="lg"><Title order={3} size="h4">No expenses yet</Title><Text c="dimmed" size="sm">Expenses recorded for this group will appear here.</Text></Card>
             : items.length === 0 ? <Text c="dimmed" role="status">No expenses match your search.</Text>

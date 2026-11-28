@@ -1,9 +1,10 @@
 'use client';
-import { Anchor, Card, Divider, Group, Stack, Text, Title } from '@mantine/core';
+import { Alert, Anchor, Card, Divider, Group, Stack, Text, Title } from '@mantine/core';
 import { ArrowLeftIcon, ClockCounterClockwiseIcon } from '@phosphor-icons/react';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
-import { useCallback } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useFinancialAcknowledgment } from '../../_components/group-workspace-context';
 import { useFinanceApi } from '@/app/use-finance-api';
 import { isCanonicalUuid } from '@/core/finance/identifiers';
 import type { ExpenseDetail } from '@/core/finance/models';
@@ -27,9 +28,17 @@ function DetailResource({ expenseKey }: { expenseKey: string }) {
     const api = useFinanceApi();
     const load = useCallback((signal: AbortSignal) => api.getExpense(context, expenseKey, signal), [api, context, expenseKey]);
     const resource = useFinanceResource(load);
+    const router = useRouter();
+    const { acknowledgment, publish } = useFinancialAcknowledgment();
+    const [committed] = useState(() => acknowledgment?.key === expenseKey ? acknowledgment : null);
+    useEffect(() => { if (committed) publish(null); }, [committed, publish]);
+    const redirected = useRef(false);
+    const disappeared = committed && resource.state.status === 'failed' && resource.state.problem.kind === 'finance_expense_not_found';
+    useEffect(() => { if (disappeared && !redirected.current) { redirected.current = true; publish({ ...committed, operation: 'missing' }); router.replace(groupViewHref(context.groupId)); } }, [disappeared, committed, publish, router, context.groupId]);
+    if (disappeared) return <FinanceLoading label="Returning to expenses…" />;
     if (resource.state.status === 'loading') return <FinanceLoading label="Loading expense…" />;
     if (resource.state.status === 'failed') return <FinanceFailure problem={resource.state.problem} onRetry={() => void resource.reload()} />;
-    return <DetailContent data={resource.state.data} reload={() => void resource.reload()} />;
+    return <Stack gap="sm">{committed && <Alert variant="light" role="status">Expense {committed.operation}.{resource.state.data.expense.revision.toString() !== committed.revision ? ' It has changed since your write; the latest committed version is shown.' : ''}</Alert>}<DetailContent data={resource.state.data} reload={() => void resource.reload()} /></Stack>;
 }
 function DetailContent({ data, reload }: { data: ExpenseDetail; reload: () => void }) {
     const { expense, actors } = data;

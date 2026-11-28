@@ -7,7 +7,7 @@ import { classifyGroupProblem, isGroupId, type GroupProblem, type GroupWorkspace
 import { ApplicationShell } from "../../_components/ApplicationShell";
 import { useShellAsideControls } from "../../_components/shell-aside-context";
 import { appBreadcrumbs, groupRoutes, groupViewHref } from "../../_components/app-routes";
-import { GroupWorkspaceContext, GroupAdmissionContext } from "./group-workspace-context";
+import { GroupWorkspaceContext, GroupAdmissionContext, GroupDraftGuardContext, FinancialAcknowledgmentContext, type FinancialAcknowledgment } from "./group-workspace-context";
 import { InvitationManagement } from "./InvitationManagement";
 import { GroupEditor } from "./GroupEditor";
 import { GroupInformationPanel } from "./GroupInformationPanel";
@@ -66,6 +66,26 @@ function GroupWorkspaceOwner({ groupId, children }: { groupId: string; children:
   const canceledFocus = useRef<(() => void) | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [left, setLeft] = useState(false);
+  const [acknowledgment, setAcknowledgment] = useState<FinancialAcknowledgment | null>(null);
+  const draftGuard = useRef<(() => boolean) | null>(null);
+  const registerDraftGuard = useCallback((guard: () => boolean) => {
+    draftGuard.current = guard;
+    return () => { if (draftGuard.current === guard) draftGuard.current = null; };
+  }, []);
+  const mayLeaveDraft = () => draftGuard.current?.() ?? true;
+  useEffect(() => {
+    const click = (event: MouseEvent) => {
+      if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || !(event.target instanceof Element)) return;
+      const link = event.target.closest("a[href]");
+      if (!(link instanceof HTMLAnchorElement) || (link.target && link.target !== "_self") || link.hasAttribute("download")) return;
+      const next = new URL(link.href);
+      if (next.pathname === location.pathname && next.search === location.search && next.origin === location.origin) return;
+      if (draftGuard.current && !draftGuard.current()) { event.preventDefault(); event.stopPropagation(); }
+    };
+    document.addEventListener("click", click, true);
+    return () => document.removeEventListener("click", click, true);
+  }, []);
+
   useEffect(() => {
     if (confirmation === null && canceledFocus.current) {
       canceledFocus.current();
@@ -125,6 +145,8 @@ function GroupWorkspaceOwner({ groupId, children }: { groupId: string; children:
   return (
     <GroupWorkspaceContext.Provider value={workspace}>
     <GroupAdmissionContext.Provider value={revalidateAdmission}>
+    <GroupDraftGuardContext.Provider value={registerDraftGuard}>
+    <FinancialAcknowledgmentContext.Provider value={{ acknowledgment, publish: setAcknowledgment }}>
       <ApplicationShell breadcrumbs={breadcrumbs} aside={{
         label: "Group information",
         content: <GroupWorkspaceAside
@@ -134,17 +156,17 @@ function GroupWorkspaceOwner({ groupId, children }: { groupId: string; children:
           editing={view !== "overview"}
           busy={confirmation !== null || operation.pending !== null}
           onEdit={() => {
-            if (view !== "overview" || confirmation || operation.isRunning()) return;
+            if (view !== "overview" || confirmation || operation.isRunning() || !mayLeaveDraft()) return;
             setNotice(null);
             setView("edit");
           }}
           onInvitations={() => {
-            if (view !== "overview" || confirmation || operation.isRunning()) return;
+            if (view !== "overview" || confirmation || operation.isRunning() || !mayLeaveDraft()) return;
             setNotice(null);
             setView("invitations");
           }}
           onMemberAction={(action, restoreFocus) => {
-            if (view !== "overview" || confirmation || operation.isRunning()) return;
+            if (view !== "overview" || confirmation || operation.isRunning() || !mayLeaveDraft()) return;
             setNotice(null);
             setConfirmation({ action, restoreFocus });
           }}
@@ -185,6 +207,8 @@ function GroupWorkspaceOwner({ groupId, children }: { groupId: string; children:
           }}
         /> : null}
       </ApplicationShell>
+    </FinancialAcknowledgmentContext.Provider>
+    </GroupDraftGuardContext.Provider>
     </GroupAdmissionContext.Provider>
     </GroupWorkspaceContext.Provider>
   );
