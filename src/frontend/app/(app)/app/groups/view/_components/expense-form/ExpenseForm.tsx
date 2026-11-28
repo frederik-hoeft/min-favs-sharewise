@@ -79,40 +79,44 @@ export function ExpenseForm({ title, submitLabel, initial, actors, payer, preced
     return <Stack gap="md">
         <Group justify="space-between" align="center" gap="sm"><Title order={2} size="h3">{title}</Title><Group gap="xs" wrap="nowrap" className={styles.formPayer}><Text c="dimmed" size="sm" className={styles.payerLabel}>Paid by</Text><FinanceIdentity userId={payer} identities={identities} /></Group></Group>
         {recovery}
-        <form noValidate onSubmit={event => event.preventDefault()} aria-busy={busy}>
+        <form className={styles.expenseFormLayout} noValidate onSubmit={event => event.preventDefault()} aria-busy={busy}>
             <Stack gap="md">
                 {errors.form && <Alert role="alert" color="red" id="expense-form-error" tabIndex={-1}>{errors.form}</Alert>}
-                <div className={styles.expenseFields}>
-                    <TextInput id="expense-name" label="Name" required value={draft.name} readOnly={metadataLocked} error={errors.name} autoComplete="off" onChange={e => update({ ...draft, name: e.currentTarget.value })} />
-                    <TextInput id="expense-total" label={`Total amount (${EUR.code})`} placeholder="0.00" aria-description="Use digits and a decimal point, without grouping." inputMode="decimal" rightSection={EUR.symbol} rightSectionPointerEvents="none" required value={draft.total} readOnly={busy || step !== 0} error={errors.total} onChange={e => update({ ...draft, total: e.currentTarget.value })} />
+                <div className={styles.expenseFormColumns}>
+                    <Stack gap="md">
+                        <div className={styles.expenseFields}>
+                            <TextInput id="expense-name" label="Name" required value={draft.name} readOnly={metadataLocked} error={errors.name} autoComplete="off" onChange={e => update({ ...draft, name: e.currentTarget.value })} />
+                            <TextInput id="expense-total" label={`Total amount (${EUR.code})`} placeholder="0.00" aria-description="Use digits and a decimal point, without grouping." inputMode="decimal" rightSection={EUR.symbol} rightSectionPointerEvents="none" required value={draft.total} readOnly={busy || step !== 0} error={errors.total} onChange={e => update({ ...draft, total: e.currentTarget.value })} />
+                        </div>
+                        <Textarea id="expense-description" label="Note" description={`Optional. ${codePointCount(draft.description)} of 1024 characters.`} autosize minRows={2} maxRows={6} value={draft.description} readOnly={metadataLocked} error={errors.description} onChange={e => update({ ...draft, description: e.currentTarget.value })} />
+                    </Stack>
+                    <Card component="section" aria-labelledby="expense-split-heading" padding="lg" radius="md" miw={0}><Stack gap="md">
+                        <Title id="expense-split-heading" order={3} size="h4">Split expense</Title>
+                        <Stepper active={step} allowNextStepsSelect={false} onStepClick={index => { if (!busy && !blocked && index < step && (index === 0 || index === 1)) go(index); }} size="sm" labelPosition="bottom" wrap={false} classNames={{ steps: styles.wizardSteps, stepLabel: styles.wizardLabel }}>
+                            <Stepper.Step label="Participants" allowStepSelect={!busy && !blocked && step > 0} />
+                            <Stepper.Step label="Configure split" allowStepSelect={!busy && !blocked && step > 1} />
+                            <Stepper.Step label="Review" allowStepSelect={false} />
+                        </Stepper>
+                        <Title id="expense-step-heading" order={3} size="h4" tabIndex={-1}>{['Select participants', 'Configure split', 'Review expense'][step]}</Title>
+                        {step === 0 ? <Stack gap="sm">
+                            {lag && <Alert variant="light">Some organizational members are not yet available as financial actors.</Alert>}
+                            <ParticipantPicker actors={eligible} selected={draft.participantIds} identities={identities} disabled={busy} error={errors.participants} onChange={ids => update(changeParticipants(draft, ids))} />
+                        </Stack> : step === 1 ? <Stack gap="sm">
+                            <Select id="expense-strategy" label="Split strategy" allowDeselect={false} value={draft.strategy} disabled={busy} error={errors.strategy} data={[{ value: 'equal', label: 'Equal split' }, { value: 'fixed', label: 'Fixed amounts' }]} onChange={value => { if (value === 'equal' || value === 'fixed') update({ ...draft, strategy: value }); }} />
+                            {total && (draft.strategy === 'equal' ? <EqualSplitEditor total={total} allocations={preview?.allocations ?? []} actors={actors} identities={identities} /> : <FixedSplitEditor total={total} ids={draft.participantIds} values={draft.fixed} actors={actors} identities={identities} errors={errors.shares} disabled={busy} onChange={(id, value) => update({ ...draft, fixed: { ...draft.fixed, [id]: value } })} />)}
+                            {errors.split && <Alert id="expense-split-error" tabIndex={-1} role="alert" color="red">{errors.split}</Alert>}
+                        </Stack> : <Stack gap="sm">
+                            <Group justify="space-between"><Text c="dimmed">Split strategy</Text><Text fw={600}>{draft.strategy === 'equal' ? 'Equal split' : 'Fixed amounts'}</Text></Group>
+                            {preview && <><FinanceAllocationList label="Allocation preview" allocations={preview.allocations} actors={actors} identities={identities} /><SplitTotals total={preview.input.total} allocated={preview.input.total} /></>}
+                            <Text size="sm" c="dimmed">Review the expense before submitting. The committed allocations are confirmed by Finance.</Text>
+                        </Stack>}
+                        <Group justify="space-between" wrap="wrap" gap="xs">
+                            <Button type="button" variant="subtle" disabled={busy} onClick={() => { if (confirmLeave()) onCancel(); }}>Cancel</Button>
+                            <Group gap="xs"><Button type="button" variant="default" disabled={busy || step === 0} onClick={() => go(step === 2 ? 1 : 0)}>Back</Button>
+                                <Button type="button" disabled={primaryDisabled} loading={submitting} onClick={advance}>{step === 2 ? submitLabel : 'Next'}</Button></Group>
+                        </Group>
+                    </Stack></Card>
                 </div>
-                <Textarea id="expense-description" label="Note" description={`Optional. ${codePointCount(draft.description)} of 1024 characters.`} autosize minRows={2} maxRows={6} value={draft.description} readOnly={metadataLocked} error={errors.description} onChange={e => update({ ...draft, description: e.currentTarget.value })} />
-                <Title id="expense-split-heading" order={3} size="h4">Split expense</Title>
-                <Card component="section" aria-labelledby="expense-split-heading" padding="lg" radius="md"><Stack gap="md">
-                    <Stepper active={step} allowNextStepsSelect={false} onStepClick={index => { if (!busy && !blocked && index < step && (index === 0 || index === 1)) go(index); }} size="sm" labelPosition="bottom" wrap={false} classNames={{ steps: styles.wizardSteps, stepLabel: styles.wizardLabel }}>
-                        <Stepper.Step label="Participants" allowStepSelect={!busy && !blocked && step > 0} />
-                        <Stepper.Step label="Configure split" allowStepSelect={!busy && !blocked && step > 1} />
-                        <Stepper.Step label="Review" allowStepSelect={false} />
-                    </Stepper>
-                    <Title id="expense-step-heading" order={3} size="h4" tabIndex={-1}>{['Select participants', 'Configure split', 'Review expense'][step]}</Title>
-                    {step === 0 ? <Stack gap="sm">
-                        {lag && <Alert variant="light">Some organizational members are not yet available as financial actors.</Alert>}
-                        <ParticipantPicker actors={eligible} selected={draft.participantIds} identities={identities} disabled={busy} error={errors.participants} onChange={ids => update(changeParticipants(draft, ids))} />
-                    </Stack> : step === 1 ? <Stack gap="sm">
-                        <Select id="expense-strategy" label="Split strategy" allowDeselect={false} value={draft.strategy} disabled={busy} error={errors.strategy} data={[{ value: 'equal', label: 'Equal split' }, { value: 'fixed', label: 'Fixed amounts' }]} onChange={value => { if (value === 'equal' || value === 'fixed') update({ ...draft, strategy: value }); }} />
-                        {total && (draft.strategy === 'equal' ? <EqualSplitEditor total={total} allocations={preview?.allocations ?? []} actors={actors} identities={identities} /> : <FixedSplitEditor total={total} ids={draft.participantIds} values={draft.fixed} actors={actors} identities={identities} errors={errors.shares} disabled={busy} onChange={(id, value) => update({ ...draft, fixed: { ...draft.fixed, [id]: value } })} />)}
-                        {errors.split && <Alert id="expense-split-error" tabIndex={-1} role="alert" color="red">{errors.split}</Alert>}
-                    </Stack> : <Stack gap="sm">
-                        <Group justify="space-between"><Text c="dimmed">Split strategy</Text><Text fw={600}>{draft.strategy === 'equal' ? 'Equal split' : 'Fixed amounts'}</Text></Group>
-                        {preview && <><FinanceAllocationList label="Allocation preview" allocations={preview.allocations} actors={actors} identities={identities} /><SplitTotals total={preview.input.total} allocated={preview.input.total} /></>}
-                        <Text size="sm" c="dimmed">Review the expense before submitting. The committed allocations are confirmed by Finance.</Text>
-                    </Stack>}
-                    <Group justify="space-between" wrap="wrap" gap="xs">
-                        <Button type="button" variant="subtle" disabled={busy} onClick={() => { if (confirmLeave()) onCancel(); }}>Cancel</Button>
-                        <Group gap="xs"><Button type="button" variant="default" disabled={busy || step === 0} onClick={() => go(step === 2 ? 1 : 0)}>Back</Button>
-                            <Button type="button" disabled={primaryDisabled} loading={submitting} onClick={advance}>{step === 2 ? submitLabel : 'Next'}</Button></Group>
-                    </Group>
-                </Stack></Card>
             </Stack>
         </form>
     </Stack>;

@@ -1,5 +1,5 @@
 'use client';
-import { Alert, Card, Divider, Group, SimpleGrid, Stack, Text, Title } from '@mantine/core';
+import { Alert, Card, Divider, Group, SimpleGrid, Stack, Text, Title, VisuallyHidden } from '@mantine/core';
 import { useCallback } from 'react';
 import { useFinanceApi } from '@/app/use-finance-api';
 import type { BalanceView } from '@/core/finance/models';
@@ -32,7 +32,7 @@ export function GroupBalances() {
     const api = useFinanceApi();
     const load = useCallback((signal: AbortSignal) => api.getBalances(context, signal), [api, context]);
     const resource = useFinanceResource(load);
-    return <Stack gap="md"><Title order={2} size="h3">Balances</Title>
+    return <Stack gap="md"><VisuallyHidden component="h2">Balances</VisuallyHidden>
         {resource.state.status === 'loading' ? <FinanceLoading label="Loading balances…" /> : resource.state.status === 'failed' ? <FinanceFailure problem={resource.state.problem} onRetry={() => void resource.reload()} /> : <BalanceContent data={resource.state.data} />}
     </Stack>;
 }
@@ -43,9 +43,8 @@ function BalanceContent({ data }: { data: BalanceView }) {
     const maximum = data.items.reduce((max, item) => magnitude(item.balance.amountMinor) > max ? magnitude(item.balance.amountMinor) : max, ZERO);
     const rows = [...data.items].sort((a, b) => Number(b.userId === caller) - Number(a.userId === caller) || (a.userId < b.userId ? -1 : a.userId > b.userId ? 1 : 0));
     return <Stack gap="md">
-        <Text size="sm" c="dimmed">Financial revision {data.revision.toString()} · {data.state === 'open' ? 'Open' : data.state === 'closed' ? 'Closed' : 'Archived'}</Text>
         <Card padding="lg"><Stack component="section" aria-labelledby="personal-balance-title" gap="xs">
-            <Title id="personal-balance-title" order={3} size="h4">Your net balance</Title>
+            <Group justify="space-between" gap="xs"><Title id="personal-balance-title" order={3} size="h4">Your net balance</Title><Text size="sm" c="dimmed">Financial revision {data.revision.toString()} · {data.state === 'open' ? 'Open' : data.state === 'closed' ? 'Closed' : 'Archived'}</Text></Group>
             {personal ? <><Text size="2rem" fw={700} className={styles.amount} data-position={position(personal.balance)}>{signed(personal.balance)}</Text>
                 <Text size="sm">{position(personal.balance) === 'credit' ? 'You are owed money overall.' : position(personal.balance) === 'debit' ? 'You owe money overall.' : 'Your net position is settled.'}</Text></> : <Alert variant="light">Your financial actor is not yet available. Your personal balance cannot be shown.</Alert>}
         </Stack><Divider my="md" />

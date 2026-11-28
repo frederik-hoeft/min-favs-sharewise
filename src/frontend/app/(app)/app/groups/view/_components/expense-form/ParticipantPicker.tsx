@@ -1,5 +1,5 @@
 'use client';
-import { Group, Pill, ScrollArea, Select, Stack } from '@mantine/core';
+import { Group, Pill, Scroller, Select, Stack } from '@mantine/core';
 import { useState } from 'react';
 import type { ActorRef } from '@/core/finance/models';
 import { CompactUserIdentity } from '@/components/participants/CompactUserIdentity';
@@ -21,12 +21,12 @@ export function ParticipantPicker({ actors, selected, identities, disabled, erro
                 setSearch('');
             }} disabled={disabled} error={error} maxDropdownHeight={280} withCheckIcon={false}
             renderOption={({ option }) => <FinanceIdentity userId={option.value} identities={identities} status={byId.get(option.value)?.status} wrapName />} />
-        {selected.length > 0 && <ScrollArea scrollbars="x" type="auto" offsetScrollbars="present" className={styles.participantScroll} viewportProps={{ tabIndex: 0, role: 'region', 'aria-label': 'Selected participant list' }}>
+        {selected.length > 0 && <Scroller className={styles.participantScroll} edgeGradientColor="var(--sw-surface)" controlSize="sm" role="region" aria-label="Selected participant list">
             <Group gap="xs" wrap="nowrap" className={styles.participantPills} role="group" aria-label="Selected participants">
                 {selected.map(id => <Pill key={id} withRemoveButton={!disabled} disabled={disabled} onRemove={() => onChange(selected.filter(value => value !== id))} removeButtonProps={{ 'aria-label': `Remove ${label(id)}`, 'aria-hidden': false, tabIndex: 0 }} className={styles.participantPill} classNames={{ label: styles.participantPillLabel }}>
                     <CompactUserIdentity userId={id} profile={identities.values.get(id)} secondaryId={identities.secondaryIds.get(id)} status={!byId.has(id) ? 'Unavailable' : byId.get(id)?.status === 'inactive' ? 'Left' : undefined} />
                 </Pill>)}
             </Group>
-        </ScrollArea>}
+        </Scroller>}
     </Stack>;
 }

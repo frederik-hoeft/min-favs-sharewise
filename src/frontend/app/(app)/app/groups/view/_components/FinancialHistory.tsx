@@ -1,10 +1,11 @@
 'use client';
-import { Card, Group, Stack, Text, Timeline, Title } from '@mantine/core';
+import { Card, Group, Stack, Text, Timeline, Title, VisuallyHidden } from '@mantine/core';
 import { ClockCounterClockwiseIcon, PencilSimpleIcon, PlusCircleIcon, TrashIcon } from '@phosphor-icons/react';
 import { useCallback } from 'react';
 import { useFinanceApi } from '@/app/use-finance-api';
 import type { JournalEntry, JournalView } from '@/core/finance/models';
-import { FinanceIdentity, useFinanceIdentities } from './FinanceIdentity';
+import { useFinanceIdentities } from './FinanceIdentity';
+import { CompactUserIdentity } from '@/components/participants/CompactUserIdentity';
 import { useFinanceCaller, useFinancialReadContext } from './finance-context';
 import { FinanceFailure, FinanceLoading } from './FinanceResourceState';
 import { useFinanceResource } from './use-finance-resource';
@@ -24,7 +25,7 @@ export function FinancialHistory() {
     const api = useFinanceApi();
     const load = useCallback((signal: AbortSignal) => api.getHistory(context, signal), [api, context]);
     const resource = useFinanceResource(load);
-    return <Stack gap="md"><Title order={2} size="h3">History</Title>
+    return <Stack gap="md"><VisuallyHidden component="h2">History</VisuallyHidden>
         {resource.state.status === 'loading' ? <FinanceLoading label="Loading financial history…" /> : resource.state.status === 'failed' ? <FinanceFailure problem={resource.state.problem} onRetry={() => void resource.reload()} /> : <HistoryContent data={resource.state.data} />}
     </Stack>;
 }
@@ -40,7 +41,7 @@ function HistoryContent({ data }: { data: JournalView }) {
                     <Stack gap="xs" className={styles.historyEntry}>
                         <Group justify="space-between" wrap="wrap" align="flex-start" gap="xs"><Text fw={650} className={styles.wrap}>{operation}</Text><Text size="xs" c="dimmed" className={styles.amount}>Revision {entry.revision.toString()}</Text></Group>
                         <Text size="sm" className={styles.wrap}>{title}</Text>
-                        <Group justify="space-between" align="center" gap="xs" wrap="wrap"><FinanceIdentity userId={entry.actorId} identities={identities} /><Text component="time" dateTime={entry.createdAt} size="xs" c="dimmed">{timestampFormat.format(new Date(entry.createdAt))}</Text></Group>
+                        <Group justify="space-between" align="center" gap="xs" wrap="wrap"><CompactUserIdentity userId={entry.actorId} profile={identities.values.get(entry.actorId)} secondaryId={identities.secondaryIds.get(entry.actorId)} own={entry.actorId === caller} /><Text component="time" dateTime={entry.createdAt} size="xs" c="dimmed">{timestampFormat.format(new Date(entry.createdAt))}</Text></Group>
                     </Stack>
                 </Card></Timeline.Item>;
             })}

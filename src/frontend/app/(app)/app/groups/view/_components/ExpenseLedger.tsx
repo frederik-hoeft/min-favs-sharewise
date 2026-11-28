@@ -1,5 +1,5 @@
 'use client';
-import { Alert, Button, Card, Group, Paper, Stack, Text, TextInput, Title } from '@mantine/core';
+import { Alert, Button, Card, Group, Paper, Stack, Text, TextInput, Title, VisuallyHidden } from '@mantine/core';
 import { MagnifyingGlassIcon, CaretRightIcon, PlusIcon } from '@phosphor-icons/react';
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
@@ -26,9 +26,9 @@ export function ExpenseLedger() {
     const inconsistent = notice && resource.state.status === 'ready' && (resource.state.data.revision.compareTo(notice.revision) < 0 || resource.state.data.items.some(item => item.key === notice.key));
     return <Stack gap="md">
         {notice && <Alert role="status" variant="light">{notice.operation === 'missing' ? 'The expense was committed but is no longer available.' : 'Expense removed.'}</Alert>}
-        {resource.state.status === 'loading' ? <><Title order={2} size="h3">Expenses</Title><FinanceLoading label="Loading expenses…" /></>
-            : resource.state.status === 'failed' ? <><Title order={2} size="h3">Expenses</Title><FinanceFailure problem={resource.state.problem} onRetry={() => void resource.reload()} /></>
-            : inconsistent ? <Stack><Title order={2} size="h3">Expenses</Title><Alert role="alert">The loaded ledger does not reflect the committed financial change.</Alert><FinanceFailure problem={{ kind: 'unavailable' }} onRetry={() => void resource.reload()} /></Stack>
+        {resource.state.status === 'loading' ? <><VisuallyHidden component="h2">Expenses</VisuallyHidden><FinanceLoading label="Loading expenses…" /></>
+            : resource.state.status === 'failed' ? <><VisuallyHidden component="h2">Expenses</VisuallyHidden><FinanceFailure problem={resource.state.problem} onRetry={() => void resource.reload()} /></>
+            : inconsistent ? <Stack><VisuallyHidden component="h2">Expenses</VisuallyHidden><Alert role="alert">The loaded ledger does not reflect the committed financial change.</Alert><FinanceFailure problem={{ kind: 'unavailable' }} onRetry={() => void resource.reload()} /></Stack>
             : <LedgerContent data={resource.state.data} reload={() => void resource.reload()} />}
     </Stack>;
 }
@@ -43,10 +43,10 @@ function LedgerContent({ data, reload }: { data: ExpenseList; reload: () => void
     const query = search.trim().toLocaleLowerCase();
     const items = data.items.filter(item => `${item.name}\n${item.description ?? ''}`.toLocaleLowerCase().includes(query));
     return <Stack gap="md">
-        <Group justify="space-between" align="center"><Title order={2} size="h3">Expenses</Title>
-        {eligibility === 'eligible' && <Button component={Link} href={expenseCreateHref(context.groupId)} leftSection={<PlusIcon aria-hidden />}>Add expense</Button>}</Group>
+        <VisuallyHidden component="h2">Expenses</VisuallyHidden>
         <WriteEligibilityNotice eligibility={eligibility} onRetry={reload} />
-        {data.items.length > 0 && <TextInput aria-label="Search expenses" placeholder="Search expenses by name or note" leftSection={<MagnifyingGlassIcon aria-hidden />} value={search} onChange={event => setSearch(event.currentTarget.value)} />}
+        <Group align="center" wrap="wrap" justify="flex-end">{data.items.length > 0 && <TextInput flex="1 1 14rem" aria-label="Search expenses" placeholder="Search expenses by name or note" leftSection={<MagnifyingGlassIcon aria-hidden />} value={search} onChange={event => setSearch(event.currentTarget.value)} />}
+        {eligibility === 'eligible' && <Button component={Link} href={expenseCreateHref(context.groupId)} leftSection={<PlusIcon aria-hidden />}>Add expense</Button>}</Group>
         {data.items.length === 0 ? <Card padding="lg"><Title order={3} size="h4">No expenses yet</Title><Text c="dimmed" size="sm">Expenses recorded for this group will appear here.</Text></Card>
             : items.length === 0 ? <Text c="dimmed" role="status">No expenses match your search.</Text>
             : <Paper withBorder radius="md" className={`${listStyles.results} ${styles.ledger}`}>
