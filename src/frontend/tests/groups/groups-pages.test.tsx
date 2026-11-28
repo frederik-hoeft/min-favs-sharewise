@@ -8,10 +8,10 @@ import { RequireAuthentication } from "@/components/auth/RequireAuthentication";
 import { createIdentityRuntime, type IdentityRuntime } from "@/core/identity";
 import GroupsPage from "@/app/(app)/app/(standard)/groups/page";
 import NewGroupPage from "@/app/(app)/app/(standard)/groups/new/page";
-import OverviewPage from "@/app/(app)/app/groups/view/page";
 import GroupViewLayout from "@/app/(app)/app/groups/view/layout";
 import { useGroupWorkspace } from "@/app/(app)/app/groups/_components/group-workspace-context";
-function GroupViewPage() { return <GroupViewLayout><OverviewPage /></GroupViewLayout>; }
+// Group-specific tests exercise the layout independently of its Finance route consumer.
+function GroupViewPage() { return <GroupViewLayout><p>Group center view</p></GroupViewLayout>; }
 import { authenticationResponse, SESSION_TWO } from "../identity/support";
 import { TestProviders } from "../support/TestProviders";
 import { GROUP_ID, deferred, details, json, problem, scriptedClient, summary, workspace } from "./support";
@@ -935,7 +935,7 @@ describe("GI-FT16 invitation management", () => {
     renderPage(<GroupViewPage />);
     await user.click(await screen.findByRole("button", { name: "Manage invitation links" }));
     expect(await screen.findByText("You are no longer an admin of this group.")).toBeVisible();
-    await screen.findByText("Your group workspace");
+    await screen.findByText("Group center view");
     expect(screen.queryByRole("button", { name: "Manage invitation links" })).not.toBeInTheDocument();
   });
 

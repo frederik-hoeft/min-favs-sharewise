@@ -1,4 +1,4 @@
-import { groupRoutes } from "@/lib/navigation/group-routes";
+import { groupRoutes, financeRoutes } from "@/lib/navigation/group-routes";
 export { groupRoutes, groupViewHref } from "@/lib/navigation/group-routes";
 
 /** Navigation labels are also used for breadcrumb titles. Routes remain independent of UI icons. */
@@ -27,6 +27,11 @@ export const breadcrumbDemoRoutes = {
 const nestedRouteLabels: ReadonlyArray<{ href: string; label: string }> = [
   { href: groupRoutes.create, label: "New group" },
   { href: groupRoutes.view, label: "Group" },
+  { href: financeRoutes.detail, label: "Expense details" },
+  { href: financeRoutes.create, label: "New expense" },
+  { href: financeRoutes.edit, label: "Correct expense" },
+  { href: financeRoutes.balances, label: "Balances" },
+  { href: financeRoutes.history, label: "History" },
 ];
 
 export type AppBreadcrumb = { href: string; label: string };
@@ -40,6 +45,7 @@ export function appBreadcrumbs(pathname: string): AppBreadcrumb[] {
   let href = "/app";
   for (const segment of segments.slice(1)) {
     href += `/${segment}`;
+    if (href === `${groupRoutes.view}/expenses`) continue;
     const known = [...appRoutes, accountRoute, ...nestedRouteLabels].find((route) => route.href === href);
     const label = known?.label ?? segment.replace(/[-_]+/g, " ").replace(/\b\w/g, (char) => char.toUpperCase());
     crumbs.push({ href, label });

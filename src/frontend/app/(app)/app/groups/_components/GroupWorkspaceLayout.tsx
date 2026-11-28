@@ -7,7 +7,7 @@ import { classifyGroupProblem, isGroupId, type GroupProblem, type GroupWorkspace
 import { ApplicationShell } from "../../_components/ApplicationShell";
 import { useShellAsideControls } from "../../_components/shell-aside-context";
 import { appBreadcrumbs, groupRoutes, groupViewHref } from "../../_components/app-routes";
-import { GroupWorkspaceContext } from "./group-workspace-context";
+import { GroupWorkspaceContext, GroupAdmissionContext } from "./group-workspace-context";
 import { InvitationManagement } from "./InvitationManagement";
 import { GroupEditor } from "./GroupEditor";
 import { GroupInformationPanel } from "./GroupInformationPanel";
@@ -19,13 +19,14 @@ import { useGroupsApi } from "@/app/use-groups-api";
 import { useGroupResource } from "@/app/use-group-resource";
 import styles from "./GroupInformationPanel.module.scss";
 import { useUserProfiles } from "@/app/use-user-profiles";
+import { FinanceSectionNavigation } from "../view/_components/FinanceSectionNavigation";
 import { disambiguateUserIds } from "@/components/participants/user-presentation";
 
 /** Route composition owns the group resource; the shell has no Group Management dependency. */
 export function GroupWorkspaceLayout({ children }: { children: ReactNode }) {
   const id = useSearchParams().get("id");
   if (!isGroupId(id)) return <ApplicationShell><GroupProblemState problem={{ kind: "not_found" }} /></ApplicationShell>;
-  return <GroupWorkspaceOwner key={id} groupId={id}>{children}</GroupWorkspaceOwner>;
+  return <GroupWorkspaceOwner key={id.toLowerCase()} groupId={id.toLowerCase()}>{children}</GroupWorkspaceOwner>;
 }
 
 function membershipFailureMessage(problem: GroupProblem): string {
@@ -47,12 +48,23 @@ function GroupWorkspaceOwner({ groupId, children }: { groupId: string; children:
   const load = useCallback(() => api.getWorkspace(groupId), [api, groupId]);
   const { state, reload, replace } = useGroupResource(load);
   const operation = useExclusiveOperation<"membership">();
+  const { start: startAdmission } = useExclusiveOperation<"admission">();
+  const [pageProblem, setPageProblem] = useState<GroupProblem | null>(null);
+  const revalidateAdmission = useCallback(() => {
+    startAdmission("admission", load, outcome => {
+      if (outcome.status === "rejected") {
+        const problem = classifyGroupProblem(outcome.error);
+        if (problem.kind === "not_found" || problem.kind === "unauthenticated") setPageProblem(problem);
+      }
+      // A successful check confirms admission, but must not overwrite a newer roster or
+      // remount the failed Finance resource (which would repeat its denial indefinitely).
+    });
+  }, [startAdmission, load]);
   const [view, setView] = useState<"overview" | "edit" | "invitations">("overview");
   const editing = view === "edit";
   const [confirmation, setConfirmation] = useState<{ action: MembershipAction; restoreFocus: () => void } | null>(null);
   const canceledFocus = useRef<(() => void) | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [pageProblem, setPageProblem] = useState<GroupProblem | null>(null);
   const [left, setLeft] = useState(false);
   useEffect(() => {
     if (confirmation === null && canceledFocus.current) {
@@ -71,7 +83,9 @@ function GroupWorkspaceOwner({ groupId, children }: { groupId: string; children:
   if (state.status === "failed") return <ApplicationShell><Stack>{status}<GroupProblemState problem={state.problem} onRetry={() => void reload()} /></Stack></ApplicationShell>;
   const workspace = state.data;
   const group = workspace.group;
-  const breadcrumbs = appBreadcrumbs(path).map(crumb => crumb.href === groupRoutes.view ? { label: group.name, href: groupViewHref(groupId) } : crumb);
+  const breadcrumbs = appBreadcrumbs(path).map(crumb => crumb.href === groupRoutes.view
+    ? { label: group.name, href: groupViewHref(groupId) }
+    : crumb.href.startsWith(`${groupRoutes.view}/`) ? { ...crumb, href: `${crumb.href}?id=${encodeURIComponent(groupId)}` } : crumb);
 
   function handleMetadataProblem(problem: GroupProblem) {
     setView("overview");
@@ -110,6 +124,7 @@ function GroupWorkspaceOwner({ groupId, children }: { groupId: string; children:
 
   return (
     <GroupWorkspaceContext.Provider value={workspace}>
+    <GroupAdmissionContext.Provider value={revalidateAdmission}>
       <ApplicationShell breadcrumbs={breadcrumbs} aside={{
         label: "Group information",
         content: <GroupWorkspaceAside
@@ -154,7 +169,7 @@ function GroupWorkspaceOwner({ groupId, children }: { groupId: string; children:
                 void reload();
               } else setPageProblem(problem);
             }}
-          /> : children}
+          /> : <><FinanceSectionNavigation groupId={groupId} pathname={path} />{children}</>}
         </Stack>
         {confirmation ? <MemberActionConfirmation
           action={confirmation.action}
@@ -170,6 +185,7 @@ function GroupWorkspaceOwner({ groupId, children }: { groupId: string; children:
           }}
         /> : null}
       </ApplicationShell>
+    </GroupAdmissionContext.Provider>
     </GroupWorkspaceContext.Provider>
   );
 }

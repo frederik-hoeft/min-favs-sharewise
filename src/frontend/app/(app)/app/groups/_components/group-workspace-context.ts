@@ -11,3 +11,11 @@ export function useGroupWorkspace(): GroupWorkspace {
   if (!workspace) throw new Error("GroupWorkspaceLayout is missing");
   return workspace;
 }
+
+/** A Finance admission denial can ask Group Management to verify its own boundary. */
+export const GroupAdmissionContext = createContext<(() => void) | null>(null);
+export function useGroupAdmissionRevalidation(): () => void {
+  const revalidate = useContext(GroupAdmissionContext);
+  if (!revalidate) throw new Error("GroupWorkspaceLayout is missing");
+  return revalidate;
+}

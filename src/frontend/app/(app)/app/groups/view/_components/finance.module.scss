@@ -1,0 +1,40 @@
+.navigation {
+  border-bottom: 1px solid var(--sw-border);
+  padding-bottom: var(--mantine-spacing-sm);
+
+  > * {
+    width: auto;
+  }
+}
+
+.record {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+  min-width: 0;
+  border-radius: var(--mantine-radius-xl);
+
+  &:hover {
+    background: var(--sw-interactive-hover);
+  }
+}
+
+.wrap {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.description {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.amount {
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.identity {
+  min-width: 0;
+  flex: 1 1 12rem;
+}
