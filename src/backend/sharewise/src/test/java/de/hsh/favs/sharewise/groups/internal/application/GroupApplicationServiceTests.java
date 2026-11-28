@@ -59,11 +59,13 @@ class GroupApplicationServiceTests {
     @Autowired OperationDispatcher dispatcher;
     @Autowired InMemoryGroups store;
     @Autowired RecordingTransactions.Log transactions;
+    @Autowired TestIdentityAuthority authority;
 
     @BeforeEach
     void reset() {
         store.reset();
         transactions.reset();
+        authority.reset();
         store.provision(ALICE);
         store.provision(BOB);
         store.provision(STRANGER);
@@ -109,18 +111,29 @@ class GroupApplicationServiceTests {
     }
 
     @Test
-    void unknownLocalUsersHaveNoMembershipsAndCannotCreateUntilReconciliation() {
+    void absentCallerWithoutEligibleIamStateHasNoMembershipsAndCannotCreate() {
         UUID group = store.seedGroup(TRIP, 0, Map.of(ALICE, GroupRole.ADMIN));
 
-        assertEquals(Result.err(new GroupFailure.UnknownUser()), create(UNKNOWN, new CreateGroupCommand("Trip", null)));
+        assertEquals(Result.err(new GroupFailure.IdentityIneligible()), create(UNKNOWN, new CreateGroupCommand("Trip", null)));
         assertEquals(Result.ok(List.of()), list(UNKNOWN));
         assertEquals(Result.err(new GroupFailure.GroupNotFound()), get(UNKNOWN, group));
         assertEquals(Result.err(new GroupFailure.GroupNotFound()), replace(UNKNOWN, group, "Renamed", 0));
 
         assertEquals(0, store.writes());
-        assertEquals(List.of("isKnown", "list", "find", "lock"), store.calls());
+        assertEquals(List.of("create", "list", "find", "lock"), store.calls());
         assertEquals(List.of(TransactionDecision.ROLLBACK, TransactionDecision.ABSTAIN, TransactionDecision.ROLLBACK,
             TransactionDecision.ROLLBACK), transactions.decisions());
+    }
+
+    @Test
+    void eligibleMissingCallerIsProvisionedBeforeExactlyOneRetry() {
+        authority.allow();
+        GroupDetails created = assertOk(create(UNKNOWN, new CreateGroupCommand("Trip", null)));
+        assertEquals(Map.of(UNKNOWN, GroupRole.ADMIN), store.stored(created.id()).orElseThrow().members());
+        assertEquals(List.of("create", "provision", "create"), store.calls());
+        assertEquals(List.of(TransactionDecision.ROLLBACK, TransactionDecision.COMMIT, TransactionDecision.COMMIT),
+            transactions.decisions());
+        assertEquals(1, authority.calls());
     }
 
     @Test

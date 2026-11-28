@@ -95,9 +95,7 @@ final class InMemoryGroups implements GroupUserRegistry, GroupCreationPort, Grou
         return users.contains(userId);
     }
 
-    @Override
-    public synchronized boolean isKnown(UUID userId) {
-        calls.add("isKnown");
+    synchronized boolean isKnown(UUID userId) {
         return containsUser(userId);
     }
 

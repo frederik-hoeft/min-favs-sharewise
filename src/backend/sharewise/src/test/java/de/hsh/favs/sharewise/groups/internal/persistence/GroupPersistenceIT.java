@@ -63,14 +63,11 @@ class GroupPersistenceIT extends IntegrationTestBase {
             GroupUserRegistry users = scope.resolve(GroupUserRegistry.class);
             UUID user = UUID.randomUUID();
 
-            boolean known = transactions.execute(() -> {
-                boolean before = users.isKnown(user);
+            transactions.execute(() -> {
                 users.provision(user);
                 users.provision(user);
-                return TransactionOutcome.commit(!before && users.isKnown(user));
+                return TransactionOutcome.commit(null);
             });
-
-            assertTrue(known);
             Integer rows = scope.inspect(sql -> sql.queryForObject(
                 "SELECT count(*) FROM groups.users WHERE id = ?", Integer.class, user));
             assertEquals(1, rows);

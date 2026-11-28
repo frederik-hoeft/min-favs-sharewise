@@ -16,7 +16,7 @@ const MAX_USES = 2147483647;
 const DAY = 24 * 60 * 60 * 1000;
 
 function accessLost(problem: GroupProblem) {
-  return problem.kind === "admin_required" || problem.kind === "not_found" || problem.kind === "user_unknown" || problem.kind === "unauthenticated";
+  return problem.kind === "admin_required" || problem.kind === "not_found" || problem.kind === "unauthenticated";
 }
 
 function invitationStatus(invitation: InvitationSummary): string {

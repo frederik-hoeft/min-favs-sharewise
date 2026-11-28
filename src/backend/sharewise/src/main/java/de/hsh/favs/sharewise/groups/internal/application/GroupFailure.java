@@ -4,7 +4,7 @@ import de.hsh.favs.sharewise.groups.internal.domain.MetadataViolation;
 import java.util.List;
 import de.hsh.favs.sharewise.shared.validation.ValidationErrors;
 
-/** Expected, typed outcomes that end a Group operation without changing persistent state. */
+/** Expected, typed outcomes that end a Group operation without committing a business mutation. */
 public sealed interface GroupFailure extends GroupWriteFailure {
 
     /** The submitted metadata violates one or more field rules. */
@@ -17,8 +17,11 @@ public sealed interface GroupFailure extends GroupWriteFailure {
         }
     }
 
-    /** The authenticated caller is not present in the local {@code groups.users} registry. */
-    record UnknownUser() implements GroupFailure { }
+    /** IAM found the caller's account/session ineligible during reconciliation. */
+    record IdentityIneligible() implements GroupFailure { }
+
+    /** IAM could not establish the caller's eligibility during reconciliation. */
+    record IdentityUnavailable() implements GroupFailure { }
 
     /** The group does not exist or the caller is not a member; both are indistinguishable. */
     record GroupNotFound() implements GroupFailure { }

@@ -51,12 +51,14 @@ class GroupInvitationServiceTests {
     @Autowired InMemoryInvitations invitations;
     @Autowired ApplicationTokenGenerator generator;
     @Autowired RecordingTransactions.Log transactions;
+    @Autowired TestIdentityAuthority authority;
     private UUID group;
 
     @BeforeEach void reset() {
         groups.reset();
         invitations.reset();
         transactions.reset();
+        authority.reset();
         groups.provision(ADMIN);
         groups.provision(MEMBER);
         groups.provision(OUTSIDER);
@@ -105,10 +107,10 @@ class GroupInvitationServiceTests {
         assertEquals(List.of("previewContext"), groups.calls());
         groups.clearCalls();
         assertEquals(InvitationRedemption.Outcome.JOINED, redeem(OUTSIDER, link).outcome());
-        assertEquals(List.of("isKnown", "previewContext", "redemptionLock", "redemptionContext", "addMember", "consumeInvitation"), groups.calls());
+        assertEquals(List.of("previewContext", "redemptionLock", "redemptionContext", "addMember", "consumeInvitation"), groups.calls());
         groups.clearCalls();
         assertEquals(InvitationRedemption.Outcome.ALREADY_MEMBER, redeem(OUTSIDER, link).outcome());
-        assertEquals(List.of("isKnown", "previewContext", "redemptionLock", "redemptionContext"), groups.calls());
+        assertEquals(List.of("previewContext", "redemptionLock", "redemptionContext"), groups.calls());
         groups.clearCalls();
         assertEquals(InvitationRevocationStatus.REVOKED, ok(call(ADMIN, service -> service.revoke(group, link.invitation().id()))));
         assertEquals(List.of("lock", "role", "revokeInvitation"), groups.calls());
@@ -119,11 +121,24 @@ class GroupInvitationServiceTests {
         groups.missNextMembership();
         groups.clearCalls();
         transactions.reset();
-        assertEquals(Result.err(new GroupFailure.UnknownUser()), call(OUTSIDER, service -> service.redeem(link.token().value())));
-        assertEquals(List.of("isKnown", "previewContext", "redemptionLock", "redemptionContext", "addMember"), groups.calls());
+        assertEquals(Result.err(new GroupFailure.IdentityIneligible()), call(OUTSIDER, service -> service.redeem(link.token().value())));
+        assertEquals(List.of("previewContext", "redemptionLock", "redemptionContext", "addMember"), groups.calls());
         assertEquals(List.of(TransactionDecision.ROLLBACK), transactions.decisions());
         assertFalse(groups.stored(group).orElseThrow().members().containsKey(OUTSIDER));
         assertEquals(0, ok(call(ADMIN, service -> service.list(group))).getFirst().useCount());
+    }
+
+    @Test void eligibleMissingCallerReconcilesAndConsumesOneUse() {
+        CreatedInvitation link = create(null, 2);
+        authority.allow();
+        groups.clearCalls();
+        transactions.reset();
+        assertEquals(InvitationRedemption.Outcome.JOINED, redeem(UNKNOWN, link).outcome());
+        assertEquals(List.of("previewContext", "redemptionLock", "redemptionContext", "addMember", "provision",
+            "previewContext", "redemptionLock", "redemptionContext", "addMember", "consumeInvitation"), groups.calls());
+        assertEquals(List.of(TransactionDecision.ROLLBACK, TransactionDecision.COMMIT, TransactionDecision.COMMIT), transactions.decisions());
+        assertEquals(1, authority.calls());
+        assertEquals(1, ok(call(ADMIN, service -> service.list(group))).getFirst().useCount());
     }
 
     @Test void invalidConstraintsFailWithoutIssuingAnInvitation() {
@@ -153,8 +168,8 @@ class GroupInvitationServiceTests {
         Result<InvitationRedemption, GroupFailure> unavailable = Result.err(new GroupFailure.InvitationUnavailable());
         assertEquals(unavailable, call(OUTSIDER, service -> service.redeem("broken")));
         assertEquals(unavailable, call(OUTSIDER, service -> service.redeem(generator.generate(link.invitation().id()).value())));
-        assertEquals(Result.err(new GroupFailure.UnknownUser()), call(UNKNOWN, service -> service.redeem(link.token().value())));
-        assertEquals(Result.err(new GroupFailure.UnknownUser()), call(UNKNOWN, service -> service.redeem("broken")));
+        assertEquals(Result.err(new GroupFailure.IdentityIneligible()), call(UNKNOWN, service -> service.redeem(link.token().value())));
+        assertEquals(unavailable, call(UNKNOWN, service -> service.redeem("broken")));
         invitations.now = link.invitation().expiresAt();
         assertEquals(unavailable, call(OUTSIDER, service -> service.redeem(link.token().value())));
         assertEquals(0, ok(call(ADMIN, service -> service.list(group))).getFirst().useCount());
@@ -176,7 +191,7 @@ class GroupInvitationServiceTests {
                 generator.generate(active.invitation().id()).value())) {
             groups.clearCalls();
             assertEquals(unavailable, call(OUTSIDER, service -> service.redeem(token)));
-            assertEquals(List.of("isKnown", "previewContext"), groups.calls());
+            assertEquals(List.of("previewContext"), groups.calls());
         }
     }
 

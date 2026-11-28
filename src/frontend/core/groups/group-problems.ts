@@ -7,7 +7,8 @@ import { GROUP_PROBLEM_CODES } from './models.ts';
  */
 export type GroupProblem =
     | { readonly kind: 'unauthenticated' }
-    | { readonly kind: 'user_unknown' }
+    | { readonly kind: 'identity_ineligible' }
+    | { readonly kind: 'identity_unavailable' }
     | { readonly kind: 'not_found' }
     | { readonly kind: 'admin_required' }
     | { readonly kind: 'version_conflict' }
@@ -27,8 +28,11 @@ export function classifyGroupProblem(error: unknown): GroupProblem {
     if (error.status === 401) {
         return { kind: 'unauthenticated' };
     }
-    if (error.status === 403 && error.code === GROUP_PROBLEM_CODES.userUnknown) {
-        return { kind: 'user_unknown' };
+    if (error.status === 403 && error.code === GROUP_PROBLEM_CODES.identityIneligible) {
+        return { kind: 'identity_ineligible' };
+    }
+    if (error.status === 503 && error.code === GROUP_PROBLEM_CODES.identityUnavailable) {
+        return { kind: 'identity_unavailable' };
     }
     if (error.status === 403 && error.code === GROUP_PROBLEM_CODES.adminRequired) {
         return { kind: 'admin_required' };
