@@ -1,6 +1,6 @@
 # P4.1a - Expense, allocation and journal schema: specification
 
-**Status:** Draft for review. Precondition: the [Phase 4 foundation](../../integration/phase-4-foundation.md) and the updated [authoritative ERD](../../../assets/er-data-model.pdf) are approved (P4.0). If P4.0 changes the shared schema, this specification follows that decision before implementation. **Scope:** [P4.1a](../backlog.md#phase-4---expenses-history-and-balances-vertical-slice). **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md); an implementation plan follows after this specification is approved.
+**Status:** Draft for review. Precondition: the [Phase 4 foundation](../../integration/phase-4-foundation.md) and the updated [authoritative ERD](../../../assets/er-data-model.pdf) are approved (P4.0). If P4.0 changes the shared schema, this specification follows that decision before implementation. **Scope:** [P4.1a](../backlog.md#phase-4---expenses-history-and-balances-vertical-slice). **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md); see the [implementation plan](plan.md).
 
 ## Architectural solution and scope
 
