@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { Currency, EUR, MAX_INT8, Money, isExpenseAmount, parseInteger } from '@/core/finance/money';
 import { FinancialRevision } from '@/core/finance/identifiers';
-import { calculateSplit, type SplitIssue, type SplitResult } from '@/core/finance/splitting';
+import { calculateSplit } from '@/core/finance/splitting';
+import type { SplitIssue, SplitResult } from '@/core/finance/models';
 import { ALICE, BOB, CHARLIE } from './finance-fixture';
 
 interface WireAllocation { participantId: string; amountMinor: string }

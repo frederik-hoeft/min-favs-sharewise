@@ -1,16 +1,7 @@
 import { isCanonicalUuid } from './identifiers.ts';
 import { isExpenseAmount, Money } from './money.ts';
 
-export interface Allocation {
-    readonly participantId: string;
-    readonly amount: Money;
-}
-
-export type SplitConfiguration = { readonly strategy: 'equal' } |
-    { readonly strategy: 'fixed'; readonly allocations: readonly Allocation[] };
-export type SplitIssue = 'invalid_total' | 'invalid_participants' | 'invalid_allocations' | 'invalid_share' | 'nonconservation';
-export type SplitResult = { readonly ok: true; readonly allocations: readonly Allocation[] } |
-    { readonly ok: false; readonly issue: SplitIssue };
+import type { SplitConfiguration, SplitResult } from './models/index.ts';
 
 /** Canonical, pure cross-language accounting contract (M-04). */
 export function calculateSplit(total: Money, participants: readonly string[], configuration: SplitConfiguration): SplitResult {

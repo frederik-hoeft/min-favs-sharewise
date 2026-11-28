@@ -8,8 +8,8 @@ import AppLayout from "@/app/(app)/app/layout";
 import StandardLayout from "@/app/(app)/app/(standard)/layout";
 import { IdentityProvider } from "@/app/identity-provider";
 import { createIdentityRuntime, type IdentityRuntime } from "@/core/identity";
-import { accountRoute, appBreadcrumbs, breadcrumbDemoRoutes } from "@/app/(app)/app/_components/app-routes";
-import DummyOnePage from "@/app/(app)/app/(standard)/dummy1/page";
+import { accountRoute, appBreadcrumbs } from "@/app/(app)/app/_components/app-routes";
+import { financeRoutes } from "@/lib/navigation/group-routes";
 import { TestProviders } from "./support/TestProviders";
 import { authenticationResponse } from "./identity/support";
 
@@ -30,7 +30,7 @@ function renderApp() {
   appRuntimes.push(runtime);
   return render(
     <TestProviders>
-      <IdentityProvider runtime={runtime}><AppLayout><StandardLayout><DummyOnePage /></StandardLayout></AppLayout></IdentityProvider>
+      <IdentityProvider runtime={runtime}><AppLayout><StandardLayout><h1>Workspace content</h1></StandardLayout></AppLayout></IdentityProvider>
     </TestProviders>,
   );
 }
@@ -47,7 +47,7 @@ describe("Application route shell", () => {
     renderApp();
     expect(screen.getAllByRole("main")).toHaveLength(1);
     expect(screen.getByRole("link", { name: "Skip to content" })).toHaveAttribute("href", "#app-main");
-    expect(screen.getByRole("heading", { name: "Dummy 1", level: 1 })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Workspace content", level: 1 })).toBeInTheDocument();
 
     const navigation = screen.getByRole("navigation", { name: "Workspace navigation" });
     expect(within(navigation).getByRole("link", { name: "Groups" })).toHaveAttribute("aria-current", "page");
@@ -65,16 +65,16 @@ describe("Application route shell", () => {
   });
 
   it("keeps deep routes navigable through collapsed breadcrumbs", async () => {
-    pathname = breadcrumbDemoRoutes.overview;
+    pathname = financeRoutes.detail;
     const user = userEvent.setup();
     renderApp();
 
     const breadcrumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
     expect(within(breadcrumbs).getByRole("link", { name: "Workspace" })).toHaveAttribute("href", "/app");
-    expect(breadcrumbs.querySelector('[aria-current="page"]')).toHaveTextContent("Overview");
-    const disclosure = within(breadcrumbs).getByRole("button", { name: "Show 3 omitted breadcrumb locations" });
+    expect(breadcrumbs.querySelector('[aria-current="page"]')).toHaveTextContent("Expense details");
+    const disclosure = within(breadcrumbs).getByRole("button", { name: "Show 2 omitted breadcrumb locations" });
     await user.click(disclosure);
-    expect(await screen.findByRole("menuitem", { name: "Dummy 3" })).toHaveAttribute("href", "/app/dummy3");
+    expect(await screen.findByRole("menuitem", { name: "Groups" })).toHaveAttribute("href", "/app/groups");
   });
 
   it("uses a Mantine hamburger to open and close the accessible mobile flyout", async () => {
@@ -243,16 +243,11 @@ describe("Application route shell", () => {
 describe("Application breadcrumbs", () => {
   it("reflects the application URL instead of the route-group directory", () => {
     expect(appBreadcrumbs("/app")).toEqual([{ href: "/app", label: "Workspace" }]);
-    expect(appBreadcrumbs("/app/dummy2")).toEqual([
+    expect(appBreadcrumbs(financeRoutes.detail)).toEqual([
       { href: "/app", label: "Workspace" },
-      { href: "/app/dummy2", label: "Dummy 2" },
-    ]);
-    expect(appBreadcrumbs(breadcrumbDemoRoutes.overview)).toEqual([
-      { href: "/app", label: "Workspace" },
-      { href: "/app/dummy3", label: "Dummy 3" },
-      { href: breadcrumbDemoRoutes.group, label: "International Collaboration Project" },
-      { href: breadcrumbDemoRoutes.history, label: "Shared Expenses And Settlement Revision History" },
-      { href: breadcrumbDemoRoutes.overview, label: "Overview" },
+      { href: "/app/groups", label: "Groups" },
+      { href: "/app/groups/view", label: "Group" },
+      { href: financeRoutes.detail, label: "Expense details" },
     ]);
     expect(appBreadcrumbs("/app/groups/group-history")).toEqual([
       { href: "/app", label: "Workspace" },

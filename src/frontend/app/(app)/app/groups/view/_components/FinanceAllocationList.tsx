@@ -1,6 +1,5 @@
 import { Group, Stack, Text } from '@mantine/core';
-import type { ActorRef } from '@/core/finance/models';
-import type { Allocation } from '@/core/finance/splitting';
+import type { ActorRef, Allocation } from '@/core/finance/models';
 import { FinanceIdentity, type FinanceIdentities } from './FinanceIdentity';
 import styles from './finance.module.scss';
 

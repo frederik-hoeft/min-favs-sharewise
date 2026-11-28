@@ -1,10 +1,10 @@
 import { ApiError } from '@/lib/api';
 import { FinancialRevision, isCanonicalUuid } from './identifiers.ts';
 import { isExpenseAmount, Money, parseInteger } from './money.ts';
-import { calculateSplit, type Allocation } from './splitting.ts';
+import { calculateSplit } from './splitting.ts';
 import { validateExpenseMetadata } from './metadata-validation.ts';
-import type { ActorList, ActorRef, BalanceView, ExpenseDetail, ExpenseInput, ExpenseList, ExpenseMutationResult,
-    ExpenseSummary, FinancialReadContext, FinancialState, JournalEntry, JournalView, Snapshot } from './models.ts';
+import type { Allocation, ActorList, ActorRef, BalanceView, ExpenseDetail, ExpenseInput, ExpenseList, ExpenseMutationResult,
+    ExpenseSummary, FinancialReadContext, FinancialState, JournalEntry, JournalView, Snapshot } from './models/index.ts';
 
 // The transport parses JSON, but it does not attest to its shape or domain invariants.
 function requireThat(condition: unknown, message: string): asserts condition {

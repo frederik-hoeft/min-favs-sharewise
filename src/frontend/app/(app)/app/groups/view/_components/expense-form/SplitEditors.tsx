@@ -1,8 +1,7 @@
 'use client';
 import { Divider, Group, Stack, Text, TextInput } from '@mantine/core';
-import type { ActorRef } from '@/core/finance/models';
+import type { ActorRef, Allocation } from '@/core/finance/models';
 import { Money } from '@/core/finance/money';
-import type { Allocation } from '@/core/finance/splitting';
 import { FinanceIdentity, type FinanceIdentities } from '../FinanceIdentity';
 import { FinanceAllocationList } from '../FinanceAllocationList';
 import { memberIdentityLabel, shortUserId } from '@/components/participants/user-presentation';

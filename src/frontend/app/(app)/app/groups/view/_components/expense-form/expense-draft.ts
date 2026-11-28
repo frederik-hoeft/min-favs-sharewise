@@ -1,6 +1,6 @@
 import { EUR, isExpenseAmount, Money } from '@/core/finance/money';
-import { calculateSplit, type Allocation, type SplitConfiguration } from '@/core/finance/splitting';
-import type { ActorRef, ExpenseInput, ExpenseDetail } from '@/core/finance/models';
+import { calculateSplit } from '@/core/finance/splitting';
+import type { Allocation, SplitConfiguration, ActorRef, ExpenseInput, ExpenseDetail } from '@/core/finance/models';
 import { validateExpenseMetadata } from '@/core/finance/metadata-validation';
 import type { ApiError } from '@/lib/api';
 

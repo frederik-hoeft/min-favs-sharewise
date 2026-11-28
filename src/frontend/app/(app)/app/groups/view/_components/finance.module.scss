@@ -106,14 +106,4 @@
 .creditBar { background: var(--sw-accent); }
 .debitBar { background: var(--sw-muted); margin-inline-start: auto; }
 
-.historyIcon {
-  display: grid;
-  place-items: center;
-  flex: 0 0 2.25rem;
-  height: 2.25rem;
-  background: var(--sw-surface-subtle);
-  border-radius: var(--mantine-radius-md);
-  color: var(--sw-muted);
-}
-
 .historyEntry { min-width: 0; flex: 1; }

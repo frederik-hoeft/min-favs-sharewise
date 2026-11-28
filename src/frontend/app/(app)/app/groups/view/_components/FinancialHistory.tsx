@@ -1,5 +1,5 @@
 'use client';
-import { Card, Group, Stack, Text, Title } from '@mantine/core';
+import { Card, Group, Stack, Text, Timeline, Title } from '@mantine/core';
 import { ClockCounterClockwiseIcon, PencilSimpleIcon, PlusCircleIcon, TrashIcon } from '@phosphor-icons/react';
 import { useCallback } from 'react';
 import { useFinanceApi } from '@/app/use-finance-api';
@@ -33,20 +33,19 @@ function HistoryContent({ data }: { data: JournalView }) {
     const identities = useFinanceIdentities(data.items.map(item => item.actorId), caller);
     return <Stack gap="md">
         <Text size="sm" c="dimmed">Committed financial changes · Financial revision {data.revision.toString()}</Text>
-        {data.items.length === 0 ? <Card padding="lg"><Title order={3} size="h4">No financial changes yet</Title><Text c="dimmed" size="sm">Committed financial changes will appear here.</Text></Card> : <Stack component="ol" role="list" aria-label="Financial changes" gap="xs" p={0} m={0} style={{ listStyle: 'none' }}>
+        {data.items.length === 0 ? <Card padding="lg"><Title order={3} size="h4">No financial changes yet</Title><Text c="dimmed" size="sm">Committed financial changes will appear here.</Text></Card> : <Timeline role="list" aria-label="Financial changes" bulletSize={32} lineWidth={2}>
             {data.items.map(entry => {
                 const { title, operation, Icon } = entryPresentation(entry);
-                return <li key={entry.revision.toString()}><Card padding="md"><Group align="flex-start" wrap="nowrap" gap="sm">
-                    <div className={styles.historyIcon}><Icon size={20} aria-hidden /></div>
+                return <Timeline.Item key={entry.revision.toString()} role="listitem" bullet={<Icon size={16} aria-hidden />}><Card padding="md">
                     <Stack gap="xs" className={styles.historyEntry}>
                         <Group justify="space-between" wrap="wrap" align="flex-start" gap="xs"><Text fw={650} className={styles.wrap}>{title}</Text><Text size="xs" c="dimmed" className={styles.amount}>Revision {entry.revision.toString()}</Text></Group>
                         <Text size="sm">{operation}</Text>
                         <Group gap="xs" wrap="wrap"><Text size="xs" c="dimmed">Changed by</Text><FinanceIdentity userId={entry.actorId} identities={identities} wrapName /></Group>
                         <Text component="time" dateTime={entry.createdAt} size="xs" c="dimmed">{timestampFormat.format(new Date(entry.createdAt))}</Text>
                     </Stack>
-                </Group></Card></li>;
+                </Card></Timeline.Item>;
             })}
-        </Stack>}
+        </Timeline>}
         {identities.unavailable && <Text c="dimmed" size="xs">Some names are unavailable. Financial history is unaffected.</Text>}
     </Stack>;
 }

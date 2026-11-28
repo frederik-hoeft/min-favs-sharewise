@@ -1,7 +1,7 @@
 import { FinancialRevision, isCanonicalUuid } from '@/core/finance/identifiers';
 import { Money, MAX_INT8, parseInteger } from '@/core/finance/money';
-import { calculateSplit, type SplitConfiguration } from '@/core/finance/splitting';
-import type { ActorRef, FinancialState } from '@/core/finance/models';
+import { calculateSplit } from '@/core/finance/splitting';
+import type { SplitConfiguration, ActorRef, FinancialState } from '@/core/finance/models';
 import { validateExpenseMetadata } from '@/core/finance/metadata-validation';
 
 export const GROUP = '10000000-0000-4000-8000-000000000001';

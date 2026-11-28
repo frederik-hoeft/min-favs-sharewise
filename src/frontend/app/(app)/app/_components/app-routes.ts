@@ -6,22 +6,7 @@ export const appNavigationRoutes = [
   { href: "/app/groups", label: "Groups" },
 ] as const;
 
-const appRoutes = [
-  ...appNavigationRoutes,
-  { href: "/app/dummy1", label: "Dummy 1" },
-  { href: "/app/dummy2", label: "Dummy 2" },
-  { href: "/app/dummy3", label: "Dummy 3" },
-] as const;
-
-
 export const accountRoute = { href: "/app/account", label: "Account" } as const;
-
-/** Static, navigable ancestor routes for the long-path breadcrumb demo. */
-export const breadcrumbDemoRoutes = {
-  group: "/app/dummy3/international-collaboration-project",
-  history: "/app/dummy3/international-collaboration-project/shared-expenses-and-settlement-revision-history",
-  overview: "/app/dummy3/international-collaboration-project/shared-expenses-and-settlement-revision-history/overview",
-} as const;
 
 /** Labels for nested routes that have no navigation entry of their own. */
 const nestedRouteLabels: ReadonlyArray<{ href: string; label: string }> = [
@@ -46,7 +31,7 @@ export function appBreadcrumbs(pathname: string): AppBreadcrumb[] {
   for (const segment of segments.slice(1)) {
     href += `/${segment}`;
     if (href === `${groupRoutes.view}/expenses`) continue;
-    const known = [...appRoutes, accountRoute, ...nestedRouteLabels].find((route) => route.href === href);
+    const known = [...appNavigationRoutes, accountRoute, ...nestedRouteLabels].find((route) => route.href === href);
     const label = known?.label ?? segment.replace(/[-_]+/g, " ").replace(/\b\w/g, (char) => char.toUpperCase());
     crumbs.push({ href, label });
   }

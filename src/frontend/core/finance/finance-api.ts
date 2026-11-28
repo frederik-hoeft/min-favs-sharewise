@@ -2,7 +2,7 @@ import type { ApiClient } from '@/lib/api';
 import { FinancialRevision, isCanonicalUuid } from './identifiers.ts';
 import { decodeActors, decodeBalances, decodeExpense, decodeExpenses, decodeHistory, decodeMutation, encodeExpense } from './finance-codecs.ts';
 import type { ActorList, BalanceView, CorrectExpenseInput, ExpenseDetail, ExpenseInput, ExpenseList,
-    ExpenseMutationResult, FinancialReadContext, JournalView } from './models.ts';
+    ExpenseMutationResult, FinancialReadContext, JournalView } from './models/index.ts';
 
 function groupPath(groupId: string): string {
     if (!isCanonicalUuid(groupId)) throw new RangeError('Invalid group UUID');

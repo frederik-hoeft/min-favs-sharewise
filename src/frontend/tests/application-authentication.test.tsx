@@ -33,7 +33,7 @@ afterEach(() => {
 });
 
 describe("authenticated workspace layout", () => {
-  it.each(["/app", "/app/dummy1", "/app/dummy3/international-collaboration-project", "/app/account"])(
+  it.each(["/app", "/app/groups", "/app/groups/view/expenses/detail", "/app/account"])(
     "redirects unauthenticated visitors to sign-in before rendering the %s workspace shell", async (route) => {
       pathname = route;
       window.history.replaceState({}, "", route);
@@ -49,7 +49,7 @@ describe("authenticated workspace layout", () => {
   );
 
   it("restores an existing cookie session before showing a nested workspace route", async () => {
-    pathname = "/app/dummy2";
+    pathname = "/app/groups/new";
     const fetchImpl = vi.fn(async (path: RequestInfo | URL) =>
       String(path).endsWith("/csrf") ? jsonResponse({ token: "csrf" }) : jsonResponse(authenticationResponse("restored")),
     );
@@ -153,13 +153,13 @@ describe("authenticated workspace layout", () => {
   });
 
   it("preserves an app-local return path, including query, for terminal reauthentication", async () => {
-    pathname = "/app/dummy3/international-collaboration-project";
+    pathname = "/app/groups/view/expenses/detail";
     window.history.replaceState({}, "", `${pathname}?tab=expenses`);
     const runtime = createIdentityRuntime({ fetchImpl: vi.fn() });
     runtime.session.invalidate("expired");
     mount(runtime);
     await waitFor(() => expect(replace).toHaveBeenCalledWith(
-      "/auth/login?next=%2Fapp%2Fdummy3%2Finternational-collaboration-project%3Ftab%3Dexpenses",
+      "/auth/login?next=%2Fapp%2Fgroups%2Fview%2Fexpenses%2Fdetail%3Ftab%3Dexpenses",
     ));
   });
 
