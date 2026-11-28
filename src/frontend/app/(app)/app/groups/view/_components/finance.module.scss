@@ -29,17 +29,30 @@
   flex: 1 1 12rem;
 }
 
-// Mantine's content wrapper defaults to display: table for horizontal measurement.
-// This viewport scrolls vertically, so constrain the content to allow wrapping.
-.participantScrollContent { display: block; width: 100%; }
-.participantPillLabel, .pillIdentity, .pillName { min-width: 0; }
-.pillIdentifier { flex-shrink: 0; max-width: 70%; }
+// A single horizontal strip; the scrollbar belongs to the picker, not the page.
+.participantScroll {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.participantPills {
+  width: max-content;
+  padding: 0.125rem;
+}
 
 .participantPill {
-  max-width: 100%;
+  flex: 0 0 auto;
+  max-width: 26rem;
   height: auto;
   min-height: var(--pill-height);
   padding-block: 0.125rem;
+}
+
+.participantPillLabel { min-width: 0; }
+
+:global([data-mantine-color-scheme='dark']) .participantPill {
+  background-color: var(--sw-interactive-hover);
+  color: var(--sw-ink);
 }
 
 .shareInput {
@@ -112,15 +125,29 @@
 
 .historyEntry { min-width: 0; flex: 1; }
 
-.ledger { container: expense-ledger / inline-size; }
 .ledgerRow, .ledgerHeader {
-  --record-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 0.65fr) 1rem;
+  --record-columns: minmax(0, 1fr) fit-content(45%) 1rem;
 }
 .ledgerHeader {
   --record-header-display: grid;
   --record-header-end: 1rem;
 }
-.ledgerName, .ledgerPayer { min-width: 0; }
+.ledger .ledgerRow {
+  row-gap: 0.25rem;
+  align-items: start;
+}
+.ledgerName { grid-column: 1; grid-row: 1; }
+.ledgerAmount { grid-column: 2; grid-row: 1; text-align: end; }
+.ledgerMetadata {
+  grid-column: 1 / 3;
+  grid-row: 2;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  color: var(--sw-muted);
+}
 .ledgerPayerLabel {
   position: absolute;
   width: 1px;
@@ -131,22 +158,11 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
-.ledgerAmount { text-align: end; }
-
-@container expense-ledger (max-width: 38rem) {
-  .ledgerRow, .ledgerHeader { --record-columns: minmax(0, 1fr) minmax(0, 0.65fr); }
-  .ledgerPayerHeading, .ledgerChevron { display: none; }
-  .ledgerName { grid-column: 1; grid-row: 1; }
-  .ledgerAmount { grid-column: 2; grid-row: 1; }
-  .ledgerPayer { grid-column: 1 / -1; display: flex; align-items: center; gap: var(--mantine-spacing-xs); }
-  .ledgerPayerLabel {
-    position: static;
-    width: auto;
-    height: auto;
-    margin: 0;
-    clip-path: none;
-    flex-shrink: 0;
-  }
+.ledgerRow .ledgerChevron {
+  display: block;
+  grid-column: 3;
+  grid-row: 1 / 3;
+  align-self: center;
 }
 
 .balanceIdentityRow {

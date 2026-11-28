@@ -7,10 +7,11 @@ import { useFinancialAcknowledgment } from '../../_components/group-workspace-co
 import { useFinanceApi } from '@/app/use-finance-api';
 import { expenseCreateHref, expenseDetailHref } from '@/lib/navigation/group-routes';
 import type { ExpenseList } from '@/core/finance/models';
-import { FinanceIdentity, useFinanceIdentities } from './FinanceIdentity';
+import { useFinanceIdentities } from './FinanceIdentity';
 import { useFinanceCaller, useFinancialReadContext } from './finance-context';
 import { FinanceFailure, FinanceLoading, writeEligibility, WriteEligibilityNotice } from './FinanceResourceState';
 import { useFinanceResource } from './use-finance-resource';
+import { CompactUserIdentity } from '@/components/participants/CompactUserIdentity';
 import styles from './finance.module.scss';
 import listStyles from '@/components/LinkedRecordList.module.scss';
 
@@ -48,13 +49,18 @@ function LedgerContent({ data, reload }: { data: ExpenseList; reload: () => void
         {data.items.length > 0 && <TextInput aria-label="Search expenses" placeholder="Search expenses by name or note" leftSection={<MagnifyingGlassIcon aria-hidden />} value={search} onChange={event => setSearch(event.currentTarget.value)} />}
         {data.items.length === 0 ? <Card padding="lg"><Title order={3} size="h4">No expenses yet</Title><Text c="dimmed" size="sm">Expenses recorded for this group will appear here.</Text></Card>
             : items.length === 0 ? <Text c="dimmed" role="status">No expenses match your search.</Text>
-            : <Paper withBorder className={`${listStyles.results} ${styles.ledger}`}>
-                <div className={`${listStyles.header} ${styles.ledgerHeader}`} aria-hidden="true"><span>Expense name</span><span className={styles.ledgerPayerHeading}>Paid by</span><span className={styles.ledgerAmount}>Amount</span></div>
+            : <Paper withBorder radius="md" className={`${listStyles.results} ${styles.ledger}`}>
+                <div className={`${listStyles.header} ${styles.ledgerHeader}`} aria-hidden="true"><span>Expense</span><span className={styles.ledgerAmount}>Amount</span></div>
                 <ul role="list" aria-label="Expenses" className={listStyles.list}>
                     {items.map(item => <li key={item.key}><Link href={expenseDetailHref(context.groupId, item.key)} className={`${listStyles.row} ${styles.ledgerRow}`}>
-                        <Stack gap={2} className={styles.ledgerName}><Text fw={600} className={styles.wrap}>{item.name}</Text><Text size="xs" c="dimmed">{item.participantCount} {item.participantCount === 1 ? 'participant' : 'participants'}</Text></Stack>
-                        <div className={styles.ledgerPayer}><Text component="span" size="xs" c="dimmed" className={styles.ledgerPayerLabel}>Paid by</Text><FinanceIdentity userId={item.payerId} identities={identities} status={status.get(item.payerId)} /></div>
-                        <Text fw={700} className={`${styles.amount} ${styles.ledgerAmount}`}>{item.total.toString()}</Text><CaretRightIcon aria-hidden className={`${listStyles.chevron} ${styles.ledgerChevron}`} />
+                        <Text fw={600} className={`${styles.wrap} ${styles.ledgerName}`}>{item.name}</Text>
+                        <Text fw={700} className={`${styles.amount} ${styles.ledgerAmount}`}>{item.total.toString()}</Text>
+                        <div className={styles.ledgerMetadata}>
+                            <Text component="span" size="xs" className={styles.ledgerPayerLabel}>Paid by</Text>
+                            <CompactUserIdentity userId={item.payerId} profile={identities.values.get(item.payerId)} secondaryId={identities.secondaryIds.get(item.payerId)} own={item.payerId === caller} status={status.get(item.payerId) === 'inactive' ? 'Left' : undefined} />
+                            <Text component="span" size="xs" c="dimmed"><span aria-hidden="true">· </span>{item.participantCount} {item.participantCount === 1 ? 'participant' : 'participants'}</Text>
+                        </div>
+                        <CaretRightIcon aria-hidden className={`${listStyles.chevron} ${styles.ledgerChevron}`} />
                     </Link></li>)}
                 </ul>
             </Paper>}

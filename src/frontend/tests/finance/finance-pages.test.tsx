@@ -75,6 +75,8 @@ describe('P4.4 expense read routes', () => {
         const links = within(list).getAllByRole('link');
         expect(links[0]).toHaveAttribute('href', `/app/groups/view/expenses/detail?id=${GROUP}&expenseKey=${second.key}`);
         expect(links[1]).toHaveAttribute('href', `/app/groups/view/expenses/detail?id=${GROUP}&expenseKey=${first.key}`);
+        expect(links[0]).toHaveAccessibleName(/Museum.*€10\.00.*Paid by.*#00000001.*2 participants/);
+        expect(within(links[0]).getByText('#00000001')).toBeVisible();
         const requests = fixture.requests.length;
         await userEvent.setup().type(screen.getByRole('textbox', { name: 'Search expenses' }), 'restaurant');
         expect(within(list).getAllByRole('link')).toHaveLength(1);
@@ -168,11 +170,16 @@ describe('P4.4 expense creation wizard', () => {
         const name = await screen.findByRole('textbox', { name: /^Name/ });
         await user.type(name, 'Cent');
         await user.type(screen.getByRole('textbox', { name: /Total amount/ }), '0.01');
-        const picker = screen.getByRole('combobox', { name: 'Participants' });
+        const picker = screen.getByRole('combobox', { name: /^Participants \(/ });
+        const split = screen.getByRole('region', { name: 'Split expense' });
+        expect(split).not.toContainElement(name);
+        expect(split).not.toContainElement(screen.getByRole('textbox', { name: /Total amount/ }));
+        expect(split).not.toContainElement(screen.getByRole('textbox', { name: 'Note' }));
+        expect(split).toContainElement(picker);
+        expect(split).toContainElement(screen.getByRole('button', { name: 'Next' }));
         await user.click(picker); await user.keyboard('{Enter}{Escape}');
         expect(mutations()).toHaveLength(0);
-        // Selection via Enter may toggle an option; restore all explicitly.
-        await user.click(screen.getByRole('button', { name: 'Select all' }));
+        expect(picker).toHaveAccessibleName('Participants (3 selected)');
         await user.click(screen.getByRole('button', { name: 'Next' }));
         expect(within(screen.getByRole('list', { name: 'Allocation preview' })).getAllByText('€0.00')).toHaveLength(2);
     });
@@ -191,7 +198,9 @@ describe('P4.4 expense creation wizard', () => {
         await user.click(screen.getByRole('button', { name: 'Back' }));
         const removes = screen.getAllByRole('button', { name: /^Remove / });
         await user.click(removes[2]);
-        await user.click(screen.getByRole('button', { name: 'Select all' }));
+        const picker = screen.getByRole('combobox', { name: 'Participants (2 selected)' });
+        await user.click(picker);
+        await user.click(await screen.findByRole('option', { name: /#00000003/ }));
         await user.click(screen.getByRole('button', { name: 'Next' }));
         expect(screen.getAllByRole('textbox', { name: /Share for/ }).map(el => (el as HTMLInputElement).value)).toEqual(['6.00', '4.00', '']);
         expect(mutations()).toHaveLength(0);
@@ -271,20 +280,26 @@ describe('P4.4 creation boundaries', () => {
         const duplicateProfiles = () => json(200, { profiles: [ALICE, BOB, CHARLIE].map(userId => ({ userId, displayName: 'Alex' })) });
         groups.respond('POST', '/api/iam/v1/profiles/lookup', duplicateProfiles, duplicateProfiles);
         creationRoute(); const { container } = render(page());
-        const picker = await screen.findByRole('combobox', { name: 'Participants' });
+        const picker = await screen.findByRole('combobox', { name: /^Participants \(/ });
         const pills = await screen.findByRole('group', { name: 'Selected participants' });
         await waitFor(() => expect(within(pills).getAllByRole('button', { name: /Remove .*Alex/ })).toHaveLength(3));
         expect(pills).not.toContainElement(picker);
+        expect(picker).toHaveAccessibleName('Participants (3 selected)');
+        expect(screen.getByRole('region', { name: 'Selected participant list' })).toContainElement(pills);
+        expect(screen.queryByRole('button', { name: 'Select all' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Deselect all' })).not.toBeInTheDocument();
         const user = userEvent.setup(); await user.click(picker);
         expect(screen.queryAllByRole('option')).toHaveLength(0);
         await user.keyboard('{Escape}');
         await user.click(screen.getByRole('button', { name: /Remove .*#00000002/ }));
+        expect(picker).toHaveAccessibleName('Participants (2 selected)');
         await user.click(picker); await user.type(picker, '00000002');
         const option = await screen.findByRole('option', { name: /Alex.*#00000002/ });
         expect(option).toBeVisible(); expect(screen.getAllByRole('option')).toHaveLength(1);
         await user.keyboard('{ArrowDown}{Enter}');
         expect(screen.getByRole('button', { name: /Remove .*#00000002/ })).toBeVisible();
         expect(picker).toHaveValue('');
+        expect(picker).toHaveAccessibleName('Participants (3 selected)');
         await user.click(picker);
         expect(screen.queryAllByRole('option')).toHaveLength(0);
         await user.keyboard('{Escape}');
@@ -384,7 +399,7 @@ describe('P4.4 expense correction', () => {
         await user.click(await screen.findByRole('button', { name: 'Rebase my draft' }));
         await user.click(screen.getByRole('button', { name: 'Next' }));
         expect(await screen.findByText(/Select at least one eligible participant/)).toBeVisible();
-        expect(screen.getByText(/Unavailable\)/)).toBeVisible();
+        expect(within(screen.getByRole('group', { name: 'Selected participants' })).getByText('Unavailable')).toBeVisible();
         expect(mutations().filter(r => r.method === 'PUT')).toHaveLength(2);
     });
     it('rejects direct edit for a nonpayer administrator and hides all write controls on details', async () => {
