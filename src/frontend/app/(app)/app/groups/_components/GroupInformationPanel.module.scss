@@ -1,0 +1,26 @@
+.panel {
+  padding: 1.25rem;
+}
+
+.wrap {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.description {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-align: center;
+  max-width: 100%;
+}
+
+.members {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  // Long names must shrink within the panel, not set the track's minimum width.
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 1rem;
+}

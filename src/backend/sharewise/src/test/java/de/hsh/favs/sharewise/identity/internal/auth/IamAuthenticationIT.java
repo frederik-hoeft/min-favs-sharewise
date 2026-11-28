@@ -1,5 +1,6 @@
 package de.hsh.favs.sharewise.identity.internal.auth;
 
+import de.hsh.favs.sharewise.identity.internal.profile.DisplayName;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -13,12 +14,12 @@ import de.hsh.favs.sharewise.identity.internal.auth.account.EmailAddress;
 import de.hsh.favs.sharewise.identity.internal.auth.account.LoginLockoutPolicy;
 import de.hsh.favs.sharewise.identity.internal.auth.credential.CredentialEncoder;
 import de.hsh.favs.sharewise.identity.internal.auth.credential.PasswordPolicy;
-import de.hsh.favs.sharewise.identity.internal.auth.session.RefreshCredentialGenerator;
 import de.hsh.favs.sharewise.identity.internal.auth.session.RefreshTokenStore;
 import de.hsh.favs.sharewise.identity.internal.auth.session.SessionPolicy;
 import de.hsh.favs.sharewise.identity.internal.auth.session.SessionStore;
 import de.hsh.favs.sharewise.identity.internal.auth.token.AccessTokenIssuer;
 import de.hsh.favs.sharewise.identity.internal.auth.token.IssuedAccessToken;
+import de.hsh.favs.sharewise.shared.infra.security.ApplicationTokenGenerator;
 import de.hsh.favs.sharewise.shared.infra.transactions.TransactionDecision;
 import de.hsh.favs.sharewise.shared.infra.transactions.TransactionOutcome;
 import de.hsh.favs.sharewise.shared.infra.transactions.Transactions;
@@ -53,6 +54,8 @@ class IamAuthenticationIT extends IntegrationTestBase {
 
     private static final Instant NOW = Instant.parse("2026-11-20T12:00:00Z");
     private static final Clock CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
+    // Publication is rollback-only here; registry behavior is covered by UserRegisteredPublicationE2E.
+    private static final UserEventPublisher NO_EVENTS = (userId, registeredAt) -> { };
     private static final String PASSWORD = "long-enough-password";
     private static final CredentialEncoder TEST_ENCODER = new TestEncoder();
     private static final AccessTokenIssuer TEST_ISSUER = (userId, sessionId, issuedAt, expiresAt) ->
@@ -70,7 +73,7 @@ class IamAuthenticationIT extends IntegrationTestBase {
             assertNull(scope.observation().failure());
             assertEquals(7, registered.userId().version());
             assertEquals(7, registered.sessionId().version());
-            assertEquals(7, registered.refreshCredential().tokenId().version());
+            assertEquals(7, registered.refreshCredential().selector().version());
             assertEquals(NOW.plusSeconds(300), registered.accessToken().expiresAt());
 
             scope.inspect(inspector -> {
@@ -93,11 +96,11 @@ class IamAuthenticationIT extends IntegrationTestBase {
                 assertEquals(1, inspector.queryForObject(
                         "select count(*) from identity.refresh_tokens where id = ? and session_id = ? "
                                 + "and consumed_at is null", Integer.class,
-                        registered.refreshCredential().tokenId(), registered.sessionId()));
+                        registered.refreshCredential().selector(), registered.sessionId()));
                 assertEquals(HexFormat.of().formatHex(registered.refreshCredential().verifierHash()),
                         inspector.queryForObject("select encode(verifier_hash, 'hex') "
                                 + "from identity.refresh_tokens where id = ?", String.class,
-                                registered.refreshCredential().tokenId()));
+                                registered.refreshCredential().selector()));
                 return null;
             });
             assertEquals(0, independentAccountCount(registered.userId()));
@@ -154,9 +157,9 @@ class IamAuthenticationIT extends IntegrationTestBase {
             AccountStore accounts = scope.resolve(AccountStore.class);
             UUID id = scope.resolve(Transactions.class).execute(() -> {
                 AccountSnapshot first = accounts.insert(EmailAddress.parse("  Case.IT@Example.org  "),
-                        TEST_ENCODER.encode(PASSWORD)).orElseThrow();
+                        TEST_ENCODER.encode(PASSWORD), DisplayName.from("Test user")).orElseThrow();
                 assertEquals(Optional.empty(), accounts.insert(EmailAddress.parse("case.it@EXAMPLE.org"),
-                        TEST_ENCODER.encode(PASSWORD)));
+                        TEST_ENCODER.encode(PASSWORD), DisplayName.from("Test user")));
                 assertEquals(first, accounts.findByEmail(EmailAddress.parse("CASE.IT@example.org"))
                         .orElseThrow());
                 return TransactionOutcome.commit(first.userId());
@@ -182,7 +185,7 @@ class IamAuthenticationIT extends IntegrationTestBase {
             LoginLockoutPolicy policy = LoginLockoutPolicy.initial();
             UUID id = scope.resolve(Transactions.class).execute(() -> {
                 EmailAddress email = EmailAddress.parse("counter-it@example.org");
-                AccountSnapshot inserted = accounts.insert(email, TEST_ENCODER.encode(PASSWORD))
+                AccountSnapshot inserted = accounts.insert(email, TEST_ENCODER.encode(PASSWORD), DisplayName.from("Test user"))
                         .orElseThrow();
                 AccountSnapshot locked = accounts.findByEmailForUpdate(email).orElseThrow();
                 LoginLockoutPolicy.State old = locked.loginFailures();
@@ -241,19 +244,19 @@ class IamAuthenticationIT extends IntegrationTestBase {
     }
 
     private static RegistrationCommand registration(String email) {
-        return RegistrationCommand.from(email, PASSWORD, PasswordPolicy.initial());
+        return RegistrationCommand.from(email, PASSWORD, "Test user", PasswordPolicy.initial());
     }
 
     private static RegistrationService registrationService(IntegrationTestScope scope, AccessTokenIssuer issuer) {
         // Phase C has no production service wiring yet. Compose the real Spring-managed
         // operation-scoped stores and transaction manager with explicit test-only crypto.
         return new RegistrationService(scope.resolve(Transactions.class), scope.resolve(AccountStore.class),
-                TEST_ENCODER, initialAuthentication(scope, issuer), CLOCK);
+                TEST_ENCODER, initialAuthentication(scope, issuer), NO_EVENTS, CLOCK);
     }
 
     private static InitialAuthentication initialAuthentication(IntegrationTestScope scope, AccessTokenIssuer issuer) {
         return new InitialAuthentication(scope.resolve(SessionStore.class),
-                scope.resolve(RefreshTokenStore.class), new RefreshCredentialGenerator(),
+                scope.resolve(RefreshTokenStore.class), new ApplicationTokenGenerator(),
                 SessionPolicy.initial(), issuer);
     }
 

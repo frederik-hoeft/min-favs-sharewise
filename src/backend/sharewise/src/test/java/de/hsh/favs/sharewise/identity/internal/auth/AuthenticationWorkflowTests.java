@@ -13,13 +13,13 @@ import de.hsh.favs.sharewise.identity.internal.auth.account.LoginLockoutPolicy;
 import de.hsh.favs.sharewise.identity.internal.auth.credential.CredentialEncoder;
 import de.hsh.favs.sharewise.identity.internal.auth.credential.PasswordPolicy;
 import de.hsh.favs.sharewise.identity.internal.auth.session.LoginSession;
-import de.hsh.favs.sharewise.identity.internal.auth.session.RefreshCredentialGenerator;
 import de.hsh.favs.sharewise.identity.internal.auth.session.RefreshTokenRecord;
 import de.hsh.favs.sharewise.identity.internal.auth.session.RefreshTokenStore;
 import de.hsh.favs.sharewise.identity.internal.auth.session.SessionPolicy;
 import de.hsh.favs.sharewise.identity.internal.auth.session.SessionStore;
 import de.hsh.favs.sharewise.identity.internal.auth.token.AccessTokenIssuer;
 import de.hsh.favs.sharewise.identity.internal.auth.token.IssuedAccessToken;
+import de.hsh.favs.sharewise.shared.infra.security.ApplicationTokenGenerator;
 import de.hsh.favs.sharewise.shared.infra.transactions.TransactionDecision;
 import de.hsh.favs.sharewise.shared.infra.transactions.TransactionOutcome;
 import de.hsh.favs.sharewise.shared.infra.transactions.Transactions;
@@ -29,6 +29,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import de.hsh.favs.sharewise.identity.internal.profile.DisplayName;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -54,12 +55,14 @@ class AuthenticationWorkflowTests {
         assertEquals(authentication.userId(), rig.accounts.userId);
         assertEquals(authentication.sessionId(), rig.sessions.created.getFirst().id());
         assertEquals(authentication.sessionId(), rig.tokens.created.getFirst().sessionId());
-        assertEquals(authentication.refreshCredential().tokenId(), rig.tokens.created.getFirst().id());
+        assertEquals(authentication.refreshCredential().selector(), rig.tokens.created.getFirst().id());
         assertEquals(32, rig.tokens.created.getFirst().verifierHash().length);
         assertEquals(NOW.plusSeconds(300), authentication.accessToken().expiresAt());
-        assertTrue(authentication.refreshCredential().cookieValue().startsWith(
-                authentication.refreshCredential().tokenId().toString() + "."));
-        assertFalse(authentication.toString().contains(authentication.refreshCredential().cookieValue()));
+        assertTrue(authentication.refreshCredential().value().startsWith(
+                authentication.refreshCredential().selector().toString() + "."));
+        assertFalse(authentication.toString().contains(authentication.refreshCredential().value()));
+        assertEquals(List.of(authentication.userId()), rig.events.registered);
+        assertEquals(List.of(NOW), rig.events.registeredAt);
     }
 
     @Test
@@ -67,13 +70,14 @@ class AuthenticationWorkflowTests {
         Rig rig = new Rig();
         rig.register.register(registration());
         Result<AuthenticationResult, RegistrationFailure> duplicate = rig.register.register(
-                RegistrationCommand.from("  USER@example.org  ", CORRECT, PASSWORDS));
+                RegistrationCommand.from("  USER@example.org  ", CORRECT, "Test user", PASSWORDS));
         assertEquals(Result.err(RegistrationFailure.EMAIL_UNAVAILABLE), duplicate);
         assertEquals(1, rig.sessions.created.size());
         assertEquals(1, rig.tokens.created.size());
         assertEquals(1, rig.issuer.issued);
         assertEquals(1, rig.transactions.commits);
         assertEquals(1, rig.transactions.rollbacks);
+        assertEquals(1, rig.events.registered.size(), "an unavailable email publishes no registration");
     }
 
     @Test
@@ -155,6 +159,7 @@ class AuthenticationWorkflowTests {
         Rig signing = new Rig();
         signing.issuer.fail = true;
         assertThrows(IllegalStateException.class, () -> signing.register.register(registration()));
+        assertTrue(signing.events.registered.isEmpty(), "failure before the account is complete publishes nothing");
         assertEquals(0, signing.accounts.created);
         assertTrue(signing.sessions.created.isEmpty());
         assertTrue(signing.tokens.created.isEmpty());
@@ -193,7 +198,7 @@ class AuthenticationWorkflowTests {
     }
 
     private static RegistrationCommand registration() {
-        return RegistrationCommand.from("User@example.org", CORRECT, PASSWORDS);
+        return RegistrationCommand.from("User@example.org", CORRECT, "Test user", PASSWORDS);
     }
 
     private static LoginCommand login(String password) {
@@ -212,14 +217,28 @@ class AuthenticationWorkflowTests {
         final FakeEncoder encoder = new FakeEncoder();
         final FakeIssuer issuer = new FakeIssuer();
         final InitialAuthentication initial = new InitialAuthentication(sessions, tokens,
-                new RefreshCredentialGenerator(), SessionPolicy.initial(), issuer);
+                new ApplicationTokenGenerator(), SessionPolicy.initial(), issuer);
         final Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
-        final RegistrationService register = new RegistrationService(transactions, accounts, encoder, initial, clock);
+        final RecordingUserEvents events = new RecordingUserEvents();
+        final RegistrationService register = new RegistrationService(transactions, accounts, encoder, initial,
+                events, clock);
         final LoginService login = new LoginService(transactions, accounts, encoder, initial,
                 LoginLockoutPolicy.initial(), clock, "dummy-verifier");
 
         Rig() {
             transactions.state = this;
+        }
+    }
+
+    /** Records publication calls; transactional atomicity is covered by UserRegisteredPublicationE2E. */
+    private static final class RecordingUserEvents implements UserEventPublisher {
+        final List<UUID> registered = new ArrayList<>();
+        final List<Instant> registeredAt = new ArrayList<>();
+
+        @Override
+        public void userRegistered(UUID userId, Instant at) {
+            registered.add(userId);
+            registeredAt.add(at);
         }
     }
 
@@ -293,7 +312,7 @@ class AuthenticationWorkflowTests {
         boolean failCompareAndSet;
 
         @Override
-        public Optional<AccountSnapshot> insert(EmailAddress requested, String hash) {
+        public Optional<AccountSnapshot> insert(EmailAddress requested, String hash, DisplayName displayName) {
             if (email != null && email.equals(requested)) {
                 return Optional.empty();
             }

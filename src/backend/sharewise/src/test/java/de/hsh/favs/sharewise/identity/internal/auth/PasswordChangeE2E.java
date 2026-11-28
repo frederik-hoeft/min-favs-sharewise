@@ -190,7 +190,7 @@ class PasswordChangeE2E extends E2ETestBase {
             FutureTask<Result<LogoutStatus, SessionLifecycleFailure>> signingOut = new FutureTask<>(() -> {
                 assertTrue(start.await(10, TimeUnit.SECONDS));
                 return dispatcher.dispatch(SessionLifecycleService.class, service -> service.logout(
-                        first.refreshCredential().cookieValue(), first.sessionId()));
+                        first.refreshCredential().value(), first.sessionId()));
             });
             Thread.ofVirtual().start(changing);
             Thread.ofVirtual().start(signingOut);
@@ -243,14 +243,14 @@ class PasswordChangeE2E extends E2ETestBase {
     private static AuthenticationResult register(OperationDispatcher dispatcher) {
         Result<AuthenticationResult, RegistrationFailure> result = dispatcher.dispatch(RegistrationService.class,
                 service -> service.register(RegistrationCommand.from(
-                        "test-password-change@example.org", ORIGINAL, PasswordPolicy.initial())));
+                        "test-password-change@example.org", ORIGINAL, "Test user", PasswordPolicy.initial())));
         return ((Result.Ok<AuthenticationResult, RegistrationFailure>) result).value();
     }
 
     private static AuthenticationResult registerOther(OperationDispatcher dispatcher) {
         Result<AuthenticationResult, RegistrationFailure> result = dispatcher.dispatch(RegistrationService.class,
                 service -> service.register(RegistrationCommand.from(
-                        "other-user@example.org", ORIGINAL, PasswordPolicy.initial())));
+                        "other-user@example.org", ORIGINAL, "Test user", PasswordPolicy.initial())));
         return ((Result.Ok<AuthenticationResult, RegistrationFailure>) result).value();
     }
 
@@ -267,7 +267,7 @@ class PasswordChangeE2E extends E2ETestBase {
     private static Result<AuthenticationResult, SessionLifecycleFailure> refresh(OperationDispatcher dispatcher,
             AuthenticationResult result) {
         return dispatcher.dispatch(SessionLifecycleService.class,
-                service -> service.refresh(result.refreshCredential().cookieValue(), result.sessionId()));
+                service -> service.refresh(result.refreshCredential().value(), result.sessionId()));
     }
 
     private static Result<PasswordChangeStatus, PasswordChangeFailure> change(OperationDispatcher dispatcher,

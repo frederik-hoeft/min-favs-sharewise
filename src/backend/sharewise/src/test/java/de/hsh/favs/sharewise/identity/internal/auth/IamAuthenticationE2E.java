@@ -10,12 +10,12 @@ import de.hsh.favs.sharewise.identity.internal.auth.account.AccountStore;
 import de.hsh.favs.sharewise.identity.internal.auth.account.LoginLockoutPolicy;
 import de.hsh.favs.sharewise.identity.internal.auth.credential.CredentialEncoder;
 import de.hsh.favs.sharewise.identity.internal.auth.credential.PasswordPolicy;
-import de.hsh.favs.sharewise.identity.internal.auth.session.RefreshCredentialGenerator;
 import de.hsh.favs.sharewise.identity.internal.auth.session.RefreshTokenStore;
 import de.hsh.favs.sharewise.identity.internal.auth.session.SessionPolicy;
 import de.hsh.favs.sharewise.identity.internal.auth.session.SessionStore;
 import de.hsh.favs.sharewise.identity.internal.auth.token.AccessTokenIssuer;
 import de.hsh.favs.sharewise.identity.internal.auth.token.IssuedAccessToken;
+import de.hsh.favs.sharewise.shared.infra.security.ApplicationTokenGenerator;
 import de.hsh.favs.sharewise.shared.infra.di.OperationDispatcher;
 import de.hsh.favs.sharewise.shared.infra.transactions.Transactions;
 import de.hsh.favs.sharewise.shared.result.Result;
@@ -40,6 +40,7 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Tag;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Scope;
 
@@ -57,6 +58,7 @@ class IamAuthenticationE2E extends E2ETestBase {
             AuthenticationResult registered = success(dispatcher.dispatch(RegistrationService.class,
                     service -> service.register(registration("User@Example.org"))));
             assertCount(fixture.connectAsApplication(), "identity.users", 1);
+            assertCount(fixture.connectAsApplication(), "identity.user_profiles", 1);
             assertCount(fixture.connectAsApplication(), "identity.sessions", 1);
             assertCount(fixture.connectAsApplication(), "identity.refresh_tokens", 1);
             for (int i = 0; i < 2; i++) {
@@ -96,6 +98,7 @@ class IamAuthenticationE2E extends E2ETestBase {
             assertThrows(IllegalStateException.class, () -> dispatcher.dispatch(RegistrationService.class,
                     service -> service.register(registration("User@example.org"))));
             assertCount(fixture.connectAsApplication(), "identity.users", 0);
+            assertCount(fixture.connectAsApplication(), "identity.user_profiles", 0);
             assertCount(fixture.connectAsApplication(), "identity.sessions", 0);
             assertCount(fixture.connectAsApplication(), "identity.refresh_tokens", 0);
             issuer.fail.set(false);
@@ -105,8 +108,25 @@ class IamAuthenticationE2E extends E2ETestBase {
                     dispatcher.dispatch(RegistrationService.class,
                             service -> service.register(registration("  USER@EXAMPLE.ORG  "))));
             assertCount(fixture.connectAsApplication(), "identity.users", 1);
+            assertCount(fixture.connectAsApplication(), "identity.user_profiles", 1);
             assertCount(fixture.connectAsApplication(), "identity.sessions", 1);
             assertCount(fixture.connectAsApplication(), "identity.refresh_tokens", 1);
+        }, ProductionEntityScanConfiguration.class, Fixtures.class);
+    }
+
+    @Test
+    void failedProfileInsertRollsBackAccountAndAuthentication() {
+        runTest(fixture -> {
+            try (Connection migrator = fixture.database().connectAsMigrator();
+                 java.sql.Statement sql = migrator.createStatement()) {
+                sql.execute("alter table identity.user_profiles add constraint test_profile_rejection check (display_name <> 'Test user')");
+            }
+            OperationDispatcher dispatcher = fixture.context().getBean(OperationDispatcher.class);
+            assertThrows(RuntimeException.class, () -> dispatcher.dispatch(RegistrationService.class,
+                    service -> service.register(registration("User@example.org"))));
+            for (String table : java.util.List.of("identity.users", "identity.user_profiles", "identity.sessions", "identity.refresh_tokens")) {
+                assertCount(fixture.connectAsApplication(), table, 0);
+            }
         }, ProductionEntityScanConfiguration.class, Fixtures.class);
     }
 
@@ -186,7 +206,7 @@ class IamAuthenticationE2E extends E2ETestBase {
     }
 
     private static RegistrationCommand registration(String email) {
-        return RegistrationCommand.from(email, PASSWORD, PasswordPolicy.initial());
+        return RegistrationCommand.from(email, PASSWORD, "Test user", PasswordPolicy.initial());
     }
 
     private static LoginCommand login(String password) {
@@ -229,18 +249,19 @@ class IamAuthenticationE2E extends E2ETestBase {
         @Bean Clock clock() { return Clock.fixed(NOW, ZoneOffset.UTC); }
         @Bean SessionPolicy sessionPolicy() { return SessionPolicy.initial(); }
         @Bean LoginLockoutPolicy loginLockoutPolicy() { return LoginLockoutPolicy.initial(); }
-        @Bean RefreshCredentialGenerator refreshCredentialGenerator() {
-            return new RefreshCredentialGenerator();
-        }
         @Bean @Scope("operation")
         InitialAuthentication initialAuthentication(SessionStore sessions, RefreshTokenStore tokens,
-                RefreshCredentialGenerator generator, SessionPolicy policy, FakeIssuer issuer) {
+                ApplicationTokenGenerator generator, SessionPolicy policy, FakeIssuer issuer) {
             return new InitialAuthentication(sessions, tokens, generator, policy, issuer);
+        }
+        @Bean UserEventPublisher userEventPublisher(ApplicationEventPublisher events) {
+            return new SpringUserEventPublisher(events);
         }
         @Bean @Scope("operation")
         RegistrationService registrationService(Transactions transactions, AccountStore accounts,
-                FakeEncoder encoder, InitialAuthentication authentication, Clock clock) {
-            return new RegistrationService(transactions, accounts, encoder, authentication, clock);
+                FakeEncoder encoder, InitialAuthentication authentication, UserEventPublisher events,
+                Clock clock) {
+            return new RegistrationService(transactions, accounts, encoder, authentication, events, clock);
         }
         @Bean @Scope("operation")
         LoginService loginService(Transactions transactions, AccountStore accounts,

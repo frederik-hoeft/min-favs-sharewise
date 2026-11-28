@@ -2,7 +2,7 @@
 
 ShareWise is a group expense-sharing and bookkeeping application. Members record expenses and settlements of payments made outside the application, calculate their current balances, and inspect the group's financial position at earlier revisions. It does **not** move money, verify external payments, or enforce debts.
 
-The repository is an **early implementation baseline**, not a finished product. The backend contains platform foundations, while the frontend has a selected visual design, static demonstration routes and shared API transport. The architecture and business contracts in `docs/` also describe future capabilities; they are not a claim that those business workflows exist yet.
+The repository is an **early implementation baseline**, not a finished product. The backend contains platform foundations, IAM account and session workflows, Group Management's group creation, metadata editing, membership administration and shareable invitations, and Finance group/actor persistence with transaction-bound root locking. The frontend has a selected visual design, the responsive, sign-in-gated group workspace and invitation acceptance, static demonstration routes and shared API transport. The architecture documents describe implemented components; the stack design and domain model describe the wider product contracts.
 
 ## Repository layout
 
@@ -13,16 +13,17 @@ The repository is an **early implementation baseline**, not a finished product. 
 | `docs/stack/overview.md` | **Start here:** technical architecture, technology map and links to detailed stack decisions |
 | `docs/data-model-design.md` | Domain ownership, financial invariants, and historical revision semantics |
 | `docs/architecture.md` | Component-level hexagonal/modulith architecture and service conventions |
+| `docs/architecture/distributed-authorization.md` | Primary/domain trust, claim admission, authorization challenges and frontend caches |
 | `docs/architecture/frontend.md` | Frontend module ownership and browser API boundary |
 | `docs/architecture/tests.md` | Backend Unit, Integration and E2E boundaries, isolation and evidence guarantees |
 | `docs/architecture/persistence.md` | Implemented database ownership, migrations, privileges and persistence adapter boundaries |
 | `docs/stack/messaging.md` | Preliminary cross-context event delivery, idempotency and recovery design |
-| `docs/stack/security.md` | Preliminary IAM, JWT/refresh, scoped attestation and authorization design |
+| `docs/stack/security.md` | IAM, JWT/refresh, invitations and security design |
 | `docs/development.md` | Local development, build and validation guidance |
 | `docs/development/tests.md` | Backend test suites, PostgreSQL fixtures, local commands and CI diagnostics |
 | `docs/development/frontend.md` | Frontend implementation and validation guide |
 | `docs/development/ai-development-workflow.md` | AI-assisted task planning, requirements, test design, iterative QA and human review |
-| `docs/file-management-acl-proposal.md` | Optional **unaccepted generic file ACL** design building on the proposed domain-attestation trust model |
+| `docs/file-management-acl-proposal.md` | Optional **unaccepted generic file ACL** design building on the domain-attestation trust model |
 | `.agents/skills/` | Repository-local agent skills |
 
 The diagrams under `docs/assets/` are design material; the ER-style persistence diagram may show physical revision IDs and storage conventions that are intentionally absent from the conceptual domain model.
@@ -55,6 +56,6 @@ For setup and application builds, consult the [development guide](docs/developme
 
 ## Architecture and contribution guidance
 
-ShareWise starts as a modular monolith with five bounded contexts: **User & Identity**, **Group**, **Financial**, **File**, and **Notification Management**. The design anticipates independently deployed services, with published module APIs, durable integration events, and independent data ownership. Finance uses its own strongly consistent group-scoped transaction boundary and immutable revision history.
+ShareWise is a modular monolith designed around five bounded contexts: **User & Identity**, **Group**, **Financial**, **File**, and **Notification Management**. The design anticipates independently deployed services, with published module APIs, durable integration events, and independent data ownership. Finance owns a group-scoped root-locking boundary on which the planned immutable revision history builds.
 
 Start with the [technical stack overview](docs/stack/overview.md) to see where the technologies fit. Read [architecture](docs/architecture.md) and [domain model](docs/data-model-design.md) before implementing business features. Coding agents should also read [AGENTS.md](AGENTS.md); its associated [engineering-quality skill](.agents/skills/engineering-quality/SKILL.md) provides reusable architectural and engineering-quality guidance.
