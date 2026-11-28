@@ -77,15 +77,16 @@ export function ExpenseForm({ title, submitLabel, initial, actors, payer, preced
     const metadataLocked = busy || step === 2;
     const primaryDisabled = busy || blocked || (step > 0 && !preview);
     return <Card padding="lg"><Stack gap="md">
-        <Title order={2} size="h3">{title}</Title>
+        <Group justify="space-between" align="center" gap="sm"><Title order={2} size="h3">{title}</Title><Group gap="xs" wrap="nowrap" className={styles.formPayer}><Text c="dimmed" size="sm" className={styles.payerLabel}>Paid by</Text><FinanceIdentity userId={payer} identities={identities} /></Group></Group>
         {recovery}
         <form noValidate onSubmit={event => event.preventDefault()} aria-busy={busy}>
             <Stack gap="md">
                 {errors.form && <Alert role="alert" color="red" id="expense-form-error" tabIndex={-1}>{errors.form}</Alert>}
-                <TextInput id="expense-name" label="Name" required value={draft.name} readOnly={metadataLocked} error={errors.name} autoComplete="off" onChange={e => update({ ...draft, name: e.currentTarget.value })} />
-                <Textarea id="expense-description" label="Description" description={`Optional. ${codePointCount(draft.description)} of 1024 characters.`} autosize minRows={2} maxRows={6} value={draft.description} readOnly={metadataLocked} error={errors.description} onChange={e => update({ ...draft, description: e.currentTarget.value })} />
-                <TextInput id="expense-total" label={`Total amount (${EUR.code})`} description="Use digits and a decimal point, without grouping." inputMode="decimal" required value={draft.total} readOnly={busy || step !== 0} error={errors.total} onChange={e => update({ ...draft, total: e.currentTarget.value })} />
-                <Stack gap="xs"><Text c="dimmed" size="sm">Paid by</Text><FinanceIdentity userId={payer} identities={identities} wrapName /></Stack>
+                <div className={styles.expenseFields}>
+                    <TextInput id="expense-name" label="Name" required value={draft.name} readOnly={metadataLocked} error={errors.name} autoComplete="off" onChange={e => update({ ...draft, name: e.currentTarget.value })} />
+                    <TextInput id="expense-total" label={`Total amount (${EUR.code})`} placeholder="0.00" aria-description="Use digits and a decimal point, without grouping." inputMode="decimal" rightSection={EUR.symbol} rightSectionPointerEvents="none" required value={draft.total} readOnly={busy || step !== 0} error={errors.total} onChange={e => update({ ...draft, total: e.currentTarget.value })} />
+                </div>
+                <Textarea id="expense-description" label="Note" description={`Optional. ${codePointCount(draft.description)} of 1024 characters.`} autosize minRows={2} maxRows={6} value={draft.description} readOnly={metadataLocked} error={errors.description} onChange={e => update({ ...draft, description: e.currentTarget.value })} />
                 <Title order={3} size="h4">Split expense</Title>
                 <Stepper active={step} allowNextStepsSelect={false} onStepClick={index => { if (!busy && !blocked && index < step && (index === 0 || index === 1)) go(index); }} size="sm" labelPosition="bottom" wrap={false} classNames={{ steps: styles.wizardSteps, stepLabel: styles.wizardLabel }}>
                     <Stepper.Step label="Participants" allowStepSelect={!busy && !blocked && step > 0} />

@@ -1,21 +1,11 @@
+@use "@/styles/breakpoints";
+
 .navigation {
   border-bottom: 1px solid var(--sw-border);
   padding-bottom: var(--mantine-spacing-sm);
 
   > * {
     width: auto;
-  }
-}
-
-.record {
-  display: block;
-  color: inherit;
-  text-decoration: none;
-  min-width: 0;
-  border-radius: var(--mantine-radius-xl);
-
-  &:hover {
-    background: var(--sw-interactive-hover);
   }
 }
 
@@ -39,6 +29,12 @@
   flex: 1 1 12rem;
 }
 
+// Mantine's content wrapper defaults to display: table for horizontal measurement.
+// This viewport scrolls vertically, so constrain the content to allow wrapping.
+.participantScrollContent { display: block; width: 100%; }
+.participantPillLabel, .pillIdentity, .pillName { min-width: 0; }
+.pillIdentifier { flex-shrink: 0; max-width: 70%; }
+
 .participantPill {
   max-width: 100%;
   height: auto;
@@ -55,6 +51,7 @@
 .wizardSteps {
   min-width: 0;
   gap: var(--mantine-spacing-xs);
+  padding-block: var(--mantine-spacing-md);
 }
 
 .wizardLabel {
@@ -87,6 +84,7 @@
   border-radius: var(--mantine-radius-sm);
   overflow: hidden;
   background: var(--sw-surface-subtle);
+  position: relative;
 }
 
 .balanceHalf {
@@ -94,16 +92,78 @@
   min-width: 0;
 }
 
-.balanceHalf + .balanceHalf {
-  border-inline-start: 1px solid var(--sw-muted);
+.balanceTrack::after {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 50%;
+  width: 1px;
+  background: var(--sw-muted);
+  pointer-events: none;
 }
 
 .creditBar, .debitBar {
   height: 100%;
-  border-radius: var(--mantine-radius-xs);
+  border-radius: 0;
 }
 
-.creditBar { background: var(--sw-accent); }
-.debitBar { background: var(--sw-muted); margin-inline-start: auto; }
+.creditBar { background: var(--sw-accent); border-start-end-radius: var(--mantine-radius-xs); border-end-end-radius: var(--mantine-radius-xs); }
+.debitBar { background: var(--sw-muted); margin-inline-start: auto; border-start-start-radius: var(--mantine-radius-xs); border-end-start-radius: var(--mantine-radius-xs); }
 
 .historyEntry { min-width: 0; flex: 1; }
+
+.ledger { container: expense-ledger / inline-size; }
+.ledgerRow, .ledgerHeader {
+  --record-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 0.65fr) 1rem;
+}
+.ledgerHeader {
+  --record-header-display: grid;
+  --record-header-end: 1rem;
+}
+.ledgerName, .ledgerPayer { min-width: 0; }
+.ledgerPayerLabel {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.ledgerAmount { text-align: end; }
+
+@container expense-ledger (max-width: 38rem) {
+  .ledgerRow, .ledgerHeader { --record-columns: minmax(0, 1fr) minmax(0, 0.65fr); }
+  .ledgerPayerHeading, .ledgerChevron { display: none; }
+  .ledgerName { grid-column: 1; grid-row: 1; }
+  .ledgerAmount { grid-column: 2; grid-row: 1; }
+  .ledgerPayer { grid-column: 1 / -1; display: flex; align-items: center; gap: var(--mantine-spacing-xs); }
+  .ledgerPayerLabel {
+    position: static;
+    width: auto;
+    height: auto;
+    margin: 0;
+    clip-path: none;
+    flex-shrink: 0;
+  }
+}
+
+.balanceIdentityRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(45%);
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+}
+.balanceIdentity { min-width: 0; }
+.formPayer { min-width: 0; max-width: 100%; }
+.payerLabel { flex-shrink: 0; }
+.expenseFields {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: var(--mantine-spacing-md);
+}
+@include breakpoints.down(mobile) {
+  .expenseFields { grid-template-columns: minmax(0, 1fr); }
+  .wizardSteps { padding-block: var(--mantine-spacing-xs); }
+}

@@ -13,5 +13,5 @@ export type FinanceIdentities = ReturnType<typeof useFinanceIdentities>;
 export function FinanceIdentity({ userId, identities, status, wrapName = false }: { userId: string; identities: FinanceIdentities; status?: ActorRef['status']; wrapName?: boolean }) {
     return <UserIdentity userId={userId} profile={identities.values.get(userId)} own={userId === identities.callerId}
         secondaryId={identities.secondaryIds.get(userId)} wrapName={wrapName}
-        nameAccessory={status === 'inactive' ? <Badge color="gray" variant="light" size="xs">Former</Badge> : undefined} />;
+        nameAccessory={status === 'inactive' ? <Badge color="gray" variant="light" size="xs" title="Former member" style={{ flexShrink: 0 }}>Left</Badge> : undefined} />;
 }

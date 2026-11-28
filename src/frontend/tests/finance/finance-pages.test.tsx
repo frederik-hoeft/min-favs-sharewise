@@ -86,7 +86,7 @@ describe('P4.4 expense read routes', () => {
         expect(await screen.findByRole('heading', { name: 'Dinner' })).toBeVisible();
         const allocations = screen.getByRole('list', { name: 'Allocations' });
         expect(within(allocations).getByText('€0.00')).toBeInTheDocument();
-        expect(within(allocations).getByText('Former')).toBeInTheDocument();
+        expect(within(allocations).getByText('Left')).toBeInTheDocument();
         expect(screen.getByRole('link', { name: 'Back to expenses' })).toHaveAttribute('href', `/app/groups/view?id=${GROUP}`);
     });
     it('does not request a malformed expense key', async () => {
@@ -272,10 +272,21 @@ describe('P4.4 creation boundaries', () => {
         groups.respond('POST', '/api/iam/v1/profiles/lookup', duplicateProfiles, duplicateProfiles);
         creationRoute(); const { container } = render(page());
         const picker = await screen.findByRole('combobox', { name: 'Participants' });
-        await waitFor(() => expect(screen.getAllByRole('button', { name: /Remove .*Alex/ })).toHaveLength(3));
-        const user = userEvent.setup(); await user.click(picker); await user.type(picker, '00000002');
+        const pills = await screen.findByRole('group', { name: 'Selected participants' });
+        await waitFor(() => expect(within(pills).getAllByRole('button', { name: /Remove .*Alex/ })).toHaveLength(3));
+        expect(pills).not.toContainElement(picker);
+        const user = userEvent.setup(); await user.click(picker);
+        expect(screen.queryAllByRole('option')).toHaveLength(0);
+        await user.keyboard('{Escape}');
+        await user.click(screen.getByRole('button', { name: /Remove .*#00000002/ }));
+        await user.click(picker); await user.type(picker, '00000002');
         const option = await screen.findByRole('option', { name: /Alex.*#00000002/ });
         expect(option).toBeVisible(); expect(screen.getAllByRole('option')).toHaveLength(1);
+        await user.keyboard('{ArrowDown}{Enter}');
+        expect(screen.getByRole('button', { name: /Remove .*#00000002/ })).toBeVisible();
+        expect(picker).toHaveValue('');
+        await user.click(picker);
+        expect(screen.queryAllByRole('option')).toHaveLength(0);
         await user.keyboard('{Escape}');
         expect((await axe.run(container, { rules: { 'color-contrast': { enabled: false } } })).violations).toEqual([]);
     });
@@ -313,7 +324,7 @@ describe('P4.4 expense correction', () => {
         fixture.seedLegacyEqualShares(result.key, [{ participantId: ALICE, amountMinor: '0' }, { participantId: BOB, amountMinor: '1' }]);
         fixture.setActor(BOB, 'inactive'); fixture.setActor(CHARLIE, 'inactive');
         editRoute(result.key); const view = render(page()); const user = userEvent.setup();
-        await user.type(await screen.findByRole('textbox', { name: 'Description' }), 'Updated description');
+        await user.type(await screen.findByRole('textbox', { name: 'Note' }), 'Updated description');
         expect(screen.getByRole('button', { name: /Remove .*#00000002/ })).toBeVisible();
         await user.click(screen.getByRole('button', { name: 'Next' }));
         const preview = screen.getByRole('list', { name: 'Allocation preview' });
@@ -512,7 +523,7 @@ describe('P4.4 group balances and financial history', () => {
         expect(within(rows[0]).getByText('+€10.00')).toBeVisible();
         expect(within(rows[1]).getByText('-€50.00')).toBeVisible();
         expect(within(rows[2]).getByText('+€40.00')).toBeVisible();
-        expect(within(rows[2]).getByText('Former')).toBeVisible();
+        expect(within(rows[2]).getByText('Left')).toBeVisible();
         expect(screen.getByText('Net positions within the group, not amounts payable to particular participants.')).toBeVisible();
         expect(screen.queryByText('Suggested settlements')).not.toBeInTheDocument();
         const nav = within(screen.getByRole('navigation', { name: 'Group financial sections' }));

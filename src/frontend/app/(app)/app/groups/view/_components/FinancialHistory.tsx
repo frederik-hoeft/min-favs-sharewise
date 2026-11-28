@@ -38,10 +38,9 @@ function HistoryContent({ data }: { data: JournalView }) {
                 const { title, operation, Icon } = entryPresentation(entry);
                 return <Timeline.Item key={entry.revision.toString()} role="listitem" bullet={<Icon size={16} aria-hidden />}><Card padding="md">
                     <Stack gap="xs" className={styles.historyEntry}>
-                        <Group justify="space-between" wrap="wrap" align="flex-start" gap="xs"><Text fw={650} className={styles.wrap}>{title}</Text><Text size="xs" c="dimmed" className={styles.amount}>Revision {entry.revision.toString()}</Text></Group>
-                        <Text size="sm">{operation}</Text>
-                        <Group gap="xs" wrap="wrap"><Text size="xs" c="dimmed">Changed by</Text><FinanceIdentity userId={entry.actorId} identities={identities} wrapName /></Group>
-                        <Text component="time" dateTime={entry.createdAt} size="xs" c="dimmed">{timestampFormat.format(new Date(entry.createdAt))}</Text>
+                        <Group justify="space-between" wrap="wrap" align="flex-start" gap="xs"><Text fw={650} className={styles.wrap}>{operation}</Text><Text size="xs" c="dimmed" className={styles.amount}>Revision {entry.revision.toString()}</Text></Group>
+                        <Text size="sm" className={styles.wrap}>{title}</Text>
+                        <Group justify="space-between" align="center" gap="xs" wrap="wrap"><FinanceIdentity userId={entry.actorId} identities={identities} /><Text component="time" dateTime={entry.createdAt} size="xs" c="dimmed">{timestampFormat.format(new Date(entry.createdAt))}</Text></Group>
                     </Stack>
                 </Card></Timeline.Item>;
             })}

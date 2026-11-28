@@ -11,7 +11,7 @@ import { memberCountLabel } from "./group-format";
 import { GroupLoadingState, GroupProblemState } from "./GroupProblemState";
 import { GroupAvatar } from "./GroupAvatar";
 import { useGroupResource } from "@/app/use-group-resource";
-import styles from "./GroupsOverview.module.scss";
+import styles from "@/components/LinkedRecordList.module.scss";
 
 export function GroupsOverview() {
   const api = useGroupsApi();

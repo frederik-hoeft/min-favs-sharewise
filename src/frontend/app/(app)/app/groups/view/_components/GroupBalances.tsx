@@ -1,5 +1,5 @@
 'use client';
-import { Alert, Card, Group, SimpleGrid, Stack, Text, Title } from '@mantine/core';
+import { Alert, Card, Divider, Group, SimpleGrid, Stack, Text, Title } from '@mantine/core';
 import { useCallback } from 'react';
 import { useFinanceApi } from '@/app/use-finance-api';
 import type { BalanceView } from '@/core/finance/models';
@@ -44,28 +44,28 @@ function BalanceContent({ data }: { data: BalanceView }) {
     const rows = [...data.items].sort((a, b) => Number(b.userId === caller) - Number(a.userId === caller) || (a.userId < b.userId ? -1 : a.userId > b.userId ? 1 : 0));
     return <Stack gap="md">
         <Text size="sm" c="dimmed">Financial revision {data.revision.toString()} · {data.state === 'open' ? 'Open' : data.state === 'closed' ? 'Closed' : 'Archived'}</Text>
-        <Card component="section" aria-labelledby="personal-balance-title" padding="lg"><Stack gap="xs">
+        <Card padding="lg"><Stack component="section" aria-labelledby="personal-balance-title" gap="xs">
             <Title id="personal-balance-title" order={3} size="h4">Your net balance</Title>
             {personal ? <><Text size="2rem" fw={700} className={styles.amount} data-position={position(personal.balance)}>{signed(personal.balance)}</Text>
                 <Text size="sm">{position(personal.balance) === 'credit' ? 'You are owed money overall.' : position(personal.balance) === 'debit' ? 'You owe money overall.' : 'Your net position is settled.'}</Text></> : <Alert variant="light">Your financial actor is not yet available. Your personal balance cannot be shown.</Alert>}
-        </Stack></Card>
+        </Stack><Divider my="md" />
         <SimpleGrid minColWidth="min(100%, 12rem)" autoFlow="auto-fit" spacing="sm">
-            <Card component="section" aria-label="Total group expenses" padding="md"><Text c="dimmed" size="sm">Total group expenses</Text><Text fw={700} size="xl" className={styles.amount}>{data.totalExpenses.toString()}</Text></Card>
-            <Card component="section" aria-label="Remaining to settle" padding="md"><Text c="dimmed" size="sm">Remaining to settle</Text><Text fw={700} size="xl" className={styles.amount}>{data.remaining.toString()}</Text></Card>
-        </SimpleGrid>
-        <Card padding="lg"><Stack gap="md">
+            <Stack component="section" aria-label="Total group expenses" gap={2}><Text c="dimmed" size="sm">Total group expenses</Text><Text fw={700} size="xl" className={styles.amount}>{data.totalExpenses.toString()}</Text></Stack>
+            <Stack component="section" aria-label="Remaining to settle" gap={2}><Text c="dimmed" size="sm">Remaining to settle</Text><Text fw={700} size="xl" className={styles.amount}>{data.remaining.toString()}</Text></Stack>
+        </SimpleGrid></Card>
+        <Stack gap="md">
             <Title order={3} size="h4">Group balances</Title>
             <Text size="sm" c="dimmed">Net positions within the group, not amounts payable to particular participants.</Text>
             {rows.length === 0 ? <Text size="sm" c="dimmed">No financial actors yet.</Text> : <Stack component="ul" role="list" aria-label="Group balances" gap="md" p={0} m={0} style={{ listStyle: 'none' }}>
                 {rows.map(item => <Stack component="li" key={item.userId} gap="xs" className={styles.balanceRow}>
-                    <Group justify="space-between" wrap="wrap" gap="xs" align="center">
-                        <div className={styles.identity}><FinanceIdentity userId={item.userId} identities={identities} status={item.status} wrapName /></div>
+                    <div className={styles.balanceIdentityRow}>
+                        <div className={styles.balanceIdentity}><FinanceIdentity userId={item.userId} identities={identities} status={item.status} /></div>
                         <Stack gap={0} className={styles.balanceAmount}><Text fw={650} className={styles.amount} data-position={position(item.balance)}>{signed(item.balance)}</Text><Text size="xs" c="dimmed">{position(item.balance) === 'credit' ? 'Is owed overall' : position(item.balance) === 'debit' ? 'Owes overall' : 'Settled'}</Text></Stack>
-                    </Group><BalanceBar amount={item.balance} maximum={maximum} />
+                    </div><BalanceBar amount={item.balance} maximum={maximum} />
                 </Stack>)}
             </Stack>}
             {rows.length > 0 && <Group justify="space-between" gap="xs" aria-hidden="true"><Text size="xs" c="dimmed">Owes</Text><Text size="xs" c="dimmed">Zero</Text><Text size="xs" c="dimmed">Is owed</Text></Group>}
             {identities.unavailable && <Text c="dimmed" size="xs">Some names are unavailable. Financial amounts are unaffected.</Text>}
-        </Stack></Card>
+        </Stack>
     </Stack>;
 }
