@@ -1,6 +1,6 @@
 # P2.2e: Authoritative IAM lookup on local miss
 
-**Status:** Proposed for human specification approval. The discussion direction is agreed; the detailed contracts and acceptance criteria below are pending review. [Implementation plan](plan.md) · [Backlog](../backlog.md).
+**Status:** Approved specification; implementation accepted at aggregate human gate 1. The requirements below retain the agreed task contract. Final independent review and merge authorization remain open. [Implementation plan](plan.md) · [Backlog](../backlog.md).
 
 ## Context and scope
 
