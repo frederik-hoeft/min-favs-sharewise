@@ -1,7 +1,9 @@
 package de.hsh.favs.sharewise.shared.result;
 
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * Represents the outcome of an operation that either succeeds with a value of type {@code T}
@@ -28,6 +30,13 @@ public sealed interface Result<T, E> permits Result.Ok, Result.Err {
      */
     static <T, E> Result<T, E> err(E error) {
         return new Err<>(error);
+    }
+
+    /** Creates a success for a present value, or lazily supplies an error for an empty optional. */
+    static <T, E> Result<T, E> fromOptional(Optional<? extends T> value, Supplier<? extends E> error) {
+        Objects.requireNonNull(value, "value must not be null");
+        Objects.requireNonNull(error, "error supplier must not be null");
+        return value.isPresent() ? ok(value.get()) : err(error.get());
     }
 
     /**

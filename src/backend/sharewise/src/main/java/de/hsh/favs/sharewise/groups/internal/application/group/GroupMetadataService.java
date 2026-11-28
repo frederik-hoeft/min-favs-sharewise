@@ -1,7 +1,6 @@
 package de.hsh.favs.sharewise.groups.internal.application.group;
 
 import de.hsh.favs.sharewise.groups.internal.application.GroupFailure;
-import de.hsh.favs.sharewise.groups.internal.application.GroupOutcomes;
 import de.hsh.favs.sharewise.groups.internal.application.access.CallerAdmission;
 import de.hsh.favs.sharewise.groups.internal.application.access.LockedGroup;
 import de.hsh.favs.sharewise.groups.internal.application.membership.GroupAccess;
@@ -44,8 +43,8 @@ public class GroupMetadataService {
         return switch (metadata) {
             case Result.Err<GroupMetadata, List<MetadataViolation>>(List<MetadataViolation> violations) ->
                 Result.err(new GroupFailure.InvalidMetadata(violations));
-            case Result.Ok<GroupMetadata, List<MetadataViolation>>(GroupMetadata valid) -> transactions.execute(() ->
-                GroupOutcomes.mutation(replaceLocked(command, valid, userId)));
+            case Result.Ok<GroupMetadata, List<MetadataViolation>>(GroupMetadata valid) -> transactions.executeWrite(() ->
+                replaceLocked(command, valid, userId));
         };
     }
 

@@ -1,7 +1,6 @@
 package de.hsh.favs.sharewise.groups.internal.application.invitation;
 
 import de.hsh.favs.sharewise.groups.internal.application.GroupFailure;
-import de.hsh.favs.sharewise.groups.internal.application.GroupOutcomes;
 import de.hsh.favs.sharewise.groups.internal.application.access.CallerAdmission;
 import de.hsh.favs.sharewise.groups.internal.application.access.LockedGroup;
 import de.hsh.favs.sharewise.groups.internal.application.membership.GroupAccess;
@@ -55,42 +54,42 @@ public class GroupInvitationService {
     public Result<List<InvitationSummary>, GroupFailure> list(UUID groupId) {
         UUID userId = admission.requireAuthenticated();
         Objects.requireNonNull(groupId);
-        return transactions.execute(() -> GroupOutcomes.read(admission.resolveProjection(
+        return transactions.executeRead(() -> admission.resolveProjection(
             invitations.listForMember(groupId, userId), new GroupFailure.GroupNotFound())
             .flatMap(listing -> listing.callerRole().isAdministrator() ? Result.ok(listing.invitations())
-                : Result.err(new GroupFailure.AdministratorRequired()))));
+                : Result.err(new GroupFailure.AdministratorRequired())));
     }
 
     public Result<CreatedInvitation, GroupFailure> create(CreateInvitationCommand command) {
         Objects.requireNonNull(command);
         UUID userId = admission.requireAuthenticated();
-        return transactions.execute(() -> GroupOutcomes.mutation(asAdministrator(command.groupId(), userId,
-            group -> createLocked(group, command))));
+        return transactions.executeWrite(() -> asAdministrator(command.groupId(), userId,
+            group -> createLocked(group, command)));
     }
 
     public Result<InvitationRevocationStatus, GroupFailure> revoke(UUID groupId, UUID selector) {
         Objects.requireNonNull(selector);
         UUID userId = admission.requireAuthenticated();
-        return transactions.execute(() -> GroupOutcomes.mutation(asAdministrator(groupId, userId, group ->
+        return transactions.executeWrite(() -> asAdministrator(groupId, userId, group ->
             invitations.revoke(group, selector) ? Result.ok(InvitationRevocationStatus.REVOKED)
-                : Result.err(new GroupFailure.InvitationNotFound()))));
+                : Result.err(new GroupFailure.InvitationNotFound())));
     }
 
     public Result<InvitationPreview, GroupFailure> preview(String bearer) {
         UUID userId = admission.requireAuthenticated();
         Optional<ApplicationToken> presented = parser.parse(bearer);
-        return transactions.execute(() -> GroupOutcomes.read(presented
+        return transactions.executeRead(() -> presented
             .map(token -> validatePresentedInvitation(userId, token)
                 .map(context -> new InvitationPreview(context.groupName())))
-            .orElseGet(() -> admission.admit().flatMap(caller -> unavailable()))));
+            .orElseGet(() -> admission.admit().flatMap(caller -> unavailable())));
     }
 
     public Result<InvitationRedemption, GroupFailure> redeem(String bearer) {
         UUID userId = admission.requireAuthenticated();
         Optional<ApplicationToken> presented = parser.parse(bearer);
-        return transactions.execute(() -> GroupOutcomes.mutation(presented
+        return transactions.executeWrite(() -> presented
             .map(token -> redeem(userId, token))
-            .orElseGet(() -> admission.admit().flatMap(caller -> unavailable()))));
+            .orElseGet(() -> admission.admit().flatMap(caller -> unavailable())));
     }
 
     private <T> Result<T, GroupFailure> asAdministrator(UUID groupId, UUID userId,

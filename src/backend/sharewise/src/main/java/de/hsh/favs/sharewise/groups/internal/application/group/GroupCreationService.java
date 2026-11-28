@@ -1,7 +1,6 @@
 package de.hsh.favs.sharewise.groups.internal.application.group;
 
 import de.hsh.favs.sharewise.groups.internal.application.GroupFailure;
-import de.hsh.favs.sharewise.groups.internal.application.GroupOutcomes;
 import de.hsh.favs.sharewise.groups.internal.application.access.CallerAdmission;
 import de.hsh.favs.sharewise.groups.internal.domain.GroupMetadata;
 import de.hsh.favs.sharewise.groups.internal.domain.MetadataViolation;
@@ -34,9 +33,9 @@ public class GroupCreationService {
         return switch (metadata) {
             case Result.Err<GroupMetadata, List<MetadataViolation>>(List<MetadataViolation> violations) ->
                 Result.err(new GroupFailure.InvalidMetadata(violations));
-            case Result.Ok<GroupMetadata, List<MetadataViolation>>(GroupMetadata valid) -> transactions.execute(() ->
-                GroupOutcomes.mutation(admission.admit()
-                    .map(caller -> groups.createWithAdministrator(caller.userId(), valid))));
+            case Result.Ok<GroupMetadata, List<MetadataViolation>>(GroupMetadata valid) -> transactions.executeWrite(() ->
+                admission.admit()
+                    .map(caller -> groups.createWithAdministrator(caller.userId(), valid)));
         };
     }
 }

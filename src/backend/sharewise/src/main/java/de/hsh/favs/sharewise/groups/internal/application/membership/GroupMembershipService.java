@@ -1,7 +1,6 @@
 package de.hsh.favs.sharewise.groups.internal.application.membership;
 
 import de.hsh.favs.sharewise.groups.internal.application.GroupFailure;
-import de.hsh.favs.sharewise.groups.internal.application.GroupOutcomes;
 import de.hsh.favs.sharewise.groups.internal.application.access.CallerAdmission;
 import de.hsh.favs.sharewise.groups.internal.application.access.LockedGroup;
 import de.hsh.favs.sharewise.groups.GroupRole;
@@ -33,9 +32,9 @@ public class GroupMembershipService {
     public Result<MembershipChangeStatus, GroupFailure> change(MembershipChangeCommand command) {
         Objects.requireNonNull(command, "command");
         UUID userId = admission.requireAuthenticated();
-        return transactions.execute(() -> GroupOutcomes.mutation(access.lockForChange(
+        return transactions.executeWrite(() -> access.lockForChange(
             command.groupId(), userId, command.membershipId())
-            .flatMap(locked -> changeLocked(locked.group(), locked.context(), command))));
+            .flatMap(locked -> changeLocked(locked.group(), locked.context(), command)));
     }
 
     private Result<MembershipChangeStatus, GroupFailure> changeLocked(LockedGroup group, MembershipChangeContext context,

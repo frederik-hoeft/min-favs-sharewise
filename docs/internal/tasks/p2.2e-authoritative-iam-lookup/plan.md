@@ -1,6 +1,6 @@
 # P2.2e: Implementation plan
 
-**Status:** Specification and plan proposed for human review; no executable phase started. [Specification](specification.md) · [AI development workflow](../../../development/ai-development-workflow.md) · [Patch exchange and recovery](../../../development/chatgpt-development-workflow.md#autonomous-patch-exchange-and-recovery).
+**Status:** Specification and plan approved by maintainer; autonomous implementation authorized. Phase A agent-verified; real database gates outstanding. [Specification](specification.md) · [AI development workflow](../../../development/ai-development-workflow.md) · [Patch exchange and recovery](../../../development/chatgpt-development-workflow.md#autonomous-patch-exchange-and-recovery).
 
 ## Baseline, authorization and prerequisites
 
@@ -11,10 +11,12 @@
 
 ### Human gate 0 - Approve specification and plan, restore backend prerequisites
 
-- [ ] Human approves the specification (including the closed-world contract revision, typed error contract, published enum/error-code changes and P2.1e deferral).
-- [ ] Human approves this plan, confirms delegated implementation and explicitly authorizes patch-based local continuation if the task artifacts are not pushed to the authoritative repository.
-- [ ] Refreshed Maven handoff supplied and unchanged baseline backend Unit build/tests verified. Record exact commands, dependency/toolchain identities and results; report any genuine pre-existing failure and obtain a decision before affected implementation.
-- [ ] Establish the available PostgreSQL 18, browser and deployment checks. If unavailable locally, explicitly schedule real Integration/E2E, schema freshness, CI, browser/deployment and manual checks at the aggregate/final human gates, except when they are required to resolve an intermediate blocking correctness question.
+- [x] Human approves the specification (including the closed-world contract revision, typed error contract, published enum/error-code changes and P2.1e deferral).
+- [x] Human approves this plan, confirms delegated implementation and explicitly authorizes patch-based local continuation if the task artifacts are not pushed to the authoritative repository.
+- [x] Refreshed Maven handoff supplied and unchanged baseline backend Unit build/tests verified. Record exact commands, dependency/toolchain identities and results; report any genuine pre-existing failure and obtain a decision before affected implementation.
+- [x] Establish the available PostgreSQL 18, browser and deployment checks. If unavailable locally, explicitly schedule real Integration/E2E, schema freshness, CI, browser/deployment and manual checks at the aggregate/final human gates, except when they are required to resolve an intermediate blocking correctness question.
+
+**Gate 0 evidence:** Maintainer approved specification/plan and patch-based continuation in the current request. Both refreshed archives, all three toolchains and all four dependency descriptors match their SHA-256 manifests. Supplied JDK 25.0.5.1+2, Maven 3.10.0, Node 24.22.3 and npm 11.19.1 extracted into isolated tooling. Initial offline `-Punit-tests clean verify` compiled production/test sources and reached tests before command timeout; rerun `-Punit-tests verify` completed with 529 tests, no failures/errors/skips. Strict offline npm install (448 packages), lint, both typechecks, 443 Vitest tests, production build and static export passed. Neither Docker nor PostgreSQL executable is available; real database and browser/deployment gates remain pending. No source or dependency substitutions.
 
 ## Checkpoint procedure
 
@@ -39,11 +41,13 @@ In `src/frontend`, after strict offline `npm ci --offline --include=optional --n
 
 **Requirements:** R1; T01–T02. **Prerequisite:** gate 0.
 
-- [ ] Implement `Result.fromOptional` with lazy error supplier and tests in `ResultTests`. Add `Transactions.executeRead` and `executeWrite` default methods; verify exact outcome translation, supplier invocation, exception behavior and actual transaction completion via existing `TransactionsTests`/`RelationalTransactionE2E` fixtures.
-- [ ] Replace `GroupOutcomes` usages with shared methods and remove the obsolete helper. Audit equivalent consumers elsewhere, including IAM; leave intentionally different commit-on-error/abstention semantics untouched. Do not modify the low-level coordinator solely for conveniences.
-- [ ] Keep existing Group public behavior and SQL unchanged in this phase; adjust fakes/tests to exercise real default methods, not mock away their policy.
+- [x] Implement `Result.fromOptional` with lazy error supplier and tests in `ResultTests`. Add `Transactions.executeRead` and `executeWrite` default methods; verify exact outcome translation, supplier invocation, exception behavior and actual transaction completion via existing `TransactionsTests`/`RelationalTransactionE2E` fixtures.
+- [x] Replace `GroupOutcomes` usages with shared methods and remove the obsolete helper. Audit equivalent consumers elsewhere, including IAM; leave intentionally different commit-on-error/abstention semantics untouched. Do not modify the low-level coordinator solely for conveniences.
+- [x] Keep existing Group public behavior and SQL unchanged in this phase; adjust fakes/tests to exercise real default methods, not mock away their policy.
 
 **Agent checkpoint A:** Unit/architecture gates and affected transaction tests pass where available; existing Group outcomes remain equivalent; record actual physical-transaction evidence or deferred gate. Self-review and publish patch.
+
+**Checkpoint A evidence:** `mvn -B -ntp -o -Dmaven.repo.local=$MAVEN_REPO -Punit-tests -DtestParallelism=16 clean verify` passed (533 Unit tests, 0 failures/errors/skips, including module verification and compiled database tests). The full engineering review checklist was applied: (low) mechanical wrapper removal left trailing whitespace and uneven line wrapping; corrected. (review finding) Existing IAM result-returning callbacks deliberately use abstention or commit-on-error, so migrating them would change policy; retained the explicit outcomes. Existing Group tests assert exact decision values; new tests assert laziness, non-null inputs, callback invocation and rollback behavior; the new relational transaction test compiles but requires PostgreSQL to execute. No product SQL or public Group behavior changed. Source encoding and diff checks included in the checkpoint.
 
 ## Phase B - Domain authorization and read simplification
 
