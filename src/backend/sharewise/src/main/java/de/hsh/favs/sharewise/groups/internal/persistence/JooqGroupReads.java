@@ -2,7 +2,6 @@ package de.hsh.favs.sharewise.groups.internal.persistence;
 
 import static de.hsh.favs.sharewise.groups.internal.persistence.generated.Tables.GROUPS_;
 import static de.hsh.favs.sharewise.groups.internal.persistence.generated.Tables.GROUP_MEMBERS;
-import static de.hsh.favs.sharewise.groups.internal.persistence.generated.Tables.USERS;
 
 import de.hsh.favs.sharewise.groups.internal.application.group.GroupDetails;
 import de.hsh.favs.sharewise.groups.internal.application.group.GroupReadPort;
@@ -41,21 +40,13 @@ class JooqGroupReads implements GroupReadPort {
     }
 
     @Override
-    public Optional<List<GroupSummary>> listForMember(UUID userId) {
+    public List<GroupSummary> listForMember(UUID userId) {
         Objects.requireNonNull(userId, "userId");
         Result<Record5<UUID, String, String, Integer, GroupRole>> rows = database.dsl()
             .select(GROUPS_.ID, GROUPS_.NAME, GROUPS_.DESCRIPTION, GroupProjections.MEMBER_COUNT, MEMBERSHIP_ROLE)
-            .from(USERS).leftJoin(MEMBERSHIP).on(MEMBERSHIP.USER_ID.eq(USERS.ID))
-            .leftJoin(GROUPS_).on(GROUPS_.ID.eq(MEMBERSHIP.GROUP_ID))
-            .where(USERS.ID.eq(userId)).orderBy(DSL.lower(GROUPS_.NAME), GROUPS_.ID).fetch();
-        if (rows.isEmpty()) {
-            return Optional.empty();
-        }
-        // A known user with no memberships contributes exactly one null group row.
-        if (rows.getFirst().get(GROUPS_.ID) == null) {
-            return Optional.of(List.of());
-        }
-        return Optional.of(rows.map(row -> GroupProjections.summary(row, MEMBERSHIP_ROLE)));
+            .from(MEMBERSHIP).join(GROUPS_).on(GROUPS_.ID.eq(MEMBERSHIP.GROUP_ID))
+            .where(MEMBERSHIP.USER_ID.eq(userId)).orderBy(DSL.lower(GROUPS_.NAME), GROUPS_.ID).fetch();
+        return rows.map(row -> GroupProjections.summary(row, MEMBERSHIP_ROLE));
     }
 
     @Override

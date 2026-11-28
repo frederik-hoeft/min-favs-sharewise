@@ -4,7 +4,7 @@ import de.hsh.favs.sharewise.groups.GroupAuthorizationPort;
 import de.hsh.favs.sharewise.groups.GroupAuthorizationVerificationFailure;
 import de.hsh.favs.sharewise.groups.VerifiedGroupMembership;
 import de.hsh.favs.sharewise.groups.internal.application.GroupFailure;
-import de.hsh.favs.sharewise.groups.internal.application.access.CallerAdmission;
+import de.hsh.favs.sharewise.identity.IdentityContext;
 import de.hsh.favs.sharewise.groups.internal.application.membership.GroupAccess;
 import de.hsh.favs.sharewise.groups.internal.application.membership.GroupMembershipLookupUnavailable;
 import de.hsh.favs.sharewise.shared.infra.transactions.TransactionOutcome;
@@ -24,14 +24,14 @@ import org.springframework.stereotype.Component;
 @Scope("operation")
 final class LocalGroupAuthorizationPort implements GroupAuthorizationPort {
     private static final Logger LOG = LoggerFactory.getLogger(LocalGroupAuthorizationPort.class);
-    private final CallerAdmission admission;
+    private final IdentityContext identity;
     private final GroupAccess access;
     private final Transactions transactions;
     private final Clock clock;
 
-    LocalGroupAuthorizationPort(CallerAdmission admission, GroupAccess access, Transactions transactions,
+    LocalGroupAuthorizationPort(IdentityContext identity, GroupAccess access, Transactions transactions,
             @Qualifier("groupAuthorizationClock") Clock clock) {
-        this.admission = Objects.requireNonNull(admission);
+        this.identity = Objects.requireNonNull(identity);
         this.access = Objects.requireNonNull(access);
         this.transactions = Objects.requireNonNull(transactions);
         this.clock = Objects.requireNonNull(clock);
@@ -39,7 +39,7 @@ final class LocalGroupAuthorizationPort implements GroupAuthorizationPort {
 
     @Override
     public Result<VerifiedGroupMembership, GroupAuthorizationVerificationFailure> verifyCurrent(UUID groupId) {
-        UUID userId = admission.requireAuthenticated();
+        UUID userId = identity.requireUserId();
         Objects.requireNonNull(groupId, "groupId");
         // Transactions rejects nested or unrelated active segments. The role read follows the root lock.
         return transactions.execute(() -> {
@@ -56,7 +56,6 @@ final class LocalGroupAuthorizationPort implements GroupAuthorizationPort {
 
     private static GroupAuthorizationVerificationFailure failure(GroupFailure failure) {
         return switch (failure) {
-            case GroupFailure.UnknownUser ignored -> GroupAuthorizationVerificationFailure.UNKNOWN_USER;
             case GroupFailure.GroupNotFound ignored -> GroupAuthorizationVerificationFailure.INELIGIBLE;
             default -> throw new IllegalStateException("Unexpected authoritative membership outcome");
         };

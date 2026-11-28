@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 class ResultTests {
@@ -51,6 +53,30 @@ class ResultTests {
             throw new AssertionError("step must not run after an error");
         }));
         assertThrows(NullPointerException.class, () -> ok.flatMap(value -> null));
+    }
+
+    @Test
+    void optionalConversionSuppliesErrorOnlyOnEmpty() {
+        AtomicInteger calls = new AtomicInteger();
+        Result<CharSequence, SampleError> present = Result.fromOptional(Optional.of("found"), () -> {
+            calls.incrementAndGet();
+            return SampleError.NOT_FOUND;
+        });
+        assertEquals(Result.ok("found"), present);
+        assertEquals(0, calls.get());
+        Result<String, SampleError> absent = Result.fromOptional(Optional.empty(), () -> {
+            calls.incrementAndGet();
+            return SampleError.NOT_FOUND;
+        });
+        assertEquals(Result.err(SampleError.NOT_FOUND), absent);
+        assertEquals(1, calls.get());
+    }
+
+    @Test
+    void optionalConversionRejectsNullArgumentsAndErrors() {
+        assertThrows(NullPointerException.class, () -> Result.fromOptional(null, () -> SampleError.NOT_FOUND));
+        assertThrows(NullPointerException.class, () -> Result.fromOptional(Optional.of("found"), null));
+        assertThrows(NullPointerException.class, () -> Result.fromOptional(Optional.empty(), () -> null));
     }
 
     @Test

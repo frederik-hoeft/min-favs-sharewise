@@ -2,7 +2,6 @@ package de.hsh.favs.sharewise.groups.internal.persistence;
 
 import static de.hsh.favs.sharewise.groups.internal.persistence.generated.Tables.GROUPS_;
 import static de.hsh.favs.sharewise.groups.internal.persistence.generated.Tables.GROUP_MEMBERS;
-import static de.hsh.favs.sharewise.groups.internal.persistence.generated.Tables.USERS;
 import static de.hsh.favs.sharewise.groups.internal.persistence.generated.enums.GroupRole.admin;
 import static de.hsh.favs.sharewise.groups.internal.persistence.generated.enums.GroupRole.member;
 
@@ -31,11 +30,6 @@ final class GroupProjections {
             DSL.selectCount().from(COUNTED).where(COUNTED.GROUP_ID.eq(GROUPS_.ID))).as("member_count");
 
     private GroupProjections() {
-    }
-
-    /** Local existence predicate for aggregate root selection, not group authorization. */
-    static Condition knownUser(UUID userId) {
-        return DSL.exists(DSL.selectOne().from(USERS).where(USERS.ID.eq(userId)));
     }
 
     /** Membership predicate for the enclosing group row, evaluated before lock acquisition. */

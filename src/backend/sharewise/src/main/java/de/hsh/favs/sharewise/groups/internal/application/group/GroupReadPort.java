@@ -7,8 +7,8 @@ import java.util.UUID;
 /** Member-scoped group projections. */
 public interface GroupReadPort {
 
-    /** Groups ordered by case-insensitive name then ID; absent only for an unknown local user. */
-    Optional<List<GroupSummary>> listForMember(UUID userId);
+    /** Groups ordered by case-insensitive name then ID; empty when the caller has no memberships. */
+    List<GroupSummary> listForMember(UUID userId);
 
     /** The group if it exists and the user is a member; otherwise empty. */
     Optional<GroupDetails> findForMember(UUID groupId, UUID userId);
