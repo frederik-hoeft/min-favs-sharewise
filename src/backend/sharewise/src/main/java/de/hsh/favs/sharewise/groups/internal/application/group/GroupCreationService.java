@@ -38,7 +38,8 @@ public class GroupCreationService {
                 Result.err(new GroupFailure.InvalidMetadata(violations));
             case Result.Ok<GroupMetadata, List<MetadataViolation>>(GroupMetadata valid) -> transactions.executeWrite(() ->
                 admission.admit()
-                    .map(caller -> groups.createWithAdministrator(caller.userId(), valid)));
+                    .flatMap(caller -> groups.createWithAdministrator(caller.userId(), valid)
+                        .mapError(CallerAdmission::terminalFailure)));
         };
     }
 }

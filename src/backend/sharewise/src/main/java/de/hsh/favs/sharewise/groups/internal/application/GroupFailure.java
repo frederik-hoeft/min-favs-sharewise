@@ -5,7 +5,7 @@ import java.util.List;
 import de.hsh.favs.sharewise.shared.validation.ValidationErrors;
 
 /** Expected, typed outcomes that end a Group operation without changing persistent state. */
-public sealed interface GroupFailure {
+public sealed interface GroupFailure extends GroupWriteFailure {
 
     /** The submitted metadata violates one or more field rules. */
     record InvalidMetadata(List<MetadataViolation> violations) implements GroupFailure {

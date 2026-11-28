@@ -1,5 +1,7 @@
 package de.hsh.favs.sharewise.groups.internal.application;
 
+import de.hsh.favs.sharewise.shared.result.Result;
+import de.hsh.favs.sharewise.groups.internal.application.membership.MembershipInsertion;
 import de.hsh.favs.sharewise.groups.internal.application.access.GroupLockPort;
 import de.hsh.favs.sharewise.groups.internal.application.access.GroupUserRegistry;
 import de.hsh.favs.sharewise.groups.internal.application.access.LockedGroup;
@@ -40,6 +42,7 @@ final class InMemoryGroups implements GroupUserRegistry, GroupCreationPort, Grou
     private final Map<UUID, Map<UUID, UUID>> membershipIds = new LinkedHashMap<>();
     private final List<String> calls = new ArrayList<>();
     private int writes;
+    private boolean missNextMembership;
 
     synchronized void reset() {
         users.clear();
@@ -47,6 +50,7 @@ final class InMemoryGroups implements GroupUserRegistry, GroupCreationPort, Grou
         membershipIds.clear();
         calls.clear();
         writes = 0;
+        missNextMembership = false;
     }
 
     /** Seeds a group with explicit memberships, bypassing the services. */
@@ -64,6 +68,10 @@ final class InMemoryGroups implements GroupUserRegistry, GroupCreationPort, Grou
 
     synchronized Optional<StoredGroup> stored(UUID groupId) {
         return Optional.ofNullable(groups.get(groupId)).map(StoredGroup::copy);
+    }
+
+    synchronized void missNextMembership() {
+        missNextMembership = true;
     }
 
     synchronized void clearCalls() {
@@ -100,14 +108,14 @@ final class InMemoryGroups implements GroupUserRegistry, GroupCreationPort, Grou
     }
 
     @Override
-    public synchronized GroupDetails createWithAdministrator(UUID creatorId, GroupMetadata metadata) {
+    public synchronized Result<GroupDetails, GroupWriteFailure> createWithAdministrator(UUID creatorId, GroupMetadata metadata) {
         calls.add("create");
         if (!users.contains(creatorId)) {
-            throw new IllegalStateException("simulated foreign-key violation for unknown creator");
+            return Result.err(new MissingCallerProjection(creatorId));
         }
         writes++;
         UUID id = seedGroup(metadata, 0, Map.of(creatorId, GroupRole.ADMIN));
-        return details(groups.get(id), creatorId);
+        return Result.ok(details(groups.get(id), creatorId));
     }
 
     @Override
@@ -138,11 +146,8 @@ final class InMemoryGroups implements GroupUserRegistry, GroupCreationPort, Grou
             .map(group -> new LockedGroup(group.id(), group.version()));
     }
 
-    synchronized Optional<LockedGroup> lockGroupForRedemption(UUID groupId, UUID userId) {
+    synchronized Optional<LockedGroup> lockGroupForRedemption(UUID groupId) {
         calls.add("redemptionLock");
-        if (!users.contains(userId)) {
-            return Optional.empty();
-        }
         return Optional.ofNullable(groups.get(groupId)).map(group -> new LockedGroup(group.id(), group.version()));
     }
 
@@ -205,13 +210,21 @@ final class InMemoryGroups implements GroupUserRegistry, GroupCreationPort, Grou
     }
 
     @Override
-    public synchronized void addMember(LockedGroup group, UUID userId) {
+    public synchronized Result<MembershipInsertion, GroupWriteFailure> addMember(LockedGroup group, UUID userId) {
+        calls.add("addMember");
+        if (missNextMembership) {
+            missNextMembership = false;
+            return Result.err(new MissingCallerProjection(userId));
+        }
+        if (!users.contains(userId)) {
+            return Result.err(new MissingCallerProjection(userId));
+        }
         if (groups.get(group.id()).members().containsKey(userId)) {
             throw new IllegalStateException("Membership already exists");
         }
         addMembership(group.id(), userId, GroupRole.MEMBER);
-        calls.add("addMember");
         writes++;
+        return Result.ok(MembershipInsertion.ADDED);
     }
 
     synchronized void addMembership(UUID groupId, UUID userId, GroupRole role) {

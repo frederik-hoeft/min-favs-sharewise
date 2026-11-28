@@ -1,5 +1,7 @@
 package de.hsh.favs.sharewise.groups.internal.application.access;
 
+import de.hsh.favs.sharewise.groups.internal.application.GroupWriteFailure;
+import de.hsh.favs.sharewise.groups.internal.application.MissingCallerProjection;
 import de.hsh.favs.sharewise.groups.internal.application.GroupFailure;
 import de.hsh.favs.sharewise.identity.IdentityContext;
 import de.hsh.favs.sharewise.shared.result.Result;
@@ -30,6 +32,14 @@ public class CallerAdmission {
             return Result.err(new GroupFailure.UnknownUser());
         }
         return Result.ok(new AdmittedCaller(userId));
+    }
+
+    /** Temporary compatibility mapping until reconciliation is installed. */
+    public static GroupFailure terminalFailure(GroupWriteFailure failure) {
+        return switch (failure) {
+            case GroupFailure terminal -> terminal;
+            case MissingCallerProjection missing -> new GroupFailure.UnknownUser();
+        };
     }
 
     /** An authenticated caller registered in {@code groups.users}. */

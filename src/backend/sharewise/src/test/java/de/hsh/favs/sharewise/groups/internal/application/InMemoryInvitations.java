@@ -43,8 +43,8 @@ final class InMemoryInvitations implements GroupInvitationPort {
                 now, group.metadata().name().value())));
     }
 
-    @Override public Optional<LockedGroup> lockGroupForRedemption(UUID selector, UUID userId) {
-        return Optional.ofNullable(entries.get(selector)).flatMap(entry -> groups.lockGroupForRedemption(entry.groupId(), userId));
+    @Override public Optional<LockedGroup> lockGroupForRedemption(UUID selector) {
+        return Optional.ofNullable(entries.get(selector)).flatMap(entry -> groups.lockGroupForRedemption(entry.groupId()));
     }
 
     @Override public Optional<InvitationListing> listForMember(UUID groupId, UUID userId) {

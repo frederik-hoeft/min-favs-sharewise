@@ -114,6 +114,18 @@ class GroupInvitationServiceTests {
         assertEquals(List.of("lock", "role", "revokeInvitation"), groups.calls());
     }
 
+    @Test void conditionalMembershipMissRollsBackWithoutConsumingInvitation() {
+        CreatedInvitation link = create(null, 2);
+        groups.missNextMembership();
+        groups.clearCalls();
+        transactions.reset();
+        assertEquals(Result.err(new GroupFailure.UnknownUser()), call(OUTSIDER, service -> service.redeem(link.token().value())));
+        assertEquals(List.of("isKnown", "previewContext", "redemptionLock", "redemptionContext", "addMember"), groups.calls());
+        assertEquals(List.of(TransactionDecision.ROLLBACK), transactions.decisions());
+        assertFalse(groups.stored(group).orElseThrow().members().containsKey(OUTSIDER));
+        assertEquals(0, ok(call(ADMIN, service -> service.list(group))).getFirst().useCount());
+    }
+
     @Test void invalidConstraintsFailWithoutIssuingAnInvitation() {
         Result<CreatedInvitation, GroupFailure> result = call(ADMIN, service ->
             service.create(new CreateInvitationCommand(group, invitations.now, 0)));

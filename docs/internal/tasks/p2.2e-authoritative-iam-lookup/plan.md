@@ -1,6 +1,6 @@
 # P2.2e: Implementation plan
 
-**Status:** Specification and plan approved by maintainer; autonomous implementation authorized. Phases A–B agent-verified; real database gates outstanding. [Specification](specification.md) · [AI development workflow](../../../development/ai-development-workflow.md) · [Patch exchange and recovery](../../../development/chatgpt-development-workflow.md#autonomous-patch-exchange-and-recovery).
+**Status:** Specification and plan approved by maintainer; autonomous implementation authorized. Phases A–C agent-verified; real database gates outstanding. [Specification](specification.md) · [AI development workflow](../../../development/ai-development-workflow.md) · [Patch exchange and recovery](../../../development/chatgpt-development-workflow.md#autonomous-patch-exchange-and-recovery).
 
 ## Baseline, authorization and prerequisites
 
@@ -66,12 +66,14 @@ In `src/frontend`, after strict offline `npm ci --offline --include=optional --n
 
 **Requirements:** R4 and R3 mutation ordering; T08–T11, T18 (adapter part). **Prerequisite:** B.
 
-- [ ] Establish Group-internal `GroupWriteFailure` with the existing `GroupFailure` subtype and typed missing-caller marker, using `Result` throughout the opt-in port contracts. Keep public application return types terminal. Use a non-null membership-insertion success marker rather than a null success payload. Adapt in-memory ports and all direct callers, including fixtures, with explicit result handling.
-- [ ] Implement shared operation-oriented conditional membership insertion for `JooqGroupCreation` and `JooqGroupMemberships`, using `INSERT ... SELECT` from the local registry with no conflict suppression. Preserve role, group projection and DB constraints; detect zero, one and unexpected counts distinctly. Ensure failed insertion never commits the provisional group or consumes an invitation use.
-- [ ] Remove redemption's local-user filter from the root-lock query and preserve nonlocking screen plus post-lock revalidation. Keep the existing transitional write admission check until D, and map any typed miss to the old terminal unknown-user rejection with rollback as a temporary compatibility path. No new authority or replay in C.
-- [ ] Add focused persistence and fake-port tests for conditional insertion, zero-row rollback, duplicate/other constraint propagation and the invitation consumption ordering; test role/row-count invariants against actual PostgreSQL at the applicable gate.
+- [x] Establish Group-internal `GroupWriteFailure` with the existing `GroupFailure` subtype and typed missing-caller marker, using `Result` throughout the opt-in port contracts. Keep public application return types terminal. Use a non-null membership-insertion success marker rather than a null success payload. Adapt in-memory ports and all direct callers, including fixtures, with explicit result handling.
+- [x] Implement shared operation-oriented conditional membership insertion for `JooqGroupCreation` and `JooqGroupMemberships`, using `INSERT ... SELECT` from the local registry with no conflict suppression. Preserve role, group projection and DB constraints; detect zero, one and unexpected counts distinctly. Ensure failed insertion never commits the provisional group or consumes an invitation use.
+- [x] Remove redemption's local-user filter from the root-lock query and preserve nonlocking screen plus post-lock revalidation. Keep the existing transitional write admission check until D, and map any typed miss to the old terminal unknown-user rejection with rollback as a temporary compatibility path. No new authority or replay in C.
+- [x] Add focused persistence and fake-port tests for conditional insertion, zero-row rollback, duplicate/other constraint propagation and the invitation consumption ordering; test role/row-count invariants against actual PostgreSQL at the applicable gate.
 
 **Agent checkpoint C:** Conditional mutation semantics and reusable type contract are present, intermediate application operations remain safe and buildable, no recovery marker escapes. Self-review and publish patch.
+
+**Checkpoint C evidence:** Offline Unit/architecture `-Punit-tests -DtestParallelism=16 verify` passed (535 tests, zero failures/errors/skips), including a controlled conditional membership miss through redemption with rollback and zero use consumption. The shared insert returns only zero/one typed outcomes without conflict suppression. All adapter/physical rollback tests compile; actual PostgreSQL execution remains pending, including enum binding, duplicate and unrelated FK propagation. Review found (medium) the original direct fake test did not exercise service-level consumption ordering; replaced it with a controlled write miss and assertions on rollback, membership and use count. (Low) direct port fixtures risked committing typed failures; adapted success fixtures to unwrap and asserted rollback explicitly for the miss. No marker escapes the intermediate service API. Reviewed SQL shape and preserved root lock/fresh read.
 
 ## Phase D - Authoritative cache-aside and operation integration
 

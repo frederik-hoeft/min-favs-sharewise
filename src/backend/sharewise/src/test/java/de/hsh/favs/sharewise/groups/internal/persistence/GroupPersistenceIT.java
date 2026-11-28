@@ -1,5 +1,8 @@
 package de.hsh.favs.sharewise.groups.internal.persistence;
 
+import static de.hsh.favs.sharewise.groups.internal.persistence.GroupE2ESupport.ok;
+import de.hsh.favs.sharewise.groups.internal.application.MissingCallerProjection;
+import de.hsh.favs.sharewise.shared.result.Result;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -21,6 +24,7 @@ import de.hsh.favs.sharewise.groups.internal.application.invitation.InvitationSu
 import de.hsh.favs.sharewise.groups.internal.application.membership.GroupMember;
 import de.hsh.favs.sharewise.groups.internal.application.membership.GroupMembershipPort;
 import de.hsh.favs.sharewise.groups.internal.application.membership.MembershipChangeContext;
+import de.hsh.favs.sharewise.groups.internal.application.membership.MembershipInsertion;
 import de.hsh.favs.sharewise.groups.internal.domain.GroupDescription;
 import de.hsh.favs.sharewise.groups.internal.domain.GroupMetadata;
 import de.hsh.favs.sharewise.groups.internal.domain.GroupName;
@@ -83,7 +87,7 @@ class GroupPersistenceIT extends IntegrationTestBase {
 
             GroupDetails created = transactions.execute(() -> {
                 users.provision(creator);
-                return TransactionOutcome.commit(creation.createWithAdministrator(creator, metadata));
+                return TransactionOutcome.commit(ok(creation.createWithAdministrator(creator, metadata)));
             });
 
             assertEquals(metadata.name().value(), created.name());
@@ -101,15 +105,53 @@ class GroupPersistenceIT extends IntegrationTestBase {
     }
 
     @Test
-    void creationForAnUnknownCreatorViolatesTheMembershipForeignKey() {
+    void creationForAnUnknownCreatorReportsMissingProjectionAndRequestsRollback() {
         runTransactionTest((transactions, scope) -> {
             GroupCreationPort creation = scope.resolve(GroupCreationPort.class);
 
-            RuntimeException failure = assertThrows(RuntimeException.class, () -> transactions.execute(() ->
-                TransactionOutcome.commit(creation.createWithAdministrator(UUID.randomUUID(), TRIP))));
+            UUID unknown = UUID.randomUUID();
+            assertEquals(Result.err(new MissingCallerProjection(unknown)),
+                transactions.executeWrite(() -> creation.createWithAdministrator(unknown, TRIP)));
+            assertEquals(TransactionDecision.ROLLBACK, scope.observation().requestedDecision());
+        });
+    }
 
-            assertEquals("23503", sqlState(failure));
-            assertEquals(failure, scope.observation().failure());
+    @Test
+    void conditionalMembershipInsertionDistinguishesMissingAndAdded() {
+        runTransactionTest((transactions, scope) -> {
+            GroupUserRegistry users = scope.resolve(GroupUserRegistry.class);
+            GroupCreationPort creation = scope.resolve(GroupCreationPort.class);
+            GroupMembershipPort members = scope.resolve(GroupMembershipPort.class);
+            UUID admin = UUID.randomUUID();
+            UUID caller = UUID.randomUUID();
+            transactions.execute(() -> {
+                users.provision(admin);
+                GroupDetails group = ok(creation.createWithAdministrator(admin, TRIP));
+                LockedGroup locked = new LockedGroup(group.id(), group.version());
+                assertEquals(Result.err(new MissingCallerProjection(caller)), members.addMember(locked, caller));
+                users.provision(caller);
+                assertEquals(Result.ok(MembershipInsertion.ADDED), members.addMember(locked, caller));
+                assertEquals(GroupRole.MEMBER, members.memberForUser(locked, caller).orElseThrow().role());
+                return TransactionOutcome.commit(true);
+            });
+        });
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true, 23505", "false, 23503"})
+    void conditionalInsertDoesNotSuppressOtherConstraintFailures(boolean duplicate, String expectedState) {
+        runTransactionTest((transactions, scope) -> {
+            GroupUserRegistry users = scope.resolve(GroupUserRegistry.class);
+            GroupCreationPort creation = scope.resolve(GroupCreationPort.class);
+            GroupMembershipPort members = scope.resolve(GroupMembershipPort.class);
+            UUID admin = UUID.randomUUID();
+            RuntimeException failure = assertThrows(RuntimeException.class, () -> transactions.execute(() -> {
+                users.provision(admin);
+                GroupDetails group = ok(creation.createWithAdministrator(admin, TRIP));
+                LockedGroup locked = new LockedGroup(duplicate ? group.id() : UUID.randomUUID(), 0);
+                return TransactionOutcome.commit(members.addMember(locked, admin));
+            }));
+            assertEquals(expectedState, sqlState(failure));
         });
     }
 
@@ -128,10 +170,10 @@ class GroupPersistenceIT extends IntegrationTestBase {
                 users.provision(alice);
                 users.provision(bob);
                 users.provision(loner);
-                UUID beta = creation.createWithAdministrator(alice, metadata("beta", "second")).id();
-                UUID alpha = creation.createWithAdministrator(alice, metadata("Alpha", null)).id();
-                UUID gamma = creation.createWithAdministrator(bob, metadata("Gamma", null)).id();
-                creation.createWithAdministrator(bob, metadata("Bob only", null));
+                UUID beta = ok(creation.createWithAdministrator(alice, metadata("beta", "second"))).id();
+                UUID alpha = ok(creation.createWithAdministrator(alice, metadata("Alpha", null))).id();
+                UUID gamma = ok(creation.createWithAdministrator(bob, metadata("Gamma", null))).id();
+                ok(creation.createWithAdministrator(bob, metadata("Bob only", null)));
                 GroupTestFixture.addMember(jooq.dsl(), gamma, alice, GroupRole.MEMBER);
                 assertEquals(List.of(), reads.listForMember(UUID.randomUUID()));
                 List<GroupSummary> aliceGroups = reads.listForMember(alice);
@@ -160,7 +202,7 @@ class GroupPersistenceIT extends IntegrationTestBase {
             List<UUID> ordered = transactions.execute(() -> {
                 users.provision(user);
                 for (String name : List.of("same", "Same", "SAME")) {
-                    creation.createWithAdministrator(user, metadata(name, null));
+                    ok(creation.createWithAdministrator(user, metadata(name, null)));
                 }
                 return TransactionOutcome.commit(reads.listForMember(user).stream().map(GroupSummary::id).toList());
             });
@@ -183,8 +225,8 @@ class GroupPersistenceIT extends IntegrationTestBase {
             transactions.execute(() -> {
                 users.provision(alice);
                 users.provision(bob);
-                UUID group = creation.createWithAdministrator(alice, TRIP).id();
-                UUID foreign = creation.createWithAdministrator(bob, TRIP).id();
+                UUID group = ok(creation.createWithAdministrator(alice, TRIP)).id();
+                UUID foreign = ok(creation.createWithAdministrator(bob, TRIP)).id();
                 GroupTestFixture.addMember(jooq.dsl(), group, bob, GroupRole.MEMBER);
                 GroupWorkspace snapshot = reads.findWorkspace(group, bob).orElseThrow();
                 assertEquals(2, snapshot.group().memberCount());
@@ -245,7 +287,7 @@ class GroupPersistenceIT extends IntegrationTestBase {
                 users.provision(admin);
                 users.provision(member);
                 users.provision(outsider);
-                UUID group = creation.createWithAdministrator(admin, TRIP).id();
+                UUID group = ok(creation.createWithAdministrator(admin, TRIP)).id();
                 GroupTestFixture.addMember(actual.dsl(), group, member, GroupRole.MEMBER);
                 assertEquals(1, reads.listForMember(admin).size());
                 assertEquals(1, statements.getAndSet(0));
@@ -287,9 +329,9 @@ class GroupPersistenceIT extends IntegrationTestBase {
                 assertEquals(1, statements.getAndSet(0));
                 assertEquals(TRIP.name().value(), invitations.previewContext(material.selector()).orElseThrow().groupName());
                 assertEquals(1, statements.getAndSet(0));
-                assertEquals(Optional.empty(), invitations.lockGroupForRedemption(material.selector(), unknown));
+                assertEquals(Optional.empty(), invitations.lockGroupForRedemption(UUID.randomUUID()));
                 assertEquals(1, statements.getAndSet(0));
-                LockedGroup redemptionLock = invitations.lockGroupForRedemption(material.selector(), outsider).orElseThrow();
+                LockedGroup redemptionLock = invitations.lockGroupForRedemption(material.selector()).orElseThrow();
                 assertEquals(locked, redemptionLock);
                 assertEquals(1, statements.getAndSet(0));
                 InvitationRedemptionContext redemption = invitations.redemptionContext(redemptionLock, material.selector(), outsider).orElseThrow();
@@ -319,7 +361,7 @@ class GroupPersistenceIT extends IntegrationTestBase {
                 users.provision(admin);
                 users.provision(member);
                 users.provision(stranger);
-                GroupDetails created = creation.createWithAdministrator(admin, TRIP);
+                GroupDetails created = ok(creation.createWithAdministrator(admin, TRIP));
                 GroupTestFixture.addMember(jooq.dsl(), created.id(), member, GroupRole.MEMBER);
 
                 GroupDetails seenByMember = reads.findForMember(created.id(), member).orElseThrow();
@@ -353,7 +395,7 @@ class GroupPersistenceIT extends IntegrationTestBase {
                 users.provision(admin);
                 users.provision(member);
                 users.provision(stranger);
-                UUID group = creation.createWithAdministrator(admin, metadata("Trip", "Old")).id();
+                UUID group = ok(creation.createWithAdministrator(admin, metadata("Trip", "Old"))).id();
                 GroupTestFixture.addMember(jooq.dsl(), group, member, GroupRole.MEMBER);
 
                 assertEquals(Optional.empty(), locks.lockGroupForMember(UUID.randomUUID(), admin));
@@ -391,7 +433,7 @@ class GroupPersistenceIT extends IntegrationTestBase {
             InvalidDataAccessApiUsageException failure = assertThrows(InvalidDataAccessApiUsageException.class,
                 () -> transactions.execute(() -> {
                 users.provision(admin);
-                UUID group = creation.createWithAdministrator(admin, TRIP).id();
+                UUID group = ok(creation.createWithAdministrator(admin, TRIP)).id();
                 LockedGroup stale = new LockedGroup(group, 7);
                 return TransactionOutcome.commit(mutations.replaceMetadata(stale, admin, TRIP));
             }));
@@ -435,7 +477,7 @@ class GroupPersistenceIT extends IntegrationTestBase {
 
             RuntimeException failure = assertThrows(RuntimeException.class, () -> transactions.execute(() -> {
                 users.provision(user);
-                UUID group = creation.createWithAdministrator(user, TRIP).id();
+                UUID group = ok(creation.createWithAdministrator(user, TRIP)).id();
                 DSLContext db = jooq.dsl();
                 db.execute(statement.replace("{group}", group.toString()).replace("{user}", user.toString()));
                 return TransactionOutcome.commit(true);

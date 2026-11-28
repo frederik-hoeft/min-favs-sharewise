@@ -128,7 +128,7 @@ public class GroupInvitationService {
         // Screen invalid credentials without entering the group synchronization boundary.
         // The pre-lock snapshot cannot authorize a write; revalidate after acquiring the lock.
         return validatePresentedInvitation(token)
-            .flatMap(verified -> Result.fromOptional(invitations.lockGroupForRedemption(token.selector(), userId),
+            .flatMap(verified -> Result.fromOptional(invitations.lockGroupForRedemption(token.selector()),
                 GroupFailure.InvitationUnavailable::new))
             .flatMap(group -> redeemLocked(group, userId, token));
     }
@@ -151,9 +151,10 @@ public class GroupInvitationService {
         if (context.alreadyMember()) {
             return Result.ok(new InvitationRedemption(group.id(), InvitationRedemption.Outcome.ALREADY_MEMBER));
         }
-        members.addMember(group, userId);
-        invitations.consume(group, token.selector());
-        return Result.ok(new InvitationRedemption(group.id(), InvitationRedemption.Outcome.JOINED));
+        return members.addMember(group, userId).mapError(CallerAdmission::terminalFailure).map(added -> {
+            invitations.consume(group, token.selector());
+            return new InvitationRedemption(group.id(), InvitationRedemption.Outcome.JOINED);
+        });
     }
 
     private static boolean valid(StoredInvitation invitation, Instant evaluatedAt, ApplicationToken token) {

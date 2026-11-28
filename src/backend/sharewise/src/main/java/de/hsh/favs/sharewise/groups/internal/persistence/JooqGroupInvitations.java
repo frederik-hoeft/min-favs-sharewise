@@ -70,10 +70,10 @@ class JooqGroupInvitations implements GroupInvitationPort {
     }
 
     @Override
-    public Optional<LockedGroup> lockGroupForRedemption(UUID selector, UUID userId) {
+    public Optional<LockedGroup> lockGroupForRedemption(UUID selector) {
         return database.dsl().select(GROUPS_.ID, GROUPS_.VERSION).from(GROUPS_)
             .join(INVITATIONS).on(INVITATIONS.GROUP_ID.eq(GROUPS_.ID))
-            .where(INVITATIONS.ID.eq(selector).and(GroupProjections.knownUser(userId)))
+            .where(INVITATIONS.ID.eq(selector))
             .forUpdate().of(GROUPS_)
             .fetchOptional(row -> new LockedGroup(row.value1(), row.value2()));
     }

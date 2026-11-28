@@ -14,7 +14,9 @@ import static de.hsh.favs.sharewise.testsupport.postgres.PostgresLockWaits.await
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static de.hsh.favs.sharewise.testsupport.identity.IdentityTestFixture.anonymously;
 
+import de.hsh.favs.sharewise.groups.internal.application.MissingCallerProjection;
 import de.hsh.favs.sharewise.groups.internal.application.GroupFailure;
 import de.hsh.favs.sharewise.groups.internal.application.group.GroupCreationPort;
 import de.hsh.favs.sharewise.groups.internal.application.group.GroupDetails;
@@ -27,7 +29,6 @@ import de.hsh.favs.sharewise.groups.GroupAuthorizationPort;
 import de.hsh.favs.sharewise.groups.GroupAuthorizationVerificationFailure;
 import de.hsh.favs.sharewise.groups.VerifiedGroupMembership;
 import de.hsh.favs.sharewise.identity.UnauthenticatedCallerException;
-import static de.hsh.favs.sharewise.testsupport.identity.IdentityTestFixture.anonymously;
 import de.hsh.favs.sharewise.shared.infra.di.ServiceScopeFactory;
 import de.hsh.favs.sharewise.shared.infra.transactions.TransactionOutcome;
 import de.hsh.favs.sharewise.shared.infra.transactions.Transactions;
@@ -79,13 +80,12 @@ class GroupOperationsE2E extends E2ETestBase {
     @Test
     void aRejectedCreatorMembershipLeavesNoGroupRowBehind() {
         runTest(fixture -> {
-            RuntimeException failure = assertThrows(RuntimeException.class, () -> inOperation(fixture, scope -> {
+            UUID unknown = UUID.randomUUID();
+            assertEquals(Result.err(new MissingCallerProjection(unknown)), inOperation(fixture, scope -> {
                 GroupCreationPort creation = scope.resolve(GroupCreationPort.class);
-                return scope.resolve(Transactions.class).execute(() ->
-                    TransactionOutcome.commit(creation.createWithAdministrator(UUID.randomUUID(), metadata("Trip"))));
+                return scope.resolve(Transactions.class).executeWrite(() ->
+                    creation.createWithAdministrator(unknown, metadata("Trip")));
             }));
-
-            assertTrue(failure.getMessage().contains("group_members_user_id_fkey"), failure::toString);
             assertEquals(List.of(0L), query(fixture, "SELECT count(*) FROM groups.groups", row -> row.getLong(1)));
         }, ProductionEntityScanConfiguration.class);
     }

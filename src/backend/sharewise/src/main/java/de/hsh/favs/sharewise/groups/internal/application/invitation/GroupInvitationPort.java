@@ -14,7 +14,7 @@ public interface GroupInvitationPort {
     Optional<InvitationPreviewContext> previewContext(UUID selector);
 
     /** Locks only the selected group root after preliminary credential validation by the application. Not authorization. */
-    Optional<LockedGroup> lockGroupForRedemption(UUID selector, UUID userId);
+    Optional<LockedGroup> lockGroupForRedemption(UUID selector);
 
     /** Fresh post-lock invitation, database wall-clock time and membership existence. */
     Optional<InvitationRedemptionContext> redemptionContext(LockedGroup group, UUID selector, UUID userId);
