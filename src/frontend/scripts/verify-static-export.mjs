@@ -26,6 +26,8 @@ const routes = [
   { path: "/app/groups/view", text: "<title>Group | ShareWise</title>" },
   { path: "/app/groups/view/expenses/new", text: "<title>New expense | ShareWise</title>" },
   { path: "/app/groups/view/expenses/edit", text: "<title>Correct expense | ShareWise</title>" },
+  { path: "/app/groups/view/balances", text: "<title>Balances | ShareWise</title>" },
+  { path: "/app/groups/view/history", text: "<title>History | ShareWise</title>" },
   { path: "/app/groups/view/expenses/detail", text: "<title>Expense details | ShareWise</title>" },
   { path: "/app/dummy1", text: "This placeholder demonstrates a standard feature page" },
   { path: "/app/dummy2", text: "A second destination for validating links" },

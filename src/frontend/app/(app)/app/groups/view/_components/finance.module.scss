@@ -62,3 +62,58 @@
   text-align: center;
   font-size: var(--mantine-font-size-xs);
 }
+
+// Net financial direction is not an error: retain the public preview's indigo/neutral vocabulary.
+.amount[data-position='credit'] {
+  color: var(--sw-accent);
+}
+
+.balanceRow:not(:last-child) {
+  border-bottom: 1px solid var(--sw-border);
+  padding-bottom: var(--mantine-spacing-sm);
+}
+
+.balanceAmount {
+  min-width: 0;
+  max-width: 100%;
+  text-align: end;
+  margin-inline-start: auto;
+}
+
+.balanceTrack {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  height: 0.5rem;
+  border-radius: var(--mantine-radius-sm);
+  overflow: hidden;
+  background: var(--sw-surface-subtle);
+}
+
+.balanceHalf {
+  display: flex;
+  min-width: 0;
+}
+
+.balanceHalf + .balanceHalf {
+  border-inline-start: 1px solid var(--sw-muted);
+}
+
+.creditBar, .debitBar {
+  height: 100%;
+  border-radius: var(--mantine-radius-xs);
+}
+
+.creditBar { background: var(--sw-accent); }
+.debitBar { background: var(--sw-muted); margin-inline-start: auto; }
+
+.historyIcon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 2.25rem;
+  height: 2.25rem;
+  background: var(--sw-surface-subtle);
+  border-radius: var(--mantine-radius-md);
+  color: var(--sw-muted);
+}
+
+.historyEntry { min-width: 0; flex: 1; }

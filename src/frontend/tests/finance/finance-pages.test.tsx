@@ -6,14 +6,16 @@ import { IdentityProvider } from '@/app/identity-provider';
 import { RequireAuthentication } from '@/components/auth/RequireAuthentication';
 import { createIdentityRuntime, type IdentityRuntime } from '@/core/identity';
 import { FinanceApi } from '@/core/finance/finance-api';
-import { Money } from '@/core/finance/money';
+import { MAX_INT8, Money } from '@/core/finance/money';
 import { createApiClient } from '@/lib/api';
 import GroupViewLayout from '@/app/(app)/app/groups/view/layout';
 import ExpensesPage from '@/app/(app)/app/groups/view/page';
 import NewExpensePage from '@/app/(app)/app/groups/view/expenses/new/page';
 import DetailPage from '@/app/(app)/app/groups/view/expenses/detail/page';
 import EditExpensePage from '@/app/(app)/app/groups/view/expenses/edit/page';
-import { authenticationResponse } from '../identity/support';
+import BalancesPage from '@/app/(app)/app/groups/view/balances/page';
+import HistoryPage from '@/app/(app)/app/groups/view/history/page';
+import { authenticationResponse, SESSION_TWO } from '../identity/support';
 import { TestProviders } from '../support/TestProviders';
 import { deferred, json, problem, scriptedClient, workspace } from '../groups/support';
 import { ALICE, BOB, CHARLIE, GROUP, FinanceFixture } from './finance-fixture';
@@ -39,7 +41,7 @@ function roster(id = GROUP) {
     return { ...value, members: value.members.map((member, i) => ({ ...member, userId: [ALICE, BOB, CHARLIE][i] })) };
 }
 function page(detail = false) {
-    return <TestProviders><IdentityProvider runtime={runtime}><RequireAuthentication><GroupViewLayout>{path.endsWith('/expenses/new') ? <NewExpensePage /> : path.endsWith('/expenses/edit') ? <EditExpensePage /> : detail ? <DetailPage /> : <ExpensesPage />}</GroupViewLayout></RequireAuthentication></IdentityProvider></TestProviders>;
+    return <TestProviders><IdentityProvider runtime={runtime}><RequireAuthentication><GroupViewLayout>{path.endsWith('/expenses/new') ? <NewExpensePage /> : path.endsWith('/expenses/edit') ? <EditExpensePage /> : path.endsWith('/balances') ? <BalancesPage /> : path.endsWith('/history') ? <HistoryPage /> : detail ? <DetailPage /> : <ExpensesPage />}</GroupViewLayout></RequireAuthentication></IdentityProvider></TestProviders>;
 }
 function detailRoute(key: string) { path = '/app/groups/view/expenses/detail'; search = `id=${GROUP}&expenseKey=${key}`; }
 async function seed(name = 'Dinner', description: string | null = 'Restaurant') {
@@ -484,4 +486,134 @@ it('rejects an inconsistent post-removal ledger rather than presenting a resurre
     expect(await screen.findByText(/loaded ledger does not reflect/)).toBeVisible(); expect(screen.queryByRole('list', { name: 'Expenses' })).not.toBeInTheDocument();
     hold = undefined; await user.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByRole('heading', { name: 'No expenses yet' })).toBeVisible();
+});
+
+function balanceRoute(id = GROUP) { path = '/app/groups/view/balances'; search = `id=${id}`; }
+function historyRoute(id = GROUP) { path = '/app/groups/view/history'; search = `id=${id}`; }
+async function attributedExpense(payer: string, participant: string, amount: bigint, groupId = GROUP) {
+    fixture.callerId = payer;
+    try {
+        return await api.createExpense(groupId, { name: 'Shared costs', description: null, total: new Money(amount), participantIds: [participant], split: { strategy: 'equal' } });
+    } finally { fixture.callerId = ALICE; }
+}
+const personalBalance = () => within(screen.getByRole('region', { name: 'Your net balance' }));
+const totalExpenses = () => within(screen.getByRole('region', { name: 'Total group expenses' }));
+const remainingBalance = () => within(screen.getByRole('region', { name: 'Remaining to settle' }));
+
+describe('P4.4 group balances and financial history', () => {
+    it('shows net positions, remaining and total, not bilateral debts, including a former actor', async () => {
+        await attributedExpense(ALICE, BOB, BigInt(5000)); await attributedExpense(CHARLIE, ALICE, BigInt(4000));
+        fixture.setActor(CHARLIE, 'inactive'); balanceRoute(); const { container } = render(page());
+        const list = await screen.findByRole('list', { name: 'Group balances' });
+        expect(personalBalance().getByText('+€10.00')).toBeVisible();
+        expect(totalExpenses().getByText('€90.00')).toBeVisible();
+        expect(remainingBalance().getByText('€50.00')).toBeVisible();
+        const rows = within(list).getAllByRole('listitem');
+        expect(within(rows[0]).getByText('+€10.00')).toBeVisible();
+        expect(within(rows[1]).getByText('-€50.00')).toBeVisible();
+        expect(within(rows[2]).getByText('+€40.00')).toBeVisible();
+        expect(within(rows[2]).getByText('Former')).toBeVisible();
+        expect(screen.getByText('Net positions within the group, not amounts payable to particular participants.')).toBeVisible();
+        expect(screen.queryByText('Suggested settlements')).not.toBeInTheDocument();
+        const nav = within(screen.getByRole('navigation', { name: 'Group financial sections' }));
+        expect(nav.getByRole('link', { name: 'Balances' })).toHaveAttribute('aria-current', 'page');
+        expect(nav.getByRole('link', { name: 'History' })).toHaveAttribute('href', `/app/groups/view/history?id=${GROUP}`);
+        expect((await axe.run(container, { rules: { 'color-contrast': { enabled: false } } })).violations).toEqual([]);
+    });
+    it('distinguishes all-zero balances, empty history and an absent financial caller', async () => {
+        balanceRoute(); const view = render(page());
+        const list = await screen.findByRole('list', { name: 'Group balances' });
+        expect(personalBalance().getByText('€0.00')).toBeVisible();
+        expect(within(list).getAllByText('Settled')).toHaveLength(3);
+        expect(list.querySelectorAll('[aria-hidden="true"] [style*="width:"]')).toHaveLength(0);
+        historyRoute(); view.rerender(page()); expect(await screen.findByRole('heading', { name: 'No financial changes yet' })).toBeVisible();
+        fixture.setActor(ALICE, null); balanceRoute(); view.rerender(page());
+        expect(await screen.findByText(/Your financial actor is not yet available/)).toBeVisible();
+        expect(personalBalance().queryByText('€0.00')).not.toBeInTheDocument();
+        expect(within(screen.getByRole('list', { name: 'Group balances' })).getAllByText('Settled')).toHaveLength(2);
+    });
+    it('renders exact aggregates exceeding int8 and a bounded graph without floating point amounts', async () => {
+        await attributedExpense(ALICE, BOB, MAX_INT8); await attributedExpense(ALICE, BOB, MAX_INT8);
+        balanceRoute(); render(page()); const list = await screen.findByRole('list', { name: 'Group balances' });
+        const amount = '€184,467,440,737,095,516.14';
+        expect(personalBalance().getByText('+' + amount)).toBeVisible();
+        expect(totalExpenses().getByText(amount)).toBeVisible(); expect(remainingBalance().getByText(amount)).toBeVisible();
+        expect(within(list).getByText('-' + amount)).toBeVisible();
+        expect([...list.querySelectorAll<HTMLElement>('[aria-hidden="true"] [style*="width:"]')].map(el => el.style.width)).toEqual(['100%', '100%']);
+    });
+    it('uses the same fixture for create, correct, remove, balances and journal without exposing historical navigation', async () => {
+        creationRoute(); const view = render(page()); const user = await fillCreation();
+        await user.click(screen.getByRole('button', { name: 'Next' })); await user.click(screen.getByRole('button', { name: 'Create expense' }));
+        await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+        const key = (await api.listExpenses({ groupId: GROUP })).items[0].key;
+        balanceRoute(); view.rerender(page()); await screen.findByRole('list', { name: 'Group balances' });
+        expect(personalBalance().getByText('+€6.66')).toBeVisible(); expect(remainingBalance().getByText('€6.66')).toBeVisible();
+        editRoute(key); view.rerender(page()); const name = await screen.findByRole('textbox', { name: /^Name/ });
+        await user.clear(name); await user.type(name, 'Lunch updated');
+        const total = screen.getByRole('textbox', { name: /Total amount/ }); await user.clear(total); await user.type(total, '12.00');
+        await advanceCorrection(user); await user.click(screen.getByRole('button', { name: 'Save changes' }));
+        await waitFor(() => expect(replace).toHaveBeenCalledTimes(2));
+        balanceRoute(); view.rerender(page()); await screen.findByRole('list', { name: 'Group balances' });
+        expect(personalBalance().getByText('+€8.00')).toBeVisible(); expect(remainingBalance().getByText('€8.00')).toBeVisible();
+        detailRoute(key); view.rerender(page(true)); const dialog = await openRemoval(user);
+        await user.click(within(dialog).getByRole('button', { name: 'Remove expense' })); await waitFor(() => expect(replace).toHaveBeenCalledTimes(3));
+        balanceRoute(); view.rerender(page()); await screen.findByRole('list', { name: 'Group balances' });
+        expect(personalBalance().getByText('€0.00')).toBeVisible(); expect(totalExpenses().getByText('€0.00')).toBeVisible();
+        fixture.setState('closed');
+        const response = await fixture.fetch(`http://localhost/api/finance/v1/groups/${GROUP}/history`);
+        const wire = await response.json(); wire.items[0].createdAt = '2026-11-27T12:00:00+01:00';
+        hold = Promise.resolve(json(200, wire)); historyRoute(); view.rerender(page());
+        const journal = await screen.findByRole('list', { name: 'Financial changes' }); const rows = within(journal).getAllByRole('listitem');
+        expect(rows.map(row => within(row).getByText(/^Revision /).textContent)).toEqual(['Revision 4', 'Revision 3', 'Revision 2', 'Revision 1']);
+        expect(within(rows[0]).getByText('Group state changed to closed')).toBeVisible();
+        expect(rows[0].querySelector('time')).toHaveAttribute('datetime', '2026-11-27T12:00:00+01:00');
+        expect(within(rows[1]).getByText('Lunch updated')).toBeVisible(); expect(within(rows[1]).getByText('Expense removed')).toBeVisible();
+        expect(within(rows[2]).getByText('Lunch updated')).toBeVisible(); expect(within(rows[2]).getByText('Expense corrected')).toBeVisible();
+        expect(within(rows[3]).getByText('Lunch')).toBeVisible(); expect(within(rows[3]).getByText('Expense created')).toBeVisible();
+        expect(within(journal).queryByRole('link')).not.toBeInTheDocument(); expect(within(journal).queryByRole('button')).not.toBeInTheDocument();
+        expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+        expect(within(screen.getByRole('navigation', { name: 'Group financial sections' })).getByRole('link', { name: 'History' })).toHaveAttribute('aria-current', 'page');
+        expect((await axe.run(view.container, { rules: { 'color-contrast': { enabled: false } } })).violations).toEqual([]);
+    });
+    it('accepts a settled net projection with nonzero historical expenses', async () => {
+        await attributedExpense(ALICE, BOB, BigInt(5000));
+        const response = await fixture.fetch(`http://localhost/api/finance/v1/groups/${GROUP}/balances`); const wire = await response.json();
+        wire.remainingMinor = '0'; for (const item of wire.items) item.balanceMinor = '0';
+        hold = Promise.resolve(json(200, wire)); balanceRoute(); render(page());
+        const list = await screen.findByRole('list', { name: 'Group balances' });
+        expect(personalBalance().getByText('Your net position is settled.')).toBeVisible(); expect(totalExpenses().getByText('€50.00')).toBeVisible();
+        expect(remainingBalance().getByText('€0.00')).toBeVisible(); expect(within(list).getAllByText('Settled')).toHaveLength(3);
+    });
+    it('rejects a nonconserving projection, then retries authoritative data', async () => {
+        await attributedExpense(ALICE, BOB, BigInt(5000));
+        const response = await fixture.fetch(`http://localhost/api/finance/v1/groups/${GROUP}/balances`); const wire = await response.json(); wire.items[0].balanceMinor = '1';
+        hold = Promise.resolve(json(200, wire)); balanceRoute(); render(page());
+        const retry = await screen.findByRole('button', { name: 'Try again' });
+        expect(screen.queryByRole('list', { name: 'Group balances' })).not.toBeInTheDocument();
+        hold = undefined; await userEvent.setup().click(retry);
+        await screen.findByRole('list', { name: 'Group balances' }); expect(personalBalance().getByText('+€50.00')).toBeVisible();
+    });
+    it('discards a delayed balance from a previous group', async () => {
+        await attributedExpense(ALICE, BOB, BigInt(5000));
+        const other = '30000000-0000-4000-8000-000000000099'; fixture.addGroup(other); groups.respond('GET', groupPath(other), json(200, roster(other)));
+        const pending = deferred<Response>(); hold = pending.promise; balanceRoute(); const view = render(page()); await screen.findByText('Loading balances…');
+        hold = undefined; balanceRoute(other); view.rerender(page()); await screen.findByRole('list', { name: 'Group balances' }); expect(personalBalance().getByText('€0.00')).toBeVisible();
+        const old = await fixture.fetch(`http://localhost/api/finance/v1/groups/${GROUP}/balances`); await act(async () => pending.resolve(old));
+        expect(personalBalance().getByText('€0.00')).toBeVisible(); expect(screen.queryByText('+€50.00')).not.toBeInTheDocument();
+    });
+    it('keeps authorized organizational information when journal access is denied', async () => {
+        fixture.denied = true; groups.respond('GET', groupPath(), json(200, roster())); historyRoute(); render(page());
+        expect(await screen.findByRole('heading', { name: 'Financial access unavailable' })).toBeVisible();
+        await waitFor(() => expect(groups.requests.filter(r => r.path === groupPath())).toHaveLength(2));
+        expect(screen.getByRole('complementary', { name: 'Group information' })).toBeInTheDocument(); expect(screen.queryByRole('list', { name: 'Financial changes' })).not.toBeInTheDocument();
+    });
+    it('preserves a draft on same-session credential rotation but clears it on a different authenticated lifetime', async () => {
+        creationRoute(); render(page()); await fillCreation();
+        await act(async () => runtime.session.accept(authenticationResponse('rotated-token')));
+        expect(screen.getByRole('textbox', { name: /^Name/ })).toHaveValue('Lunch');
+        groups.respond('GET', groupPath(), json(200, roster()));
+        await act(async () => runtime.session.accept(authenticationResponse('other-token', undefined, SESSION_TWO)));
+        await waitFor(() => expect(screen.getByRole('textbox', { name: /^Name/ })).toHaveValue(''));
+        expect(mutations()).toHaveLength(0);
+    });
 });

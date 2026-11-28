@@ -178,6 +178,33 @@ describe('stateful REST fixture', () => {
         expect((await api.getHistory(context)).items.map(e => e.subject === 'expense' ? [e.kind, e.expenseName] : [])).toEqual([['delete', 'Lunch'], ['update', 'Lunch'], ['create', 'Dinner']]);
         await expect(api.getHistory(at('4'))).rejects.toMatchObject({ code: 'finance_invalid_revision' });
     });
+    it('resolves historical projections at a group coordinate between expense versions', async () => {
+        const { fixture, api } = fixtureApi();
+        const first = await api.createExpense(GROUP, equal);
+        fixture.callerId = BOB;
+        await api.createExpense(GROUP, { ...equal, name: 'Museum', total: new Money(BigInt(300)), participantIds: [ALICE] });
+        fixture.callerId = ALICE;
+        await api.correctExpense(GROUP, first.key, { ...equal, name: 'Lunch', total: new Money(BigInt(1200)), expectedRevision: first.revision });
+        await api.removeExpense(GROUP, first.key, rev('3'));
+        const zero = await api.getBalances(at('0'));
+        expect(zero.revision.toString()).toBe('0');
+        expect(zero.totalExpenses.amountMinor).toBe(BigInt(0));
+        expect(zero.items.every(a => a.balance.amountMinor === BigInt(0))).toBe(true);
+        expect((await api.getHistory(at('0'))).items).toEqual([]);
+        const previous = await api.getExpense(at('2'), first.key);
+        expect(previous.revision.toString()).toBe('2');
+        expect(previous.expense.revision.toString()).toBe('1');
+        expect(previous.expense.name).toBe('Dinner');
+        const balances = await api.getBalances(at('2'));
+        expect(balances.revision.toString()).toBe('2');
+        expect(balances.totalExpenses.amountMinor).toBe(BigInt(1300));
+        expect(balances.remaining.amountMinor).toBe(BigInt(366));
+        expect(Object.fromEntries(balances.items.map(a => [a.userId, a.balance.amountMinor.toString()]))).toEqual({ [ALICE]: '366', [BOB]: '-33', [CHARLIE]: '-333' });
+        const history = await api.getHistory(at('2'));
+        expect(history.revision.toString()).toBe('2');
+        expect(history.items.map(e => [e.revision.toString(), e.subject === 'expense' ? e.expenseName : 'group'])).toEqual([['2', 'Museum'], ['1', 'Dinner']]);
+        await expect(api.getExpense(at('4'), first.key)).rejects.toMatchObject({ code: 'finance_expense_not_found' });
+    });
     it('distinguishes unrelated writes, stale versions, and non-payer attempts without allocating failed revisions', async () => {
         const { fixture, api } = fixtureApi();
         const first = await api.createExpense(GROUP, equal);
