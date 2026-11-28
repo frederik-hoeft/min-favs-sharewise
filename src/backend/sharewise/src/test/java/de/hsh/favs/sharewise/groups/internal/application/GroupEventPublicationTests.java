@@ -4,6 +4,7 @@ import static de.hsh.favs.sharewise.testsupport.identity.IdentityTestFixture.wit
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import de.hsh.favs.sharewise.groups.GroupRole;
 import de.hsh.favs.sharewise.groups.internal.application.RecordingGroupEvents.Added;
 import de.hsh.favs.sharewise.groups.internal.application.RecordingGroupEvents.Created;
 import de.hsh.favs.sharewise.groups.internal.application.RecordingGroupEvents.Removed;
@@ -22,7 +23,6 @@ import de.hsh.favs.sharewise.groups.internal.application.membership.MembershipCh
 import de.hsh.favs.sharewise.groups.internal.application.membership.MembershipChangeStatus;
 import de.hsh.favs.sharewise.groups.internal.domain.GroupMetadata;
 import de.hsh.favs.sharewise.groups.internal.domain.GroupName;
-import de.hsh.favs.sharewise.groups.internal.domain.GroupRole;
 import de.hsh.favs.sharewise.shared.infra.di.OperationDispatcher;
 import de.hsh.favs.sharewise.shared.result.Result;
 import de.hsh.favs.sharewise.shared.test.ComponentTest;

@@ -21,6 +21,7 @@ import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
 import de.hsh.favs.sharewise.shared.infra.security.JwtIssueRequest;
 import de.hsh.favs.sharewise.shared.test.ComponentTest;
+import de.hsh.favs.sharewise.testsupport.configuration.DatabaseFreeContext;
 import de.hsh.favs.sharewise.testsupport.identity.TestAccessTokenConfiguration;
 import de.hsh.favs.sharewise.testsupport.identity.TestAccessTokens;
 import jakarta.servlet.Filter;
@@ -57,14 +58,7 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @ComponentTest
 @SpringBootTest(classes = {ShareWiseApplication.class, FullApplicationIamIngressTests.Fixture.class}, properties = {
-    "spring.autoconfigure.exclude="
-        + "org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration,"
-        + "org.springframework.boot.hibernate.autoconfigure.HibernateJpaAutoConfiguration,"
-        + "org.springframework.boot.flyway.autoconfigure.FlywayAutoConfiguration,"
-        + "org.springframework.boot.jooq.autoconfigure.JooqAutoConfiguration,"
-        // The event publication registry is database-backed infrastructure (P2.4a).
-        + "org.springframework.modulith.events.config.EventPublicationAutoConfiguration,"
-        + "org.springframework.modulith.events.jdbc.JdbcEventPublicationAutoConfiguration",
+    DatabaseFreeContext.EXCLUDE_DATABASE_AUTOCONFIGURATION,
     "spring.main.lazy-initialization=true"
 })
 @AutoConfigureMockMvc
@@ -111,6 +105,16 @@ class FullApplicationIamIngressTests {
         assertTrue(ingressPosition < authorizationPosition);
         assertEquals(0, chains.get(1).getFilters().stream()
             .filter(IamBearerIngressFilter.class::isInstance).count());
+    }
+
+    @Test
+    void distributedAuthorizationFixtureIsNotRegisteredInOrdinaryBootContext() throws Exception {
+        assertFalse(handlerMappings.getHandlerMethods().keySet().stream()
+            .flatMap(mapping -> mapping.getPatternValues().stream())
+            .anyMatch(path -> path.startsWith("/api/__test/distributed-authorization")));
+        mvc.perform(post("/api/__test/distributed-authorization/transfer/{source}", ALICE)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token()))
+            .andExpect(status().isNotFound());
     }
 
     @Test
