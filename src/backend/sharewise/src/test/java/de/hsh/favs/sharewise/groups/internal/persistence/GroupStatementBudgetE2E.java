@@ -20,23 +20,15 @@ import de.hsh.favs.sharewise.groups.internal.application.invitation.CreatedInvit
 import de.hsh.favs.sharewise.groups.internal.application.invitation.GroupInvitationService;
 import de.hsh.favs.sharewise.groups.internal.application.invitation.InvitationPreview;
 import de.hsh.favs.sharewise.groups.internal.application.invitation.InvitationRedemption;
+import de.hsh.favs.sharewise.groups.internal.persistence.GroupStatementCapture.Captured;
 import de.hsh.favs.sharewise.shared.result.Result;
 import de.hsh.favs.sharewise.testsupport.e2e.E2ETestBase;
 import de.hsh.favs.sharewise.testsupport.identity.IdentityTestConfiguration;
 import de.hsh.favs.sharewise.testsupport.postgres.ProductionEntityScanConfiguration;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.UUID;
-import java.util.function.Supplier;
-import org.jooq.ExecuteContext;
-import org.jooq.ExecuteListener;
-import org.jooq.ExecuteListenerProvider;
-import org.jooq.impl.DefaultExecuteListenerProvider;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.context.annotation.Bean;
 
 /** Counts actual jOOQ executions within dispatched application calls, excluding fixture and transaction-control SQL. */
 @Tag("e2e")
@@ -45,7 +37,7 @@ class GroupStatementBudgetE2E extends E2ETestBase {
     @Test
     void commonPathsUseOnlyTheirDomainStatements() {
         runTest(fixture -> {
-            StatementCapture capture = fixture.context().getBean(StatementCapture.class);
+            GroupStatementCapture capture = fixture.context().getBean(GroupStatementCapture.class);
             GroupTestFixture.provision(fixture, ALICE, BOB);
             UUID unknown = UUID.randomUUID();
             Captured<UUID> creation = capture.run(() -> ok(create(fixture, ALICE, "Trip")).id());
@@ -93,38 +85,12 @@ class GroupStatementBudgetE2E extends E2ETestBase {
             assertTrue(sql.get(2).startsWith("select") && sql.get(2).contains("exists"), redemption::toString);
             assertTrue(sql.get(3).startsWith("insert into") && sql.get(3).contains("select"), redemption::toString);
             assertTrue(sql.get(4).startsWith("update"), redemption::toString);
-        }, ProductionEntityScanConfiguration.class, IdentityTestConfiguration.class, CaptureConfiguration.class);
+        }, ProductionEntityScanConfiguration.class, IdentityTestConfiguration.class, GroupStatementCapture.CaptureConfiguration.class);
     }
 
     private static void assertSingleRead(Captured<?> captured) {
         assertEquals(1, captured.sql().size(), captured::toString);
         assertTrue(captured.sql().getFirst().startsWith("select"), captured::toString);
         assertFalse(captured.sql().getFirst().contains("\"users\""), captured::toString);
-    }
-
-    record Captured<T>(T value, List<String> sql) { }
-
-    static final class StatementCapture implements ExecuteListener {
-        private final ScopedValue<List<String>> statements = ScopedValue.newInstance();
-
-        <T> Captured<T> run(Supplier<T> operation) {
-            List<String> captured = new ArrayList<>();
-            T value = ScopedValue.where(statements, captured).call(operation::get);
-            return new Captured<>(value, List.copyOf(captured));
-        }
-
-        @Override public void executeStart(ExecuteContext context) {
-            if (statements.isBound()) {
-                statements.get().add(context.sql().strip().toLowerCase(Locale.ROOT));
-            }
-        }
-    }
-
-    @TestConfiguration(proxyBeanMethods = false)
-    static class CaptureConfiguration {
-        @Bean StatementCapture statementCapture() { return new StatementCapture(); }
-        @Bean ExecuteListenerProvider statementCaptureProvider(StatementCapture capture) {
-            return new DefaultExecuteListenerProvider(capture);
-        }
     }
 }

@@ -179,12 +179,14 @@ class GroupHttpE2E {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"disabled", "revoked", "expired", "wrong-session"})
+    @ValueSource(strings = {"nonexistent", "disabled", "revoked", "expired", "wrong-session"})
     void absentCallerWithIneligibleIamStateCannotCreateOrRedeem(String state) throws Exception {
         withServer(server -> {
             GroupTestFixture.provision(server.fixture(), ALICE);
             String group = server.create(ALICE, "Trip");
-            seedIam(server, BOB, state);
+            if (!state.equals("nonexistent")) {
+                seedIam(server, BOB, state);
+            }
             HttpResponse<String> invite = server.send("POST", GROUPS + "/" + group + "/invitations", ALICE, "{}");
             assertEquals(201, invite.statusCode(), invite.body());
             String body = "{\"token\":\"" + JsonPath.<String>read(invite.body(), "$.token") + "\"}";
@@ -206,6 +208,8 @@ class GroupHttpE2E {
             try (PreparedStatement user = connection.prepareStatement("""
                     INSERT INTO identity.users(id,email,normalized_email,password_hash,disabled_at)
                     VALUES (?, ?, ?, 'fixture', CASE WHEN ? THEN now() ELSE NULL END)
+                    """); PreparedStatement profile = connection.prepareStatement("""
+                    INSERT INTO identity.user_profiles(user_id, display_name) VALUES (?, 'Test user')
                     """); PreparedStatement session = connection.prepareStatement("""
                     INSERT INTO identity.sessions(id,user_id,created_at,idle_expires_at,absolute_expires_at,revoked_at)
                     VALUES (?, ?, now() - interval '1 day',
@@ -217,6 +221,8 @@ class GroupHttpE2E {
                 user.setString(3, userId + "@example.test");
                 user.setBoolean(4, state.equals("disabled"));
                 assertEquals(1, user.executeUpdate());
+                profile.setObject(1, userId);
+                assertEquals(1, profile.executeUpdate());
                 session.setObject(1, state.equals("wrong-session") ? UUID.randomUUID() : TestAccessTokens.sessionFor(userId));
                 session.setObject(2, userId);
                 session.setBoolean(3, state.equals("expired"));
@@ -257,11 +263,23 @@ class GroupHttpE2E {
         withServer(server -> {
             GroupTestFixture.provision(server.fixture(), ALICE);
             String group = server.create(ALICE, "Trip");
+            // The absent but eligible caller would be provisioned if invalid credentials reached redemption.
+            seedIam(server, BOB, "eligible");
+            HttpResponse<String> invitation = server.send("POST", GROUPS + "/" + group + "/invitations", ALICE, "{}");
+            assertEquals(201, invitation.statusCode(), invitation.body());
+            String valid = "{\"token\":\"" + JsonPath.<String>read(invitation.body(), "$.token") + "\"}";
+            String malformed = "{\"token\":\"broken\"}";
+            String preview = "/api/groups/v1/invitations/preview";
+            String redeem = "/api/groups/v1/invitations/redeem";
             List<String[]> endpoints = List.of(
                 new String[] {"POST", GROUPS, "{\"name\": \"Other\"}"},
                 new String[] {"GET", GROUPS, null},
                 new String[] {"GET", GROUPS + "/" + group, null},
-                new String[] {"PUT", GROUPS + "/" + group, "{\"name\": \"Renamed\", \"expectedVersion\": 0}"});
+                new String[] {"PUT", GROUPS + "/" + group, "{\"name\": \"Renamed\", \"expectedVersion\": 0}"},
+                new String[] {"POST", preview, valid},
+                new String[] {"POST", preview, malformed},
+                new String[] {"POST", redeem, valid},
+                new String[] {"POST", redeem, malformed});
 
             for (String[] endpoint : endpoints) {
                 // Route admission rejects a request without a credential.
@@ -271,14 +289,20 @@ class GroupHttpE2E {
                 assertEquals("Bearer", anonymous.headers().firstValue("WWW-Authenticate").orElseThrow());
 
                 // A supplied but invalid credential never becomes anonymous access.
-                for (String invalid : List.of("Bearer broken", "Bearer " + TestAccessTokens.expiredAccessToken(ALICE),
-                        "Bearer " + TestAccessTokens.wrongProfileAccessToken(ALICE), "Basic YWxpY2U6c2VjcmV0")) {
+                UUID credentialUser = endpoint[1].equals(preview) || endpoint[1].equals(redeem) ? BOB : ALICE;
+                for (String invalid : List.of("Bearer broken", "Bearer " + TestAccessTokens.expiredAccessToken(credentialUser),
+                        "Bearer " + TestAccessTokens.wrongProfileAccessToken(credentialUser), "Basic YWxpY2U6c2VjcmV0")) {
                     HttpResponse<String> rejected = server.send(endpoint[0], endpoint[1], Optional.of(invalid), endpoint[2]);
                     assertEquals(401, rejected.statusCode(), endpoint[0] + " " + endpoint[1] + " " + invalid);
                     assertEquals("invalid_credential", JsonPath.read(rejected.body(), "$.code"));
                 }
             }
             assertEquals(List.of("Trip|0"), server.groups());
+            assertEquals(List.of(ALICE.toString()), server.rows("SELECT id FROM groups.users", row -> row.getString(1)));
+            assertEquals(List.of(group + "|" + ALICE + "|admin"), server.rows(
+                "SELECT group_id, user_id, role FROM groups.group_members",
+                row -> row.getString(1) + "|" + row.getString(2) + "|" + row.getString(3)));
+            assertEquals(List.of(0), server.rows("SELECT use_count FROM groups.invitations", row -> row.getInt(1)));
         });
     }
 

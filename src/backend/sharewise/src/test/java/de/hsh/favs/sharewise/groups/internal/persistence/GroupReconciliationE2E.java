@@ -17,6 +17,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import de.hsh.favs.sharewise.groups.internal.application.GroupFailure;
+import de.hsh.favs.sharewise.groups.internal.application.MissingCallerProjection;
+import de.hsh.favs.sharewise.groups.internal.persistence.GroupStatementCapture.Captured;
 import de.hsh.favs.sharewise.groups.internal.application.group.GroupDetails;
 import de.hsh.favs.sharewise.groups.internal.application.invitation.CreateInvitationCommand;
 import de.hsh.favs.sharewise.groups.internal.application.invitation.CreatedInvitation;
@@ -27,6 +29,8 @@ import de.hsh.favs.sharewise.identity.IdentityPort;
 import de.hsh.favs.sharewise.identity.IdentityVerificationFailure;
 import de.hsh.favs.sharewise.identity.VerifiedIdentity;
 import de.hsh.favs.sharewise.identity.events.UserRegisteredV1;
+import de.hsh.favs.sharewise.shared.infra.transactions.TransactionOutcome;
+import de.hsh.favs.sharewise.shared.infra.transactions.Transactions;
 import de.hsh.favs.sharewise.shared.result.Result;
 import de.hsh.favs.sharewise.testsupport.e2e.E2ETestBase;
 import de.hsh.favs.sharewise.testsupport.execution.TestCallbacks;
@@ -50,6 +54,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -64,10 +70,94 @@ import org.springframework.orm.jpa.JpaTransactionManager;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionExecution;
 import org.springframework.transaction.TransactionExecutionListener;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-/** Real transaction boundaries and insert contention; the authority gate coordinates only the inter-segment gap. */
+/** Real transaction boundaries, statement visibility and competing identity projection writes. */
 @Tag("e2e")
 class GroupReconciliationE2E extends E2ETestBase {
+
+    @Test
+    void eventCommittedBetweenGroupAndMembershipInsertUsesTheLocalFastPath() {
+        runBoundaryScenario(fixture -> {
+            seedEligible(fixture, BOB);
+            revokeSession(fixture, BOB);
+            GroupStatementCapture capture = fixture.context().getBean(GroupStatementCapture.class);
+            CompletedSegments segments = fixture.context().getBean(CompletedSegments.class);
+            AtomicInteger completions = new AtomicInteger();
+            try (ExecutorService pool = Executors.newSingleThreadExecutor(); Hold hold = new Hold(1)) {
+                Future<Captured<Result<GroupDetails, GroupFailure>>> creation = pool.submit(() ->
+                    segments.observe(() -> capture.run(() -> create(fixture, BOB, "Trip"), sql -> {
+                        if (isInsertInto(sql, "group_members")) {
+                            hold.pause();
+                        }
+                    }), result -> completions.incrementAndGet()));
+                hold.awaitArrival("conditional membership insert");
+                assertEquals(0, completions.get(), "initial business segment must still be active");
+                assertEquals(0, gate(fixture).calls());
+                assertEquals(List.of(0L), count(fixture, "groups.users"));
+                assertEquals(List.of(0L), count(fixture, "groups.groups"), "group insert is not committed yet");
+                project(fixture, BOB);
+                assertEquals(List.of(BOB), query(fixture, "SELECT id FROM groups.users", row -> row.getObject(1, UUID.class)));
+                hold.release();
+                Captured<Result<GroupDetails, GroupFailure>> result = await(creation);
+                ok(result.value());
+                assertInitialCreationStatements(result.sql());
+                assertEquals(2, result.sql().size(), result::toString);
+            }
+            assertEquals(1, completions.get(), "one completed business segment, no provisioning or replay");
+            assertEquals(0, gate(fixture).calls(), "the revoked session must not be checked on the local fast path");
+            assertCreationState(fixture, 1);
+        });
+    }
+
+    @Test
+    void eventCommittedAfterConfirmedMissCannotBypassAuthority() {
+        runBoundaryScenario(fixture -> {
+            seedEligible(fixture, BOB);
+            revokeSession(fixture, BOB);
+            GroupStatementCapture capture = fixture.context().getBean(GroupStatementCapture.class);
+            CompletedSegments segments = fixture.context().getBean(CompletedSegments.class);
+            AtomicInteger completions = new AtomicInteger();
+            try (ExecutorService pool = Executors.newSingleThreadExecutor(); Hold hold = new Hold(1)) {
+                Future<Captured<Result<GroupDetails, GroupFailure>>> creation = pool.submit(() ->
+                    segments.observe(() -> capture.run(() -> create(fixture, BOB, "Trip")), result -> {
+                        if (completions.incrementAndGet() == 1) {
+                            assertEquals(Result.err(new MissingCallerProjection(BOB)), result);
+                            assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
+                            assertFalse(TransactionSynchronizationManager.isSynchronizationActive());
+                            hold.pause();
+                        }
+                    }));
+                hold.awaitArrival("completed initial rollback");
+                assertEquals(0, gate(fixture).calls(), "authority has not yet been invoked");
+                assertEquals(List.of(0L), count(fixture, "groups.users"));
+                assertEquals(List.of(0L), count(fixture, "groups.groups"));
+                assertEquals(List.of(0L), count(fixture, "groups.group_members"));
+                project(fixture, BOB);
+                assertEquals(List.of(BOB), query(fixture, "SELECT id FROM groups.users", row -> row.getObject(1, UUID.class)));
+                hold.release();
+                Captured<Result<GroupDetails, GroupFailure>> result = await(creation);
+                assertEquals(Result.err(new GroupFailure.IdentityIneligible()), result.value());
+                assertInitialCreationStatements(result.sql());
+                assertEquals(3, result.sql().size(), result::toString);
+                assertTrue(result.sql().get(2).startsWith("select"), result::toString);
+                assertTrue(result.sql().get(2).contains("\"identity\".\"sessions\""), result::toString);
+            }
+            assertEquals(1, gate(fixture).calls(), "a definite miss requires real IAM verification");
+            assertEquals(2, completions.get(), "only initial rollback and authority, no provisioning or replay");
+            assertCreationState(fixture, 0);
+        });
+    }
+
+    private static boolean isInsertInto(String sql, String table) {
+        return sql.startsWith("insert into \"groups\".\"" + table + "\"");
+    }
+
+    private static void assertInitialCreationStatements(List<String> sql) {
+        assertTrue(sql.size() >= 2, sql::toString);
+        assertTrue(isInsertInto(sql.get(0), "groups"), sql::toString);
+        assertTrue(isInsertInto(sql.get(1), "group_members") && sql.get(1).contains("select"), sql::toString);
+    }
 
     @Test
     void eventBetweenMissAndProvisionDoesNotAvoidRealAuthorityOrDuplicateTheProjection() {
@@ -98,11 +188,7 @@ class GroupReconciliationE2E extends E2ETestBase {
                 gate.forceUnavailable();
             } else {
                 // A registration fact is legitimate even if the caller's session was later revoked.
-                try (Connection connection = fixture.connectAsApplication(); PreparedStatement revoke =
-                        connection.prepareStatement("UPDATE identity.sessions SET revoked_at = now() WHERE id = ?")) {
-                    revoke.setObject(1, BOB);
-                    assertEquals(1, revoke.executeUpdate());
-                }
+                revokeSession(fixture, BOB);
             }
             try (ExecutorService pool = Executors.newSingleThreadExecutor(); Hold hold = gate.hold(1)) {
                 Future<Result<GroupDetails, GroupFailure>> creation = pool.submit(() -> create(fixture, BOB, "Trip"));
@@ -323,10 +409,26 @@ class GroupReconciliationE2E extends E2ETestBase {
             BoundedStatementsConfiguration.class, AuthorityConfiguration.class);
     }
 
+    private void runBoundaryScenario(TestCallbacks.Action<IntegrationTestContext> scenario) {
+        runTest(scenario, ProductionEntityScanConfiguration.class, IdentityTestConfiguration.class,
+            BoundedStatementsConfiguration.class, AuthorityConfiguration.class,
+            GroupStatementCapture.CaptureConfiguration.class, SegmentObservationConfiguration.class);
+    }
+
+    private static void revokeSession(IntegrationTestContext fixture, UUID caller) throws SQLException {
+        try (Connection connection = fixture.connectAsApplication(); PreparedStatement revoke =
+                connection.prepareStatement("UPDATE identity.sessions SET revoked_at = now() WHERE id = ?")) {
+            revoke.setObject(1, caller);
+            assertEquals(1, revoke.executeUpdate());
+        }
+    }
+
     private static void seedEligible(IntegrationTestContext fixture, UUID caller) throws SQLException {
         IntegrationTestContext.seedCommitted(fixture.database(), connection -> {
             try (PreparedStatement user = connection.prepareStatement("""
                     INSERT INTO identity.users(id,email,normalized_email,password_hash) VALUES (?,?,?,'fixture')
+                    """); PreparedStatement profile = connection.prepareStatement("""
+                    INSERT INTO identity.user_profiles(user_id, display_name) VALUES (?, 'Test user')
                     """); PreparedStatement session = connection.prepareStatement("""
                     INSERT INTO identity.sessions(id,user_id,created_at,idle_expires_at,absolute_expires_at)
                     VALUES (?, ?, now() - interval '1 minute', now() + interval '1 hour', now() + interval '2 hours')
@@ -335,6 +437,8 @@ class GroupReconciliationE2E extends E2ETestBase {
                 user.setString(2, caller + "@example.test");
                 user.setString(3, caller + "@example.test");
                 assertEquals(1, user.executeUpdate());
+                profile.setObject(1, caller);
+                assertEquals(1, profile.executeUpdate());
                 // IdentityTestConfiguration binds the same UUID as user and session.
                 session.setObject(1, caller);
                 session.setObject(2, caller);
@@ -392,6 +496,39 @@ class GroupReconciliationE2E extends E2ETestBase {
         }
     }
 
+    @TestConfiguration(proxyBeanMethods = false)
+    static class SegmentObservationConfiguration {
+        @Bean CompletedSegments completedSegments() { return new CompletedSegments(); }
+
+        @Bean @Primary @Scope("operation")
+        Transactions observedTransactions(@Qualifier("springTransactions") Transactions delegate, CompletedSegments segments) {
+            return new Transactions() {
+                @Override public <T> T execute(Supplier<TransactionOutcome<T>> operation) {
+                    T result = delegate.execute(operation);
+                    segments.completed(result);
+                    return result;
+                }
+                @Override public void markRollbackOnly() { delegate.markRollbackOnly(); }
+                @Override public boolean isRollbackOnly() { return delegate.isRollbackOnly(); }
+            };
+        }
+    }
+
+    /** Observe only the selected dispatch, after the real coordinator returns and cleans up its segment. */
+    static final class CompletedSegments {
+        private final ScopedValue<Consumer<Object>> observer = ScopedValue.newInstance();
+
+        <T> T observe(Supplier<T> operation, Consumer<Object> completed) {
+            return ScopedValue.where(observer, completed).call(operation::get);
+        }
+
+        void completed(Object result) {
+            if (observer.isBound()) {
+                observer.get().accept(result);
+            }
+        }
+    }
+
     /** Test-only boundary after a real IAM decision, before Group provisioning; no open transaction is held here. */
     static final class AuthorityGate {
         private final AtomicInteger calls = new AtomicInteger();
@@ -413,8 +550,7 @@ class GroupReconciliationE2E extends E2ETestBase {
                 ? Result.err(IdentityVerificationFailure.UNAVAILABLE) : delegate.verifyCurrent();
             Hold hold = active;
             if (hold != null) {
-                hold.arrived.countDown();
-                hold.await(hold.released, "reconciliation release");
+                hold.pause();
             }
             return result;
         }
@@ -425,7 +561,12 @@ class GroupReconciliationE2E extends E2ETestBase {
         private final CountDownLatch released = new CountDownLatch(1);
 
         Hold(int expected) { arrived = new CountDownLatch(expected); }
-        void awaitDecisions() { await(arrived, "authority decisions"); }
+        void awaitDecisions() { awaitArrival("authority decisions"); }
+        void awaitArrival(String description) { await(arrived, description); }
+        void pause() {
+            arrived.countDown();
+            await(released, "barrier release");
+        }
         void release() { released.countDown(); }
         @Override public void close() { release(); }
 
