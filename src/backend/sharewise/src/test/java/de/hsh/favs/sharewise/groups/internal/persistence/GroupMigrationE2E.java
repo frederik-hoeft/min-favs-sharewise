@@ -23,9 +23,9 @@ import org.junit.jupiter.api.Test;
 @Tag("e2e")
 class GroupMigrationE2E {
 
-    private static final String REVISION_MIGRATION = "202611261000";
+    private static final String REVISION_MIGRATION = "202611281100";
     private static final String FINANCE_BACKFILL =
-        "db/migration/platform/V202611261930__platform_bootstrap_finance_from_groups.sql";
+        "db/migration/platform/V202611281110__platform_bootstrap_finance_from_groups.sql";
 
     @Test
     void upgradesMainWithoutChangingExistingIamOrFinanceData() throws SQLException {
@@ -76,7 +76,7 @@ class GroupMigrationE2E {
     void existingGroupsStartAtMembershipRevisionOne() throws SQLException {
         try (PostgresTestDatabase database = PostgresTestDatabase.createBootstrapped()) {
             FluentConfiguration configuration = migrations(database);
-            configuration.target("202611251410").load().migrate();
+            configuration.target("202611281010").load().migrate();
 
             try (Connection app = database.connectAsApplication(); Statement sql = app.createStatement()) {
                 assertEquals("true", scalar(sql, """

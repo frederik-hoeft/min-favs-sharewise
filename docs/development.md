@@ -100,7 +100,7 @@ FROM finance.actors
 ORDER BY group_id, user_id;
 ```
 
-Each actor's `upstream_revision` is the group's membership revision of that user's last join or departure; a departed member stays as a row with `deleted = true`. Groups that existed before this integration are initialized by the migration `V202611261930` on the next start. Stop the running backend before starting the upgraded one, because Flyway migrates during startup and no Group write may happen between the initialization and the start of the new listeners. With Compose, `docker compose up -d --build` replaces the backend container in this order.
+Each actor's `upstream_revision` is the group's membership revision of that user's last join or departure; a departed member stays as a row with `deleted = true`. Groups that existed before this integration are initialized by the migration `V202611281110` on the next start. Stop the running backend before starting the upgraded one, because Flyway migrates during startup and no Group write may happen between the initialization and the start of the new listeners. With Compose, `docker compose up -d --build` replaces the backend container in this order.
 
 ### Inspect and resubmit event publications
 

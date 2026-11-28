@@ -68,7 +68,7 @@ class GroupFinanceDeliveryE2E extends E2ETestBase {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final String FINANCE_BACKFILL =
-        "db/migration/platform/V202611261930__platform_bootstrap_finance_from_groups.sql";
+        "db/migration/platform/V202611281110__platform_bootstrap_finance_from_groups.sql";
 
     /** DLV-T09: creation opens the Finance root with the owner active at revision 1. */
     @Test
