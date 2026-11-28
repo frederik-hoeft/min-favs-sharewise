@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect } from "react";
+import type { FinancialRevision } from "@/core/finance/identifiers";
 import type { GroupWorkspace } from "@/core/groups";
 
 export const GroupWorkspaceContext = createContext<GroupWorkspace | null>(null);
@@ -36,7 +37,7 @@ export function useGroupDraftGuard(dirty: boolean, busy: boolean): () => boolean
   return confirmLeave;
 }
 
-export interface FinancialAcknowledgment { readonly key: string; readonly revision: string; readonly operation: "created" | "corrected" | "removed" | "missing" }
+export interface FinancialAcknowledgment { readonly key: string; readonly revision: FinancialRevision; readonly operation: "created" | "corrected" | "removed" | "missing" }
 export const FinancialAcknowledgmentContext = createContext<{ acknowledgment: FinancialAcknowledgment | null; publish: (value: FinancialAcknowledgment | null) => void } | null>(null);
 export function useFinancialAcknowledgment() {
   const value = useContext(FinancialAcknowledgmentContext);

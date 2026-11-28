@@ -88,6 +88,15 @@ export class FinanceFixture {
         }
         if (status === null) actors.delete(actorId); else actors.set(actorId, status);
     }
+    /** Prepare a legacy persisted equal allocation before exercising the current correction contract. */
+    seedLegacyEqualShares(key: string, shares: readonly Share[], id = GROUP): void {
+        const group = this.group(id);
+        const version = group.versions.at(-1);
+        if (!version || version.key !== key || version.deleted || version.splitStrategy !== 'equal' || group.versions.filter(v => v.key === key).length !== 1) throw new Error('Expected newly seeded equal expense');
+        const originalIds = new Set(version.allocations.map(a => a.participantId));
+        if (shares.length !== originalIds.size || new Set(shares.map(a => a.participantId)).size !== shares.length || shares.some(a => !originalIds.has(a.participantId) || parseInteger(a.amountMinor) < BigInt(0)) || shares.reduce((sum, a) => sum + parseInteger(a.amountMinor), BigInt(0)) !== parseInteger(version.totalAmountMinor)) throw new Error('Invalid seeded shares');
+        group.versions[group.versions.length - 1] = { ...version, allocations: shares.map(a => ({ ...a })) };
+    }
     setState(state: FinancialState, id = GROUP): void {
         const group = this.group(id);
         const next = group.head + BigInt(1);

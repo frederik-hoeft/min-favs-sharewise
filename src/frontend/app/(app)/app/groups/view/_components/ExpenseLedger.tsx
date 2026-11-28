@@ -21,11 +21,13 @@ export function ExpenseLedger() {
     const { acknowledgment, publish } = useFinancialAcknowledgment();
     const [notice] = useState(() => acknowledgment?.operation === 'missing' || acknowledgment?.operation === 'removed' ? acknowledgment : null);
     useEffect(() => { if (notice) publish(null); }, [notice, publish]);
+    const inconsistent = notice && resource.state.status === 'ready' && (resource.state.data.revision.compareTo(notice.revision) < 0 || resource.state.data.items.some(item => item.key === notice.key));
     return <Stack gap="md">
         <Title order={2} size="h3">Expenses</Title>
         {notice && <Alert role="status" variant="light">{notice.operation === 'missing' ? 'The expense was committed but is no longer available.' : 'Expense removed.'}</Alert>}
         {resource.state.status === 'loading' ? <FinanceLoading label="Loading expenses…" />
             : resource.state.status === 'failed' ? <FinanceFailure problem={resource.state.problem} onRetry={() => void resource.reload()} />
+            : inconsistent ? <Stack><Alert role="alert">The loaded ledger does not reflect the committed financial change.</Alert><FinanceFailure problem={{ kind: 'unavailable' }} onRetry={() => void resource.reload()} /></Stack>
             : <LedgerContent data={resource.state.data} reload={() => void resource.reload()} />}
     </Stack>;
 }

@@ -6,8 +6,9 @@ import { EUR } from '@/core/finance/money';
 import { codePointCount } from '@/lib/text-validation';
 import { FinanceIdentity, useFinanceIdentities } from '../FinanceIdentity';
 import { useGroupWorkspace, useGroupDraftGuard } from '../../../_components/group-workspace-context';
-import { AllocationPreview, EqualSplitEditor, FixedSplitEditor, SplitTotals } from './SplitEditors';
+import { EqualSplitEditor, FixedSplitEditor, SplitTotals } from './SplitEditors';
 import { ParticipantPicker } from './ParticipantPicker';
+import { FinanceAllocationList } from '../FinanceAllocationList';
 import { changeParticipants, eligibleParticipants, errorStep, parseAmount, previewDraft, validateDraft, type DraftErrors, type ExpenseDraft } from './expense-draft';
 import styles from '../finance.module.scss';
 
@@ -18,6 +19,7 @@ export interface ExpenseFormProps {
     actors: readonly ActorRef[];
     payer: string;
     preceding?: ExpenseDetail;
+    reconcileEpoch?: number;
     busy: boolean;
     submitting: boolean;
     blocked: boolean;
@@ -29,12 +31,16 @@ export interface ExpenseFormProps {
 }
 
 /** One local draft; editors receive only the frozen allocation constraints and their own inputs. */
-export function ExpenseForm({ title, submitLabel, initial, actors, payer, preceding, busy, submitting, blocked, recovery, serverErrors, onDraftChange, onSubmit, onCancel }: ExpenseFormProps) {
+export function ExpenseForm({ title, submitLabel, initial, actors, payer, preceding, reconcileEpoch = 0, busy, submitting, blocked, recovery, serverErrors, onDraftChange, onSubmit, onCancel }: ExpenseFormProps) {
     const [draft, setDraft] = useState(initial);
     const [step, setStep] = useState<0 | 1 | 2>(0);
     const [errors, setErrors] = useState<DraftErrors>({});
     const [serverState, setServerState] = useState(serverErrors);
     const [focus, setFocus] = useState<string>();
+    const [seenEpoch, setSeenEpoch] = useState(reconcileEpoch);
+    if (seenEpoch !== reconcileEpoch) {
+        setSeenEpoch(reconcileEpoch); setStep(0); setErrors({}); setFocus("expense-step-heading");
+    }
     const eligible = eligibleParticipants(actors, preceding);
     const workspace = useGroupWorkspace();
     const actorIds = new Set(actors.map(a => a.userId));
@@ -96,7 +102,7 @@ export function ExpenseForm({ title, submitLabel, initial, actors, payer, preced
                     {errors.split && <Alert id="expense-split-error" tabIndex={-1} role="alert" color="red">{errors.split}</Alert>}
                 </Stack> : <Stack gap="sm">
                     <Group justify="space-between"><Text c="dimmed">Split strategy</Text><Text fw={600}>{draft.strategy === 'equal' ? 'Equal split' : 'Fixed amounts'}</Text></Group>
-                    {preview && <><AllocationPreview allocations={preview.allocations} actors={actors} identities={identities} /><SplitTotals total={preview.input.total} allocated={preview.input.total} /></>}
+                    {preview && <><FinanceAllocationList label="Allocation preview" allocations={preview.allocations} actors={actors} identities={identities} /><SplitTotals total={preview.input.total} allocated={preview.input.total} /></>}
                     <Text size="sm" c="dimmed">Review the expense before submitting. The committed allocations are confirmed by Finance.</Text>
                 </Stack>}
                 <Group justify="space-between" wrap="wrap" gap="xs">

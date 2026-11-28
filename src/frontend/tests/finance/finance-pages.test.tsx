@@ -12,6 +12,7 @@ import GroupViewLayout from '@/app/(app)/app/groups/view/layout';
 import ExpensesPage from '@/app/(app)/app/groups/view/page';
 import NewExpensePage from '@/app/(app)/app/groups/view/expenses/new/page';
 import DetailPage from '@/app/(app)/app/groups/view/expenses/detail/page';
+import EditExpensePage from '@/app/(app)/app/groups/view/expenses/edit/page';
 import { authenticationResponse } from '../identity/support';
 import { TestProviders } from '../support/TestProviders';
 import { deferred, json, problem, scriptedClient, workspace } from '../groups/support';
@@ -38,7 +39,7 @@ function roster(id = GROUP) {
     return { ...value, members: value.members.map((member, i) => ({ ...member, userId: [ALICE, BOB, CHARLIE][i] })) };
 }
 function page(detail = false) {
-    return <TestProviders><IdentityProvider runtime={runtime}><RequireAuthentication><GroupViewLayout>{path.endsWith('/expenses/new') ? <NewExpensePage /> : detail ? <DetailPage /> : <ExpensesPage />}</GroupViewLayout></RequireAuthentication></IdentityProvider></TestProviders>;
+    return <TestProviders><IdentityProvider runtime={runtime}><RequireAuthentication><GroupViewLayout>{path.endsWith('/expenses/new') ? <NewExpensePage /> : path.endsWith('/expenses/edit') ? <EditExpensePage /> : detail ? <DetailPage /> : <ExpensesPage />}</GroupViewLayout></RequireAuthentication></IdentityProvider></TestProviders>;
 }
 function detailRoute(key: string) { path = '/app/groups/view/expenses/detail'; search = `id=${GROUP}&expenseKey=${key}`; }
 async function seed(name = 'Dinner', description: string | null = 'Restaurant') {
@@ -284,4 +285,203 @@ describe('P4.4 creation boundaries', () => {
         expect(screen.queryByRole('textbox', { name: /^Name/ })).not.toBeInTheDocument();
         expect(screen.getByRole('complementary', { name: 'Group information' })).toBeInTheDocument();
     });
+});
+
+function editRoute(key: string) { path = '/app/groups/view/expenses/edit'; search = `id=${GROUP}&expenseKey=${key}`; }
+async function advanceCorrection(user = userEvent.setup()) {
+    await screen.findByRole('textbox', { name: /^Name/ });
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    return user;
+}
+async function externalCorrection(key: string, name: string) {
+    const current = await api.getExpense({ groupId: GROUP }, key);
+    const e = current.expense;
+    return api.correctExpense(GROUP, key, { name, description: e.description, total: e.total, participantIds: e.allocations.map(a => a.participantId), split: { strategy: 'fixed', allocations: e.allocations }, expectedRevision: e.revision });
+}
+async function openRemoval(user = userEvent.setup()) {
+    await user.click(await screen.findByRole('button', { name: 'Expense actions' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Remove expense' }));
+    return screen.findByRole('dialog', { name: 'Remove expense?' });
+}
+
+describe('P4.4 expense correction', () => {
+    it('retains a former participant and stored equal shares after a metadata-only correction with unrelated head advancement', async () => {
+        const result = await api.createExpense(GROUP, { name: 'Legacy', description: null, total: new Money(BigInt(1)), participantIds: [ALICE, BOB], split: { strategy: 'equal' } });
+        fixture.seedLegacyEqualShares(result.key, [{ participantId: ALICE, amountMinor: '0' }, { participantId: BOB, amountMinor: '1' }]);
+        fixture.setActor(BOB, 'inactive'); fixture.setActor(CHARLIE, 'inactive');
+        editRoute(result.key); const view = render(page()); const user = userEvent.setup();
+        await user.type(await screen.findByRole('textbox', { name: 'Description' }), 'Updated description');
+        expect(screen.getByRole('button', { name: /Remove .*#00000002/ })).toBeVisible();
+        await user.click(screen.getByRole('button', { name: 'Next' }));
+        const preview = screen.getByRole('list', { name: 'Allocation preview' });
+        const shares = within(preview).getAllByRole('listitem');
+        expect(within(shares[0]).getByText('€0.00')).toBeVisible();
+        expect(within(shares[1]).getByText('€0.01')).toBeVisible();
+        await user.click(screen.getByRole('button', { name: 'Next' }));
+        await api.createExpense(GROUP, { name: 'Unrelated', description: null, total: new Money(BigInt(1)), participantIds: [ALICE], split: { strategy: 'equal' } });
+        await user.click(screen.getByRole('button', { name: 'Save changes' }));
+        await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+        expect(mutations().at(-1)?.body).toMatchObject({ expectedRevision: '1', participantIds: [ALICE, BOB], description: 'Updated description', splitStrategy: 'equal' });
+        const actual = await api.getExpense({ groupId: GROUP }, result.key);
+        expect(actual.expense.allocations.map(a => [a.participantId, a.amount.amountMinor.toString()])).toEqual([[ALICE, '0'], [BOB, '1']]);
+        detailRoute(result.key); view.rerender(page(true));
+        expect(await screen.findByText('Expense corrected.')).toBeVisible();
+        expect(screen.getByText('Updated description')).toBeVisible();
+    });
+    it('keeps stale draft until explicit rebase, revalidates and uses the latest entity revision', async () => {
+        const result = await seed(); editRoute(result.key); render(page()); const user = userEvent.setup();
+        const name = await screen.findByRole('textbox', { name: /^Name/ }); await user.clear(name); await user.type(name, 'My draft');
+        await advanceCorrection(user);
+        await externalCorrection(result.key, 'Their change');
+        await user.click(screen.getByRole('button', { name: 'Save changes' }));
+        expect(await screen.findByText(/Another change was committed/)).toBeVisible();
+        expect(screen.getByRole('textbox', { name: /^Name/ })).toHaveValue('My draft');
+        expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+        await user.click(screen.getByRole('button', { name: 'Load current expense' }));
+        expect(await screen.findByText('Their change')).toBeVisible();
+        expect(screen.getByText('Originally loaded · revision 1')).toBeVisible();
+        expect(screen.getByText('Current committed · revision 2')).toBeVisible();
+        await user.click(screen.getByRole('button', { name: 'Rebase my draft' }));
+        expect(screen.getByRole('textbox', { name: /^Name/ })).toHaveValue('My draft');
+        await advanceCorrection(user); await user.click(screen.getByRole('button', { name: 'Save changes' }));
+        await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+        expect(mutations().filter(r => r.method === 'PUT').map(r => r.body)).toEqual([expect.objectContaining({ expectedRevision: '1', name: 'Their change' }), expect.objectContaining({ expectedRevision: '1', name: 'My draft' }), expect.objectContaining({ expectedRevision: '2', name: 'My draft' })]);
+        expect((await api.getExpense({ groupId: GROUP }, result.key)).expense.name).toBe('My draft');
+    });
+    it('requires review after a lost committed correction response and supports explicit discard', async () => {
+        const result = await seed(); editRoute(result.key); render(page()); const user = userEvent.setup();
+        const name = await screen.findByRole('textbox', { name: /^Name/ }); await user.clear(name); await user.type(name, 'Updated');
+        await advanceCorrection(user); fixture.loseNextMutationResponse = true;
+        await user.click(screen.getByRole('button', { name: 'Save changes' }));
+        expect(await screen.findByText(/The correction outcome is unknown/)).toBeVisible();
+        await user.click(screen.getByRole('button', { name: 'Load current expense' }));
+        expect(await screen.findByText('Current committed · revision 2')).toBeVisible();
+        await user.click(screen.getByRole('button', { name: 'Discard draft and load current' }));
+        expect(screen.getByRole('textbox', { name: /^Name/ })).toHaveValue('Updated');
+        expect(screen.getByRole('heading', { name: 'Select participants' })).toBeVisible();
+        expect(mutations().filter(r => r.method === 'PUT')).toHaveLength(1);
+        expect(replace).not.toHaveBeenCalled();
+    });
+    it('revalidates retained former actors against the new preceding version on rebase', async () => {
+        const result = await seed(); fixture.setActor(BOB, 'inactive'); editRoute(result.key); render(page()); const user = await advanceCorrection();
+        await api.correctExpense(GROUP, result.key, { name: 'Dinner', description: null, total: new Money(BigInt(1000)), participantIds: [ALICE], split: { strategy: 'equal' }, expectedRevision: result.revision });
+        await user.click(screen.getByRole('button', { name: 'Save changes' })); await screen.findByText(/Another change was committed/);
+        await user.click(screen.getByRole('button', { name: 'Load current expense' }));
+        await user.click(await screen.findByRole('button', { name: 'Rebase my draft' }));
+        await user.click(screen.getByRole('button', { name: 'Next' }));
+        expect(await screen.findByText(/Select at least one eligible participant/)).toBeVisible();
+        expect(screen.getByText(/Unavailable\)/)).toBeVisible();
+        expect(mutations().filter(r => r.method === 'PUT')).toHaveLength(2);
+    });
+    it('rejects direct edit for a nonpayer administrator and hides all write controls on details', async () => {
+        fixture.callerId = BOB; const result = await seed(); fixture.callerId = ALICE; editRoute(result.key);
+        const view = render(page()); expect(await screen.findByText('Only the original payer can correct this expense.')).toBeVisible();
+        expect(screen.queryByRole('textbox', { name: /^Name/ })).not.toBeInTheDocument();
+        detailRoute(result.key); view.rerender(page(true)); expect(await screen.findByRole('heading', { name: 'Dinner' })).toBeVisible();
+        expect(screen.queryByRole('link', { name: 'Edit' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Expense actions' })).not.toBeInTheDocument();
+    });
+    it.each(['inactive', 'closed', 'archived'] as const)('does not expose a correction form when %s', async state => {
+        const result = await seed(); if (state === 'inactive') fixture.setActor(ALICE, 'inactive'); else fixture.setState(state);
+        editRoute(result.key); render(page());
+        expect(await screen.findByText(state === 'inactive' ? /financial actor is inactive/ : /financial group is read-only/)).toBeVisible();
+        expect(screen.queryByRole('textbox', { name: /^Name/ })).not.toBeInTheDocument();
+    });
+    it('clears protected draft and committed versions after admission denial', async () => {
+        const result = await seed(); editRoute(result.key); render(page()); const user = await advanceCorrection();
+        fixture.denied = true; groups.respond('GET', groupPath(), json(200, roster()));
+        await user.click(screen.getByRole('button', { name: 'Save changes' }));
+        expect(await screen.findByRole('heading', { name: 'Financial access unavailable' })).toBeVisible();
+        expect(screen.queryByRole('textbox', { name: /^Name/ })).not.toBeInTheDocument();
+    });
+});
+
+describe('P4.4 expense removal', () => {
+    it('cancels without writing, confirms once and reloads the ledger without resurrecting the key', async () => {
+        const result = await seed(); detailRoute(result.key); const view = render(page(true)); const user = userEvent.setup();
+        const dialog = await openRemoval(user); expect(within(dialog).getByText(/financial history is retained/)).toBeVisible();
+        await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+        expect(mutations()).toHaveLength(1);
+        const confirmed = await openRemoval(user); const button = within(confirmed).getByRole('button', { name: 'Remove expense' });
+        act(() => { button.click(); button.click(); });
+        await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+        expect(mutations().filter(r => r.method === 'DELETE')).toHaveLength(1);
+        expect(mutations().at(-1)?.url).toContain('expectedRevision=1');
+        path = '/app/groups/view'; search = `id=${GROUP}`; view.rerender(page());
+        expect(await screen.findByRole('heading', { name: 'No expenses yet' })).toBeVisible(); expect(screen.getByText('Expense removed.')).toBeVisible();
+        expect((await api.getHistory({ groupId: GROUP })).items[0]).toMatchObject({ kind: 'delete', expenseName: 'Dinner' });
+        detailRoute(result.key); view.rerender(page(true)); expect(await screen.findByRole('heading', { name: 'Expense not found' })).toBeVisible();
+    });
+    it('reloads stale removal and requires confirmation against the latest version', async () => {
+        const result = await seed(); detailRoute(result.key); render(page(true)); const user = userEvent.setup();
+        const dialog = await openRemoval(user); await externalCorrection(result.key, 'Revised');
+        await user.click(within(dialog).getByRole('button', { name: 'Remove expense' }));
+        expect(await screen.findByRole('heading', { name: 'Revised' })).toBeVisible();
+        expect(screen.getByText(/Review its current version and confirm removal again/)).toBeVisible();
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        expect(mutations().filter(r => r.method === 'DELETE')).toHaveLength(1);
+        const second = await openRemoval(user); expect(within(second).getByText(/revision 2/)).toBeVisible();
+        await user.click(within(second).getByRole('button', { name: 'Remove expense' }));
+        await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+        expect(mutations().at(-1)?.url).toContain('expectedRevision=2');
+    });
+    it('does not report success or retry automatically when a committed removal response is lost', async () => {
+        const result = await seed(); detailRoute(result.key); render(page(true)); const user = userEvent.setup();
+        const dialog = await openRemoval(user); fixture.loseNextMutationResponse = true;
+        await user.click(within(dialog).getByRole('button', { name: 'Remove expense' }));
+        expect(await screen.findByRole('heading', { name: 'Expense not found' })).toBeVisible();
+        expect(screen.getByText(/removal outcome is unknown/)).toBeVisible(); expect(replace).not.toHaveBeenCalled();
+        expect(mutations().filter(r => r.method === 'DELETE')).toHaveLength(1);
+    });
+});
+
+it('treats a rebased unchanged draft as dirty relative to the newly accepted server version', async () => {
+    const result = await seed(); editRoute(result.key); render(page()); const user = await advanceCorrection();
+    await externalCorrection(result.key, 'Their change');
+    await user.click(screen.getByRole('button', { name: 'Save changes' })); await screen.findByText(/Another change was committed/);
+    await user.click(screen.getByRole('button', { name: 'Load current expense' })); await user.click(await screen.findByRole('button', { name: 'Rebase my draft' }));
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(confirm).toHaveBeenCalledOnce(); expect(replace).not.toHaveBeenCalled();
+});
+
+it('fails closed after a removal payer denial even when the displayed payer is unchanged', async () => {
+    const result = await seed(); detailRoute(result.key); render(page(true)); const user = userEvent.setup();
+    const dialog = await openRemoval(user); fixture.callerId = BOB;
+    await user.click(within(dialog).getByRole('button', { name: 'Remove expense' }));
+    expect(await screen.findByText('Only the original payer can remove this expense.')).toBeVisible();
+    expect(await screen.findByRole('heading', { name: 'Dinner' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Expense actions' })).not.toBeInTheDocument();
+    expect(replace).not.toHaveBeenCalled();
+});
+
+it('does not navigate on a correction response that settles after the expense route changes', async () => {
+    const result = await seed(); const second = await seed('Museum'); editRoute(result.key); const view = render(page()); const user = await advanceCorrection();
+    const pending = deferred<Response>(); hold = pending.promise;
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    hold = undefined; detailRoute(second.key); view.rerender(page(true));
+    expect(await screen.findByRole('heading', { name: 'Museum' })).toBeVisible();
+    await act(async () => pending.resolve(json(200, { groupId: GROUP, key: result.key, revision: '3' })));
+    expect(replace).not.toHaveBeenCalled(); expect(screen.getByRole('heading', { name: 'Museum' })).toBeVisible();
+});
+
+it('rejects a post-correction projection older than the committed acknowledgment', async () => {
+    const result = await seed(); editRoute(result.key); const view = render(page()); const user = await advanceCorrection();
+    await user.click(screen.getByRole('button', { name: 'Save changes' })); await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+    hold = Promise.resolve(await fixture.fetch(`http://localhost/api/finance/v1/groups/${GROUP}/expenses/${result.key}?maxRevision=1`));
+    detailRoute(result.key); view.rerender(page(true));
+    expect(await screen.findByText(/older than its acknowledged version/)).toBeVisible(); expect(screen.queryByRole('heading', { name: 'Dinner' })).not.toBeInTheDocument();
+    hold = undefined; await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Expense corrected.')).toBeVisible(); expect(screen.getByText('Expense version: revision 2')).toBeVisible();
+});
+
+it('rejects an inconsistent post-removal ledger rather than presenting a resurrected expense', async () => {
+    const result = await seed(); detailRoute(result.key); const view = render(page(true)); const user = userEvent.setup(); const dialog = await openRemoval(user);
+    await user.click(within(dialog).getByRole('button', { name: 'Remove expense' })); await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+    const previous = await fixture.fetch(`http://localhost/api/finance/v1/groups/${GROUP}/expenses?maxRevision=1`);
+    hold = Promise.resolve(previous); path = '/app/groups/view'; search = `id=${GROUP}`; view.rerender(page());
+    expect(await screen.findByText(/loaded ledger does not reflect/)).toBeVisible(); expect(screen.queryByRole('list', { name: 'Expenses' })).not.toBeInTheDocument();
+    hold = undefined; await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('heading', { name: 'No expenses yet' })).toBeVisible();
 });

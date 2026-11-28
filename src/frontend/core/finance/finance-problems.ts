@@ -25,3 +25,8 @@ export function classifyFinanceProblem(error: unknown): FinanceProblem {
     if (error.code === 'request_aborted') return { kind: 'canceled', error };
     return { kind: 'unavailable', error };
 }
+
+/** Known domain rejection: the current financial admission/lifecycle must be refreshed before a new command. */
+export function isFinanceEligibilityProblem(problem: FinanceProblem): boolean {
+    return problem.kind === 'finance_actor_not_ready' || problem.kind === 'finance_actor_inactive' || problem.kind === 'finance_group_not_open' || problem.kind === 'finance_group_not_ready';
+}

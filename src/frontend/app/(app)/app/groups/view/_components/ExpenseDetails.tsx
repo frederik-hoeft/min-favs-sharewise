@@ -4,10 +4,13 @@ import { ArrowLeftIcon, ClockCounterClockwiseIcon } from '@phosphor-icons/react'
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useFinancialAcknowledgment } from '../../_components/group-workspace-context';
+import { useFinancialAcknowledgment, useGroupAdmissionRevalidation } from '../../_components/group-workspace-context';
 import { useFinanceApi } from '@/app/use-finance-api';
 import { isCanonicalUuid } from '@/core/finance/identifiers';
 import type { ExpenseDetail } from '@/core/finance/models';
+import { isFinanceEligibilityProblem, type FinanceProblem } from '@/core/finance/finance-problems';
+import { ExpenseActions } from './ExpenseActions';
+import { FinanceAllocationList } from './FinanceAllocationList';
 import { groupViewHref } from '@/lib/navigation/group-routes';
 import { FinanceIdentity, useFinanceIdentities } from './FinanceIdentity';
 import { useFinanceCaller, useFinancialReadContext } from './finance-context';
@@ -30,26 +33,43 @@ function DetailResource({ expenseKey }: { expenseKey: string }) {
     const resource = useFinanceResource(load);
     const router = useRouter();
     const { acknowledgment, publish } = useFinancialAcknowledgment();
-    const [committed] = useState(() => acknowledgment?.key === expenseKey ? acknowledgment : null);
+    const [committed] = useState(() => acknowledgment?.key === expenseKey && (acknowledgment.operation === 'created' || acknowledgment.operation === 'corrected') ? acknowledgment : null);
     useEffect(() => { if (committed) publish(null); }, [committed, publish]);
     const redirected = useRef(false);
+    const revalidate = useGroupAdmissionRevalidation();
+    const [denied, setDenied] = useState(false);
+    const [removalNotice, setRemovalNotice] = useState<string>();
+    const [payerDenied, setPayerDenied] = useState(false);
+    function removalFailure(problem: FinanceProblem) {
+        if (problem.kind === 'denied') { setDenied(true); revalidate(); return; }
+        if (problem.kind === 'finance_payer_required') setPayerDenied(true);
+        setRemovalNotice(problem.kind === 'finance_expense_version_conflict' ? 'The expense changed. Review its current version and confirm removal again if appropriate.'
+            : problem.kind === 'finance_expense_not_found' ? 'The expense is no longer available.'
+            : problem.kind === 'finance_payer_required' ? 'Only the original payer can remove this expense.'
+            : isFinanceEligibilityProblem(problem) ? 'Financial eligibility changed. Current state has been requested.'
+            : 'The removal outcome is unknown. Current state has been requested; review it before confirming another removal.');
+        void resource.reload();
+    }
     const disappeared = committed && resource.state.status === 'failed' && resource.state.problem.kind === 'finance_expense_not_found';
     useEffect(() => { if (disappeared && !redirected.current) { redirected.current = true; publish({ ...committed, operation: 'missing' }); router.replace(groupViewHref(context.groupId)); } }, [disappeared, committed, publish, router, context.groupId]);
+    if (denied) return <FinanceFailure problem={{ kind: 'denied' }} onRetry={() => {}} />;
     if (disappeared) return <FinanceLoading label="Returning to expenses…" />;
     if (resource.state.status === 'loading') return <FinanceLoading label="Loading expense…" />;
-    if (resource.state.status === 'failed') return <FinanceFailure problem={resource.state.problem} onRetry={() => void resource.reload()} />;
-    return <Stack gap="sm">{committed && <Alert variant="light" role="status">Expense {committed.operation}.{resource.state.data.expense.revision.toString() !== committed.revision ? ' It has changed since your write; the latest committed version is shown.' : ''}</Alert>}<DetailContent data={resource.state.data} reload={() => void resource.reload()} /></Stack>;
+    if (resource.state.status === 'failed') return <Stack>{resource.state.problem.kind !== 'denied' && removalNotice && <Alert role="alert">{removalNotice}</Alert>}<FinanceFailure problem={resource.state.problem} onRetry={() => void resource.reload()} /></Stack>;
+    if (committed && resource.state.data.expense.revision.compareTo(committed.revision) < 0) return <Stack><Alert role="alert">The write was committed, but the loaded expense is older than its acknowledged version.</Alert><FinanceFailure problem={{ kind: 'unavailable' }} onRetry={() => void resource.reload()} /></Stack>;
+    return <Stack gap="sm">{removalNotice && <Alert role="alert">{removalNotice}</Alert>}{committed && <Alert variant="light" role="status">Expense {committed.operation}.{resource.state.data.expense.revision.compareTo(committed.revision) > 0 ? ' It has changed since your write; the latest committed version is shown.' : ''}</Alert>}<DetailContent data={resource.state.data} reload={() => void resource.reload()} onRemovalFailure={removalFailure} payerDenied={payerDenied} /></Stack>;
 }
-function DetailContent({ data, reload }: { data: ExpenseDetail; reload: () => void }) {
+function DetailContent({ data, reload, onRemovalFailure, payerDenied }: { data: ExpenseDetail; reload: () => void; onRemovalFailure: (problem: FinanceProblem) => void; payerDenied: boolean }) {
     const { expense, actors } = data;
     const context = useFinancialReadContext();
     const caller = useFinanceCaller();
     const identities = useFinanceIdentities(actors.map(actor => actor.userId), caller);
     const status = new Map(actors.map(actor => [actor.userId, actor.status]));
+    const eligibility = writeEligibility(context, data.state, actors, caller);
     return <Stack gap="md">
-        <WriteEligibilityNotice eligibility={writeEligibility(context, data.state, actors, caller)} onRetry={reload} />
+        <WriteEligibilityNotice eligibility={eligibility} onRetry={reload} />
         <Card padding="lg"><Stack gap="md">
-            <Title order={2} className={styles.wrap}>{expense.name}</Title>
+            <Group justify="space-between" align="flex-start" wrap="wrap"><Title order={2} className={styles.wrap}>{expense.name}</Title>{!payerDenied && eligibility === 'eligible' && caller === expense.payerId && <ExpenseActions data={data} onFailure={onRemovalFailure} />}</Group>
             <Title order={3} size="h2" className={styles.amount}>{expense.total.toString()}</Title>
             {expense.description && <Text className={styles.description}>{expense.description}</Text>}
             <Divider />
@@ -59,12 +79,7 @@ function DetailContent({ data, reload }: { data: ExpenseDetail; reload: () => vo
             </Group>
             <Divider />
             <Title order={3} size="h4">Allocations</Title>
-            <Stack component="ul" aria-label="Allocations" gap="md" p={0} m={0} style={{ listStyle: 'none' }}>
-                {expense.allocations.map(a => <Group component="li" key={a.participantId} justify="space-between" wrap="wrap" gap="xs">
-                    <div className={styles.identity}><FinanceIdentity userId={a.participantId} identities={identities} status={status.get(a.participantId)} wrapName /></div>
-                    <Text fw={600} className={styles.amount}>{a.amount.toString()}</Text>
-                </Group>)}
-            </Stack><Divider />
+            <FinanceAllocationList label="Allocations" allocations={expense.allocations} actors={actors} identities={identities} /><Divider />
             <Group justify="space-between" wrap="wrap"><Text fw={600}>Total allocated</Text><Text fw={700} className={styles.amount}>{expense.total.toString()}</Text></Group>
             <Text size="sm" c="dimmed">Expense version: revision {expense.revision.toString()}</Text>
         </Stack></Card>

@@ -1,17 +1,17 @@
 'use client';
 import { Alert, Button, Card, Group, Stack, Text, Title } from '@mantine/core';
 import { useRouter } from 'next/navigation';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useFinanceApi } from '@/app/use-finance-api';
-import { classifyFinanceProblem } from '@/core/finance/finance-problems';
+import { classifyFinanceProblem, isFinanceEligibilityProblem } from '@/core/finance/finance-problems';
 import type { ActorList, ExpenseInput, ExpenseList } from '@/core/finance/models';
-import { expenseDetailHref, groupViewHref } from '@/lib/navigation/group-routes';
-import { useExclusiveOperation } from '@/lib/hooks/use-exclusive-operation';
-import { useFinancialAcknowledgment, useGroupAdmissionRevalidation } from '../../../_components/group-workspace-context';
+import { groupViewHref } from '@/lib/navigation/group-routes';
+import { useGroupAdmissionRevalidation } from '../../../_components/group-workspace-context';
 import { useFinanceCaller, useFinancialReadContext } from '../finance-context';
 import { FinanceFailure, FinanceLoading, WriteEligibilityNotice, writeEligibility } from '../FinanceResourceState';
 import { useFinanceResource } from '../use-finance-resource';
 import { ExpenseForm } from './ExpenseForm';
+import { useExpenseWrite } from '../use-expense-write';
 import { newDraft, serverDraftErrors, type DraftErrors, type ExpenseDraft } from './expense-draft';
 import styles from '../finance.module.scss';
 
@@ -35,15 +35,13 @@ function CreateExpenseOwner({ initialActors, payer }: { initialActors: ActorList
     const api = useFinanceApi();
     const router = useRouter();
     const revalidate = useGroupAdmissionRevalidation();
-    const { publish } = useFinancialAcknowledgment();
     const [initial] = useState(() => newDraft(initialActors.items));
     const [actors, setActors] = useState(initialActors);
     const [errors, setErrors] = useState<DraftErrors>();
     const [recovery, setRecovery] = useState<Recovery>();
     const [denied, setDenied] = useState(false);
-    const completed = useRef(false);
-    const [navigating, setNavigating] = useState(false);
-    const operation = useExclusiveOperation<'submit' | 'reload'>();
+    const write = useExpenseWrite();
+    const { completed, navigating, operation } = write;
     const eligibility = writeEligibility(context, actors.state, actors.items, payer);
     function terminalDenial() { setDenied(true); setRecovery(undefined); revalidate(); }
     function reload(kind: Recovery['kind']) {
@@ -62,16 +60,13 @@ function CreateExpenseOwner({ initialActors, payer }: { initialActors: ActorList
         if (completed.current || recovery || eligibility !== 'eligible') return;
         operation.start('submit', () => api.createExpense(context.groupId, input), outcome => {
             if (outcome.status === 'fulfilled') {
-                completed.current = true;
-                setNavigating(true);
-                publish({ key: outcome.value.key, revision: outcome.value.revision.toString(), operation: 'created' });
-                router.replace(expenseDetailHref(context.groupId, outcome.value.key));
+                write.commit(outcome.value, 'created');
                 return;
             }
             const problem = classifyFinanceProblem(outcome.error);
             if (problem.kind === 'denied') terminalDenial();
             else if (problem.kind === 'invalid') setErrors(serverDraftErrors(problem.error, draft));
-            else if (['finance_actor_not_ready', 'finance_actor_inactive', 'finance_group_not_open', 'finance_group_not_ready'].includes(problem.kind)) {
+            else if (isFinanceEligibilityProblem(problem)) {
                 setRecovery({ kind: 'eligibility', message: 'Financial eligibility changed. Refresh current actors before continuing.' });
             } else {
                 setRecovery({ kind: 'unknown', message: 'The outcome of this expense creation is unknown. Refresh the ledger before deciding whether to submit again.' });
