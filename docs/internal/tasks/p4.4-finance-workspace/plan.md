@@ -96,8 +96,8 @@ Each phase ends with an independently reproducible commit and published binary-c
 
 ### Human gate 3 — Independent review, final acceptance and merge authorization (P4.4a/b)
 
-- [ ] Obtain independent agent review of the complete current MR against specification and actual code (not implementation self-review). Resolve or explicitly justify substantive findings and revalidate affected paths. If behavior changes, repeat affected human acceptance and documentation reconciliation.
-- [ ] Human reviews final diff, independent findings, CI/manual fixture acceptance, local smoke evidence or explicit exception, documentation and residual risk. Record explicit final acceptance and merge authorization. Only then mark P4.4a/b complete and merge; keep P4.4/P4.4c open. No merge is performed by this documentation checkpoint.
+- [x] Obtain independent agent review of the complete current MR against specification and actual code (not implementation self-review). Resolve or explicitly justify substantive findings and revalidate affected paths. If behavior changes, repeat affected human acceptance and documentation reconciliation.
+- [x] Human reviews final diff, independent findings, CI/manual fixture acceptance, local smoke evidence or explicit exception, documentation and residual risk. Record explicit final acceptance and merge authorization. Only then mark P4.4a/b complete and merge; keep P4.4/P4.4c open. No merge is performed by this documentation checkpoint.
 
 ## P4.4c — Deferred live integration and acceptance
 
