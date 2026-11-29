@@ -1,7 +1,12 @@
 import { isCanonicalUuid } from './identifiers.ts';
-import { isExpenseAmount, Money } from './money.ts';
+import { isExpenseAmount, Money, type Currency } from './money.ts';
 
-import type { SplitConfiguration, SplitResult } from './models/index.ts';
+import type { Allocation, SplitConfiguration, SplitResult } from './models/index.ts';
+
+/** Sum supplied shares exactly, without recalculating or validating conservation. */
+export function sumAllocations(allocations: readonly Allocation[], currency: Currency): Money {
+    return allocations.reduce((sum, allocation) => sum.add(allocation.amount), new Money(BigInt(0), currency));
+}
 
 /** Canonical, pure cross-language accounting contract (M-04). */
 export function calculateSplit(total: Money, participants: readonly string[], configuration: SplitConfiguration): SplitResult {

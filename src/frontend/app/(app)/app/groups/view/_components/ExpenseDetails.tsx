@@ -8,7 +8,7 @@ import { useFinancialAcknowledgment, useGroupAdmissionRevalidation } from '../..
 import { useFinanceApi } from '@/app/use-finance-api';
 import { isCanonicalUuid } from '@/core/finance/identifiers';
 import type { ExpenseDetail } from '@/core/finance/models';
-import { Money } from '@/core/finance/money';
+import { sumAllocations } from '@/core/finance/splitting';
 import { isFinanceEligibilityProblem, type FinanceProblem } from '@/core/finance/finance-problems';
 import { ExpenseActions } from './ExpenseActions';
 import { FinanceAllocationList } from './FinanceAllocationList';
@@ -67,7 +67,7 @@ function DetailContent({ data, reload, onRemovalFailure, payerDenied }: { data: 
     const identities = useFinanceIdentities(actors.map(actor => actor.userId), caller);
     const status = new Map(actors.map(actor => [actor.userId, actor.status]));
     const eligibility = writeEligibility(context, data.state, actors, caller);
-    const allocated = expense.allocations.reduce((sum, allocation) => sum.add(allocation.amount), new Money(BigInt(0), expense.total.currency));
+    const allocated = sumAllocations(expense.allocations, expense.total.currency);
     return <Stack gap="md">
         <WriteEligibilityNotice eligibility={eligibility} onRetry={reload} />
         <Card padding="lg"><Stack gap="md">

@@ -2,6 +2,7 @@
 import { Divider, Group, Stack, Text, TextInput } from '@mantine/core';
 import type { ActorRef, Allocation } from '@/core/finance/models';
 import { Money } from '@/core/finance/money';
+import { sumAllocations } from '@/core/finance/splitting';
 import { FinanceIdentity, type FinanceIdentities } from '../FinanceIdentity';
 import { FinanceAllocationList } from '../FinanceAllocationList';
 import { memberIdentityLabel, shortUserId } from '@/components/participants/user-presentation';
@@ -16,7 +17,7 @@ export function SplitTotals({ total, allocated }: { total: Money; allocated: Mon
         <Group justify="space-between"><Text>Remaining</Text><Text fw={600} c={remaining.amountMinor === BigInt(0) ? undefined : 'red'} className={styles.amount}>{remaining.toString()}</Text></Group></Stack>;
 }
 export function EqualSplitEditor({ allocations, total, ...participants }: ParticipantsProps & { allocations: readonly Allocation[]; total: Money }) {
-    return <Stack gap="sm"><Text size="sm" c="dimmed">The total is distributed equally. Any remaining cents are assigned deterministically.</Text><FinanceAllocationList label="Allocation preview" allocations={allocations} {...participants} /><SplitTotals total={total} allocated={allocations.reduce((sum, allocation) => sum.add(allocation.amount), new Money(BigInt(0)))} /></Stack>;
+    return <Stack gap="sm"><Text size="sm" c="dimmed">The total is distributed equally. Any remaining cents are assigned deterministically.</Text><FinanceAllocationList label="Allocation preview" allocations={allocations} {...participants} /><SplitTotals total={total} allocated={sumAllocations(allocations, total.currency)} /></Stack>;
 }
 export function FixedSplitEditor({ ids, values, total, identities, actors, errors, disabled, onChange }: ParticipantsProps & { ids: readonly string[]; values: Readonly<Record<string, string>>; total: Money; errors?: Readonly<Record<string, string>>; disabled: boolean; onChange: (id: string, value: string) => void }) {
     const allocated = ids.reduce((sum, id) => sum.add(parseAmount(values[id] ?? '') ?? new Money(BigInt(0))), new Money(BigInt(0)));

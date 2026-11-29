@@ -459,6 +459,26 @@ describe('P4.4 expense correction', () => {
         await waitFor(() => expect(groups.requests.filter(r => r.path === groupPath())).toHaveLength(2));
         expect(screen.getByRole('complementary', { name: 'Group information' })).toBeVisible();
     });
+    it('shows the same persisted allocation sum in both steps of a metadata-only equal correction', async () => {
+        const result = await api.createExpense(GROUP, { name: 'Dinner', description: null, total: new Money(BigInt(1000)), participantIds: [ALICE, BOB], split: { strategy: 'equal' } });
+        const wire = await (await fixture.fetch(`http://localhost/api/finance/v1/groups/${GROUP}/expenses/${result.key}`)).json();
+        wire.expense.allocations[0].amountMinor = '250';
+        interceptFinance = request => request.endsWith(`/expenses/${result.key}`) ? Promise.resolve(json(200, wire)) : undefined;
+        editRoute(result.key); render(page()); const user = userEvent.setup();
+        await user.type(await screen.findByRole('textbox', { name: 'Note' }), 'Updated note');
+        for (const heading of ['Configure split', 'Review expense']) {
+            await user.click(screen.getByRole('button', { name: 'Next' }));
+            expect(screen.getByRole('heading', { name: heading })).toBeVisible();
+            const shares = within(screen.getByRole('list', { name: 'Allocation preview' })).getAllByRole('listitem');
+            expect(within(shares[0]).getByText('€2.50')).toBeVisible();
+            expect(within(shares[1]).getByText('€5.00')).toBeVisible();
+            const totals = within(screen.getByRole('status', { name: 'Allocation totals' }));
+            expect(totals.getByText('Total expense').parentElement).toHaveTextContent('€10.00');
+            expect(totals.getByText('Allocated').parentElement).toHaveTextContent('€7.50');
+            expect(totals.getByText('Remaining').parentElement).toHaveTextContent('€2.50');
+        }
+        expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled();
+    });
     it('retains a former participant and stored equal shares after a metadata-only correction with unrelated head advancement', async () => {
         const result = await api.createExpense(GROUP, { name: 'Legacy', description: null, total: new Money(BigInt(1)), participantIds: [ALICE, BOB], split: { strategy: 'equal' } });
         fixture.seedLegacyEqualShares(result.key, [{ participantId: ALICE, amountMinor: '0' }, { participantId: BOB, amountMinor: '1' }]);
