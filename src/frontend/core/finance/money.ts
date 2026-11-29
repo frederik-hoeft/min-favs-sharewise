@@ -65,6 +65,10 @@ export class Money {
         return new Money(this.amountMinor - other.amountMinor, this.currency);
     }
 
+    negate(): Money {
+        return new Money(-this.amountMinor, this.currency);
+    }
+
     compareTo(other: Money): number {
         this.assertCurrency(other);
         return this.amountMinor < other.amountMinor ? -1 : this.amountMinor > other.amountMinor ? 1 : 0;
@@ -80,8 +84,4 @@ export class Money {
         const magnitude = this.amountMinor < ZERO ? -this.amountMinor : this.amountMinor;
         return `${this.amountMinor < ZERO ? '-' : ''}${magnitude / scale}${minorDigits ? '.' + (magnitude % scale).toString().padStart(minorDigits, '0') : ''}`;
     }
-}
-
-export function isExpenseAmount(amount: Money, positive = false): boolean {
-    return amount.currency === EUR && amount.amountMinor >= (positive ? BigInt(1) : ZERO) && amount.amountMinor <= MAX_INT8;
 }

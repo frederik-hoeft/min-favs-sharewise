@@ -14,6 +14,7 @@ export type { BalanceView } from './BalanceView.ts';
 export type { JournalEntry } from './JournalEntry.ts';
 export type { JournalView } from './JournalView.ts';
 export type { Allocation } from './Allocation.ts';
+export type { AllocationCandidate } from './AllocationCandidate.ts';
 export type { SplitConfiguration } from './SplitConfiguration.ts';
 export type { SplitIssue } from './SplitIssue.ts';
 export type { SplitResult } from './SplitResult.ts';

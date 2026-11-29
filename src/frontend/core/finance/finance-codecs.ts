@@ -1,6 +1,7 @@
 import { ApiError } from '@/lib/api';
 import { FinancialRevision, isCanonicalUuid } from './identifiers.ts';
-import { MAX_INT8, Money, parseInteger } from './money.ts';
+import { Money, parseInteger } from './money.ts';
+import { ExpenseAmount } from './expense-amount.ts';
 import { calculateSplit } from './splitting.ts';
 import { validateExpenseMetadata } from './metadata-validation.ts';
 import type { Allocation, ActorList, ActorRef, BalanceView, ExpenseDetail, ExpenseInput, ExpenseList, ExpenseMutationResult,
@@ -31,11 +32,8 @@ function oneOf<T extends string>(value: unknown, allowed: readonly T[]): T {
     requireThat(match !== undefined, 'Unknown enum value');
     return match;
 }
-function money(value: unknown, int8 = false): Money {
-    const amount = parseInteger(value);
-    requireThat(!int8 || (amount >= -MAX_INT8 - BigInt(1) && amount <= MAX_INT8), 'Amount exceeds wire range');
-    return new Money(amount);
-}
+function money(value: unknown): Money { return new Money(parseInteger(value)); }
+function expenseAmount(value: unknown): ExpenseAmount { return new ExpenseAmount(parseInteger(value)); }
 function state(value: unknown): FinancialState { return oneOf(value, ['open', 'closed', 'archived']); }
 function snapshot(value: Record<string, unknown>, context: FinancialReadContext): Snapshot {
     const groupId = uuid(value.groupId);
@@ -53,7 +51,7 @@ function actors(value: unknown): ActorRef[] {
 }
 function allocation(value: unknown): Allocation {
     const v = record(value);
-    return { participantId: uuid(v.participantId), amount: money(v.amountMinor, true) };
+    return { participantId: uuid(v.participantId), amount: expenseAmount(v.amountMinor) };
 }
 function expense(value: unknown): ExpenseSummary {
     const v = record(value);
@@ -62,7 +60,7 @@ function expense(value: unknown): ExpenseSummary {
     const name = text(v.name);
     const description = v.description === null ? null : text(v.description);
     return { key: uuid(v.key), revision, payerId: uuid(v.payerId), name, description,
-        total: money(v.totalAmountMinor, true), splitStrategy: oneOf(v.splitStrategy, ['equal', 'fixed']), participantCount: v.participantCount };
+        total: expenseAmount(v.totalAmountMinor), splitStrategy: oneOf(v.splitStrategy, ['equal', 'fixed']), participantCount: v.participantCount };
 }
 /** Convert malformed successful responses to the shared transport's unavailable-result class. */
 export function decode<T>(value: unknown, decoder: (value: Record<string, unknown>) => T): T {

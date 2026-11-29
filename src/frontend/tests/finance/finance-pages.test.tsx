@@ -7,7 +7,7 @@ import { IdentityProvider } from '@/app/identity-provider';
 import { RequireAuthentication } from '@/components/auth/RequireAuthentication';
 import { createIdentityRuntime, type IdentityRuntime } from '@/core/identity';
 import { FinanceApi } from '@/core/finance/finance-api';
-import { MAX_INT8, Money } from '@/core/finance/money';
+import { Money } from '@/core/finance/money';
 import { createApiClient } from '@/lib/api';
 import GroupViewLayout from '@/app/(app)/app/groups/view/layout';
 import ExpensesPage from '@/app/(app)/app/groups/view/page';
@@ -348,19 +348,31 @@ describe('P4.4 expense creation wizard', () => {
 });
 
 describe('P4.4 creation boundaries', () => {
-    it('submits fixed shares beyond the JavaScript safe integer range, retaining explicit zero', async () => {
-        creationRoute(); render(page()); const user = await fillCreation('90071992547409.93'); await chooseFixed(user);
+    it('submits the maximum bounded expense, retaining explicit zero', async () => {
+        creationRoute(); render(page()); const user = await fillCreation('21474836.47'); await chooseFixed(user);
         const [first, second, third] = screen.getAllByRole('textbox', { name: /Share for/ });
-        await user.type(first, '90071992547409.93'); await user.type(second, '0'); await user.type(third, '0');
+        await user.type(first, '21474836.47'); await user.type(second, '0'); await user.type(third, '0');
         await user.click(screen.getByRole('button', { name: 'Next' }));
         const allocationList = screen.getByRole('list', { name: 'Allocation preview' });
-        expect(within(allocationList).getByText('€90,071,992,547,409.93')).toBeVisible();
+        expect(within(allocationList).getByText('€21,474,836.47')).toBeVisible();
         expect(within(allocationList).getAllByText('€0.00')).toHaveLength(2);
         await user.click(screen.getByRole('button', { name: 'Create expense' }));
         await waitFor(() => expect(replace).toHaveBeenCalledOnce());
-        expect(mutations()[0].body).toMatchObject({ totalAmountMinor: '9007199254740993', splitStrategy: 'fixed', allocations: [
-            { participantId: ALICE, amountMinor: '9007199254740993' }, { participantId: BOB, amountMinor: '0' }, { participantId: CHARLIE, amountMinor: '0' },
+        expect(mutations()[0].body).toMatchObject({ totalAmountMinor: '2147483647', splitStrategy: 'fixed', allocations: [
+            { participantId: ALICE, amountMinor: '2147483647' }, { participantId: BOB, amountMinor: '0' }, { participantId: CHARLIE, amountMinor: '0' },
         ] });
+    });
+    it('blocks excessive total and fixed share with localized field feedback', async () => {
+        creationRoute(); render(page()); const user = await fillCreation('21474836.48');
+        expect(screen.getByText(/Enter a positive amount up to/)).toBeVisible();
+        const total = screen.getByRole('textbox', { name: /Total amount/ });
+        await user.clear(total); await user.type(total, '21474836.47');
+        await user.click(screen.getByRole('button', { name: 'Next' })); await chooseFixed(user);
+        const [first, second, third] = screen.getAllByRole('textbox', { name: /Share for/ });
+        await user.type(first, '21474836.48'); await user.type(second, '0'); await user.type(third, '0');
+        await user.click(screen.getByRole('button', { name: 'Next' }));
+        expect(screen.getByText(/Enter a nonnegative amount up to/)).toBeVisible();
+        expect(mutations()).toHaveLength(0);
     });
     it('distinguishes duplicate names by actor identifier in the native participant control', async () => {
         const duplicateProfiles = () => json(200, { profiles: [ALICE, BOB, CHARLIE].map(userId => ({ userId, displayName: 'Alex' })) });
@@ -422,7 +434,7 @@ async function advanceCorrection(user = userEvent.setup()) {
 async function externalCorrection(key: string, name: string) {
     const current = await api.getExpense({ groupId: GROUP }, key);
     const e = current.expense;
-    return api.correctExpense(GROUP, key, { name, description: e.description, total: e.total, participantIds: e.allocations.map(a => a.participantId), split: { strategy: 'fixed', allocations: e.allocations }, expectedRevision: e.revision });
+    return api.correctExpense(GROUP, key, { name, description: e.description, total: e.total.toMoney(), participantIds: e.allocations.map(a => a.participantId), split: { strategy: 'fixed', allocations: e.allocations.map(a => ({ participantId: a.participantId, amount: a.amount.toMoney() })) }, expectedRevision: e.revision });
 }
 async function openRemoval(user = userEvent.setup()) {
     await user.click(await screen.findByRole('button', { name: 'Expense actions' }));
@@ -732,7 +744,11 @@ describe('P4.4 group balances and financial history', () => {
         expect(within(screen.getByRole('list', { name: 'Group balances' })).getAllByText('Settled')).toHaveLength(2);
     });
     it('renders exact aggregates exceeding int8 and a bounded graph without floating point amounts', async () => {
-        await attributedExpense(ALICE, BOB, MAX_INT8); await attributedExpense(ALICE, BOB, MAX_INT8);
+        hold = Promise.resolve(json(200, { groupId: GROUP, revision: '2', state: 'open',
+            totalExpensesMinor: '18446744073709551614', remainingMinor: '18446744073709551614', items: [
+                { userId: ALICE, status: 'active', balanceMinor: '18446744073709551614' },
+                { userId: BOB, status: 'active', balanceMinor: '-18446744073709551614' },
+            ] }));
         balanceRoute(); render(page()); const list = await screen.findByRole('list', { name: 'Group balances' });
         const amount = '€184,467,440,737,095,516.14';
         expect(personalBalance().getByText('+' + amount)).toBeVisible();

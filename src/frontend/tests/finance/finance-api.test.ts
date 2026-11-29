@@ -6,7 +6,8 @@ import { ATTESTATION_HEADER } from '@/lib/api/authorization-protocol';
 import { authenticationResponse, ControlledLocks, jsonResponse } from '../identity/support';
 import { FinanceApi } from '@/core/finance/finance-api';
 import { FinancialRevision } from '@/core/finance/identifiers';
-import { Money, MAX_INT8 } from '@/core/finance/money';
+import { Money } from '@/core/finance/money';
+import { MAX_EXPENSE_MINOR } from '@/core/finance/expense-amount';
 import { classifyFinanceProblem } from '@/core/finance/finance-problems';
 import type { ExpenseInput } from '@/core/finance/models';
 import { ALICE, BOB, CHARLIE, GROUP, FinanceFixture } from './finance-fixture';
@@ -52,11 +53,11 @@ describe('Finance REST contract', () => {
     });
     it('uses exact fixed allocation DTOs rather than serializing domain objects or sending a payer', async () => {
         const { fixture, api } = fixtureApi();
-        await api.createExpense(GROUP, { ...equal, total: new Money(MAX_INT8), participantIds: [BOB, ALICE], split: { strategy: 'fixed', allocations: [
-            { participantId: BOB, amount: new Money(MAX_INT8) }, { participantId: ALICE, amount: new Money(BigInt(0)) },
+        await api.createExpense(GROUP, { ...equal, total: new Money(MAX_EXPENSE_MINOR), participantIds: [BOB, ALICE], split: { strategy: 'fixed', allocations: [
+            { participantId: BOB, amount: new Money(MAX_EXPENSE_MINOR) }, { participantId: ALICE, amount: new Money(BigInt(0)) },
         ] } });
-        expect(fixture.requests[0].body).toEqual({ name: 'Dinner', description: null, totalAmountMinor: '9223372036854775807', splitStrategy: 'fixed', allocations: [
-            { participantId: ALICE, amountMinor: '0' }, { participantId: BOB, amountMinor: '9223372036854775807' },
+        expect(fixture.requests[0].body).toEqual({ name: 'Dinner', description: null, totalAmountMinor: '2147483647', splitStrategy: 'fixed', allocations: [
+            { participantId: ALICE, amountMinor: '0' }, { participantId: BOB, amountMinor: '2147483647' },
         ] });
     });
     it('delegates recovery and cancellation to the existing transport', async () => {
@@ -120,7 +121,7 @@ describe('Finance REST contract', () => {
         { ...detail, expense: { ...detail.expense, splitStrategy: 'weighted' } },
         { ...detail, expense: { ...detail.expense, totalAmountMinor: 1000 } },
         { ...detail, expense: { ...detail.expense, totalAmountMinor: '01000' } },
-        { ...detail, expense: { ...detail.expense, totalAmountMinor: '9223372036854775808' } },
+        { ...detail, expense: { ...detail.expense, totalAmountMinor: '2147483648' } },
         { ...detail, expense: { ...detail.expense, name: null } },
         { ...detail, expense: { ...detail.expense, participantCount: 2.5 } },
         { ...detail, expense: { ...detail.expense, allocations: null } },
@@ -135,10 +136,10 @@ describe('Finance REST contract', () => {
         await expect(apiFor({ ...snapshot, actors, items: [historical] }).listExpenses(at('1'))).resolves.toMatchObject({ items: [{ name, description }] });
     });
     it('decodes expense projections without revalidating provider business invariants', async () => {
-        const shares = [...allocations.slice(0, 2), { ...allocations[2], amountMinor: '-1' }];
+        const shares = [...allocations.slice(0, 2), { ...allocations[2], amountMinor: '0' }];
         const result = await apiFor({ ...detail, actors: [actors[0]], expense: { ...detail.expense, revision: '2', participantCount: 2, allocations: shares } }).getExpense(at('1'), KEY);
         expect(result.expense.participantCount).toBe(2);
-        expect(result.expense.allocations.map(a => a.amount.amountMinor)).toEqual([BigInt(334), BigInt(333), BigInt(-1)]);
+        expect(result.expense.allocations.map(a => a.amount.amountMinor)).toEqual([BigInt(334), BigInt(333), BigInt(0)]);
         expect(result.expense.revision.toString()).toBe('2');
         const ledger = await apiFor({ ...snapshot, actors, items: [expense, { ...expense, revision: '2' }] }).listExpenses(context);
         expect(ledger.items.map(item => item.revision.toString())).toEqual(['1', '2']);
