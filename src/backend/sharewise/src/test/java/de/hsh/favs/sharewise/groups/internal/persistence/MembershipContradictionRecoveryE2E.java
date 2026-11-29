@@ -69,6 +69,7 @@ class MembershipContradictionRecoveryE2E extends E2ETestBase {
     private static final String SCRIPT = "db/recovery/resolve_membership_contradiction.sql";
     private static final String FAILED = "FAILED";
     private static final long CONTRADICTED = 2;
+    private static final long FUTURE = 100;
 
     @Test
     void agreeingActorIsKeptAndOnlyThePublicationIsDeleted() {
@@ -230,6 +231,35 @@ class MembershipContradictionRecoveryE2E extends E2ETestBase {
         });
     }
 
+    /**
+     * A defective producer contradicts itself at a revision that Group, at revision 2, has not
+     * reached. Group also disagrees with the actor, so without the abort the script would both
+     * correct the actor and settle the pair at a revision that makes the facts 3 to 99 stale.
+     */
+    @Test
+    void revisionAheadOfGroupAbortsWithoutChanges() {
+        runRecoveryTest(fixture -> {
+            UUID group = contradictedGroup(fixture).group();
+            TestEventPublisher.publishCommitted(fixture,
+                new GroupMemberAddedV1(UUID.randomUUID(), group, BOB, FUTURE, Instant.now()));
+            awaitActor(fixture, group, BOB, MembershipState.ACTIVE, FUTURE);
+            // The initial contradiction is stale now and leaves only the future pair.
+            resubmit(fixture);
+            awaitDelivered(fixture);
+            TestEventPublisher.publishCommitted(fixture,
+                new GroupMemberRemovedV1(UUID.randomUUID(), group, BOB, FUTURE, Instant.now()));
+            awaitOnlyContradictionOutstanding(fixture);
+            retainFailedAddition(fixture, group, BOB, FUTURE);
+            removeFromGroupWithoutFact(fixture, BOB);
+
+            assertAborts(fixture, group, FUTURE, "Revision " + FUTURE + " exceeds membership revision "
+                + CONTRADICTED + " of group " + group);
+
+            assertEquals(new FinancialActor(group, BOB, MembershipState.ACTIVE, FUTURE), bob(fixture, group));
+            assertEquals(2, publications(fixture).size());
+        });
+    }
+
     private void runRecoveryTest(TestCallbacks.Action<IntegrationTestContext> test) {
         runTest(test, ProductionEntityScanConfiguration.class, IdentityTestConfiguration.class,
             TestEventPublisher.Configuration.class, BoundedStatementsConfiguration.class);
@@ -261,8 +291,13 @@ class MembershipContradictionRecoveryE2E extends E2ETestBase {
     }
 
     private static void assertAborts(IntegrationTestContext fixture, UUID group, String message) throws SQLException {
+        assertAborts(fixture, group, CONTRADICTED, message);
+    }
+
+    private static void assertAborts(IntegrationTestContext fixture, UUID group, long revision, String message)
+            throws SQLException {
         assertChangesNothing(fixture, () -> {
-            SQLException failure = assertThrows(SQLException.class, () -> recover(fixture, group));
+            SQLException failure = assertThrows(SQLException.class, () -> recover(fixture, group, revision));
             assertTrue(failure.getMessage().contains(message), failure.getMessage());
         });
     }
@@ -279,7 +314,11 @@ class MembershipContradictionRecoveryE2E extends E2ETestBase {
     }
 
     private static void recover(IntegrationTestContext fixture, UUID group) throws SQLException {
-        executeAsMigrator(fixture, recoverySql(group, BOB, CONTRADICTED));
+        recover(fixture, group, CONTRADICTED);
+    }
+
+    private static void recover(IntegrationTestContext fixture, UUID group, long revision) throws SQLException {
+        executeAsMigrator(fixture, recoverySql(group, BOB, revision));
     }
 
     /** The production script with psql's client-side processing: its error mode and its variables. */

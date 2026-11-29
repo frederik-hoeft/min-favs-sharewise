@@ -9,17 +9,29 @@ BEGIN ISOLATION LEVEL READ COMMITTED;
 SET LOCAL lock_timeout = '10s';
 
 -- psql does not substitute variables inside the dollar-quoted block below.
-SELECT set_config('sharewise.recovery_group_id', :'group_id', true) AS group_id;
+SELECT set_config('sharewise.recovery_group_id', :'group_id', true) AS group_id,
+       set_config('sharewise.recovery_revision', :'revision', true) AS revision;
 
 -- Same rows, in the same order, as the application: no membership change, then no Finance
 -- delivery, can interleave. A missing root would lock nothing, so it aborts the transaction.
+-- So does a revision that Group has not reached: settling it would leave the actor ahead of Group,
+-- and Finance would discard Group's next facts as stale.
 DO $$
 DECLARE
     recovered_group uuid := current_setting('sharewise.recovery_group_id')::uuid;
+    recovered_revision bigint := current_setting('sharewise.recovery_revision')::bigint;
+    group_revision bigint;
 BEGIN
-    PERFORM FROM groups.groups WHERE id = recovered_group FOR UPDATE;
+    SELECT membership_revision INTO group_revision
+    FROM groups.groups WHERE id = recovered_group FOR UPDATE;
     IF NOT FOUND THEN
         RAISE EXCEPTION 'Group root % does not exist', recovered_group
+            USING HINT = 'Nothing was changed. Investigate manually before any recovery.';
+    END IF;
+
+    IF recovered_revision > group_revision THEN
+        RAISE EXCEPTION 'Revision % exceeds membership revision % of group %',
+            recovered_revision, group_revision, recovered_group
             USING HINT = 'Nothing was changed. Investigate manually before any recovery.';
     END IF;
 

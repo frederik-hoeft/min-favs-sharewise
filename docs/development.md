@@ -140,6 +140,8 @@ Any reported error rolls the transaction back, so no actor or publication has ch
 
 `Group root … does not exist` or `Finance root … does not exist` means that the script could not lock both roots. Do not retry, create the missing root or edit the actor and publications by hand. Check the group ID against the exception first. If it is correct, investigate why the root is missing: ShareWise has no operation that deletes a group, and Finance creates the root before any actor, so a missing root indicates data loss or a manual change. The outstanding publications continue to be retried in the meantime, and a redelivery provisions a missing Finance root again; a root that reappears this way still needs the investigation.
 
+`Revision … exceeds membership revision … of group …` means that Group has not assigned the contradicted revision. Check the revision against the exception first. If it is correct, do not retry, delete the publications or lower the actor's revision by hand. Finance discards Group's real membership facts for this user as stale until Group reaches that revision, so establish which facts the producer published and whether other users or groups are affected, and have the maintainers decide on a correction. The outstanding publication continues to be retried in the meantime and keeps the problem visible in the log.
+
 A backend restart is not needed. Inspect the [Finance projection](#inspect-the-finance-projection-of-groups) and the registry afterwards. One further logged contradiction is possible if a delivery was already in progress; it changes nothing and is not retried.
 
 ## Build, test and run
