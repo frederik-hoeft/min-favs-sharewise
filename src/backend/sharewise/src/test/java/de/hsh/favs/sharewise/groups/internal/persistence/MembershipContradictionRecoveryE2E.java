@@ -260,6 +260,36 @@ class MembershipContradictionRecoveryE2E extends E2ETestBase {
         });
     }
 
+    /**
+     * The command that resolved revision 2 is repeated after Bob's leave at revision 3, which Finance
+     * has not received. Group then disagrees with the actor only because that delivery is pending.
+     */
+    @Test
+    void repeatedRecoveryDoesNotAnticipateAnUndeliveredNewerFact() {
+        runRecoveryTest(fixture -> {
+            UUID group = resolvedGroupWithUndeliveredLeave(fixture);
+
+            assertChangesNothing(fixture, () -> recover(fixture, group));
+
+            assertEquals(new FinancialActor(group, BOB, MembershipState.ACTIVE, CONTRADICTED), bob(fixture, group));
+            deliverLeave(fixture, group);
+        });
+    }
+
+    /** A lost completion of the fact that the actor retains is outstanding, but contradicts nothing. */
+    @Test
+    void outstandingFactThatAgreesWithTheActorIsNotAContradiction() {
+        runRecoveryTest(fixture -> {
+            UUID group = resolvedGroupWithUndeliveredLeave(fixture);
+            retainFailedAddition(fixture, group, BOB, CONTRADICTED);
+
+            assertChangesNothing(fixture, () -> recover(fixture, group));
+
+            assertEquals(2, publications(fixture).size());
+            deliverLeave(fixture, group);
+        });
+    }
+
     private void runRecoveryTest(TestCallbacks.Action<IntegrationTestContext> test) {
         runTest(test, ProductionEntityScanConfiguration.class, IdentityTestConfiguration.class,
             TestEventPublisher.Configuration.class, BoundedStatementsConfiguration.class);
@@ -280,6 +310,31 @@ class MembershipContradictionRecoveryE2E extends E2ETestBase {
             new GroupMemberRemovedV1(UUID.randomUUID(), group, BOB, CONTRADICTED, Instant.now()));
         awaitOnlyContradictionOutstanding(fixture);
         return new Contradiction(group, link, workspace(fixture, BOB, group).callerMembershipId());
+    }
+
+    /**
+     * The contradiction is resolved, with Bob active at revision 2. His leave at revision 3 has
+     * committed in Group, but Finance cannot apply it until {@link #deliverLeave} is called.
+     */
+    private static UUID resolvedGroupWithUndeliveredLeave(IntegrationTestContext fixture) throws SQLException {
+        Contradiction contradiction = contradictedGroup(fixture);
+        UUID group = contradiction.group();
+        recover(fixture, group);
+        assertEquals(List.of(), publications(fixture));
+
+        executeAsMigrator(fixture, "REVOKE UPDATE ON finance.actors FROM sharewise_app");
+        ok(change(fixture, BOB, group, contradiction.bobMembership(), new MembershipChange.Remove()));
+        EventPublications.awaitSingle(fixture, MEMBERSHIP_REMOVED, "failed delivery of the leave",
+            publication -> FAILED.equals(publication.status()));
+        return group;
+    }
+
+    /** Lets Finance apply the leave and redelivers every failed publication. */
+    private static void deliverLeave(IntegrationTestContext fixture, UUID group) throws SQLException {
+        executeAsMigrator(fixture, "GRANT UPDATE ON finance.actors TO sharewise_app");
+        resubmit(fixture);
+        awaitActor(fixture, group, BOB, MembershipState.REMOVED, 3);
+        awaitDelivered(fixture);
     }
 
     /** Waits until the contradicting removal has failed and no other publication is outstanding. */

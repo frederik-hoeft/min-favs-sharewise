@@ -128,13 +128,13 @@ If `psql` is available only in the PostgreSQL container, run it there with `dock
 
 The script is one transaction that blocks membership changes and Finance writes of the group until it commits. Run it unmodified and as a whole. Do not replace it with a separate read and update: a membership event processed between them could be overwritten.
 
-The results of `UPDATE` and `DELETE` show what happened; record them with the decision:
+After taking the locks, the script prints `contradiction_outstanding`. It is `false` if no outstanding publication contradicts the actor at this revision; the script then changes nothing and can be repeated safely. The results of `UPDATE` and `DELETE` show what happened; record them with the decision:
 
 | Actor updated | Publications deleted | Meaning |
 | --- | --- | --- |
 | yes | at least one | Finance retained the wrong state; it is corrected and the pair is settled. |
 | no | at least one | Finance already agreed with Group; only the pair's publications are removed. |
-| no | none | A newer fact superseded the pair, and its redelivery completes the publication, or the pair is already resolved. Check the values if the actor still has this revision and a publication remains. |
+| no | none | `contradiction_outstanding` is `false`: a newer fact superseded the pair, and its redelivery completes the publication, or the pair is already resolved. If the log still reports the contradiction, check the values. A remaining publication that agrees with the actor completes by itself or through redelivery. |
 
 Any reported error rolls the transaction back, so no actor or publication has changed. After a lock timeout, run the script again.
 
