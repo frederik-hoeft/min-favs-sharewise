@@ -3,6 +3,7 @@ import { Money, MAX_INT8, parseInteger } from '@/core/finance/money';
 import { calculateSplit } from '@/core/finance/splitting';
 import type { SplitConfiguration, ActorRef, FinancialState } from '@/core/finance/models';
 import { validateExpenseMetadata } from '@/core/finance/metadata-validation';
+import { stripJavaWhitespace } from '@/lib/text-validation';
 
 export const GROUP = '10000000-0000-4000-8000-000000000001';
 export const ALICE = '20000000-0000-4000-8000-000000000001';
@@ -63,7 +64,7 @@ function snapshot(groupId: string, group: Group, bound: bigint) {
     return { groupId, revision: bound.toString(), state };
 }
 
-/** Test-only HTTP provider. Each instance owns its state; no runtime mock fallback. */
+/** Test-only HTTP provider, not a Unicode-policy oracle. Script full provider text-policy rejections in consumer tests. Each instance owns its state. */
 export class FinanceFixture {
     private readonly groups = new Map<string, Group>();
     private nextKey = 1;
@@ -219,7 +220,7 @@ export class FinanceFixture {
         const sameSplit = existing && existing.totalAmountMinor === total.amountMinor.toString() && existing.splitStrategy === configuration.strategy &&
             previous.size === ids.length && ids.every(id => previous.has(id)) && (configuration.strategy === 'equal' || result.allocations.every(a => previous.get(a.participantId) === a.amount.amountMinor.toString()));
         const allocations = sameSplit ? existing.allocations : result.allocations.map(a => ({ participantId: a.participantId, amountMinor: a.amount.amountMinor.toString() }));
-        return { key, revision: next.toString(), payerId: this.callerId, name: input.name, description: input.description,
+        return { key, revision: next.toString(), payerId: this.callerId, name: stripJavaWhitespace(input.name), description: input.description === null ? null : stripJavaWhitespace(input.description) || null,
             totalAmountMinor: total.amountMinor.toString(), splitStrategy: configuration.strategy, participantCount: ids.length, allocations, deleted: false };
     }
 }

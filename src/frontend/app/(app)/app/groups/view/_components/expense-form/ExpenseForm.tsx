@@ -3,7 +3,8 @@ import { Alert, Button, Card, Group, Select, Stack, Stepper, Text, Textarea, Tex
 import { useEffect, useState, type ReactNode } from 'react';
 import type { ActorRef, ExpenseDetail, ExpenseInput } from '@/core/finance/models';
 import { EUR } from '@/core/finance/money';
-import { codePointCount } from '@/lib/text-validation';
+import { codePointCount, stripJavaWhitespace } from '@/lib/text-validation';
+import { EXPENSE_DESCRIPTION_MAX_CODE_POINTS } from '@/core/finance/metadata-validation';
 import { FinanceIdentity, useFinanceIdentities } from '../FinanceIdentity';
 import { useGroupWorkspace, useGroupDraftGuard } from '../../../_components/group-workspace-context';
 import { EqualSplitEditor, FixedSplitEditor, SplitTotals } from './SplitEditors';
@@ -88,7 +89,7 @@ export function ExpenseForm({ title, submitLabel, initial, actors, payer, preced
                             <TextInput id="expense-name" label="Name" required value={draft.name} readOnly={metadataLocked} error={errors.name} autoComplete="off" onChange={e => update({ ...draft, name: e.currentTarget.value })} />
                             <TextInput id="expense-total" label={`Total amount (${EUR.code})`} placeholder="0.00" aria-description="Use digits and a decimal point, without grouping." inputMode="decimal" rightSection={EUR.symbol} rightSectionPointerEvents="none" required value={draft.total} readOnly={busy || step !== 0} error={errors.total} onChange={e => update({ ...draft, total: e.currentTarget.value })} />
                         </div>
-                        <Textarea id="expense-description" label="Note" description={`Optional. ${codePointCount(draft.description)} of 1024 characters.`} autosize minRows={2} maxRows={12} classNames={{ input: styles.expenseNoteInput }} value={draft.description} readOnly={metadataLocked} error={errors.description} onChange={e => update({ ...draft, description: e.currentTarget.value })} />
+                        <Textarea id="expense-description" label="Note" description={`Optional. ${codePointCount(stripJavaWhitespace(draft.description))} of ${EXPENSE_DESCRIPTION_MAX_CODE_POINTS} characters.`} autosize minRows={2} maxRows={12} classNames={{ input: styles.expenseNoteInput }} value={draft.description} readOnly={metadataLocked} error={errors.description} onChange={e => update({ ...draft, description: e.currentTarget.value })} />
                     </Stack>
                     <Card component="section" aria-labelledby="expense-split-heading" padding="lg" radius="md" miw={0}><Stack gap="md">
                         <Title id="expense-split-heading" order={3} size="h4">Split expense</Title>

@@ -29,6 +29,7 @@ describe('exact money', () => {
         expect(new Money(BigInt('123456')).toString('de-DE')).toBe('1.234,56 €');
         expect(EUR.parse('92233720368547758.07').amountMinor).toBe(MAX_INT8);
         expect(EUR.parse('001.2').toInput()).toBe('1.20');
+        expect(new Money(BigInt(-1)).toInput()).toBe('-0.01');
     });
     it.each(['', '-1', '1e3', '1.001', '1,00', ' 1', '1.'])('rejects invalid input %s', input => expect(() => EUR.parse(input)).toThrow());
     it.each(['-0', '01', '+1', '1.0', ' 1', '1e3', 1, null])('rejects noncanonical wire integer %s', input => expect(() => parseInteger(input)).toThrow());

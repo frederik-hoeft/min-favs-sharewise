@@ -74,11 +74,11 @@ export class Money {
         return this.currency.format(this.amountMinor, locale);
     }
 
-    /** Exact ungrouped decimal input for an existing nonnegative expense/share. */
+    /** Exact ungrouped decimal text; operation-specific input validation is separate. */
     toInput(): string {
-        if (this.amountMinor < ZERO) throw new RangeError('Negative expense input');
         const { scale, minorDigits } = this.currency;
-        return `${this.amountMinor / scale}${minorDigits ? '.' + (this.amountMinor % scale).toString().padStart(minorDigits, '0') : ''}`;
+        const magnitude = this.amountMinor < ZERO ? -this.amountMinor : this.amountMinor;
+        return `${this.amountMinor < ZERO ? '-' : ''}${magnitude / scale}${minorDigits ? '.' + (magnitude % scale).toString().padStart(minorDigits, '0') : ''}`;
     }
 }
 

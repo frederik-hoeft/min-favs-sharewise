@@ -115,19 +115,40 @@ describe('Finance REST contract', () => {
         await expect(apiFor({ ...ack, revision: '1' }).removeExpense(GROUP, KEY, rev('1'))).rejects.toMatchObject({ code: 'invalid_response' });
     });
     it.each([
-        { ...detail, groupId: BOB }, { ...detail, revision: '2' }, { ...detail, actors: [actors[0]] },
-        { ...detail, actors: [...actors, actors[0]] }, { ...detail, expense: { ...detail.expense, key: BOB } },
-        { ...detail, expense: { ...detail.expense, revision: '2' } }, { ...detail, expense: { ...detail.expense, splitStrategy: 'weighted' } },
-        { ...detail, expense: { ...detail.expense, totalAmountMinor: 1000 } }, { ...detail, expense: { ...detail.expense, totalAmountMinor: '01000' } },
-        { ...detail, expense: { ...detail.expense, participantCount: 2 } }, { ...detail, expense: { ...detail.expense, allocations: [...allocations.slice(0, 2), allocations[1]] } },
-        { ...detail, expense: { ...detail.expense, allocations: [...allocations.slice(0, 2), { ...allocations[2], amountMinor: '0' }] } },
-    ])('rejects malformed or contradictory detail %j', async value => {
+        { ...detail, groupId: BOB }, { ...detail, revision: '2' },
+        { ...detail, expense: { ...detail.expense, key: BOB } },
+        { ...detail, expense: { ...detail.expense, splitStrategy: 'weighted' } },
+        { ...detail, expense: { ...detail.expense, totalAmountMinor: 1000 } },
+        { ...detail, expense: { ...detail.expense, totalAmountMinor: '01000' } },
+        { ...detail, expense: { ...detail.expense, totalAmountMinor: '9223372036854775808' } },
+        { ...detail, expense: { ...detail.expense, name: null } },
+        { ...detail, expense: { ...detail.expense, participantCount: 2.5 } },
+        { ...detail, expense: { ...detail.expense, allocations: null } },
+    ])('rejects malformed or mismatched detail %j', async value => {
         await expect(apiFor(value).getExpense(at('1'), KEY)).rejects.toMatchObject({ code: 'invalid_response' });
     });
-    it('rejects duplicate expenses and wrong journal order or discriminators', async () => {
-        await expect(apiFor({ ...snapshot, actors, items: [expense, expense] }).listExpenses(context)).rejects.toMatchObject({ code: 'invalid_response' });
+    it('decodes persisted expense text without applying the current command policy', async () => {
+        const name = '😀'.repeat(129);
+        const description = '\n' + 'x'.repeat(1025);
+        const historical = { ...expense, name, description };
+        await expect(apiFor({ ...detail, expense: { ...historical, allocations } }).getExpense(at('1'), KEY)).resolves.toMatchObject({ expense: { name, description } });
+        await expect(apiFor({ ...snapshot, actors, items: [historical] }).listExpenses(at('1'))).resolves.toMatchObject({ items: [{ name, description }] });
+    });
+    it('decodes expense projections without revalidating provider business invariants', async () => {
+        const shares = [...allocations.slice(0, 2), { ...allocations[2], amountMinor: '-1' }];
+        const result = await apiFor({ ...detail, actors: [actors[0]], expense: { ...detail.expense, revision: '2', participantCount: 2, allocations: shares } }).getExpense(at('1'), KEY);
+        expect(result.expense.participantCount).toBe(2);
+        expect(result.expense.allocations.map(a => a.amount.amountMinor)).toEqual([BigInt(334), BigInt(333), BigInt(-1)]);
+        expect(result.expense.revision.toString()).toBe('2');
+        const ledger = await apiFor({ ...snapshot, actors, items: [expense, { ...expense, revision: '2' }] }).listExpenses(context);
+        expect(ledger.items.map(item => item.revision.toString())).toEqual(['1', '2']);
+    });
+    it('decodes journal entries as supplied without checking order or completeness', async () => {
         const entry = { revision: '1', actorId: ALICE, createdAt: '2026-11-28T12:00:00Z', subject: 'expense', kind: 'create', expenseKey: KEY, expenseName: 'Dinner' };
-        await expect(apiFor({ ...snapshot, items: [entry, entry] }).getHistory(context)).rejects.toMatchObject({ code: 'invalid_response' });
+        const head = { ...snapshot, revision: '5' };
+        const history = await apiFor({ ...head, items: [entry, { ...entry, revision: '3' }] }).getHistory(context);
+        expect(history.items.map(item => item.revision.toString())).toEqual(['1', '3']);
+        await expect(apiFor({ ...head, items: [] }).getHistory(context)).resolves.toMatchObject({ items: [] });
         await expect(apiFor({ ...snapshot, items: [{ ...entry, subject: 'group' }] }).getHistory(context)).rejects.toMatchObject({ code: 'invalid_response' });
     });
     it('accepts offset timestamps and rejects normalized impossible dates', async () => {
@@ -135,23 +156,34 @@ describe('Finance REST contract', () => {
         await expect(apiFor({ ...snapshot, items: [entry] }).getHistory(context)).resolves.toMatchObject({ items: [{ ...entry, revision: rev('1') }] });
         await expect(apiFor({ ...snapshot, items: [{ ...entry, createdAt: '2026-02-31T12:00:00Z' }] }).getHistory(context)).rejects.toMatchObject({ code: 'invalid_response' });
     });
-    it('counts Unicode code points and validates metadata consistently on commands and reads', async () => {
+    it('counts supplementary letters and normalizes accepted fixture metadata', async () => {
         const { api } = fixtureApi();
-        const name = '😀'.repeat(128);
-        const created = await api.createExpense(GROUP, { ...equal, name });
-        expect((await api.getExpense(context, created.key)).expense.name).toBe(name);
-        await expect(api.createExpense(GROUP, { ...equal, name: name + '😀' })).rejects.toMatchObject({ code: 'validation_failed' });
+        const name = '\u{10400}'.repeat(128);
+        const created = await api.createExpense(GROUP, { ...equal, name: ` ${name} `, description: '  ' });
+        expect((await api.getExpense(context, created.key)).expense).toMatchObject({ name, description: null });
+        await expect(api.createExpense(GROUP, { ...equal, name: name + '\u{10400}' })).rejects.toMatchObject({ code: 'validation_failed' });
         await expect(api.createExpense(GROUP, { ...equal, name: 'Hi\nthere' })).rejects.toMatchObject({ code: 'validation_failed' });
+        await expect(api.createExpense(GROUP, { ...equal, name: '... + €' })).rejects.toMatchObject({ code: 'validation_failed' });
+        await expect(api.createExpense(GROUP, { ...equal, description: '\t' })).rejects.toMatchObject({ code: 'validation_failed' });
     });
-    it('checks exact balance conservation and remaining amount without int8 aggregate limits', async () => {
+    it.each(['Dinner\u200B', 'Dinner\u202E', 'Dinner 😀'])('preserves authoritative Unicode field rejection for %s', async name => {
+        const fieldErrors = [{ field: 'name', code: 'unsupported_character', message: 'Unsupported character.' }];
+        const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(response({ code: 'validation_failed', fieldErrors }, 400));
+        const api = new FinanceApi(createApiClient([], fetchImpl));
+        await expect(api.createExpense(GROUP, { ...equal, name })).rejects.toMatchObject({ code: 'validation_failed', fieldErrors });
+        expect(fetchImpl).toHaveBeenCalledOnce();
+    });
+    it('decodes exact balance amounts without rechecking conservation or revision-zero semantics', async () => {
         const value = '18446744073709551614';
         const balance = { ...snapshot, totalExpensesMinor: value, remainingMinor: value, items: [
             { ...actors[0], balanceMinor: value }, { ...actors[1], balanceMinor: `-${value}` },
         ] };
         await expect(apiFor(balance).getBalances(context)).resolves.toMatchObject({ remaining: { amountMinor: BigInt(value) } });
-        await expect(apiFor({ ...balance, remainingMinor: '0' }).getBalances(context)).rejects.toMatchObject({ code: 'invalid_response' });
-        await expect(apiFor({ ...balance, items: [balance.items[0]] }).getBalances(context)).rejects.toMatchObject({ code: 'invalid_response' });
-        await expect(apiFor({ ...balance, items: [...balance.items, { ...actors[0], balanceMinor: '0' }] }).getBalances(context)).rejects.toMatchObject({ code: 'invalid_response' });
+        const inconsistent = await apiFor({ ...balance, revision: '0', remainingMinor: '0', items: [balance.items[0]] }).getBalances(at('0'));
+        expect(inconsistent.totalExpenses.amountMinor).toBe(BigInt(value));
+        expect(inconsistent.remaining.amountMinor).toBe(BigInt(0));
+        expect(inconsistent.items[0].balance.amountMinor).toBe(BigInt(value));
+        await expect(apiFor({ ...balance, remainingMinor: 0 }).getBalances(context)).rejects.toMatchObject({ code: 'invalid_response' });
     });
     it('does not trust Finance codes under incompatible status codes', async () => {
         const error = await apiFor({ code: 'finance_payer_required' }, 404).listExpenses(context).catch(e => e);

@@ -34,7 +34,7 @@ export type DraftErrors = Partial<Record<'name' | 'description' | 'total' | 'par
 export function validateDraft(draft: ExpenseDraft, eligible: readonly ActorRef[], through: 0 | 1 | 2): DraftErrors {
     const text = validateExpenseMetadata(draft.name, draft.description || null);
     const errors: DraftErrors = {};
-    if (text.name) errors.name = text.name === 'required' ? 'Enter an expense name.' : text.name === 'too_long' ? 'Use at most 128 characters.' : 'Remove control characters.';
+    if (text.name) errors.name = text.name === 'required' ? 'Enter an expense name.' : text.name === 'too_long' ? 'Use at most 128 characters.' : text.name === 'unsupported_character' ? 'Include at least one letter or number.' : 'Remove control characters.';
     if (text.description) errors.description = text.description === 'too_long' ? 'Use at most 1024 characters.' : 'Remove tabs and other control characters.';
     if (!parseAmount(draft.total, true)) errors.total = 'Enter a positive amount with at most two decimal places, within the supported range.';
     const ids = new Set(eligible.map(a => a.userId));

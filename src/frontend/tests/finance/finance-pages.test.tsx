@@ -208,12 +208,15 @@ describe('P4.4 expense creation wizard', () => {
     });
     it('retains the draft and focuses the exact field after server validation', async () => {
         creationRoute(); render(page()); const user = await fillCreation();
+        const unsupported = 'Lunch\u200B';
+        // Step 1 is already complete; name remains editable during split configuration.
+        fireEvent.change(screen.getByRole('textbox', { name: /^Name/ }), { target: { value: unsupported } });
         await user.click(screen.getByRole('button', { name: 'Next' }));
-        hold = Promise.resolve(problem(400, 'validation_failed', { fieldErrors: [{ field: 'name', code: 'invalid', message: 'Name rejected.' }] }));
+        hold = Promise.resolve(problem(400, 'validation_failed', { fieldErrors: [{ field: 'name', code: 'unsupported_character', message: 'Name rejected.' }] }));
         await user.click(screen.getByRole('button', { name: 'Create expense' }));
         const name = await screen.findByRole('textbox', { name: /^Name/ });
         await waitFor(() => expect(name).toHaveAccessibleDescription('Name rejected.'));
-        expect(name).toHaveValue('Lunch'); expect(name).toHaveFocus();
+        expect(name).toHaveValue(unsupported); expect(name).toHaveFocus();
         expect(replace).not.toHaveBeenCalled();
     });
     it('requires explicit reconciliation after a committed response is lost', async () => {
@@ -305,6 +308,20 @@ describe('P4.4 creation boundaries', () => {
         expect(screen.queryAllByRole('option')).toHaveLength(0);
         await user.keyboard('{Escape}');
         expect((await axe.run(container, { rules: { 'color-contrast': { enabled: false } } })).violations).toEqual([]);
+    });
+    it('keeps duplicate provider identities from producing duplicate picker values', async () => {
+        const response = await fixture.fetch(`http://localhost/api/finance/v1/groups/${GROUP}/actors`);
+        const wire = await response.json();
+        wire.items.push(wire.items.find((actor: { userId: string }) => actor.userId === BOB));
+        hold = Promise.resolve(json(200, wire));
+        creationRoute(); render(page());
+        const picker = await screen.findByRole('combobox', { name: 'Participants (3 selected)' });
+        const user = userEvent.setup();
+        await user.click(screen.getByRole('button', { name: /Remove .*#00000002/ }));
+        await user.click(picker); await user.type(picker, '00000002');
+        expect(await screen.findAllByRole('option', { name: /#00000002/ })).toHaveLength(1);
+        await user.keyboard('{ArrowDown}{Enter}');
+        expect(picker).toHaveAccessibleName('Participants (3 selected)');
     });
     it('clears the draft after terminal financial admission denial', async () => {
         creationRoute(); render(page()); const user = await fillCreation(); await user.click(screen.getByRole('button', { name: 'Next' }));
@@ -611,9 +628,9 @@ describe('P4.4 group balances and financial history', () => {
         expect(personalBalance().getByText('Your net position is settled.')).toBeVisible(); expect(totalExpenses().getByText('€50.00')).toBeVisible();
         expect(remainingBalance().getByText('€0.00')).toBeVisible(); expect(within(list).getAllByText('Settled')).toHaveLength(3);
     });
-    it('rejects a nonconserving projection, then retries authoritative data', async () => {
+    it('rejects a malformed monetary representation, then retries authoritative data', async () => {
         await attributedExpense(ALICE, BOB, BigInt(5000));
-        const response = await fixture.fetch(`http://localhost/api/finance/v1/groups/${GROUP}/balances`); const wire = await response.json(); wire.items[0].balanceMinor = '1';
+        const response = await fixture.fetch(`http://localhost/api/finance/v1/groups/${GROUP}/balances`); const wire = await response.json(); wire.items[0].balanceMinor = 1;
         hold = Promise.resolve(json(200, wire)); balanceRoute(); render(page());
         const retry = await screen.findByRole('button', { name: 'Try again' });
         expect(screen.queryByRole('list', { name: 'Group balances' })).not.toBeInTheDocument();
