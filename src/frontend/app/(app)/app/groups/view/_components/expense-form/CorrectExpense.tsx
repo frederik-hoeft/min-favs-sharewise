@@ -23,8 +23,9 @@ interface CorrectionSource { detail: ExpenseDetail; actors: ActorList }
 function useCorrectionLoader(expenseKey: string) {
     const api = useFinanceApi();
     const context = useFinancialReadContext();
-    return useCallback(async (signal?: AbortSignal): Promise<CorrectionSource> => {
+    return useCallback(async (signal: AbortSignal): Promise<CorrectionSource> => {
         const detail = await api.getExpense(context, expenseKey, signal);
+        signal.throwIfAborted();
         const actors = await api.listActors(context.groupId, signal);
         return { detail, actors };
     }, [api, context, expenseKey]);
@@ -85,7 +86,7 @@ function CorrectionOwner({ source }: { source: CorrectionSource }) {
     const href = expenseDetailHref(context.groupId, source.detail.expense.key);
     function terminalDenial() { setDenied(true); setRecovery(undefined); revalidate(); }
     function reload(kind: Recovery['kind']) {
-        write.operation.start('reload', () => load(), outcome => {
+        write.startRecoveryRead(load, outcome => {
             if (outcome.status === 'rejected') {
                 const problem = classifyFinanceProblem(outcome.error);
                 if (problem.kind === 'denied') terminalDenial();

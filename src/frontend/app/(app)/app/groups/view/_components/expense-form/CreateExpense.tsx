@@ -45,7 +45,12 @@ function CreateExpenseOwner({ initialActors, payer }: { initialActors: ActorList
     const eligibility = writeEligibility(context, actors.state, actors.items, payer);
     function terminalDenial() { setDenied(true); setRecovery(undefined); revalidate(); }
     function reload(kind: Recovery['kind']) {
-        operation.start('reload', async () => ({ actors: await api.listActors(context.groupId), ledger: kind === 'unknown' ? await api.listExpenses(context) : undefined }), outcome => {
+        write.startRecoveryRead(async signal => {
+            const actors = await api.listActors(context.groupId, signal);
+            signal.throwIfAborted();
+            const ledger = kind === 'unknown' ? await api.listExpenses(context, signal) : undefined;
+            return { actors, ledger };
+        }, outcome => {
             if (outcome.status === 'fulfilled') {
                 setActors(outcome.value.actors);
                 setRecovery(kind === 'unknown' ? { kind, ledger: outcome.value.ledger, message: 'The current ledger has been reloaded. A matching expense does not prove which request created it.' } : undefined);

@@ -247,6 +247,37 @@ describe('P4.4 expense creation wizard', () => {
         expect(confirm).toHaveBeenCalledOnce(); expect(screen.getByRole('button', { name: 'Create expense' })).toBeDisabled();
         expect(replace).not.toHaveBeenCalled();
     });
+    it('aborts an abandoned creation recovery before dispatching its dependent ledger read', async () => {
+        creationRoute(); const view = render(page()); const user = await fillCreation();
+        await user.click(screen.getByRole('button', { name: 'Next' }));
+        fixture.loseNextMutationResponse = true;
+        await user.click(screen.getByRole('button', { name: 'Create expense' }));
+        await screen.findByText(/outcome of this expense creation is unknown/);
+        const pending = deferred<Response>();
+        const recoveryFetch = vi.fn((_url: string, _init?: RequestInit) => pending.promise);
+        const ledgerFetch = vi.fn();
+        interceptFinance = (url, init) => {
+            if (url.endsWith('/actors')) return recoveryFetch(url, init);
+            if (url.endsWith('/expenses')) ledgerFetch(url);
+            return undefined;
+        };
+        await user.click(screen.getByRole('button', { name: 'Refresh ledger' }));
+        await waitFor(() => expect(recoveryFetch).toHaveBeenCalledOnce());
+        const signal = recoveryFetch.mock.calls[0][1]?.signal;
+        expect(signal?.aborted).toBe(false);
+        // Same-document navigation can dispose the form while the read is pending.
+        balanceRoute(); view.rerender(page());
+        await screen.findByRole('list', { name: 'Group balances' });
+        expect(signal?.aborted).toBe(true);
+        // Simulate a fetch implementation that resolves even after observing cancellation.
+        const late = await fixture.fetch(`http://localhost/api/finance/v1/groups/${GROUP}/actors`);
+        await act(async () => pending.resolve(late));
+        expect(ledgerFetch).not.toHaveBeenCalled();
+        expect(replace).not.toHaveBeenCalled();
+        expect(screen.getByRole('list', { name: 'Group balances' })).toBeVisible();
+        expect(screen.queryByText(/Current expenses · revision/)).not.toBeInTheDocument();
+        expect(mutations()).toHaveLength(1);
+    });
     it('does not expose a creation form to an inactive or unreplicated caller', async () => {
         fixture.setActor(ALICE, null); creationRoute(); render(page());
         expect(await screen.findByText(/financial actor is not ready/)).toBeVisible();
@@ -449,6 +480,34 @@ describe('P4.4 expense correction', () => {
         expect(screen.getByRole('heading', { name: 'Select participants' })).toBeVisible();
         expect(mutations().filter(r => r.method === 'PUT')).toHaveLength(1);
         expect(replace).not.toHaveBeenCalled();
+    });
+    it('aborts an abandoned correction recovery before dispatching its dependent actor read', async () => {
+        const result = await seed(); editRoute(result.key); const view = render(page()); const user = await advanceCorrection();
+        fixture.loseNextMutationResponse = true;
+        await user.click(screen.getByRole('button', { name: 'Save changes' }));
+        await screen.findByText(/The correction outcome is unknown/);
+        const pending = deferred<Response>();
+        const recoveryFetch = vi.fn((_url: string, _init?: RequestInit) => pending.promise);
+        const actorsFetch = vi.fn();
+        interceptFinance = (url, init) => {
+            if (url.endsWith(`/expenses/${result.key}`)) return recoveryFetch(url, init);
+            if (url.endsWith('/actors')) actorsFetch(url);
+            return undefined;
+        };
+        await user.click(screen.getByRole('button', { name: 'Load current expense' }));
+        await waitFor(() => expect(recoveryFetch).toHaveBeenCalledOnce());
+        const signal = recoveryFetch.mock.calls[0][1]?.signal;
+        expect(signal?.aborted).toBe(false);
+        balanceRoute(); view.rerender(page());
+        await screen.findByRole('list', { name: 'Group balances' });
+        expect(signal?.aborted).toBe(true);
+        const late = await fixture.fetch(`http://localhost/api/finance/v1/groups/${GROUP}/expenses/${result.key}`);
+        await act(async () => pending.resolve(late));
+        expect(actorsFetch).not.toHaveBeenCalled();
+        expect(replace).not.toHaveBeenCalled();
+        expect(screen.getByRole('list', { name: 'Group balances' })).toBeVisible();
+        expect(screen.queryByRole('button', { name: 'Rebase my draft' })).not.toBeInTheDocument();
+        expect(mutations().filter(r => r.method === 'PUT')).toHaveLength(1);
     });
     it('revalidates retained former actors against the new preceding version on rebase', async () => {
         const result = await seed(); fixture.setActor(BOB, 'inactive'); editRoute(result.key); render(page()); const user = await advanceCorrection();
