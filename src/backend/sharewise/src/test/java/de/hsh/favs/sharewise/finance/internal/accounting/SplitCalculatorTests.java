@@ -3,7 +3,6 @@ package de.hsh.favs.sharewise.finance.internal.accounting;
 import static org.junit.jupiter.api.Assertions.*;
 
 import de.hsh.favs.sharewise.shared.result.Result;
-import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -64,17 +63,12 @@ class SplitCalculatorTests {
     }
 
     @Test
-    void typedValidationPrecedence() {
-        assertEquals(Result.err(SplitIssue.INVALID_TOTAL), SplitCalculator.calculateSplit(Money.ZERO, List.of(), EQUAL));
+    void negativeTotalTakesPrecedenceOverEmptyParticipants() {
         assertEquals(Result.err(SplitIssue.INVALID_TOTAL), SplitCalculator.calculateSplit(Money.ofMinor(-1), List.of(), EQUAL));
-        assertEquals(Result.err(SplitIssue.INVALID_TOTAL), SplitCalculator.calculateSplit(Money.ofMinor(new BigInteger("2147483648")), List.of(A), EQUAL));
-        assertEquals(Result.err(SplitIssue.INVALID_PARTICIPANTS), SplitCalculator.calculateSplit(Money.ofMinor(1), List.of(A, A), fixed()));
-        assertEquals(Result.err(SplitIssue.INVALID_PARTICIPANTS), SplitCalculator.calculateSplit(Money.ofMinor(1), List.of(), EQUAL));
-        assertEquals(Result.err(SplitIssue.INVALID_ALLOCATIONS), SplitCalculator.calculateSplit(Money.ofMinor(1), List.of(A), fixed(candidate(B, -1))));
-        assertEquals(Result.err(SplitIssue.INVALID_ALLOCATIONS), SplitCalculator.calculateSplit(Money.ofMinor(1), List.of(A, B), fixed(candidate(A, 1), candidate(A, -1))));
-        assertEquals(Result.err(SplitIssue.INVALID_ALLOCATIONS), SplitCalculator.calculateSplit(Money.ofMinor(1), List.of(A, B), fixed(candidate(A, 1))));
-        assertEquals(Result.err(SplitIssue.INVALID_SHARE), SplitCalculator.calculateSplit(Money.ofMinor(1), List.of(A, B), fixed(candidate(A, -1))));
-        assertEquals(Result.err(SplitIssue.NONCONSERVATION), SplitCalculator.calculateSplit(Money.ofMinor(1), List.of(A), fixed(candidate(A, 0))));
+    }
+
+    @Test
+    void rejectsNullConfigurationAsProgrammingError() {
         assertThrows(NullPointerException.class, () -> SplitCalculator.calculateSplit(Money.ofMinor(1), List.of(A), null));
     }
 

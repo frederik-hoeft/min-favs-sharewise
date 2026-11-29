@@ -134,13 +134,37 @@ describe('Finance REST contract', () => {
             expect(fixture.requests).toHaveLength(1);
         } finally { runtime.dispose(); }
     });
-    it('rejects invalid local identities, revisions and amounts without dispatch', async () => {
+    it('rejects invalid local identities and revisions without dispatch', async () => {
         const fetchImpl = vi.fn<typeof fetch>();
         const api = new FinanceApi(createApiClient([], fetchImpl));
         await expect(api.listActors('../groups')).rejects.toThrow();
         await expect(api.removeExpense(GROUP, KEY, rev('0'))).rejects.toThrow();
-        await expect(api.createExpense(GROUP, { ...equal, total: new Money(BigInt(0)) })).rejects.toMatchObject({ code: 'validation_failed' });
         expect(fetchImpl).not.toHaveBeenCalled();
+    });
+    const invalidCommands: { name: string; input: ExpenseInput }[] = [
+        { name: 'zero total', input: { ...equal, total: new Money(BigInt(0)) } },
+        { name: 'negative total', input: { ...equal, total: new Money(BigInt(-1)) } },
+        { name: 'first excessive total', input: { ...equal, total: new Money(BigInt('2147483648')) } },
+        { name: 'total beyond safe integer range', input: { ...equal, total: new Money(BigInt('9007199254740993')) } },
+        { name: 'negative fixed share', input: { ...equal, participantIds: [ALICE], split: { strategy: 'fixed', allocations: [
+            { participantId: ALICE, amount: new Money(BigInt(-1)) },
+        ] } } },
+        { name: 'first excessive fixed share', input: { ...equal, total: new Money(MAX_EXPENSE_MINOR), participantIds: [ALICE], split: { strategy: 'fixed', allocations: [
+            { participantId: ALICE, amount: new Money(BigInt('2147483648')) },
+        ] } } },
+        { name: 'nonconserving fixed sum above int4', input: { ...equal, total: new Money(MAX_EXPENSE_MINOR), participantIds: [ALICE, BOB], split: { strategy: 'fixed', allocations: [
+            { participantId: ALICE, amount: new Money(MAX_EXPENSE_MINOR) }, { participantId: BOB, amount: new Money(MAX_EXPENSE_MINOR) },
+        ] } } },
+    ];
+    describe.each(['create', 'correct'] as const)('%s expense outbound validation', operation => {
+        it.each(invalidCommands)('rejects $name without dispatch', async ({ input }) => {
+            const fetchImpl = vi.fn<typeof fetch>();
+            const api = new FinanceApi(createApiClient([], fetchImpl));
+            const result = operation === 'create' ? api.createExpense(GROUP, input)
+                : api.correctExpense(GROUP, KEY, { ...input, expectedRevision: rev('1') });
+            await expect(result).rejects.toMatchObject({ code: 'validation_failed' });
+            expect(fetchImpl).not.toHaveBeenCalled();
+        });
     });
     it('enforces exact success status and mutation identity/version', async () => {
         const ack = { groupId: GROUP, key: KEY, revision: '0000000000000002' };

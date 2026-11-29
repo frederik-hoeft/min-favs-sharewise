@@ -28,7 +28,7 @@ class SharedSplitVectorsTests {
         Path file = Path.of(basedir, "../../tests/resources/finance/split-vectors.json").normalize();
         Corpus corpus = JsonMapper.builder().build().readValue(file.toFile(), Corpus.class);
         assertEquals(2, corpus.version());
-        assertTrue(corpus.cases().size() >= 29);
+        assertTrue(corpus.cases().size() >= 34);
         return corpus.cases().stream().map(vector -> DynamicTest.dynamicTest(vector.name(), () -> verify(vector)));
     }
 

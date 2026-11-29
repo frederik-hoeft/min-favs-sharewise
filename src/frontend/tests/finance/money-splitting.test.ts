@@ -75,7 +75,7 @@ describe('exact money', () => {
     });
 });
 describe('P3.3 shared vectors', () => {
-    it('uses the shared version-2 corpus', () => { expect(vectors.version).toBe(2); expect(vectors.cases.length).toBeGreaterThanOrEqual(29); });
+    it('uses the shared version-2 corpus', () => { expect(vectors.version).toBe(2); expect(vectors.cases.length).toBeGreaterThanOrEqual(34); });
     it.each(vectors.cases)('$name', vector => {
         const result = execute(vector);
         if (vector.error) expect(result).toEqual({ ok: false, issue: vector.error });
