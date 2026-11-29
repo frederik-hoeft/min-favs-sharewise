@@ -1,6 +1,6 @@
-import type { Money } from '../money.ts';
+import type { ExpenseAmount } from '../expense-amount.ts';
 
 export interface Allocation {
     readonly participantId: string;
-    readonly amount: Money;
+    readonly amount: ExpenseAmount;
 }

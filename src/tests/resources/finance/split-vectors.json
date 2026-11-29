@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "cases": [
     {
       "name": "three-way remainder",
@@ -118,7 +118,7 @@
     },
     {
       "name": "single participant",
-      "totalAmountMinor": "9223372036854775807",
+      "totalAmountMinor": "2147483647",
       "participantIds": [
         "20000000-0000-4000-8000-000000000001"
       ],
@@ -126,28 +126,19 @@
       "expected": [
         {
           "participantId": "20000000-0000-4000-8000-000000000001",
-          "amountMinor": "9223372036854775807"
+          "amountMinor": "2147483647"
         }
       ]
     },
     {
-      "name": "int8 maximum split",
+      "name": "int8 total now exceeds constituent range",
       "totalAmountMinor": "9223372036854775807",
       "participantIds": [
         "20000000-0000-4000-8000-000000000002",
         "20000000-0000-4000-8000-000000000001"
       ],
       "strategy": "equal",
-      "expected": [
-        {
-          "participantId": "20000000-0000-4000-8000-000000000001",
-          "amountMinor": "4611686018427387904"
-        },
-        {
-          "participantId": "20000000-0000-4000-8000-000000000002",
-          "amountMinor": "4611686018427387903"
-        }
-      ]
+      "error": "invalid_total"
     },
     {
       "name": "fixed zero",
@@ -384,8 +375,8 @@
       "error": "nonconservation"
     },
     {
-      "name": "overflowing sum",
-      "totalAmountMinor": "9223372036854775807",
+      "name": "nonconservation with sum above int4",
+      "totalAmountMinor": "2147483647",
       "participantIds": [
         "20000000-0000-4000-8000-000000000001",
         "20000000-0000-4000-8000-000000000002"
@@ -394,14 +385,159 @@
       "allocations": [
         {
           "participantId": "20000000-0000-4000-8000-000000000001",
-          "amountMinor": "9223372036854775807"
+          "amountMinor": "2147483647"
         },
         {
           "participantId": "20000000-0000-4000-8000-000000000002",
-          "amountMinor": "9223372036854775807"
+          "amountMinor": "2147483647"
         }
       ],
       "error": "nonconservation"
+    },
+    {
+      "name": "maximum constituent equal split",
+      "totalAmountMinor": "2147483647",
+      "participantIds": [
+        "20000000-0000-4000-8000-000000000002",
+        "20000000-0000-4000-8000-000000000001"
+      ],
+      "strategy": "equal",
+      "expected": [
+        {
+          "participantId": "20000000-0000-4000-8000-000000000001",
+          "amountMinor": "1073741824"
+        },
+        {
+          "participantId": "20000000-0000-4000-8000-000000000002",
+          "amountMinor": "1073741823"
+        }
+      ]
+    },
+    {
+      "name": "first excessive total",
+      "totalAmountMinor": "2147483648",
+      "participantIds": [
+        "20000000-0000-4000-8000-000000000001"
+      ],
+      "strategy": "equal",
+      "error": "invalid_total"
+    },
+    {
+      "name": "first excessive share",
+      "totalAmountMinor": "2147483647",
+      "participantIds": [
+        "20000000-0000-4000-8000-000000000001"
+      ],
+      "strategy": "fixed",
+      "allocations": [
+        {
+          "participantId": "20000000-0000-4000-8000-000000000001",
+          "amountMinor": "2147483648"
+        }
+      ],
+      "error": "invalid_share"
+    },
+    {
+      "name": "maximum fixed share and zero",
+      "totalAmountMinor": "2147483647",
+      "participantIds": [
+        "20000000-0000-4000-8000-000000000002",
+        "20000000-0000-4000-8000-000000000001"
+      ],
+      "strategy": "fixed",
+      "allocations": [
+        {
+          "participantId": "20000000-0000-4000-8000-000000000002",
+          "amountMinor": "2147483647"
+        },
+        {
+          "participantId": "20000000-0000-4000-8000-000000000001",
+          "amountMinor": "0"
+        }
+      ],
+      "expected": [
+        {
+          "participantId": "20000000-0000-4000-8000-000000000001",
+          "amountMinor": "0"
+        },
+        {
+          "participantId": "20000000-0000-4000-8000-000000000002",
+          "amountMinor": "2147483647"
+        }
+      ]
+    },
+    {
+      "name": "precedence: zero total before empty participants",
+      "totalAmountMinor": "0",
+      "participantIds": [],
+      "strategy": "equal",
+      "error": "invalid_total"
+    },
+    {
+      "name": "precedence: duplicate participants before missing fixed shares",
+      "totalAmountMinor": "1",
+      "participantIds": [
+        "20000000-0000-4000-8000-000000000001",
+        "20000000-0000-4000-8000-000000000001"
+      ],
+      "strategy": "fixed",
+      "allocations": [],
+      "error": "invalid_participants"
+    },
+    {
+      "name": "precedence: unselected participant before negative share",
+      "totalAmountMinor": "1",
+      "participantIds": [
+        "20000000-0000-4000-8000-000000000001"
+      ],
+      "strategy": "fixed",
+      "allocations": [
+        {
+          "participantId": "20000000-0000-4000-8000-000000000002",
+          "amountMinor": "-1"
+        }
+      ],
+      "error": "invalid_allocations"
+    },
+    {
+      "name": "precedence: duplicate fixed participant before its negative share",
+      "totalAmountMinor": "1",
+      "participantIds": [
+        "20000000-0000-4000-8000-000000000001",
+        "20000000-0000-4000-8000-000000000002"
+      ],
+      "strategy": "fixed",
+      "allocations": [
+        {
+          "participantId": "20000000-0000-4000-8000-000000000001",
+          "amountMinor": "1"
+        },
+        {
+          "participantId": "20000000-0000-4000-8000-000000000001",
+          "amountMinor": "-1"
+        }
+      ],
+      "error": "invalid_allocations"
+    },
+    {
+      "name": "precedence: negative first share before later duplicate",
+      "totalAmountMinor": "1",
+      "participantIds": [
+        "20000000-0000-4000-8000-000000000001",
+        "20000000-0000-4000-8000-000000000002"
+      ],
+      "strategy": "fixed",
+      "allocations": [
+        {
+          "participantId": "20000000-0000-4000-8000-000000000001",
+          "amountMinor": "-1"
+        },
+        {
+          "participantId": "20000000-0000-4000-8000-000000000001",
+          "amountMinor": "1"
+        }
+      ],
+      "error": "invalid_share"
     }
   ]
 }

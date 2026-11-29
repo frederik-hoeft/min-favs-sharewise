@@ -61,6 +61,10 @@ Use `-Dmaven.repo.local=/path/to/cache` when the supplied offline handoff is unp
 
 Test reports are written to `target/surefire-reports/` (Unit) and `target/failsafe-reports/` (Integration/E2E). If a database-backed suite cannot connect to PostgreSQL, it fails; no H2 fallback or implicit skip exists.
 
+## Shared cross-language test resources
+
+When a contract must be exercised by more than one language, keep its language-neutral test data in `src/tests/resources/<domain>/` rather than in either application module or task documentation. The [Finance split corpus](../../src/tests/resources/finance/split-vectors.json) is the common mathematical oracle for Java and TypeScript. Both harnesses read the same file directly from the repository checkout: Java resolves the path relative to Maven’s module `basedir`, and TypeScript resolves it relative to its test module URL. Update the corpus and consumers together. Do not duplicate the file into module resources or include shared test data in production builds.
+
 ## PostgreSQL prerequisites
 
 The dev container supplies a PostgreSQL 18 service at `postgres:5432` through `.devcontainer/docker-compose.yml`. GitLab CI supplies `postgres:18-trixie` as a separate job service. Both use the same test provisioner over JDBC; neither requires Testcontainers, Docker-in-Docker or a Docker socket inside the Maven job.

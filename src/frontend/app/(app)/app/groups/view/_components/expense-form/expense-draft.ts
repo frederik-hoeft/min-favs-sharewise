@@ -1,7 +1,8 @@
 import { assertUniqueBy } from '@/lib/collections';
-import { EUR, isExpenseAmount, Money } from '@/core/finance/money';
+import { EUR, Money } from '@/core/finance/money';
+import { ExpenseAmount, MAX_EXPENSE_MINOR } from '@/core/finance/expense-amount';
 import { calculateSplit } from '@/core/finance/splitting';
-import type { Allocation, SplitConfiguration, ActorRef, ExpenseInput, ExpenseDetail } from '@/core/finance/models';
+import type { Allocation, AllocationCandidate, SplitConfiguration, ActorRef, ExpenseInput, ExpenseDetail } from '@/core/finance/models';
 import { validateExpenseMetadata } from '@/core/finance/metadata-validation';
 import type { ApiError } from '@/lib/api';
 
@@ -31,20 +32,24 @@ export function eligibleParticipants(actors: readonly ActorRef[], preceding?: Ex
     return actors.filter(a => a.status === 'active' || retained.has(a.userId));
 }
 export function parseAmount(text: string, positive = false): Money | null {
-    try { const money = EUR.parse(text); return isExpenseAmount(money, positive) ? money : null; } catch { return null; }
+    try { const money = EUR.parse(text); return (!positive || money.amountMinor > BigInt(0)) && ExpenseAmount.tryFromMoney(money) ? money : null; } catch { return null; }
 }
+const MAX_EXPENSE_LABEL = new Money(MAX_EXPENSE_MINOR).toString();
+export const TOTAL_AMOUNT_ERROR = `Enter a positive amount up to ${MAX_EXPENSE_LABEL} with at most two decimal places.`;
+export const SHARE_AMOUNT_ERROR = `Enter a nonnegative amount up to ${MAX_EXPENSE_LABEL} with at most two decimal places.`;
+
 export type DraftErrors = Partial<Record<'name' | 'description' | 'total' | 'participants' | 'strategy' | 'split' | 'form', string>> & { shares?: Readonly<Record<string, string>> };
 export function validateDraft(draft: ExpenseDraft, eligible: readonly ActorRef[], through: 0 | 1 | 2): DraftErrors {
     const text = validateExpenseMetadata(draft.name, draft.description || null);
     const errors: DraftErrors = {};
     if (text.name) errors.name = text.name === 'required' ? 'Enter an expense name.' : text.name === 'too_long' ? 'Use at most 128 characters.' : text.name === 'unsupported_character' ? 'Include at least one letter or number.' : 'Remove control characters.';
     if (text.description) errors.description = text.description === 'too_long' ? 'Use at most 1024 characters.' : 'Remove tabs and other control characters.';
-    if (!parseAmount(draft.total, true)) errors.total = 'Enter a positive amount with at most two decimal places, within the supported range.';
+    if (!parseAmount(draft.total, true)) errors.total = TOTAL_AMOUNT_ERROR;
     const ids = new Set(eligible.map(a => a.userId));
     if (draft.participantIds.length === 0 || new Set(draft.participantIds).size !== draft.participantIds.length || draft.participantIds.some(id => !ids.has(id))) errors.participants = 'Select at least one eligible participant; remove any unavailable selections.';
     if (through > 0) {
         if (draft.strategy === 'fixed') {
-            const shares = Object.fromEntries(draft.participantIds.filter(id => !parseAmount(draft.fixed[id] ?? '')).map(id => [id, 'Enter a nonnegative amount with at most two decimal places.']));
+            const shares = Object.fromEntries(draft.participantIds.filter(id => !parseAmount(draft.fixed[id] ?? '')).map(id => [id, SHARE_AMOUNT_ERROR]));
             if (Object.keys(shares).length) errors.shares = shares;
         }
         if (!errors.total && !errors.participants && !errors.shares && !previewDraft(draft)) errors.split = 'Allocated amounts must equal the expense total.';
@@ -55,7 +60,7 @@ export function previewDraft(draft: ExpenseDraft, preceding?: ExpenseDetail): { 
     const total = parseAmount(draft.total, true); if (!total) return null;
     let split: SplitConfiguration = { strategy: 'equal' };
     if (draft.strategy === 'fixed') {
-        const allocations: Allocation[] = [];
+        const allocations: AllocationCandidate[] = [];
         for (const id of draft.participantIds) {
             const amount = parseAmount(draft.fixed[id] ?? ''); if (!amount) return null;
             allocations.push({ participantId: id, amount });
@@ -65,7 +70,7 @@ export function previewDraft(draft: ExpenseDraft, preceding?: ExpenseDetail): { 
     const result = calculateSplit(total, draft.participantIds, split);
     if (!result.ok) return null;
     const old = preceding?.expense;
-    const unchanged = old && old.total.compareTo(total) === 0 && old.splitStrategy === draft.strategy && old.allocations.length === result.allocations.length && result.allocations.every(a => old.allocations.some(b => a.participantId === b.participantId && (draft.strategy === 'equal' || a.amount.compareTo(b.amount) === 0)));
+    const unchanged = old && old.total.toMoney().compareTo(total) === 0 && old.splitStrategy === draft.strategy && old.allocations.length === result.allocations.length && result.allocations.every(a => old.allocations.some(b => a.participantId === b.participantId && (draft.strategy === 'equal' || a.amount.amountMinor === b.amount.amountMinor)));
     return { input: { name: draft.name, description: draft.description || null, total, participantIds: draft.participantIds, split }, allocations: unchanged ? old.allocations : result.allocations };
 }
 export function serverDraftErrors(error: ApiError, draft: ExpenseDraft): DraftErrors {
