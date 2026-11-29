@@ -14,7 +14,7 @@ interface Vector {
     allocations?: WireAllocation[]; expected?: WireAllocation[]; error?: SplitIssue;
 }
 const MAX_INT8 = BigInt('9223372036854775807');
-const vectors: { version: number; cases: Vector[] } = JSON.parse(readFileSync(new URL('../../../../docs/internal/tasks/p4.4-finance-workspace/split-vectors.json', import.meta.url), 'utf8'));
+const vectors: { version: number; cases: Vector[] } = JSON.parse(readFileSync(new URL('../../../tests/resources/finance/split-vectors.json', import.meta.url), 'utf8'));
 function execute(v: Vector): SplitResult {
     let total: Money;
     try { total = new Money(parseInteger(v.totalAmountMinor)); } catch { return { ok: false, issue: 'invalid_total' }; }

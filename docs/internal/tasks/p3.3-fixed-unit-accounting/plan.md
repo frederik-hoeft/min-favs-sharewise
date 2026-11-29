@@ -1,6 +1,6 @@
 # P3.3 - Fixed-unit accounting: implementation plan
 
-**Status:** Specification and plan approved on 2026-11-29; autonomous implementation authorized through human gate 1. Read with the [specification](specification.md), [Phase 3 accounting contract](../../integration/phase-3-foundation.md#p33-accounting-contract), [Phase 4 wire contract](../../integration/phase-4-foundation.md#wire-dtos) and [AI development workflow](../../../development/ai-development-workflow.md). Use human-gated implementation unless explicitly authorized to use the autonomous extension. The initial spec/contract patch is a design checkpoint, not a behavior change.
+**Status:** Specification and plan approved on 2026-11-29; autonomous implementation completed through Phase C. The task owner reviewed the aggregate changes, requested the shared test-resource relocation and authorized Phase D while CI was running. Final acceptance and merge authorization remain open. Read with the [specification](specification.md), [Phase 3 accounting contract](../../integration/phase-3-foundation.md#p33-accounting-contract), [Phase 4 wire contract](../../integration/phase-4-foundation.md#wire-dtos) and [AI development workflow](../../../development/ai-development-workflow.md). Use human-gated implementation unless explicitly authorized to use the autonomous extension. The initial spec/contract patch is a design checkpoint, not a behavior change.
 
 ## Baseline and prerequisites
 
@@ -45,10 +45,13 @@ Start from the accepted `main` baseline including P4.4a/b (GitHub mirror commit 
 
 ## Phase D - Documentation reconciliation and final review
 
-**Commit:** `P3.3-D: Reconcile accounting and Finance wire contract documentation`
+**Commit:** `P3.3-D: Relocate shared vectors and reconcile accounting documentation`
 
-- [ ] Reconcile proposed contract notes, actual type/API names, vector version/count and test evidence in both foundations, frontend development guide, backlog and task docs. Keep earlier P4.4 checkpoint evidence historical; link the superseding P3.3 contract. Check links/anchors, wire examples and all dependent provider tasks. Mark target consumer/Java status only after behavior accepted. Keep P3.3 unchecked until final authorization.
-- [ ] Self-review with repository checklist; verify docs and exact patch replay. Obtain independent review of entire current MR; resolve findings, revalidate affected paths, repeat acceptance when behavior changes.
+The task owner accepted the aggregate implementation subject to moving the shared conformance corpus out of task documentation, and authorized this phase before the CI run finished. This is not a recorded successful CI run, completed browser acceptance or a smoke-test exception.
+
+- [x] Reconcile contract notes, actual type/API names, vector version/count and test evidence in both foundations, development guides, backlog and task docs. Move the corpus to `src/tests/resources/finance/`, update both test harnesses and all active references, and retain its contents unchanged. Keep earlier P4.4 checkpoint evidence historical; link the superseding P3.3 contract. Keep P3.3 unchecked until final authorization.
+- [x] Self-review with repository checklist; verify affected tests, docs and exact patch replay.
+- [ ] Obtain independent review of entire current MR; resolve findings, revalidate affected paths, repeat acceptance when behavior changes.
 - [ ] Human authorizes merge after evidence review. Only then mark P3.3 complete in a final backlog commit. P4.1–P4.3/P4.4c and P3.4 remain open; no actual merge by the agent without explicit authorization.
 
 ## Checkpoint evidence template
@@ -76,3 +79,10 @@ For each phase record the exact input/output tree, patch digest in the external 
 - Offline Maven Unit/module verification: 596 tests passed. Frontend lint (four pre-existing unused-parameter warnings), both type checks, full Vitest (626 passed in 36 files, including 172 Finance tests), production/static builds and disposable static serving passed. Added the correction-boundary regression after the full test process started; separate targeted run passed (627 distinct frontend tests verified across the two runs, 173 Finance including 60 guarded routes). The isolated preview copy also passed application/test typechecks and both preview transport tests with the final correction test present. No full-suite rerun after the additional test-only change. Existing jsdom canvas diagnostic remains nonblocking.
 - Existing temporary preview patch applies with its historical machine-specific node_modules symlink excluded; verified in a disposable copy using the restored toolchain. Preview not in branch; no browser geometry/manual acceptance claimed. Scanned production source and built static assets for fixture/preview markers, none found. Docker unavailable, and the source baseline has no actual Finance REST provider. No deployed Compose/DB/HTTP provider tests performed; human mock-preview acceptance and explicit live/local smoke exception remain open at gate 1. P4.2a retains follow-up migration ownership; P4.3 owns exact SQL aggregation and live integration remains P4.4c.
 - Exact patch replay and aggregate tree verification recorded in ordered external manifest. Phase D and both human gates remain open.
+
+### Checkpoint D — Shared test resource and documentation
+
+- Task owner reviewed phases A–C (LGTM apart from resource location) and authorized documentation reconciliation while CI was running. Relocated the version-2 corpus unchanged to `src/tests/resources/finance/split-vectors.json`; Java and TypeScript still read the same physical file, now independent of task documentation. Both CI Unit jobs have the full repository checkout; production container builds do not execute the shared Unit harnesses. No production code, dependency or schema changes.
+- Verified exact Phase C tree `14aa5cf7e5eb180115da55343c23b6fcb1bb4dfd` and all published P3.3 patch digests during restoration. Offline dependency archive, descriptor and toolchain checksums passed. Focused offline Maven `-Punit-tests -Dtest=SharedSplitVectorsTests test` passed all 29 dynamic cases; `npm test -- --maxWorkers=2 tests/finance/money-splitting.test.ts` passed all 60 tests (including the 29 shared cases); frontend `npm run test:typecheck` passed. Full regression/build evidence remains the Phase C record; not rerun for this test-path/documentation-only change.
+- Reconciled the foundations, architecture, development guides, backlog and task docs with the implemented representations and resource location. Self-review verified byte-identical corpus relocation, both harness paths, unchanged P4.1 backlog entries and downstream migration/projection ownership. Verified 272 relative documentation links/anchors and parsed all three REST JSON examples. No additional actionable findings. Exact patch replay recorded in external manifest.
+- Independent review, successful CI evidence, mock-backed manual acceptance, explicit smoke-test exception if applicable, and final human merge authorization are still required. P3.3 remains unchecked; P4.2a, P4.3 and P4.4c retain their provider obligations.

@@ -25,7 +25,7 @@ class SharedSplitVectorsTests {
     Stream<DynamicTest> sharedCases() {
         String basedir = System.getProperty("basedir");
         assertNotNull(basedir, "Maven test module directory required");
-        Path file = Path.of(basedir, "../../../docs/internal/tasks/p4.4-finance-workspace/split-vectors.json").normalize();
+        Path file = Path.of(basedir, "../../tests/resources/finance/split-vectors.json").normalize();
         Corpus corpus = JsonMapper.builder().build().readValue(file.toFile(), Corpus.class);
         assertEquals(2, corpus.version());
         assertTrue(corpus.cases().size() >= 29);
