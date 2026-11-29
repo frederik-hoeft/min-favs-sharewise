@@ -142,11 +142,12 @@ class GroupEventListenerE2E extends E2ETestBase {
     }
 
     /**
-     * DLV-T15: a same-revision contradiction is never acknowledged. Its publication stays failed
-     * across resubmissions and the actor keeps the first fact.
+     * DLV-T15: a same-revision contradiction is not acknowledged while the actor retains that
+     * revision. Its publication stays failed across resubmissions and the actor keeps the first
+     * fact. Once a newer fact supersedes the actor, redelivery is stale and completes.
      */
     @Test
-    void contradictionAtTheSameRevisionStaysIncompleteAcrossResubmissions() {
+    void contradictionAtTheSameRevisionStaysIncompleteUntilANewerFactSupersedesIt() {
         runTest(fixture -> {
             UUID group = UUID.randomUUID();
             deliver(fixture, added(group, MEMBER, 5));
@@ -163,6 +164,16 @@ class GroupEventListenerE2E extends E2ETestBase {
             assertEquals(applied, FinanceTestFixture.committedState(fixture), "the contradicting fact wrote nothing");
             assertEquals(List.of(active(group, MEMBER, 5)), FinanceTestFixture.actors(fixture, group));
             assertEquals(0, EventPublications.count(fixture, MEMBERSHIP_ADDED), "the first fact completed");
+
+            TestEventPublisher.publishCommitted(fixture, added(group, MEMBER, 6));
+            EventPublications.awaitCompleted(fixture, List.of(MEMBERSHIP_ADDED));
+            CommittedState superseded = FinanceTestFixture.committedState(fixture);
+            assertEquals(1, EventPublications.count(fixture, MEMBERSHIP_REMOVED, FAILED), "not yet redelivered");
+
+            failed.resubmit(ResubmissionOptions.defaults());
+            awaitDelivered(fixture);
+            assertEquals(superseded, FinanceTestFixture.committedState(fixture), "the stale redelivery abstained");
+            assertEquals(List.of(active(group, MEMBER, 6)), FinanceTestFixture.actors(fixture, group));
         }, ProductionEntityScanConfiguration.class, TestEventPublisher.Configuration.class);
     }
 

@@ -112,7 +112,57 @@ FROM messaging.event_publication
 ORDER BY publication_date;
 ```
 
-`FAILED` rows are resubmitted automatically by `FailedPublicationResubmitter` with exponential backoff (see [recovery](architecture/messaging.md#recovery)). To retry sooner, restart the backend: outstanding publications are republished on startup. Rows already in status `RESUBMITTED` are not republished; they become `FAILED` after the 10-minute staleness period and are then retried. Do not delete rows by hand unless the publication is deliberately resolved, as described for renamed or removed listeners.
+`FAILED` rows are resubmitted automatically by `FailedPublicationResubmitter` with exponential backoff (see [recovery](architecture/messaging.md#recovery)). To retry sooner, restart the backend: outstanding publications are republished on startup. Rows already in status `RESUBMITTED` are not republished; they become `FAILED` after the 10-minute staleness period and are then retried. Do not delete rows by hand unless the publication is deliberately resolved, as described for renamed or removed listeners and for a contradicting membership fact below.
+
+### Resolve a contradicting membership fact
+
+A `ConflictingMembershipFactException` in the backend log names the group, user and revision of two Group facts that disagree. Read the [contradiction contract](architecture/messaging.md#group-to-finance-membership-projection) first. Correct the Group producer defect and deploy the correction, then run the following script with `psql` as `sharewise_migrator`, using the values from the exception. Run it as a whole rather than statement by statement, because it blocks membership changes and Finance writes of the group until it commits. Do not replace it with a separate read and update: a membership event processed between them could be overwritten.
+
+```sql
+\set ON_ERROR_STOP on
+\set group_id '00000000-0000-0000-0000-000000000000'
+\set user_id '00000000-0000-0000-0000-000000000000'
+\set revision 1
+
+BEGIN ISOLATION LEVEL READ COMMITTED;
+SET LOCAL lock_timeout = '10s';
+
+-- Same rows as the application: no membership change, then no Finance delivery, can interleave.
+SELECT id FROM groups.groups WHERE id = :'group_id'::uuid FOR UPDATE;
+SELECT id FROM finance.groups WHERE id = :'group_id'::uuid FOR UPDATE;
+
+-- Adopt Group's current membership, only while the actor is at the contradicted revision.
+UPDATE finance.actors a
+SET deleted = g.removed
+FROM (SELECT NOT EXISTS (
+          SELECT 1 FROM groups.group_members
+          WHERE group_id = :'group_id'::uuid AND user_id = :'user_id'::uuid) AS removed) g
+WHERE a.group_id = :'group_id'::uuid AND a.user_id = :'user_id'::uuid
+  AND a.upstream_revision = :revision AND a.deleted <> g.removed
+RETURNING a.group_id, a.user_id, a.deleted, a.upstream_revision;
+
+-- Settle both facts of the pair, under the same guard.
+DELETE FROM messaging.event_publication p
+USING finance.actors a
+WHERE a.group_id = :'group_id'::uuid AND a.user_id = :'user_id'::uuid
+  AND a.upstream_revision = :revision
+  AND p.listener_id IN ('finance.membership-added.v1', 'finance.membership-removed.v1')
+  AND p.serialized_event::jsonb @> jsonb_build_object(
+      'groupId', :'group_id'::uuid, 'userId', :'user_id'::uuid, 'membershipRevision', :revision)
+RETURNING p.id, p.listener_id, p.status;
+
+COMMIT;
+```
+
+Both `SELECT` statements must return one row. The results of the other two show what happened; record them with the decision:
+
+| Actor updated | Publications deleted | Meaning |
+| --- | --- | --- |
+| yes | at least one | Finance retained the wrong state; it is corrected and the pair is settled. |
+| no | at least one | Finance already agreed with Group; only the pair's publications are removed. |
+| no | none | A newer fact superseded the pair, and its redelivery completes the publication, or the pair is already resolved. Check the values if the actor still has this revision and a publication remains. |
+
+An error, including the lock timeout, rolls the transaction back; run the script again. A backend restart is not needed. Inspect the [Finance projection](#inspect-the-finance-projection-of-groups) and the registry afterwards. One further logged contradiction is possible if a delivery was already in progress; it changes nothing and is not retried.
 
 ## Build, test and run
 

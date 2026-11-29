@@ -29,6 +29,7 @@ import de.hsh.favs.sharewise.finance.internal.actor.MembershipState;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroup;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupState;
 import de.hsh.favs.sharewise.finance.internal.persistence.FinanceTestFixture;
+import de.hsh.favs.sharewise.finance.internal.persistence.FinanceTestFixture.CommittedState;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.ActorsRecord;
 import de.hsh.favs.sharewise.groups.events.GroupCreatedV1;
 import de.hsh.favs.sharewise.groups.events.GroupMemberAddedV1;
@@ -54,6 +55,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.springframework.modulith.events.FailedEventPublications;
 import org.springframework.modulith.events.ResubmissionOptions;
 import tools.jackson.databind.json.JsonMapper;
@@ -250,6 +252,84 @@ class GroupFinanceDeliveryE2E extends E2ETestBase {
             assertEquals(List.of(committed.toString()), query(fixture, "SELECT id::text FROM finance.groups",
                 row -> row.getString(1)));
         }, ProductionEntityScanConfiguration.class, IdentityTestConfiguration.class);
+    }
+
+    /**
+     * DLV-T06: a commit failure after publication discards a join with its revision, invitation use
+     * and publication; the retry uses the still-unused invitation and delivers the next revision.
+     */
+    @Test
+    void commitFailureDiscardsAJoinAndItsRetryDeliversTheNextRevision() {
+        runTest(fixture -> {
+            GroupTestFixture.provision(fixture, ALICE, BOB);
+            UUID group = ok(create(fixture, ALICE, "Trip")).id();
+            awaitDelivered(fixture);
+            CreatedInvitation singleUse = invitation(fixture, group, null, 1);
+
+            assertCommitFailureChangesNothing(fixture, group, () -> redeem(fixture, BOB, singleUse));
+
+            ok(redeem(fixture, BOB, singleUse));
+            assertEquals(2, membershipRevision(fixture, group));
+            assertEquals(List.of(1), CommittedChange.of(fixture, group).invitationUses());
+            awaitDelivered(fixture);
+            assertEquals(List.of(new FinancialActor(group, ALICE, MembershipState.ACTIVE, 1),
+                    new FinancialActor(group, BOB, MembershipState.ACTIVE, 2)),
+                FinanceTestFixture.actors(fixture, group));
+        }, ProductionEntityScanConfiguration.class, IdentityTestConfiguration.class);
+    }
+
+    /**
+     * DLV-T06: a commit failure after publication discards a removal with its revision and
+     * publication; the retry delivers the next revision.
+     */
+    @Test
+    void commitFailureDiscardsARemovalAndItsRetryDeliversTheNextRevision() {
+        runTest(fixture -> {
+            GroupTestFixture.provision(fixture, ALICE, BOB);
+            UUID group = ok(create(fixture, ALICE, "Trip")).id();
+            ok(redeem(fixture, BOB, invitation(fixture, group, null, null)));
+            awaitDelivered(fixture);
+            UUID bobMembership = workspace(fixture, BOB, group).callerMembershipId();
+
+            assertCommitFailureChangesNothing(fixture, group,
+                () -> change(fixture, ALICE, group, bobMembership, new MembershipChange.Remove()));
+
+            ok(change(fixture, ALICE, group, bobMembership, new MembershipChange.Remove()));
+            assertEquals(3, membershipRevision(fixture, group));
+            awaitDelivered(fixture);
+            assertEquals(List.of(new FinancialActor(group, ALICE, MembershipState.ACTIVE, 1),
+                    new FinancialActor(group, BOB, MembershipState.REMOVED, 3)),
+                FinanceTestFixture.actors(fixture, group));
+        }, ProductionEntityScanConfiguration.class, IdentityTestConfiguration.class);
+    }
+
+    /**
+     * Runs the mutation with its commit failing and delivery held, so a publication that escaped
+     * the rollback would remain observable, then restores delivery.
+     */
+    private static void assertCommitFailureChangesNothing(IntegrationTestContext fixture, UUID group,
+            Executable mutation) throws SQLException {
+        CommittedChange before = CommittedChange.of(fixture, group);
+        asMigrator(fixture, "REVOKE INSERT ON finance.groups FROM sharewise_app");
+
+        IllegalStateException expected = CommitFailures.failNextCommit(fixture);
+        assertSame(expected, assertThrows(IllegalStateException.class, mutation));
+
+        assertEquals(before, CommittedChange.of(fixture, group));
+        assertEquals(List.of(), EventPublications.forListeners(fixture, LISTENERS));
+        asMigrator(fixture, "GRANT INSERT ON finance.groups TO sharewise_app");
+    }
+
+    /** All committed state a membership change of the test's only group can affect. */
+    private record CommittedChange(List<String> members, long revision, List<Integer> invitationUses,
+            CommittedState finance) {
+        static CommittedChange of(IntegrationTestContext fixture, UUID group) throws SQLException {
+            return new CommittedChange(
+                query(fixture, "SELECT m::text FROM groups.group_members m ORDER BY id", row -> row.getString(1)),
+                membershipRevision(fixture, group),
+                query(fixture, "SELECT use_count FROM groups.invitations ORDER BY id", row -> row.getInt(1)),
+                FinanceTestFixture.committedState(fixture));
+        }
     }
 
     private static long failed(IntegrationTestContext fixture) throws SQLException {
