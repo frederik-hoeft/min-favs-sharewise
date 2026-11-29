@@ -1,6 +1,6 @@
 "use client";
 
-import { ActionIcon, AppShell, AppShellAside, AppShellHeader, AppShellMain, AppShellNavbar, Container, Drawer, Paper, Text, VisuallyHidden, useMantineTheme } from "@mantine/core";
+import { ActionIcon, AppShell, AppShellAside, AppShellHeader, AppShellMain, AppShellNavbar, Container, Drawer, Paper, VisuallyHidden, useMantineTheme } from "@mantine/core";
 import { InfoIcon } from "@phosphor-icons/react";
 import type { AppBreadcrumb } from "./app-routes";
 import { useDisclosure, useMediaQuery } from "@mantine/hooks";
@@ -24,10 +24,11 @@ interface ApplicationShellProps {
   readonly children: ReactNode;
   readonly breadcrumbs?: AppBreadcrumb[];
   readonly aside?: ShellAsideConfiguration;
+  readonly activeGroupId?: string;
 }
 
 /** The application owns its shell geometry; public routes keep their separate floating layout. */
-export function ApplicationShell({ children, breadcrumbs, aside }: ApplicationShellProps) {
+export function ApplicationShell({ children, breadcrumbs, aside, activeGroupId }: ApplicationShellProps) {
   const [mobileOpened, { toggle, close }] = useDisclosure(false);
   const [asideOpened, { open: openAside, close: closeAside }] = useDisclosure(false);
   const [expandedForPath, setExpandedForPath] = useState<string | null>(null);
@@ -102,14 +103,13 @@ export function ApplicationShell({ children, breadcrumbs, aside }: ApplicationSh
             }}
           >
             <div className={styles.navBrand}>
-              <Link href="/app" className={styles.brandLink} aria-label="ShareWise workspace" onClick={dismissRail}>
+              <Link href="/app/groups" className={styles.brandLink} aria-label="ShareWise workspace" onClick={dismissRail}>
                 <span className={styles.fullBrand}><Brand /></span>
                 <span className={styles.railBrand}><Brand symbolOnly /></span>
               </Link>
             </div>
             <div className={styles.navLinks}>
-              <Text className={styles.navLabel} size="xs" fw={700} tt="uppercase">Workspace</Text>
-              <AppNavigation rail onNavigate={dismissRail} />
+              <AppNavigation rail activeGroupId={activeGroupId} onNavigate={dismissRail} />
             </div>
           </Paper>
         </AppShellNavbar>
@@ -144,7 +144,7 @@ export function ApplicationShell({ children, breadcrumbs, aside }: ApplicationSh
         }}
       >
         <nav aria-label="Mobile workspace navigation">
-          <AppNavigation onNavigate={close} />
+          <AppNavigation activeGroupId={activeGroupId} onNavigate={close} />
         </nav>
       </Drawer>
     </>

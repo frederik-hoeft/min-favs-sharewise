@@ -26,8 +26,8 @@ export class GroupsApi {
         this.client = client;
     }
 
-    list(): Promise<GroupList> {
-        return this.client.get<GroupList>(GROUPS_PATH);
+    list(signal?: AbortSignal): Promise<GroupList> {
+        return this.client.get<GroupList>(GROUPS_PATH, { signal });
     }
 
     get(groupId: string): Promise<GroupDetails> {

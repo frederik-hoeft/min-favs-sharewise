@@ -1,5 +1,6 @@
 "use client";
 
+import { assertUniqueBy } from '@/lib/collections';
 import { Alert, Badge, Button, Card, Group, NativeSelect, NumberInput, Stack, Text, TextInput, Title } from "@mantine/core";
 import { CopyIcon, LinkSimpleIcon } from "@phosphor-icons/react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -108,6 +109,7 @@ export function InvitationManagement({ groupId, onClose, onProblem }: { groupId:
     });
   }
 
+  if (state.status === 'ready') assertUniqueBy(state.data.items, item => item.id, 'Invitation controls');
   return <Stack gap="lg">
     <Group justify="space-between" align="center">
       <Title ref={heading} tabIndex={-1} order={2}>Invitation links</Title>

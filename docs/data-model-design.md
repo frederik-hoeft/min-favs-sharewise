@@ -132,7 +132,7 @@ These points remain intentionally unresolved and require business clarification 
 
 | Topic | Decision still needed |
 | --- | --- |
-| **Currency conversion** | The MVP has one implicit fixed denomination; per-group currency management and any foreign-origin exchange-rate policy are deferred. |
+| **Currency conversion** | The MVP has one implicit fixed EUR denomination with two minor digits ([P3.3 contract](internal/integration/phase-3-foundation.md#p33-accounting-contract)); per-group currency management and any foreign-origin exchange-rate policy are deferred. |
 | **Inactive FinancialActors** | Newly introduced former participants during expense correction (P4.0); former-member eligibility for settlements (P5). |
 | **Settlement authority** | Who may record, change or confirm a settlement on behalf of another participant. |
 | **Expense authorship (post-MVP)** | Whether to permit recording or changing an expense on behalf of another payer beyond the MVP payer-only rule. |
