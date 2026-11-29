@@ -10,7 +10,7 @@ import de.hsh.favs.sharewise.groups.GroupAuthorizationVerificationFailure;
 import de.hsh.favs.sharewise.groups.GroupRole;
 import de.hsh.favs.sharewise.groups.VerifiedGroupMembership;
 import de.hsh.favs.sharewise.groups.internal.application.GroupFailure;
-import de.hsh.favs.sharewise.groups.internal.application.access.CallerAdmission;
+import de.hsh.favs.sharewise.identity.IdentityContext;
 import de.hsh.favs.sharewise.groups.internal.application.access.LockedGroup;
 import de.hsh.favs.sharewise.groups.internal.application.membership.GroupAccess;
 import de.hsh.favs.sharewise.groups.internal.application.membership.GroupMember;
@@ -30,12 +30,12 @@ class LocalGroupAuthorizationPortTests {
     private static final UUID USER = UUID.randomUUID();
     private static final UUID GROUP = UUID.randomUUID();
     private static final Instant NOW = Instant.parse("2026-11-26T12:00:00Z");
-    private final CallerAdmission admission = mock(CallerAdmission.class);
+    private final IdentityContext identity = mock(IdentityContext.class);
     private final GroupAccess access = mock(GroupAccess.class);
-    private final LocalGroupAuthorizationPort port = new LocalGroupAuthorizationPort(admission, access,
+    private final LocalGroupAuthorizationPort port = new LocalGroupAuthorizationPort(identity, access,
         new Transactions() {
             public <T> T execute(Supplier<TransactionOutcome<T>> action) {
-                var outcome = action.get();
+                TransactionOutcome<T> outcome = action.get();
                 assertEquals(TransactionDecision.ABSTAIN, outcome.decision());
                 return outcome.result();
             }
@@ -45,19 +45,17 @@ class LocalGroupAuthorizationPortTests {
 
     @Test
     void authoritativeLookupReturnsTheObservedRoleAndClassifiesDenials() {
-        when(admission.requireAuthenticated()).thenReturn(USER);
+        when(identity.requireUserId()).thenReturn(USER);
         when(access.lockForMember(GROUP, USER)).thenReturn(Result.ok(new GroupAccess.Access(
             new LockedGroup(GROUP, 1), new GroupMember(UUID.randomUUID(), USER, GroupRole.ADMIN, NOW))));
         assertEquals(Result.ok(new VerifiedGroupMembership(USER, GROUP, GroupRole.ADMIN, NOW)), port.verifyCurrent(GROUP));
         when(access.lockForMember(GROUP, USER)).thenReturn(Result.err(new GroupFailure.GroupNotFound()));
         assertEquals(Result.err(GroupAuthorizationVerificationFailure.INELIGIBLE), port.verifyCurrent(GROUP));
-        when(access.lockForMember(GROUP, USER)).thenReturn(Result.err(new GroupFailure.UnknownUser()));
-        assertEquals(Result.err(GroupAuthorizationVerificationFailure.UNKNOWN_USER), port.verifyCurrent(GROUP));
     }
 
     @Test
     void adapterClassifiedOutagesAreTypedButProgrammingFailuresPropagate() {
-        when(admission.requireAuthenticated()).thenReturn(USER);
+        when(identity.requireUserId()).thenReturn(USER);
         when(access.lockForMember(GROUP, USER)).thenThrow(new GroupMembershipLookupUnavailable(new IllegalStateException("fixture")));
         assertEquals(Result.err(GroupAuthorizationVerificationFailure.UNAVAILABLE), port.verifyCurrent(GROUP));
         doThrow(new IllegalArgumentException("fixture")).when(access).lockForMember(GROUP, USER);

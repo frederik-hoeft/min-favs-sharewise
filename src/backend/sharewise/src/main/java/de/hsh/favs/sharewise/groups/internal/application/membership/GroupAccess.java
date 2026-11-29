@@ -1,7 +1,6 @@
 package de.hsh.favs.sharewise.groups.internal.application.membership;
 
 import de.hsh.favs.sharewise.groups.internal.application.GroupFailure;
-import de.hsh.favs.sharewise.groups.internal.application.access.CallerAdmission;
 import de.hsh.favs.sharewise.groups.internal.application.access.GroupLockPort;
 import de.hsh.favs.sharewise.groups.internal.application.access.LockedGroup;
 import de.hsh.favs.sharewise.shared.result.Result;
@@ -18,10 +17,8 @@ import org.springframework.stereotype.Component;
 public class GroupAccess {
     private final GroupLockPort groups;
     private final GroupMembershipPort members;
-    private final CallerAdmission admission;
 
-    GroupAccess(GroupLockPort groups, GroupMembershipPort members, CallerAdmission admission) {
-        this.admission = Objects.requireNonNull(admission);
+    GroupAccess(GroupLockPort groups, GroupMembershipPort members) {
         this.members = Objects.requireNonNull(members, "members");
         this.groups = Objects.requireNonNull(groups, "groups");
     }
@@ -39,10 +36,9 @@ public class GroupAccess {
     private <T> Result<LockedContext<T>, GroupFailure> lockAndRead(UUID groupId, UUID userId,
             Function<LockedGroup, Optional<T>> read) {
         // Membership filters lock admission; only the separate read establishes live authorization.
-        return admission.resolveProjection(groups.lockGroupForMember(groupId, userId), new GroupFailure.GroupNotFound())
-            .flatMap(group -> read.apply(group)
-                .<Result<LockedContext<T>, GroupFailure>>map(context -> Result.ok(new LockedContext<>(group, context)))
-                .orElseGet(() -> Result.err(new GroupFailure.GroupNotFound())));
+        return Result.<LockedGroup, GroupFailure>fromOptional(groups.lockGroupForMember(groupId, userId), GroupFailure.GroupNotFound::new)
+            .flatMap(group -> Result.fromOptional(read.apply(group).map(context -> new LockedContext<>(group, context)),
+                GroupFailure.GroupNotFound::new));
     }
 
     record LockedContext<T>(LockedGroup group, T context) {}

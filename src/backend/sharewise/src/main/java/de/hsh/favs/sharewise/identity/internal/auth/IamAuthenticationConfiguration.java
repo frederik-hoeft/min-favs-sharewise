@@ -18,6 +18,7 @@ import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
 import de.hsh.favs.sharewise.shared.infra.transactions.Transactions;
 import de.hsh.favs.sharewise.identity.IdentityContext;
+import de.hsh.favs.sharewise.identity.internal.IamClockConfiguration;
 import de.hsh.favs.sharewise.identity.internal.profile.AccountProfileService;
 import de.hsh.favs.sharewise.identity.internal.profile.ProfileLookupService;
 import de.hsh.favs.sharewise.identity.internal.profile.AccountProfileStore;
@@ -34,6 +35,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Scope;
 
 /**
@@ -44,14 +46,8 @@ import org.springframework.context.annotation.Scope;
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "sharewise.iam.auth", name = "enabled", havingValue = "true")
 @EnableConfigurationProperties(IamAuthenticationSettings.class)
+@Import(IamClockConfiguration.class)
 class IamAuthenticationConfiguration {
-
-    // Qualifier-only: an unqualified Clock lookup (such as Spring Modulith's event registry) must
-    // not see module clocks, or several modules' clocks would make that lookup ambiguous.
-    @Bean(name = "iamClock", defaultCandidate = false)
-    Clock iamClock() {
-        return Clock.systemUTC();
-    }
 
     @Bean
     PasswordPolicy iamPasswordPolicy() {

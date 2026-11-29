@@ -125,6 +125,18 @@ describe("GI-FT17 invitation continuation", () => {
     expect(screen.queryByRole("button", { name: "Join group" })).not.toBeInTheDocument();
   });
 
+  it.each([
+    [403, "group_identity_ineligible", /account or session is not eligible/i],
+    [503, "group_identity_unavailable", /could not verify your account or session/i],
+  ] as const)("keeps identity rejection %s distinct and does not replay the join", async (status, code, message) => {
+    fake.respond("POST", REDEEM, problem(status, code));
+    renderInvite();
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Join group" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    expect(fake.requests.map(request => request.path)).toEqual([PREVIEW, REDEEM]);
+    expect(replace).not.toHaveBeenCalled();
+  });
+
   it("clears uniformly rejected capabilities and allows explicit recovery after uncertain writes", async () => {
     fake.respond("POST", REDEEM, new Error("connection lost"), problem(404, "group_invitation_unavailable"));
     renderInvite();

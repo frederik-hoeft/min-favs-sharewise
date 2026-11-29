@@ -64,7 +64,6 @@ final class GroupDomainPrincipalController {
 
     private static ResponseEntity<?> failure(GroupAuthorizationVerificationFailure failure) {
         return switch (failure) {
-            case UNKNOWN_USER -> noStore(GroupProblems.response(new GroupFailure.UnknownUser()));
             case INELIGIBLE -> noStore(GroupProblems.response(new GroupFailure.GroupNotFound()));
             case UNAVAILABLE -> noStore(ApiProblems.response(HttpStatus.SERVICE_UNAVAILABLE, "attestation_unavailable",
                 "Attestation Unavailable", "A current membership attestation could not be issued."));

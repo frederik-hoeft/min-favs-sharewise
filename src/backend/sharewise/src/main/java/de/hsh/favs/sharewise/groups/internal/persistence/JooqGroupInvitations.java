@@ -58,22 +58,22 @@ class JooqGroupInvitations implements GroupInvitationPort {
     }
 
     @Override
-    public Optional<InvitationPreviewContext> previewContext(UUID selector, UUID userId) {
+    public Optional<InvitationPreviewContext> previewContext(UUID selector) {
         Field<OffsetDateTime> now = wallClock();
         return database.dsl().select(INVITATIONS.ID, INVITATIONS.CREATED_AT, INVITATIONS.EXPIRES_AT,
                 INVITATIONS.MAX_USES, INVITATIONS.USE_COUNT, INVITATIONS.VERIFIER_HASH, now, GROUPS_.NAME)
             .from(INVITATIONS).join(GROUPS_).on(GROUPS_.ID.eq(INVITATIONS.GROUP_ID))
-            .where(INVITATIONS.ID.eq(selector).and(GroupProjections.knownUser(userId)))
+            .where(INVITATIONS.ID.eq(selector))
             .fetchOptional(row -> new InvitationPreviewContext(
                 new StoredInvitation(summary(row), row.get(INVITATIONS.VERIFIER_HASH)),
                 row.get(now).toInstant(), row.get(GROUPS_.NAME)));
     }
 
     @Override
-    public Optional<LockedGroup> lockGroupForRedemption(UUID selector, UUID userId) {
+    public Optional<LockedGroup> lockGroupForRedemption(UUID selector) {
         return database.dsl().select(GROUPS_.ID, GROUPS_.VERSION).from(GROUPS_)
             .join(INVITATIONS).on(INVITATIONS.GROUP_ID.eq(GROUPS_.ID))
-            .where(INVITATIONS.ID.eq(selector).and(GroupProjections.knownUser(userId)))
+            .where(INVITATIONS.ID.eq(selector))
             .forUpdate().of(GROUPS_)
             .fetchOptional(row -> new LockedGroup(row.value1(), row.value2()));
     }

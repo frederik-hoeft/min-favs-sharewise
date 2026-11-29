@@ -137,13 +137,6 @@ describe("GM-FT01 group list", () => {
     await waitFor(() => expect(replace).toHaveBeenCalledWith("/auth/login?next=%2Fapp%2Fgroups"));
   });
 
-  it("shows account-not-available for 403 group_user_unknown", async () => {
-    fake.respond("GET", LIST, problem(403, "group_user_unknown"));
-    renderPage(<GroupsPage />);
-    expect(await screen.findByRole("alert")).toHaveTextContent("Account not yet available");
-    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
-  });
-
   it("sends the session's IAM bearer with Group requests", async () => {
     fake.respond("GET", LIST, json(200, { items: [] }));
     renderPage(<GroupsPage />);
@@ -216,6 +209,21 @@ describe("GM-FT02 group creation", () => {
 
     await waitFor(() => expect(push).toHaveBeenCalledWith(`/app/groups/view?id=${GROUP_ID}`));
     expect(fake.requests).toEqual([{ method: "POST", path: LIST, body: { name: " Flat share ", description: null } }]);
+  });
+
+  it.each([
+    [403, "group_identity_ineligible", "Your account or session is not eligible"],
+    [503, "group_identity_unavailable", "ShareWise could not verify your account or session"],
+  ] as const)("shows authoritative %s creation rejection without automatic replay", async (status, code, message) => {
+    const user = userEvent.setup();
+    fake.respond("POST", LIST, problem(status, code));
+    renderPage(<NewGroupPage />);
+    await user.type(screen.getByRole("textbox", { name: /Name/ }), "Flat share");
+    await user.click(screen.getByRole("button", { name: "Create group" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    await settlePendingWork();
+    expect(fake.requests).toHaveLength(1);
+    expect(push).not.toHaveBeenCalled();
   });
 
   it("does not claim failure when a creation outcome is uncertain", async () => {

@@ -120,7 +120,8 @@ function JoinGroup({ continuation, lifetime, revision }: { continuation: Invitat
       }
       const problem = outcome.status === "rejected" ? classifyGroupProblem(outcome.error) : { kind: "unavailable" };
       if (problem.kind === "invitation_unavailable") continuation.clear();
-      else if (problem.kind === "user_unknown") setNotice("Your account is not yet available to group management. Try again later.");
+      else if (problem.kind === "identity_ineligible") setNotice("Your account or session is not eligible to join this group.");
+      else if (problem.kind === "identity_unavailable") setNotice("ShareWise could not verify your account or session. Try again later.");
       else setNotice("The join could not be confirmed. Check your groups before trying again; the invitation may already have been used.");
     });
   }
@@ -129,7 +130,7 @@ function JoinGroup({ continuation, lifetime, revision }: { continuation: Invitat
   return <>
     {preview.status === "loading" ? <Group role="status"><Loader size="sm" /><Text>Checking invitation…</Text></Group> : null}
     {preview.status === "failed" && preview.problem.kind !== "invitation_unavailable" ? <>
-      <Alert role="alert" color="yellow">{preview.problem.kind === "user_unknown" ? "Your account is not yet available to group management. Try again later." : "Unable to check the invitation. Check your connection and retry."}</Alert>
+      <Alert role="alert" color="yellow">Unable to check the invitation. Check your connection and retry.</Alert>
       <Button onClick={() => void reload()}>Retry invitation check</Button>
     </> : null}
     {preview.status === "ready" ? <>

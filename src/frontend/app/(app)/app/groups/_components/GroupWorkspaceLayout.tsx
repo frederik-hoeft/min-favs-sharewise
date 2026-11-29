@@ -96,7 +96,7 @@ function GroupWorkspaceOwner({ groupId, children }: { groupId: string; children:
         setNotice("Membership updated.");
       } else {
         const problem = classifyGroupProblem(outcome.error);
-        if (problem.kind === "not_found" || problem.kind === "user_unknown" || problem.kind === "unauthenticated") {
+        if (problem.kind === "not_found" || problem.kind === "unauthenticated") {
           setPageProblem(problem);
           return;
         }

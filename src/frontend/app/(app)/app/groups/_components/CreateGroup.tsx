@@ -22,7 +22,8 @@ import {
 
 const problemMessages = {
   unauthenticated: "Sign in to create a group.",
-  user_unknown: "Your account is not yet available to group management, so it cannot create groups yet.",
+  identity_ineligible: "Your account or session is not eligible to create groups.",
+  identity_unavailable: "ShareWise could not verify your account or session. Try again later.",
   // Creation is not idempotent, and a committed group can still end in a failed response.
   unavailable: "ShareWise could not confirm that the group was created. Check your groups before trying again.",
 } as const;
@@ -64,7 +65,7 @@ export function CreateGroup() {
         const server = serverFieldMessages(problem.error);
         setErrors(server.fields);
         setFormError(server.formError);
-      } else if (problem.kind === "unauthenticated" || problem.kind === "user_unknown") {
+      } else if (problem.kind === "unauthenticated" || problem.kind === "identity_ineligible" || problem.kind === "identity_unavailable") {
         setFormError(problemMessages[problem.kind]);
       } else {
         // Never retried automatically: the group may already exist.

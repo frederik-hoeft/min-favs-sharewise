@@ -82,7 +82,8 @@ export interface InvitationRedemption {
 
 /** Machine-readable Group Management problem codes. */
 export const GROUP_PROBLEM_CODES = {
-    userUnknown: 'group_user_unknown',
+    identityIneligible: 'group_identity_ineligible',
+    identityUnavailable: 'group_identity_unavailable',
     notFound: 'group_not_found',
     adminRequired: 'group_admin_required',
     versionConflict: 'group_version_conflict',

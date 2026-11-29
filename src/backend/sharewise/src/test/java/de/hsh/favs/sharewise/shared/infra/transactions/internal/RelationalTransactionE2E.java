@@ -132,6 +132,34 @@ class RelationalTransactionE2E extends E2ETestBase {
     }
 
     @Test
+    void resultConveniencesPersistOnlySuccessfulWrites() {
+        dispatcher.dispatch(Probe.class, probe -> {
+            Transactions tx = probe.transactions();
+            assertEquals(Result.ok("written"), tx.executeWrite(() -> {
+                probe.jdbc().update("insert into groups.tx_joint_probe values (?, ?)", 40, "written");
+                return Result.ok("written");
+            }));
+            assertEquals(Result.err("rejected"), tx.executeWrite(() -> {
+                probe.jdbc().update("insert into groups.tx_joint_probe values (?, ?)", 41, "rejected");
+                return Result.err("rejected");
+            }));
+            assertEquals(Result.ok("read"), tx.executeRead(() -> {
+                probe.jdbc().update("insert into groups.tx_joint_probe values (?, ?)", 42, "abstained");
+                return Result.ok("read");
+            }));
+            assertEquals(Result.err("read rejected"), tx.executeRead(() -> {
+                probe.jdbc().update("insert into groups.tx_joint_probe values (?, ?)", 43, "rejected");
+                return Result.err("read rejected");
+            }));
+            return null;
+        });
+        assertTrue(exists(40));
+        assertFalse(exists(41));
+        assertFalse(exists(42));
+        assertFalse(exists(43));
+    }
+
+    @Test
     void independentConnectionDoesNotSeeUncommittedJdbcJooqOrJpaWrites() {
         dispatcher.dispatch(Probe.class, probe -> {
             probe.transactions().execute(() -> {

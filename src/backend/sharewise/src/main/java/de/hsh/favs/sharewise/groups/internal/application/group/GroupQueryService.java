@@ -1,8 +1,7 @@
 package de.hsh.favs.sharewise.groups.internal.application.group;
 
 import de.hsh.favs.sharewise.groups.internal.application.GroupFailure;
-import de.hsh.favs.sharewise.groups.internal.application.GroupOutcomes;
-import de.hsh.favs.sharewise.groups.internal.application.access.CallerAdmission;
+import de.hsh.favs.sharewise.identity.IdentityContext;
 import de.hsh.favs.sharewise.shared.infra.transactions.Transactions;
 import de.hsh.favs.sharewise.shared.result.Result;
 import java.util.List;
@@ -16,36 +15,35 @@ import org.springframework.stereotype.Component;
 @Scope("operation")
 public class GroupQueryService {
 
-    private final CallerAdmission admission;
+    private final IdentityContext identity;
     private final GroupReadPort groups;
     private final Transactions transactions;
 
-    GroupQueryService(CallerAdmission admission, GroupReadPort groups, Transactions transactions) {
-        this.admission = Objects.requireNonNull(admission, "admission");
+    GroupQueryService(IdentityContext identity, GroupReadPort groups, Transactions transactions) {
+        this.identity = Objects.requireNonNull(identity, "identity");
         this.groups = Objects.requireNonNull(groups, "groups");
         this.transactions = Objects.requireNonNull(transactions, "transactions");
     }
 
     /** The groups in which the caller is a member. */
     public Result<List<GroupSummary>, GroupFailure> listMine() {
-        UUID userId = admission.requireAuthenticated();
-        return transactions.execute(() -> GroupOutcomes.read(
-            admission.resolveProjection(groups.listForMember(userId), new GroupFailure.UnknownUser())
-                .map(List::copyOf)));
+        UUID userId = identity.requireUserId();
+        return transactions.executeRead(() ->
+            Result.ok(List.copyOf(groups.listForMember(userId))));
     }
 
     /** The group if the caller is a member; a missing group and a non-member are indistinguishable. */
     public Result<GroupDetails, GroupFailure> get(UUID groupId) {
         Objects.requireNonNull(groupId, "groupId");
-        UUID userId = admission.requireAuthenticated();
-        return transactions.execute(() -> GroupOutcomes.read(
-            admission.resolveProjection(groups.findForMember(groupId, userId), new GroupFailure.GroupNotFound())));
+        UUID userId = identity.requireUserId();
+        return transactions.executeRead(() ->
+            Result.fromOptional(groups.findForMember(groupId, userId), GroupFailure.GroupNotFound::new));
     }
 
     public Result<GroupWorkspace, GroupFailure> workspace(UUID groupId) {
         Objects.requireNonNull(groupId, "groupId");
-        UUID userId = admission.requireAuthenticated();
-        return transactions.execute(() -> GroupOutcomes.read(
-            admission.resolveProjection(groups.findWorkspace(groupId, userId), new GroupFailure.GroupNotFound())));
+        UUID userId = identity.requireUserId();
+        return transactions.executeRead(() ->
+            Result.fromOptional(groups.findWorkspace(groupId, userId), GroupFailure.GroupNotFound::new));
     }
 }

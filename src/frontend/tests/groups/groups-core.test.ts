@@ -77,7 +77,8 @@ describe("GroupsApi", () => {
     const fake = scriptedClient();
     fake.respond("GET", "/api/groups/v1/groups",
       problem(401, "unauthenticated"),
-      problem(403, "group_user_unknown"),
+      problem(403, "group_identity_ineligible"),
+      problem(503, "group_identity_unavailable"),
       problem(404, "group_not_found"),
       problem(403, "group_admin_required"),
       problem(409, "group_version_conflict"),
@@ -86,11 +87,11 @@ describe("GroupsApi", () => {
       new TypeError("offline"));
     const api = new GroupsApi(fake.client);
     const kinds: string[] = [];
-    for (let attempt = 0; attempt < 8; attempt += 1) {
+    for (let attempt = 0; attempt < 9; attempt += 1) {
       kinds.push(await api.list().then(() => "ok", (error: unknown) => classifyGroupProblem(error).kind));
     }
     expect(kinds).toEqual([
-      "unauthenticated", "user_unknown", "not_found", "admin_required",
+      "unauthenticated", "identity_ineligible", "identity_unavailable", "not_found", "admin_required",
       "version_conflict", "invalid", "unavailable", "unavailable",
     ]);
   });

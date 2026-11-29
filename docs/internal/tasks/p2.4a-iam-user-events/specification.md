@@ -1,5 +1,7 @@
 # P2.4a: First durable integration — IAM user registration → Group user projection
 
+**Supersession note:** The historical local caller-admission and registration-lag rejection policy in this specification is superseded by [P2.2e](../p2.2e-authoritative-iam-lookup/specification.md). See [Group persistence](../../../architecture/persistence.md#group-persistence) for the current contract.
+
 **Status:** Specification reviewed in MR !38 (questions Q1–Q5 resolved below); implemented (Phases A–E), Phase F acceptance in progress. Because the team prioritized P2.4, Phase A (framework verification) was implemented ahead of formal approval; its evidence is recorded in the [plan](plan.md) and feeds back into D8. **Scope:** [P2.4a](../backlog.md#p24---durable-cross-context-event-integration), delivered together with its real consumer from [P2.2d](../backlog.md#p22---group-management-vertical-slices), as the backlog requires ("neither task independently proves the end-to-end delivery guarantee"). **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md); an implementation plan follows after this specification is approved.
 
 ## Starting point and objective
