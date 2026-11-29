@@ -1,5 +1,6 @@
 "use client";
 
+import { assertUniqueBy } from '@/lib/collections';
 import { Alert, Stack, Title } from "@mantine/core";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
@@ -107,6 +108,7 @@ function GroupWorkspaceOwner({ groupId, children }: { groupId: string; children:
   if (state.status === "loading") return <ApplicationShell activeGroupId={groupId}><GroupLoadingState label="Loading group…" /></ApplicationShell>;
   if (state.status === "failed") return <ApplicationShell><Stack>{status}<GroupProblemState problem={state.problem} onRetry={() => void reload()} /></Stack></ApplicationShell>;
   const workspace = state.data;
+  assertUniqueBy(workspace.members, member => member.id, 'Group membership controls');
   const group = workspace.group;
   const breadcrumbs = appBreadcrumbs(path).map(crumb => crumb.href === groupRoutes.view
     ? { label: group.name, href: groupViewHref(groupId) }

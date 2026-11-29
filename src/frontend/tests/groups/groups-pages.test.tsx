@@ -15,6 +15,7 @@ import { useGroupWorkspace } from "@/app/(app)/app/groups/_components/group-work
 function GroupViewPage() { return <GroupViewLayout><p>Group center view</p></GroupViewLayout>; }
 import { authenticationResponse, SESSION_TWO } from "../identity/support";
 import { TestProviders } from "../support/TestProviders";
+import { ContractErrorBoundary } from "../support/ContractErrorBoundary";
 import { GROUP_ID, deferred, details, json, problem, scriptedClient, summary, workspace } from "./support";
 
 const LIST = "/api/groups/v1/groups";
@@ -47,10 +48,9 @@ beforeEach(() => {
 
 afterEach(() => { runtime.dispose(); vi.restoreAllMocks(); });
 
-function renderPage(page: ReactElement) {
-  return render(
-    <TestProviders><IdentityProvider runtime={runtime}><RequireAuthentication><GroupDirectoryProvider>{page}</GroupDirectoryProvider></RequireAuthentication></IdentityProvider></TestProviders>,
-  );
+function renderPage(page: ReactElement, observeContractFailure = false) {
+  const tree = <TestProviders><IdentityProvider runtime={runtime}><RequireAuthentication><GroupDirectoryProvider>{page}</GroupDirectoryProvider></RequireAuthentication></IdentityProvider></TestProviders>;
+  return observeContractFailure ? render(<ContractErrorBoundary>{tree}</ContractErrorBoundary>, { onCaughtError: () => {} }) : render(tree);
 }
 
 /** Mantine associates field errors through aria-describedby and marks the input invalid. */
@@ -91,6 +91,22 @@ async function expectNoAxeViolations(container: HTMLElement) {
   const results = await axe.run(container, { rules: { "color-contrast": { enabled: false } } });
   expect(results.violations).toEqual([]);
 }
+
+describe("component-local Group preconditions", () => {
+  it("fails fast on duplicate group navigation identities", async () => {
+    fake.respond("GET", LIST, json(200, { items: [summary(), summary({ name: "Conflicting group" })] }));
+    renderPage(<GroupsPage />, true);
+    expect(await screen.findByText("Group directory: expected unique identities")).toBeVisible();
+  });
+
+  it("fails fast on duplicate membership control identities", async () => {
+    search = `id=${GROUP_ID}`;
+    const roster = workspace();
+    fake.respond("GET", WORKSPACE, json(200, { ...roster, members: [...roster.members, roster.members[0]] }));
+    renderPage(<GroupViewPage />, true);
+    expect(await screen.findByText("Group membership controls: expected unique identities")).toBeVisible();
+  });
+});
 
 describe("GM-FT01 group list", () => {
   it("lists groups with links and member counts and searches descriptions", async () => {
@@ -898,6 +914,14 @@ async function openInvitations() {
 }
 
 describe("GI-FT16 invitation management", () => {
+  it("fails fast on duplicate invitation control identities", async () => {
+    search = `id=${GROUP_ID}`;
+    fake.respond("GET", WORKSPACE, json(200, workspace()));
+    fake.respond("GET", INVITATIONS, json(200, { items: [invitation, invitation] }));
+    renderPage(<GroupViewPage />, true);
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Manage invitation links" }));
+    expect(await screen.findByText("Invitation controls: expected unique identities")).toBeVisible();
+  });
   it("discloses a link only on creation, supports manual copy, and revokes with confirmation", async () => {
     fake.respond("GET", INVITATIONS, json(200, { items: [] }), json(200, { items: [invitation] }), json(200, { items: [] }));
     fake.respond("POST", INVITATIONS, json(201, { invitation, token: INVITATION_TOKEN }));

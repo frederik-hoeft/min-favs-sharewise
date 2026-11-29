@@ -1,5 +1,6 @@
 'use client';
 
+import { assertUniqueBy } from '@/lib/collections';
 import { createContext, useCallback, useContext, useEffect, useRef, type ReactNode } from 'react';
 import { usePathname } from 'next/navigation';
 import { useGroupsApi } from '@/app/use-groups-api';
@@ -22,6 +23,7 @@ export function GroupDirectoryProvider({ children }: { children: ReactNode }) {
         previousPath.current = pathname;
         if (pathname === groupRoutes.list && previous !== pathname && previous !== '/app') void reload();
     }, [pathname, reload]);
+    if (resource.state.status === 'ready') assertUniqueBy(resource.state.data.items, item => item.id, 'Group directory');
     return <GroupDirectoryContext.Provider value={resource}>{children}</GroupDirectoryContext.Provider>;
 }
 

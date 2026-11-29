@@ -1,4 +1,5 @@
 'use client';
+import { assertUniqueBy } from '@/lib/collections';
 import { Alert, Button, Card, Group, Loader, Stack, Text, Title } from '@mantine/core';
 import type { FinanceProblem } from '@/core/finance/finance-problems';
 import type { ActorRef, FinancialReadContext, FinancialState } from '@/core/finance/models';
@@ -22,6 +23,7 @@ export function FinanceFailure({ problem, onRetry }: { problem: FinanceProblem; 
 
 export type WriteEligibility = 'eligible' | 'historical' | 'not_open' | 'not_replicated' | 'inactive';
 export function writeEligibility(context: FinancialReadContext, state: FinancialState, actors: readonly ActorRef[], callerId?: string): WriteEligibility {
+    assertUniqueBy(actors, actor => actor.userId, 'Financial actor eligibility');
     if (context.maxRevision !== undefined) return 'historical';
     if (state !== 'open') return 'not_open';
     const caller = actors.find(actor => actor.userId === callerId);

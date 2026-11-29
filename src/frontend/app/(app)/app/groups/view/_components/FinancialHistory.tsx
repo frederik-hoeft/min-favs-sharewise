@@ -1,4 +1,5 @@
 'use client';
+import { assertUniqueBy } from '@/lib/collections';
 import { Card, Group, Stack, Text, Timeline, Title, VisuallyHidden } from '@mantine/core';
 import { ClockCounterClockwiseIcon, PencilSimpleIcon, PlusCircleIcon, TrashIcon } from '@phosphor-icons/react';
 import { useCallback } from 'react';
@@ -32,6 +33,7 @@ export function FinancialHistory() {
 function HistoryContent({ data }: { data: JournalView }) {
     const caller = useFinanceCaller();
     const identities = useFinanceIdentities(data.items.map(item => item.actorId), caller);
+    assertUniqueBy(data.items, item => item.revision.toString(), 'Financial history');
     return <Stack gap="md">
         <Text size="sm" c="dimmed">Committed financial changes · Financial revision {data.revision.toString()}</Text>
         {data.items.length === 0 ? <Card padding="lg"><Title order={3} size="h4">No financial changes yet</Title><Text c="dimmed" size="sm">Committed financial changes will appear here.</Text></Card> : <Timeline role="list" aria-label="Financial changes" bulletSize={32} lineWidth={2}>

@@ -18,6 +18,7 @@ import BalancesPage from '@/app/(app)/app/groups/view/balances/page';
 import HistoryPage from '@/app/(app)/app/groups/view/history/page';
 import { authenticationResponse, SESSION_TWO } from '../identity/support';
 import { TestProviders } from '../support/TestProviders';
+import { ContractErrorBoundary } from '../support/ContractErrorBoundary';
 import { deferred, json, problem, scriptedClient, workspace } from '../groups/support';
 import { ALICE, BOB, CHARLIE, GROUP, FinanceFixture } from './finance-fixture';
 
@@ -60,6 +61,43 @@ beforeEach(() => {
     vi.spyOn(window, 'matchMedia').mockImplementation(query => ({ matches: query.includes('min-width'), media: query, onchange: null, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false }));
 });
 afterEach(() => { runtime.dispose(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+describe('component-local Finance preconditions', () => {
+    it.each([
+        ['expenses', 'Expense ledger', '/app/groups/view'],
+        ['balances', 'Group balances', '/app/groups/view/balances'],
+        ['history', 'Financial history', '/app/groups/view/history'],
+    ])('fails fast on ambiguous %s rendering keys', async (endpoint, diagnostic, route) => {
+        await seed();
+        const wire = await (await fixture.fetch(`http://localhost/api/finance/v1/groups/${GROUP}/${endpoint}`)).json();
+        wire.items.push({ ...wire.items[0] });
+        hold = Promise.resolve(json(200, wire));
+        path = route;
+        render(<ContractErrorBoundary>{page()}</ContractErrorBoundary>, { onCaughtError: () => {} });
+        expect(await screen.findByText(`${diagnostic}: expected unique identities`)).toBeVisible();
+    });
+    it.each([false, true])('fails fast on duplicate persisted allocations (correction: %s)', async correction => {
+        const result = await seed();
+        const url = `http://localhost/api/finance/v1/groups/${GROUP}/expenses/${result.key}`;
+        const wire = await (await fixture.fetch(url)).json();
+        wire.expense.allocations.push({ ...wire.expense.allocations[0], amountMinor: '250' });
+        interceptFinance = request => request.endsWith(`/expenses/${result.key}`) ? Promise.resolve(json(200, wire)) : undefined;
+        if (correction) editRoute(result.key); else detailRoute(result.key);
+        render(<ContractErrorBoundary>{page(!correction)}</ContractErrorBoundary>, { onCaughtError: () => {} });
+        expect(await screen.findByText(`${correction ? 'Correction draft allocations' : 'Allocation list'}: expected unique identities`)).toBeVisible();
+        expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
+    });
+    it('displays the actual sum of stored shares without requiring conservation', async () => {
+        const result = await seed();
+        const wire = await (await fixture.fetch(`http://localhost/api/finance/v1/groups/${GROUP}/expenses/${result.key}`)).json();
+        wire.expense.allocations[0].amountMinor = '750';
+        hold = Promise.resolve(json(200, wire));
+        detailRoute(result.key); render(page(true));
+        expect(await screen.findByRole('heading', { name: '€10.00' })).toBeVisible();
+        expect(within(screen.getByRole('list', { name: 'Allocations' })).getByText('€7.50')).toBeVisible();
+        expect(screen.getByText('Total allocated').parentElement).toHaveTextContent('€7.50');
+    });
+});
 
 describe('P4.4 expense read routes', () => {
     it('shows revision zero and the existing organizational aside, with an available creation route', async () => {
@@ -353,19 +391,16 @@ describe('P4.4 creation boundaries', () => {
         await user.keyboard('{Escape}');
         expect((await axe.run(container, { rules: { 'color-contrast': { enabled: false } } })).violations).toEqual([]);
     });
-    it('keeps duplicate provider identities from producing duplicate picker values', async () => {
+    it('fails fast on duplicate financial actor identities before initializing a draft', async () => {
         const response = await fixture.fetch(`http://localhost/api/finance/v1/groups/${GROUP}/actors`);
         const wire = await response.json();
         wire.items.push(wire.items.find((actor: { userId: string }) => actor.userId === BOB));
         hold = Promise.resolve(json(200, wire));
-        creationRoute(); render(page());
-        const picker = await screen.findByRole('combobox', { name: 'Participants (3 selected)' });
-        const user = userEvent.setup();
-        await user.click(screen.getByRole('button', { name: /Remove .*#00000002/ }));
-        await user.click(picker); await user.type(picker, '00000002');
-        expect(await screen.findAllByRole('option', { name: /#00000002/ })).toHaveLength(1);
-        await user.keyboard('{ArrowDown}{Enter}');
-        expect(picker).toHaveAccessibleName('Participants (3 selected)');
+        creationRoute();
+        render(<ContractErrorBoundary>{page()}</ContractErrorBoundary>, { onCaughtError: () => {} });
+        expect(await screen.findByText('Financial actor eligibility: expected unique identities')).toBeVisible();
+        expect(screen.queryByRole('combobox', { name: /^Participants/ })).not.toBeInTheDocument();
+        expect(mutations()).toHaveLength(0);
     });
     it('clears the draft after terminal financial admission denial', async () => {
         creationRoute(); render(page()); const user = await fillCreation(); await user.click(screen.getByRole('button', { name: 'Next' }));

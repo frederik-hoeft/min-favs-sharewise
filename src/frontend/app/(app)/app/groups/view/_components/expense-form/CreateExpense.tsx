@@ -1,4 +1,5 @@
 'use client';
+import { assertUniqueBy } from '@/lib/collections';
 import { Alert, Button, Card, Group, Stack, Text, Title } from '@mantine/core';
 import { useRouter } from 'next/navigation';
 import { useCallback, useState } from 'react';
@@ -79,6 +80,7 @@ function CreateExpenseOwner({ initialActors, payer }: { initialActors: ActorList
         });
     }
     if (denied) return <FinanceFailure problem={{ kind: 'denied' }} onRetry={() => {}} />;
+    if (recovery?.ledger) assertUniqueBy(recovery.ledger.items, item => item.key, 'Recovery ledger');
     const recoveryPanel = <Stack gap="sm">
         <WriteEligibilityNotice eligibility={eligibility} onRetry={() => reload(recovery?.kind ?? 'eligibility')} />
         {recovery && <Alert role="alert" title={recovery.kind === 'unknown' ? 'Creation outcome unknown' : 'Financial eligibility changed'} variant="light"><Stack gap="sm" align="flex-start">

@@ -1,4 +1,5 @@
 'use client';
+import { assertUniqueBy } from '@/lib/collections';
 import { Alert, Card, Divider, Group, SimpleGrid, Stack, Text, Title, VisuallyHidden } from '@mantine/core';
 import { useCallback } from 'react';
 import { useFinanceApi } from '@/app/use-finance-api';
@@ -39,6 +40,7 @@ export function GroupBalances() {
 function BalanceContent({ data }: { data: BalanceView }) {
     const caller = useFinanceCaller();
     const identities = useFinanceIdentities(data.items.map(item => item.userId), caller);
+    assertUniqueBy(data.items, item => item.userId, 'Group balances');
     const personal = data.items.find(item => item.userId === caller);
     const maximum = data.items.reduce((max, item) => magnitude(item.balance.amountMinor) > max ? magnitude(item.balance.amountMinor) : max, ZERO);
     const rows = [...data.items].sort((a, b) => Number(b.userId === caller) - Number(a.userId === caller) || (a.userId < b.userId ? -1 : a.userId > b.userId ? 1 : 0));

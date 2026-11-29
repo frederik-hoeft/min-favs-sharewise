@@ -261,6 +261,16 @@ Offline SDK/cache provisioning is an **external developer-environment workflow**
 
 For task specification, phased agent implementation, independent review and human acceptance, see the [AI-assisted development and QA workflow](development/ai-development-workflow.md). The [ChatGPT workspace guide](development/chatgpt-development-workflow.md) describes the hosted offline-toolchain and GitHub mirror workflow.
 
+### Failure handling and contract ownership
+
+Distinguish failures by whether they are possible in a correctly functioning system and by what the consumer needs for its own correctness (see [Vexing exceptions](https://ericlippert.com/2008/09/10/vexing-exceptions/)).
+
+- **Expected operational failures:** Handle relevant business rejections, invalid user input, concurrent changes and exogenous failures (for example unavailable services or interrupted connections) explicitly. Prefer typed outcomes for expected conditions, and provide graceful degradation or safe recovery where appropriate. An uncertain mutation outcome must not be interpreted as rollback.
+- **Violated implementation preconditions:** Assert assumptions on which the consumer directly relies, such as unique identities when constructing a keyed collection. Let existing library assertions do their work instead of duplicating them. Fail observably rather than silently repairing an impossible state; an exception and diagnostic stack trace through the normal error boundary are sufficient for the MVP. Retain simple existing error handling where useful; do not introduce elaborate recovery for programming or integration defects.
+- **Other semantic contract violations:** The owning component enforces its domain rules and verifies them in its tests. Consumers of trusted components must not redundantly validate, hide, or silently correct unexpected semantic values when their own operation does not depend on those invariants. A visualization can present inconsistent authoritative amounts without independently verifying the accounting behind them.
+
+Security and trust boundaries take precedence: validate transport representations, correlate responses with their originating requests and authenticated lifetimes, enforce authorization and preserve safe rendering. Correct consumer behavior includes mutation construction, not only rendering; never collapse ambiguous persisted values into an editable command. Keep diagnostics free of credentials and unnecessary private data. The [frontend validation guidelines](development/frontend.md#validation-at-frontend-boundaries) apply these principles to browser consumers.
+
 ## Portable offline dependency handoff
 
 The optional [`scripts/create-offline-handoff.sh`](../scripts/create-offline-handoff.sh) prepares a reusable **Linux x86-64 offline build environment**. It does **not** bundle Git history or project sources. It keeps the required official vendor archives for **Temurin JDK 25**, **Node.js 24**, and **Maven 3.10.0** intact, and separately compresses **Maven and/or npm dependency caches**, manifest checksums and a verification script. This prevents the large language SDKs from being recompressed into a single monolithic archive.

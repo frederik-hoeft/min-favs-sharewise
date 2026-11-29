@@ -1,4 +1,5 @@
 'use client';
+import { assertUniqueBy } from '@/lib/collections';
 import { Alert, Button, Card, Group, Paper, Stack, Text, TextInput, Title, VisuallyHidden } from '@mantine/core';
 import { MagnifyingGlassIcon, CaretRightIcon, PlusIcon } from '@phosphor-icons/react';
 import Link from 'next/link';
@@ -40,6 +41,7 @@ function LedgerContent({ data, reload }: { data: ExpenseList; reload: () => void
     const status = new Map(data.actors.map(actor => [actor.userId, actor.status]));
     const eligibility = writeEligibility(context, data.state, data.actors, caller);
     const [search, setSearch] = useState('');
+    assertUniqueBy(data.items, item => item.key, 'Expense ledger');
     const query = search.trim().toLocaleLowerCase();
     const items = data.items.filter(item => `${item.name}\n${item.description ?? ''}`.toLocaleLowerCase().includes(query));
     return <Stack gap="md">

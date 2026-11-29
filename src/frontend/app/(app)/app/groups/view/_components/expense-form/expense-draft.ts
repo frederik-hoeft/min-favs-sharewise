@@ -1,3 +1,4 @@
+import { assertUniqueBy } from '@/lib/collections';
 import { EUR, isExpenseAmount, Money } from '@/core/finance/money';
 import { calculateSplit } from '@/core/finance/splitting';
 import type { Allocation, SplitConfiguration, ActorRef, ExpenseInput, ExpenseDetail } from '@/core/finance/models';
@@ -17,10 +18,12 @@ export function newDraft(actors: readonly ActorRef[]): ExpenseDraft {
 }
 export function expenseDraft(detail: ExpenseDetail): ExpenseDraft {
     const e = detail.expense;
+    assertUniqueBy(e.allocations, a => a.participantId, 'Correction draft allocations');
     return { name: e.name, description: e.description ?? '', total: e.total.toInput(), participantIds: e.allocations.map(a => a.participantId).sort(), strategy: e.splitStrategy, fixed: e.splitStrategy === 'fixed' ? Object.fromEntries(e.allocations.map(a => [a.participantId, a.amount.toInput()])) : {} };
 }
 export function changeParticipants(draft: ExpenseDraft, ids: readonly string[]): ExpenseDraft {
-    const participantIds = [...new Set(ids)].sort();
+    assertUniqueBy(ids, id => id, 'Participant selection');
+    const participantIds = [...ids].sort();
     return { ...draft, participantIds, fixed: Object.fromEntries(participantIds.flatMap(id => draft.fixed[id] === undefined ? [] : [[id, draft.fixed[id]]])) };
 }
 export function eligibleParticipants(actors: readonly ActorRef[], preceding?: ExpenseDetail): readonly ActorRef[] {
