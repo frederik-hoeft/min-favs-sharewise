@@ -61,6 +61,7 @@ class GroupEventPublicationTests {
     @Autowired InMemoryInvitations invitations;
     @Autowired RecordingGroupEvents events;
     @Autowired RecordingTransactions.Log transactions;
+    @Autowired TestIdentityAuthority authority;
 
     @BeforeEach
     void reset() {
@@ -68,6 +69,7 @@ class GroupEventPublicationTests {
         invitations.reset();
         events.reset();
         transactions.reset();
+        authority.reset();
         store.provision(ALICE);
         store.provision(BOB);
         store.provision(CAROL);
@@ -80,15 +82,42 @@ class GroupEventPublicationTests {
 
         assertEquals(List.of(new Created(created.id()), new Added(created.id(), ALICE, 1)), events.facts());
         assertEquals(1, store.membershipRevision(created.id()));
-        assertEquals(List.of("isKnown", "create", "publish:groupCreated", "publish:memberAdded"), store.calls());
+        assertEquals(List.of("create", "publish:groupCreated", "publish:memberAdded"), store.calls());
     }
 
     @Test
     void rejectedCreationPublishesNothing() {
         assertTrue(create(ALICE, " ").isFailure());
-        assertEquals(Result.err(new GroupFailure.UnknownUser()), create(UNKNOWN, "Trip"));
+        assertEquals(Result.err(new GroupFailure.IdentityIneligible()), create(UNKNOWN, "Trip"));
 
         assertEquals(List.of(), events.facts());
+    }
+
+    @Test
+    void reconciledCreationPublishesOnlyTheSuccessfulAttempt() {
+        authority.allow();
+
+        GroupDetails created = ok(create(UNKNOWN, "Trip"));
+
+        assertEquals(List.of(new Created(created.id()), new Added(created.id(), UNKNOWN, 1)), events.facts());
+        assertEquals(List.of("create", "provision", "create", "publish:groupCreated", "publish:memberAdded"),
+            store.calls());
+    }
+
+    @Test
+    void reconciledJoinAdvancesTheRevisionOnceAndPublishesOnlyTheSuccessfulAttempt() {
+        UUID group = store.seedGroup(TRIP, 0, Map.of(ALICE, GroupRole.ADMIN));
+        CreatedInvitation link = invitation(group, null);
+
+        assertEquals(Result.err(new GroupFailure.IdentityIneligible()), call(UNKNOWN, GroupInvitationService.class,
+            service -> service.redeem(link.token().value())));
+        assertEquals(List.of(), events.facts());
+        assertEquals(1, store.membershipRevision(group));
+
+        authority.allow();
+        assertEquals(InvitationRedemption.Outcome.JOINED, redeem(UNKNOWN, link).outcome());
+        assertEquals(List.of(new Added(group, UNKNOWN, 2)), events.facts());
+        assertEquals(2, store.membershipRevision(group));
     }
 
     @Test

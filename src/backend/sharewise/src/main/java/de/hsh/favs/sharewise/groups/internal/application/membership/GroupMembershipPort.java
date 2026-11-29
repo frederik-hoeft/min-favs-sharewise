@@ -1,5 +1,7 @@
 package de.hsh.favs.sharewise.groups.internal.application.membership;
 
+import de.hsh.favs.sharewise.groups.internal.application.GroupWriteFailure;
+import de.hsh.favs.sharewise.shared.result.Result;
 import de.hsh.favs.sharewise.groups.internal.application.access.LockedGroup;
 import de.hsh.favs.sharewise.groups.GroupRole;
 import java.util.Optional;
@@ -27,11 +29,12 @@ public interface GroupMembershipPort {
     void setRole(LockedGroup group, UUID membershipId, GroupRole role);
 
     /**
-     * Inserts a new ordinary member under the root lock and advances the membership revision.
+     * Inserts a new ordinary member under the root lock and advances the membership revision. A
+     * missing caller projection inserts nothing and leaves the revision unchanged.
      *
-     * @return the group's new membership revision
+     * @return the group's new membership revision, or the missing caller projection
      */
-    long addMember(LockedGroup group, UUID userId);
+    Result<Long, GroupWriteFailure> addMember(LockedGroup group, UUID userId);
 
     /**
      * Deletes exactly one current membership under the root lock and advances the membership revision.

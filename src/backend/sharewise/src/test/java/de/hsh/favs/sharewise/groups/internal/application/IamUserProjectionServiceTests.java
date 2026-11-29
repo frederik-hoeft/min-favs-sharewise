@@ -21,7 +21,7 @@ class IamUserProjectionServiceTests {
         new IamUserProjectionService(groups, new RecordingTransactions(log));
 
     @Test
-    void registrationProvisionsTheUserInOneCommittedSegmentWithoutCallerAdmission() {
+    void registrationProvisionsTheUserInOneCommittedSegmentWithoutCallerIdentity() {
         projection.project(registered(USER));
 
         assertTrue(groups.isKnown(USER));

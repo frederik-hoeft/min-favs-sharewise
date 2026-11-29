@@ -110,10 +110,10 @@ final class GroupE2ESupport {
         }
     }
 
-    static <T> T ok(Result<T, GroupFailure> result) {
+    static <T, E> T ok(Result<T, E> result) {
         return switch (result) {
-            case Result.Ok<T, GroupFailure>(T value) -> value;
-            case Result.Err<T, GroupFailure>(GroupFailure failure) -> throw new AssertionError("expected success: " + failure);
+            case Result.Ok<T, E>(T value) -> value;
+            case Result.Err<T, E>(E failure) -> throw new AssertionError("expected success: " + failure);
         };
     }
 

@@ -15,6 +15,7 @@ import de.hsh.favs.sharewise.shared.infra.transactions.TransactionDecision;
 import de.hsh.favs.sharewise.shared.infra.transactions.TransactionOutcome;
 import de.hsh.favs.sharewise.shared.infra.transactions.TransactionSegmentAccess;
 import de.hsh.favs.sharewise.shared.infra.transactions.Transactions;
+import de.hsh.favs.sharewise.shared.result.Result;
 import de.hsh.favs.sharewise.testsupport.transactions.RollbackTransactions;
 import de.hsh.favs.sharewise.testsupport.configuration.InfrastructureTestComponents;
 import java.util.ArrayList;
@@ -115,6 +116,45 @@ class TransactionsTests {
         assertEquals(4, physical.begins.get());
         assertEquals(2, physical.commits.get());
         assertEquals(2, physical.rollbacks.get());
+    }
+
+    @Test
+    void resultConveniencesCompleteEachSegmentAndInvokeCallbacksOnce() {
+        Result<String, String> ok = Result.ok("saved");
+        Result<String, String> err = Result.err("denied");
+        AtomicInteger calls = new AtomicInteger();
+        dispatcher.dispatch(EntryService.class, entry -> {
+            Transactions tx = entry.transactions();
+            assertSame(ok, tx.executeRead(() -> { calls.incrementAndGet(); return ok; }));
+            assertSame(err, tx.executeRead(() -> { calls.incrementAndGet(); return err; }));
+            assertSame(ok, tx.executeWrite(() -> { calls.incrementAndGet(); return ok; }));
+            assertSame(err, tx.executeWrite(() -> { calls.incrementAndGet(); return err; }));
+            return null;
+        });
+        assertEquals(4, calls.get());
+        assertEquals(List.of("begin", "rollback", "begin", "rollback", "begin", "commit", "begin", "rollback"), physical.events);
+    }
+
+    @Test
+    void resultConveniencesRespectExceptionsRollbackOnlyAndNestedSegments() {
+        dispatcher.dispatch(EntryService.class, entry -> {
+            Transactions tx = entry.transactions();
+            IllegalArgumentException failure = new IllegalArgumentException("callback failure");
+            assertSame(failure, assertThrows(IllegalArgumentException.class,
+                () -> tx.executeRead(() -> { throw failure; })));
+            assertSame(failure, assertThrows(IllegalArgumentException.class,
+                () -> tx.executeWrite(() -> { throw failure; })));
+            assertThrows(IllegalStateException.class, () -> tx.executeWrite(() -> {
+                tx.markRollbackOnly();
+                return Result.ok("cannot commit");
+            }));
+            assertThrows(IllegalStateException.class, () -> tx.executeRead(() -> tx.executeWrite(() -> Result.ok("nested"))));
+            assertThrows(NullPointerException.class, () -> tx.executeRead(null));
+            assertThrows(NullPointerException.class, () -> tx.executeWrite(() -> null));
+            return null;
+        });
+        assertEquals(5, physical.rollbacks.get());
+        assertEquals(0, physical.commits.get());
     }
 
     @Test

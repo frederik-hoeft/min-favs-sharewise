@@ -2,8 +2,7 @@ package de.hsh.favs.sharewise.groups.internal.application.membership;
 
 import de.hsh.favs.sharewise.groups.internal.application.GroupEventPublisher;
 import de.hsh.favs.sharewise.groups.internal.application.GroupFailure;
-import de.hsh.favs.sharewise.groups.internal.application.GroupOutcomes;
-import de.hsh.favs.sharewise.groups.internal.application.access.CallerAdmission;
+import de.hsh.favs.sharewise.identity.IdentityContext;
 import de.hsh.favs.sharewise.groups.internal.application.access.LockedGroup;
 import de.hsh.favs.sharewise.groups.GroupRole;
 import de.hsh.favs.sharewise.shared.infra.transactions.Transactions;
@@ -21,15 +20,15 @@ import org.springframework.stereotype.Component;
 @Component
 @Scope("operation")
 public class GroupMembershipService {
-    private final CallerAdmission admission;
+    private final IdentityContext identity;
     private final GroupAccess access;
     private final GroupMembershipPort members;
     private final GroupEventPublisher events;
     private final Transactions transactions;
 
-    GroupMembershipService(CallerAdmission admission, GroupAccess access, GroupMembershipPort members,
+    GroupMembershipService(IdentityContext identity, GroupAccess access, GroupMembershipPort members,
             GroupEventPublisher events, Transactions transactions) {
-        this.admission = Objects.requireNonNull(admission, "admission");
+        this.identity = Objects.requireNonNull(identity, "identity");
         this.access = Objects.requireNonNull(access, "access");
         this.members = Objects.requireNonNull(members, "members");
         this.events = Objects.requireNonNull(events, "events");
@@ -38,10 +37,10 @@ public class GroupMembershipService {
 
     public Result<MembershipChangeStatus, GroupFailure> change(MembershipChangeCommand command) {
         Objects.requireNonNull(command, "command");
-        UUID userId = admission.requireAuthenticated();
-        return transactions.execute(() -> GroupOutcomes.mutation(access.lockForChange(
+        UUID userId = identity.requireUserId();
+        return transactions.executeWrite(() -> access.lockForChange(
             command.groupId(), userId, command.membershipId())
-            .flatMap(locked -> changeLocked(locked.group(), locked.context(), command))));
+            .flatMap(locked -> changeLocked(locked.group(), locked.context(), command)));
     }
 
     private Result<MembershipChangeStatus, GroupFailure> changeLocked(LockedGroup group, MembershipChangeContext context,

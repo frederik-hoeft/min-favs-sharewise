@@ -18,7 +18,8 @@ import org.springframework.http.ResponseEntity;
  */
 final class GroupProblems {
 
-    static final String USER_UNKNOWN = "group_user_unknown";
+    static final String IDENTITY_INELIGIBLE = "group_identity_ineligible";
+    static final String IDENTITY_UNAVAILABLE = "group_identity_unavailable";
     static final String NOT_FOUND = "group_not_found";
     static final String ADMIN_REQUIRED = "group_admin_required";
     static final String VERSION_CONFLICT = "group_version_conflict";
@@ -34,8 +35,10 @@ final class GroupProblems {
         return switch (failure) {
             case GroupFailure.InvalidMetadata(List<MetadataViolation> violations) ->
                 throw RequestValidationException.from(GroupCommands.validationErrors(violations));
-            case GroupFailure.UnknownUser() -> ApiProblems.response(HttpStatus.FORBIDDEN, USER_UNKNOWN,
-                "Group User Unknown", "This account is not yet available to Group Management.");
+            case GroupFailure.IdentityIneligible() -> ApiProblems.response(HttpStatus.FORBIDDEN, IDENTITY_INELIGIBLE,
+                "Identity Ineligible", "This account or session is not eligible for this operation.");
+            case GroupFailure.IdentityUnavailable() -> ApiProblems.response(HttpStatus.SERVICE_UNAVAILABLE, IDENTITY_UNAVAILABLE,
+                "Identity Unavailable", "Identity eligibility could not be verified. Try again later.");
             case GroupFailure.GroupNotFound() -> ApiProblems.response(HttpStatus.NOT_FOUND, NOT_FOUND,
                 "Group Not Found", "The group does not exist or you are not a member.");
             case GroupFailure.AdministratorRequired() -> ApiProblems.response(HttpStatus.FORBIDDEN, ADMIN_REQUIRED,

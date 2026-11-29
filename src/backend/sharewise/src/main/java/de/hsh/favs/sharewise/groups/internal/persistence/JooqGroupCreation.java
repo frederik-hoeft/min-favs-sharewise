@@ -1,8 +1,9 @@
 package de.hsh.favs.sharewise.groups.internal.persistence;
 
 import static de.hsh.favs.sharewise.groups.internal.persistence.generated.Tables.GROUPS_;
-import static de.hsh.favs.sharewise.groups.internal.persistence.generated.Tables.GROUP_MEMBERS;
 
+import de.hsh.favs.sharewise.groups.internal.application.GroupWriteFailure;
+import de.hsh.favs.sharewise.shared.result.Result;
 import de.hsh.favs.sharewise.groups.internal.application.group.CreatedGroup;
 import de.hsh.favs.sharewise.groups.internal.application.group.GroupCreationPort;
 import de.hsh.favs.sharewise.groups.internal.application.group.GroupDetails;
@@ -19,8 +20,8 @@ import org.springframework.stereotype.Repository;
 
 /**
  * Inserts a group and its creator's {@code admin} membership in the caller's segment. The
- * membership FK to {@code groups.users} rejects an unknown creator, failing the whole segment. The
- * returned membership revision is the column default committed with the group, not a constant.
+ * conditional membership insert reports a missing projection; the caller rolls back the segment.
+ * The returned membership revision is the column default stored with the group, not a constant.
  */
 @Repository
 @Scope("operation")
@@ -33,7 +34,7 @@ class JooqGroupCreation implements GroupCreationPort {
     }
 
     @Override
-    public CreatedGroup createWithAdministrator(UUID creatorId, GroupMetadata metadata) {
+    public Result<CreatedGroup, GroupWriteFailure> createWithAdministrator(UUID creatorId, GroupMetadata metadata) {
         Objects.requireNonNull(creatorId, "creatorId");
         Objects.requireNonNull(metadata, "metadata");
         DSLContext db = database.dsl();
@@ -43,12 +44,8 @@ class JooqGroupCreation implements GroupCreationPort {
                 .returning(GROUPS_.ID, GROUPS_.NAME, GROUPS_.DESCRIPTION, GROUPS_.CREATED_AT, GROUPS_.VERSION,
                         GROUPS_.MEMBERSHIP_REVISION)
                 .fetchSingle();
-        db.insertInto(GROUP_MEMBERS)
-                .set(GROUP_MEMBERS.GROUP_ID, group.getId())
-                .set(GROUP_MEMBERS.USER_ID, creatorId)
-                .set(GROUP_MEMBERS.ROLE, GroupProjections.toDatabase(GroupRole.ADMIN))
-                .execute();
-        return new CreatedGroup(new GroupDetails(group.getId(), group.getName(), group.getDescription(),
-                group.getCreatedAt().toInstant(), group.getVersion(), 1, GroupRole.ADMIN), group.getMembershipRevision());
+        return JooqMembershipInsertion.insert(db, group.getId(), creatorId, GroupRole.ADMIN)
+            .map(added -> new CreatedGroup(new GroupDetails(group.getId(), group.getName(), group.getDescription(),
+                group.getCreatedAt().toInstant(), group.getVersion(), 1, GroupRole.ADMIN), group.getMembershipRevision()));
     }
 }

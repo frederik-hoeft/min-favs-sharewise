@@ -3,6 +3,8 @@ package de.hsh.favs.sharewise.groups.internal.persistence;
 import static de.hsh.favs.sharewise.groups.internal.persistence.generated.Tables.GROUPS_;
 import static de.hsh.favs.sharewise.groups.internal.persistence.generated.Tables.GROUP_MEMBERS;
 
+import de.hsh.favs.sharewise.groups.internal.application.GroupWriteFailure;
+import de.hsh.favs.sharewise.shared.result.Result;
 import de.hsh.favs.sharewise.groups.internal.application.access.LockedGroup;
 import de.hsh.favs.sharewise.groups.internal.application.membership.GroupMember;
 import de.hsh.favs.sharewise.groups.internal.application.membership.GroupMembershipPort;
@@ -67,12 +69,9 @@ class JooqGroupMemberships implements GroupMembershipPort {
     }
 
     @Override
-    public long addMember(LockedGroup group, UUID userId) {
-        requireChanged(database.dsl().insertInto(GROUP_MEMBERS)
-            .set(GROUP_MEMBERS.GROUP_ID, group.id())
-            .set(GROUP_MEMBERS.USER_ID, userId)
-            .set(GROUP_MEMBERS.ROLE, GroupProjections.toDatabase(GroupRole.MEMBER)).execute());
-        return advanceMembershipRevision(group);
+    public Result<Long, GroupWriteFailure> addMember(LockedGroup group, UUID userId) {
+        return JooqMembershipInsertion.insert(database.dsl(), group.id(), userId, GroupRole.MEMBER)
+            .map(added -> advanceMembershipRevision(group));
     }
 
     @Override

@@ -1,6 +1,8 @@
 package de.hsh.favs.sharewise.groups.internal.application;
 
-import de.hsh.favs.sharewise.groups.internal.application.access.CallerAdmission;
+import de.hsh.favs.sharewise.groups.internal.application.access.UserProjectionReconciler;
+import de.hsh.favs.sharewise.identity.IdentityContext;
+import de.hsh.favs.sharewise.identity.IdentityPort;
 import de.hsh.favs.sharewise.groups.internal.application.group.GroupCreationService;
 import de.hsh.favs.sharewise.groups.internal.application.group.GroupMetadataService;
 import de.hsh.favs.sharewise.groups.internal.application.group.GroupQueryService;
@@ -20,7 +22,7 @@ import org.springframework.context.annotation.Scope;
  * transactions. Never discovered by the application's own component scan.
  */
 @TestConfiguration(proxyBeanMethods = false)
-@Import({CallerAdmission.class, GroupCreationService.class, GroupQueryService.class, GroupMetadataService.class,
+@Import({UserProjectionReconciler.class, GroupCreationService.class, GroupQueryService.class, GroupMetadataService.class,
     GroupAccess.class, GroupMembershipService.class, GroupInvitationService.class})
 class GroupApplicationTestConfiguration {
 
@@ -50,6 +52,17 @@ class GroupApplicationTestConfiguration {
     @Bean
     RecordingGroupEvents groupEvents(InMemoryGroups groups, RecordingTransactions.Log transactions) {
         return new RecordingGroupEvents(groups, transactions);
+    }
+
+    @Bean
+    TestIdentityAuthority testIdentityAuthority() {
+        return new TestIdentityAuthority();
+    }
+
+    @Bean
+    @Scope("operation")
+    IdentityPort identityPort(IdentityContext identity, TestIdentityAuthority authority) {
+        return () -> authority.verify(identity.requireUserId(), identity.requireSessionId());
     }
 
     @Bean
