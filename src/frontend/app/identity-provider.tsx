@@ -4,6 +4,7 @@ import { createContext, useContext, useEffect, useState, useSyncExternalStore } 
 import type { Context, Dispatch, ReactElement, ReactNode, SetStateAction } from "react";
 import { createIdentityRuntime, type AuthenticatedApis, type AuthState, type IdentityRuntime } from "@/core/identity";
 import { installAuthorizationDebug } from "./authorization-debug";
+import { createFinancePreviewRuntime } from "@/dev/finance-preview";
 
 const IdentityContext: Context<IdentityRuntime | null> = createContext<IdentityRuntime | null>(null);
 const AuthenticatedApisContext: Context<AuthenticatedApis | null> = createContext<AuthenticatedApis | null>(null);
@@ -11,7 +12,7 @@ const INITIAL_STATE: AuthState = { status: "reauthentication-required", reason: 
 
 /** A single identity runtime for the lifetime of this browser-side React root. */
 export function IdentityProvider({ children, runtime: provided }: { children: ReactNode; runtime?: IdentityRuntime }): ReactElement {
-  const [runtime]: [IdentityRuntime, Dispatch<SetStateAction<IdentityRuntime>>] = useState(() => provided ?? createIdentityRuntime());
+  const [runtime]: [IdentityRuntime, Dispatch<SetStateAction<IdentityRuntime>>] = useState(() => provided ?? createFinancePreviewRuntime());
   useEffect(() => {
     runtime.connect();
     const removeDebug: (() => void) | undefined = process.env.NODE_ENV === "development" ||
