@@ -40,8 +40,8 @@ Start from the accepted `main` baseline including P4.4a/b (GitHub mirror commit 
 
 ## Human gate 1 - Aggregate implementation acceptance
 
-- [ ] Human reviews all increments, CI, mock-backed UI paths (create/correct max and too-high amount, equal/fixed previews, balance/decimal revision labels), and any additional findings. Verify prior P4.4 behavior is preserved apart from agreed representations and bounds. If browser cannot run in the hosted container, explicitly record alternative evidence and human execution.
-- [ ] No real Finance providers exist in the baseline. Meaningful live Finance smoke cannot be claimed; human explicitly approves a justified exception if applicable, with deferred P4.4c verification per workflow section 6. Run unaffected local deployment smoke where meaningful; distinguish unavailable from passing. This does not waive later provider SQL/HTTP and live integration obligations.
+- [x] Human reviews all increments, CI, mock-backed UI paths (create/correct max and too-high amount, equal/fixed previews, balance/decimal revision labels), and any additional findings. Verify prior P4.4 behavior is preserved apart from agreed representations and bounds. If browser cannot run in the hosted container, explicitly record alternative evidence and human execution.
+- [x] No real Finance providers exist in the baseline. Meaningful live Finance smoke cannot be claimed; human explicitly approves a justified exception if applicable, with deferred P4.4c verification per workflow section 6. Run unaffected local deployment smoke where meaningful; distinguish unavailable from passing. This does not waive later provider SQL/HTTP and live integration obligations.
 
 ## Phase D - Documentation reconciliation and final review
 
@@ -51,8 +51,8 @@ The task owner accepted the aggregate implementation subject to moving the share
 
 - [x] Reconcile contract notes, actual type/API names, vector version/count and test evidence in both foundations, development guides, backlog and task docs. Move the corpus to `src/tests/resources/finance/`, update both test harnesses and all active references, and retain its contents unchanged. Keep earlier P4.4 checkpoint evidence historical; link the superseding P3.3 contract. Keep P3.3 unchecked until final authorization.
 - [x] Self-review with repository checklist; verify affected tests, docs and exact patch replay.
-- [ ] Obtain independent review of entire current MR; resolve findings, revalidate affected paths, repeat acceptance when behavior changes.
-- [ ] Human authorizes merge after evidence review. Only then mark P3.3 complete in a final backlog commit. P4.1–P4.3/P4.4c and P3.4 remain open; no actual merge by the agent without explicit authorization.
+- [x] Obtain independent review of entire current MR; resolve findings, revalidate affected paths, repeat acceptance when behavior changes.
+- [x] Human authorizes merge after evidence review. Only then mark P3.3 complete in a final backlog commit. P4.1–P4.3/P4.4c and P3.4 remain open; no actual merge by the agent without explicit authorization.
 
 ## Checkpoint evidence template
 
