@@ -46,7 +46,7 @@ function BalanceContent({ data }: { data: BalanceView }) {
     const rows = [...data.items].sort((a, b) => Number(b.userId === caller) - Number(a.userId === caller) || (a.userId < b.userId ? -1 : a.userId > b.userId ? 1 : 0));
     return <Stack gap="md">
         <Card padding="lg"><Stack component="section" aria-labelledby="personal-balance-title" gap="xs">
-            <Group justify="space-between" gap="xs"><Title id="personal-balance-title" order={3} size="h4">Your net balance</Title><Text size="sm" c="dimmed">Financial revision {data.revision.toString()} · {data.state === 'open' ? 'Open' : data.state === 'closed' ? 'Closed' : 'Archived'}</Text></Group>
+            <Group justify="space-between" gap="xs"><Title id="personal-balance-title" order={3} size="h4">Your net balance</Title><Text size="sm" c="dimmed">Financial revision {data.revision.toDecimalString()} · {data.state === 'open' ? 'Open' : data.state === 'closed' ? 'Closed' : 'Archived'}</Text></Group>
             {personal ? <><Text size="2rem" fw={700} className={styles.amount} data-position={position(personal.balance)}>{signed(personal.balance)}</Text>
                 <Text size="sm">{position(personal.balance) === 'credit' ? 'You are owed money overall.' : position(personal.balance) === 'debit' ? 'You owe money overall.' : 'Your net position is settled.'}</Text></> : <Alert variant="light">Your financial actor is not yet available. Your personal balance cannot be shown.</Alert>}
         </Stack><Divider my="md" />

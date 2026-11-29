@@ -20,8 +20,8 @@ export function calculateSplit(total: Money, participants: readonly string[], co
             const n = BigInt(ids.length);
             const q = total.amountMinor / n;
             const r = total.amountMinor % n;
-            return { ok: true, allocations: ids.map((participantId, index) => ({ participantId,
-                amount: new ExpenseAmount(q + (BigInt(index) < r ? BigInt(1) : BigInt(0))) })) };
+            return { ok: true, allocations: Object.freeze(ids.map((participantId, index) => Object.freeze({ participantId,
+                amount: new ExpenseAmount(q + (BigInt(index) < r ? BigInt(1) : BigInt(0))) }))) };
         }
         case 'fixed': {
             const shares = new Map<string, ExpenseAmount>();
@@ -32,7 +32,7 @@ export function calculateSplit(total: Money, participants: readonly string[], co
                 shares.set(participantId, share);
             }
             if (shares.size !== ids.length) return { ok: false, issue: 'invalid_allocations' };
-            const allocations = ids.map(participantId => ({ participantId, amount: shares.get(participantId)! }));
+            const allocations = Object.freeze(ids.map(participantId => Object.freeze({ participantId, amount: shares.get(participantId)! })));
             if (sumAllocations(allocations, total.currency).compareTo(total) !== 0) {
                 return { ok: false, issue: 'nonconservation' };
             }

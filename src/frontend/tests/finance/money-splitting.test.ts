@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { Currency, EUR, MAX_INT8, Money, parseInteger } from '@/core/finance/money';
+import { Currency, EUR, Money, parseInteger } from '@/core/finance/money';
 import { ExpenseAmount, MAX_EXPENSE_MINOR } from '@/core/finance/expense-amount';
 import { FinancialRevision, isCanonicalUuid } from '@/core/finance/identifiers';
 import { calculateSplit } from '@/core/finance/splitting';
@@ -13,6 +13,7 @@ interface Vector {
     name: string; totalAmountMinor: string; participantIds: string[]; strategy: 'equal' | 'fixed';
     allocations?: WireAllocation[]; expected?: WireAllocation[]; error?: SplitIssue;
 }
+const MAX_INT8 = BigInt('9223372036854775807');
 const vectors: { version: number; cases: Vector[] } = JSON.parse(readFileSync(new URL('../../../../docs/internal/tasks/p4.4-finance-workspace/split-vectors.json', import.meta.url), 'utf8'));
 function execute(v: Vector): SplitResult {
     let total: Money;
@@ -58,10 +59,19 @@ describe('exact money', () => {
         expect(Object.isFrozen(max)).toBe(true);
         expect(Object.isFrozen(EUR)).toBe(true);
     });
-    it('validates revisions independently of money', () => {
-        expect(FinancialRevision.parse('10').compareTo(FinancialRevision.parse('9'))).toBe(1);
-        expect(() => FinancialRevision.parse('0', true)).toThrow();
-        expect(() => FinancialRevision.parse('9223372036854775808')).toThrow();
+    it('validates and orders canonical revision tokens independently of money', () => {
+        const tokens = ['0000000000000000', '0000000000000001', '00000000000000ff', '0000000000000100', '0000000100000000', '7fffffffffffffff'];
+        const decimal = ['0', '1', '255', '256', '4294967296', '9223372036854775807'];
+        for (const [index, token] of tokens.entries()) {
+            const parsed = FinancialRevision.parse(token);
+            expect(parsed.toString()).toBe(token);
+            expect(parsed.toDecimalString()).toBe(decimal[index]);
+            if (index > 0) expect(parsed.compareTo(FinancialRevision.parse(tokens[index - 1]))).toBe(1);
+        }
+        expect(() => FinancialRevision.parse(tokens[0], true)).toThrow();
+    });
+    it.each(['0', '1', '00000000000000001', '00000000000000FF', '8000000000000000', '-000000000000001', '0x00000000000001', '0000000000000001\n', '000000000000000g', 1, null])('rejects invalid revision token %s', token => {
+        expect(() => FinancialRevision.parse(token)).toThrow();
     });
 });
 describe('P3.3 shared vectors', () => {
@@ -71,7 +81,11 @@ describe('P3.3 shared vectors', () => {
         if (vector.error) expect(result).toEqual({ ok: false, issue: vector.error });
         else {
             expect(result.ok).toBe(true);
-            if (result.ok) expect(result.allocations.map(a => ({ participantId: a.participantId, amountMinor: a.amount.amountMinor.toString() }))).toEqual(vector.expected);
+            if (result.ok) {
+                expect(result.allocations.map(a => ({ participantId: a.participantId, amountMinor: a.amount.amountMinor.toString() }))).toEqual(vector.expected);
+                expect(Object.isFrozen(result.allocations)).toBe(true);
+                expect(result.allocations.every(Object.isFrozen)).toBe(true);
+            }
         }
     });
     it('preserves conservation and canonical ordering for permutations and boundary totals', () => {
@@ -84,6 +98,8 @@ describe('P3.3 shared vectors', () => {
                 if (!result.ok) throw new Error('Expected valid split');
                 expect(result.allocations.reduce((sum, a) => sum + a.amount.amountMinor, BigInt(0))).toBe(total);
                 expect(result.allocations.every(a => a.amount instanceof ExpenseAmount)).toBe(true);
+                expect(Object.isFrozen(result.allocations)).toBe(true);
+                expect(result.allocations.every(Object.isFrozen)).toBe(true);
             }
         }
     });

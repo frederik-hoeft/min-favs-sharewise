@@ -38,7 +38,7 @@ export function ExpenseActions({ data, onFailure }: { data: ExpenseDetail; onFai
             <Menu.Dropdown><Menu.Item color="red" leftSection={<TrashIcon aria-hidden />} onClick={() => setConfirming(true)}>Remove expense</Menu.Item></Menu.Dropdown>
         </Menu>
     </Group>{confirming && <ConfirmationDialog title="Remove expense?" confirmLabel="Remove expense" danger pending={busy} onConfirm={remove} onCancel={() => { restoreFocus.current = true; setConfirming(false); }}>
-        <Text className={styles.wrap}>Remove <Text span fw={600}>{data.expense.name}</Text> ({data.expense.total.toString()}, revision {data.expense.revision.toString()}) from the current ledger?</Text>
+        <Text className={styles.wrap}>Remove <Text span fw={600}>{data.expense.name}</Text> ({data.expense.total.toString()}, revision {data.expense.revision.toDecimalString()}) from the current ledger?</Text>
         <Text size="sm">The expense will no longer be available in the current ledger. Its financial history is retained.</Text>
     </ConfirmationDialog>}</>;
 }

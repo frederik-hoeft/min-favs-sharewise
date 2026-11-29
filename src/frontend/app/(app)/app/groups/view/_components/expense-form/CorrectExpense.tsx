@@ -141,7 +141,7 @@ function VersionComparison({ original, latest }: { original: ExpenseDetail; late
     const caller = useFinanceCaller();
     const identities = useFinanceIdentities([...original.actors, ...latest.actors].map(a => a.userId), caller);
     return <Stack gap="xs" aria-label="Committed expense versions">{[original, latest].map((data, i) => <Card key={i} padding="sm"><Stack gap="xs">
-        <Text fw={600}>{i === 0 ? 'Originally loaded' : 'Current committed'} · revision {data.expense.revision.toString()}</Text>
+        <Text fw={600}>{i === 0 ? 'Originally loaded' : 'Current committed'} · revision {data.expense.revision.toDecimalString()}</Text>
         <Text className={styles.wrap}>{data.expense.name}</Text>
         {data.expense.description && <Text size="sm" className={styles.description}>{data.expense.description}</Text>}
         <Group justify="space-between"><FinanceIdentity userId={data.expense.payerId} identities={identities} /><Text fw={600} className={styles.amount}>{data.expense.total.toString()}</Text></Group>

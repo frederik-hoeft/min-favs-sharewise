@@ -6,7 +6,6 @@ export function parseInteger(value: unknown): bigint {
     return BigInt(value);
 }
 
-export const MAX_INT8 = BigInt('9223372036854775807');
 const ZERO = BigInt(0);
 
 export class Currency {

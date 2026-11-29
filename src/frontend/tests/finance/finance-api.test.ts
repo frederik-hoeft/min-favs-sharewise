@@ -13,16 +13,16 @@ import type { ExpenseInput } from '@/core/finance/models';
 import { ALICE, BOB, CHARLIE, GROUP, FinanceFixture } from './finance-fixture';
 
 const context = { groupId: GROUP };
-const rev = (value: string) => FinancialRevision.parse(value);
+const rev = (decimal: string) => FinancialRevision.parse(BigInt(decimal).toString(16).padStart(16, '0'));
 const at = (value: string) => ({ ...context, maxRevision: rev(value) });
 const equal: ExpenseInput = { name: 'Dinner', description: null, total: new Money(BigInt(1000)), participantIds: [ALICE, BOB, CHARLIE], split: { strategy: 'equal' } };
-const wire = { name: 'Dinner', description: null, totalAmountMinor: '1000', participantIds: [ALICE, BOB, CHARLIE], splitStrategy: 'equal' };
+const wire = { name: 'Dinner', description: null, totalAmountMinor: 1000, participantIds: [ALICE, BOB, CHARLIE], splitStrategy: 'equal' };
 const base = `http://sharewise.invalid/api/finance/v1/groups/${GROUP}`;
-const snapshot = { groupId: GROUP, revision: '1', state: 'open' };
+const snapshot = { groupId: GROUP, revision: '0000000000000001', state: 'open' };
 const actors = [ALICE, BOB, CHARLIE].map(userId => ({ userId, status: 'active' }));
 const KEY = '30000000-0000-4000-8000-000000000001';
-const expense = { key: KEY, revision: '1', payerId: ALICE, name: 'Dinner', description: null, totalAmountMinor: '1000', splitStrategy: 'equal', participantCount: 3 };
-const allocations = [{ participantId: ALICE, amountMinor: '334' }, { participantId: BOB, amountMinor: '333' }, { participantId: CHARLIE, amountMinor: '333' }];
+const expense = { key: KEY, revision: '0000000000000001', payerId: ALICE, name: 'Dinner', description: null, totalAmountMinor: 1000, splitStrategy: 'equal', participantCount: 3 };
+const allocations = [{ participantId: ALICE, amountMinor: 334 }, { participantId: BOB, amountMinor: 333 }, { participantId: CHARLIE, amountMinor: 333 }];
 const detail = { ...snapshot, actors, expense: { ...expense, allocations } };
 const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
 const apiFor = (value: unknown, status = 200) => new FinanceApi(createApiClient([], async () => response(value, status)));
@@ -32,7 +32,7 @@ describe('Finance REST contract', () => {
     it('uses the existing same-origin transport and canonical paths for all eight operations', async () => {
         const { fixture, api } = fixtureApi();
         await api.listActors(GROUP);
-        expect((await api.listExpenses(context)).revision.toString()).toBe('0');
+        expect((await api.listExpenses(context)).revision.toDecimalString()).toBe('0');
         const created = await api.createExpense(GROUP, equal);
         const key = created.key;
         await api.getExpense(at('1'), key);
@@ -44,11 +44,11 @@ describe('Finance REST contract', () => {
             { method: 'GET', url: `${base}/actors`, body: undefined },
             { method: 'GET', url: `${base}/expenses`, body: undefined },
             { method: 'POST', url: `${base}/expenses`, body: wire },
-            { method: 'GET', url: `${base}/expenses/${key}?maxRevision=1`, body: undefined },
-            { method: 'PUT', url: `${base}/expenses/${key}`, body: { ...wire, expectedRevision: '1' } },
+            { method: 'GET', url: `${base}/expenses/${key}?maxRevision=0000000000000001`, body: undefined },
+            { method: 'PUT', url: `${base}/expenses/${key}`, body: { ...wire, expectedRevision: '0000000000000001' } },
             { method: 'GET', url: `${base}/balances`, body: undefined },
-            { method: 'GET', url: `${base}/history?maxRevision=2`, body: undefined },
-            { method: 'DELETE', url: `${base}/expenses/${key}?expectedRevision=2`, body: undefined },
+            { method: 'GET', url: `${base}/history?maxRevision=0000000000000002`, body: undefined },
+            { method: 'DELETE', url: `${base}/expenses/${key}?expectedRevision=0000000000000002`, body: undefined },
         ]);
     });
     it('uses exact fixed allocation DTOs rather than serializing domain objects or sending a payer', async () => {
@@ -56,9 +56,42 @@ describe('Finance REST contract', () => {
         await api.createExpense(GROUP, { ...equal, total: new Money(MAX_EXPENSE_MINOR), participantIds: [BOB, ALICE], split: { strategy: 'fixed', allocations: [
             { participantId: BOB, amount: new Money(MAX_EXPENSE_MINOR) }, { participantId: ALICE, amount: new Money(BigInt(0)) },
         ] } });
-        expect(fixture.requests[0].body).toEqual({ name: 'Dinner', description: null, totalAmountMinor: '2147483647', splitStrategy: 'fixed', allocations: [
-            { participantId: ALICE, amountMinor: '0' }, { participantId: BOB, amountMinor: '2147483647' },
+        expect(fixture.requests[0].body).toEqual({ name: 'Dinner', description: null, totalAmountMinor: 2147483647, splitStrategy: 'fixed', allocations: [
+            { participantId: ALICE, amountMinor: 0 }, { participantId: BOB, amountMinor: 2147483647 },
         ] });
+    });
+    it('serializes literal high hexadecimal coordinates without numeric conversion', async () => {
+        const fetchImpl = vi.fn<typeof fetch>()
+            .mockResolvedValueOnce(response({ ...snapshot, revision: '7fffffffffffffff', items: [] }))
+            .mockResolvedValueOnce(response({ groupId: GROUP, key: KEY, revision: '0000000000000100' }));
+        const api = new FinanceApi(createApiClient([], fetchImpl));
+        await expect(api.getHistory({ ...context, maxRevision: FinancialRevision.parse('7fffffffffffffff') }))
+            .resolves.toMatchObject({ revision: { value: '7fffffffffffffff' } });
+        await expect(api.correctExpense(GROUP, KEY, { ...equal, expectedRevision: FinancialRevision.parse('00000000000000ff') }))
+            .resolves.toMatchObject({ revision: { value: '0000000000000100' } });
+        expect(fetchImpl.mock.calls[0][0]).toBe(`${base}/history?maxRevision=7fffffffffffffff`);
+        expect(JSON.parse(String(fetchImpl.mock.calls[1][1]?.body))).toEqual({ ...wire, expectedRevision: '00000000000000ff' });
+    });
+    it('decodes literal numeric constituent boundaries exactly', async () => {
+        const value = { ...detail, expense: { ...expense, totalAmountMinor: 2147483647, allocations: [
+            { participantId: ALICE, amountMinor: 0 }, { participantId: BOB, amountMinor: 2147483647 },
+        ] } };
+        const decoded = await apiFor(value).getExpense(context, KEY);
+        expect(decoded.expense.total.amountMinor).toBe(BigInt(2147483647));
+        expect(decoded.expense.allocations.map(a => a.amount.amountMinor)).toEqual([BigInt(0), BigInt(2147483647)]);
+    });
+    it.each([-1, 0.5, 2147483648, 9007199254740992, '1', null, undefined])('rejects invalid constituent representation %j in totals and shares', async amountMinor => {
+        await expect(apiFor({ ...detail, expense: { ...detail.expense, totalAmountMinor: amountMinor } }).getExpense(context, KEY)).rejects.toMatchObject({ code: 'invalid_response' });
+        await expect(apiFor({ ...detail, expense: { ...detail.expense, allocations: [{ participantId: ALICE, amountMinor }] } }).getExpense(context, KEY)).rejects.toMatchObject({ code: 'invalid_response' });
+    });
+    it.each([null, [], {}, 0, '0', { amountMinor: 0 }, { amountMinor: '-0' }, { amountMinor: '01' }, { amountMinor: '1.0' }, { amountMinor: '1e3' }, { amountMinor: '1\n' }])('rejects malformed Money objects %j', async invalid => {
+        const balance = { ...snapshot, totalExpenses: { amountMinor: '0' }, remaining: { amountMinor: '0' }, items: [{ ...actors[0], balance: { amountMinor: '0' } }] };
+        await expect(apiFor({ ...balance, totalExpenses: invalid }).getBalances(context)).rejects.toMatchObject({ code: 'invalid_response' });
+        await expect(apiFor({ ...balance, items: [{ ...actors[0], balance: invalid }] }).getBalances(context)).rejects.toMatchObject({ code: 'invalid_response' });
+    });
+    it('rejects obsolete balance and revision wire formats', async () => {
+        await expect(apiFor({ ...snapshot, totalExpensesMinor: '0', remainingMinor: '0', items: [] }).getBalances(context)).rejects.toMatchObject({ code: 'invalid_response' });
+        await expect(apiFor({ ...snapshot, revision: '1', items: [] }).getHistory(context)).rejects.toMatchObject({ code: 'invalid_response' });
     });
     it('delegates recovery and cancellation to the existing transport', async () => {
         const recover = vi.fn(async () => {});
@@ -110,18 +143,18 @@ describe('Finance REST contract', () => {
         expect(fetchImpl).not.toHaveBeenCalled();
     });
     it('enforces exact success status and mutation identity/version', async () => {
-        const ack = { groupId: GROUP, key: KEY, revision: '2' };
+        const ack = { groupId: GROUP, key: KEY, revision: '0000000000000002' };
         await expect(apiFor(ack).createExpense(GROUP, equal)).rejects.toMatchObject({ code: 'unexpected_response' });
         await expect(apiFor({ ...ack, key: BOB }).correctExpense(GROUP, KEY, { ...equal, expectedRevision: rev('1') })).rejects.toMatchObject({ code: 'invalid_response' });
-        await expect(apiFor({ ...ack, revision: '1' }).removeExpense(GROUP, KEY, rev('1'))).rejects.toMatchObject({ code: 'invalid_response' });
+        await expect(apiFor({ ...ack, revision: '0000000000000001' }).removeExpense(GROUP, KEY, rev('1'))).rejects.toMatchObject({ code: 'invalid_response' });
     });
     it.each([
-        { ...detail, groupId: BOB }, { ...detail, revision: '2' },
+        { ...detail, groupId: BOB }, { ...detail, revision: '0000000000000002' },
         { ...detail, expense: { ...detail.expense, key: BOB } },
         { ...detail, expense: { ...detail.expense, splitStrategy: 'weighted' } },
-        { ...detail, expense: { ...detail.expense, totalAmountMinor: 1000 } },
+        { ...detail, expense: { ...detail.expense, totalAmountMinor: '1000' } },
         { ...detail, expense: { ...detail.expense, totalAmountMinor: '01000' } },
-        { ...detail, expense: { ...detail.expense, totalAmountMinor: '2147483648' } },
+        { ...detail, expense: { ...detail.expense, totalAmountMinor: 2147483648 } },
         { ...detail, expense: { ...detail.expense, name: null } },
         { ...detail, expense: { ...detail.expense, participantCount: 2.5 } },
         { ...detail, expense: { ...detail.expense, allocations: null } },
@@ -136,24 +169,24 @@ describe('Finance REST contract', () => {
         await expect(apiFor({ ...snapshot, actors, items: [historical] }).listExpenses(at('1'))).resolves.toMatchObject({ items: [{ name, description }] });
     });
     it('decodes expense projections without revalidating provider business invariants', async () => {
-        const shares = [...allocations.slice(0, 2), { ...allocations[2], amountMinor: '0' }];
-        const result = await apiFor({ ...detail, actors: [actors[0]], expense: { ...detail.expense, revision: '2', participantCount: 2, allocations: shares } }).getExpense(at('1'), KEY);
+        const shares = [...allocations.slice(0, 2), { ...allocations[2], amountMinor: 0 }];
+        const result = await apiFor({ ...detail, actors: [actors[0]], expense: { ...detail.expense, revision: '0000000000000002', participantCount: 2, allocations: shares } }).getExpense(at('1'), KEY);
         expect(result.expense.participantCount).toBe(2);
         expect(result.expense.allocations.map(a => a.amount.amountMinor)).toEqual([BigInt(334), BigInt(333), BigInt(0)]);
-        expect(result.expense.revision.toString()).toBe('2');
-        const ledger = await apiFor({ ...snapshot, actors, items: [expense, { ...expense, revision: '2' }] }).listExpenses(context);
-        expect(ledger.items.map(item => item.revision.toString())).toEqual(['1', '2']);
+        expect(result.expense.revision.toDecimalString()).toBe('2');
+        const ledger = await apiFor({ ...snapshot, actors, items: [expense, { ...expense, revision: '0000000000000002' }] }).listExpenses(context);
+        expect(ledger.items.map(item => item.revision.toDecimalString())).toEqual(['1', '2']);
     });
     it('decodes journal entries as supplied without checking order or completeness', async () => {
-        const entry = { revision: '1', actorId: ALICE, createdAt: '2026-11-28T12:00:00Z', subject: 'expense', kind: 'create', expenseKey: KEY, expenseName: 'Dinner' };
-        const head = { ...snapshot, revision: '5' };
-        const history = await apiFor({ ...head, items: [entry, { ...entry, revision: '3' }] }).getHistory(context);
-        expect(history.items.map(item => item.revision.toString())).toEqual(['1', '3']);
+        const entry = { revision: '0000000000000001', actorId: ALICE, createdAt: '2026-11-28T12:00:00Z', subject: 'expense', kind: 'create', expenseKey: KEY, expenseName: 'Dinner' };
+        const head = { ...snapshot, revision: '0000000000000005' };
+        const history = await apiFor({ ...head, items: [entry, { ...entry, revision: '0000000000000003' }] }).getHistory(context);
+        expect(history.items.map(item => item.revision.toDecimalString())).toEqual(['1', '3']);
         await expect(apiFor({ ...head, items: [] }).getHistory(context)).resolves.toMatchObject({ items: [] });
         await expect(apiFor({ ...snapshot, items: [{ ...entry, subject: 'group' }] }).getHistory(context)).rejects.toMatchObject({ code: 'invalid_response' });
     });
     it('accepts offset timestamps and rejects normalized impossible dates', async () => {
-        const entry = { revision: '1', actorId: ALICE, createdAt: '2026-11-28T13:00:00.123456789+01:00', subject: 'expense', kind: 'create', expenseKey: KEY, expenseName: 'Dinner' };
+        const entry = { revision: '0000000000000001', actorId: ALICE, createdAt: '2026-11-28T13:00:00.123456789+01:00', subject: 'expense', kind: 'create', expenseKey: KEY, expenseName: 'Dinner' };
         await expect(apiFor({ ...snapshot, items: [entry] }).getHistory(context)).resolves.toMatchObject({ items: [{ ...entry, revision: rev('1') }] });
         await expect(apiFor({ ...snapshot, items: [{ ...entry, createdAt: '2026-02-31T12:00:00Z' }] }).getHistory(context)).rejects.toMatchObject({ code: 'invalid_response' });
     });
@@ -176,15 +209,15 @@ describe('Finance REST contract', () => {
     });
     it('decodes exact balance amounts without rechecking conservation or revision-zero semantics', async () => {
         const value = '18446744073709551614';
-        const balance = { ...snapshot, totalExpensesMinor: value, remainingMinor: value, items: [
-            { ...actors[0], balanceMinor: value }, { ...actors[1], balanceMinor: `-${value}` },
+        const balance = { ...snapshot, totalExpenses: { amountMinor: value }, remaining: { amountMinor: value }, items: [
+            { ...actors[0], balance: { amountMinor: value } }, { ...actors[1], balance: { amountMinor: `-${value}` } },
         ] };
         await expect(apiFor(balance).getBalances(context)).resolves.toMatchObject({ remaining: { amountMinor: BigInt(value) } });
-        const inconsistent = await apiFor({ ...balance, revision: '0', remainingMinor: '0', items: [balance.items[0]] }).getBalances(at('0'));
+        const inconsistent = await apiFor({ ...balance, revision: '0000000000000000', remaining: { amountMinor: '0' }, items: [balance.items[0]] }).getBalances(at('0'));
         expect(inconsistent.totalExpenses.amountMinor).toBe(BigInt(value));
         expect(inconsistent.remaining.amountMinor).toBe(BigInt(0));
         expect(inconsistent.items[0].balance.amountMinor).toBe(BigInt(value));
-        await expect(apiFor({ ...balance, remainingMinor: 0 }).getBalances(context)).rejects.toMatchObject({ code: 'invalid_response' });
+        await expect(apiFor({ ...balance, remaining: 0 }).getBalances(context)).rejects.toMatchObject({ code: 'invalid_response' });
     });
     it('does not trust Finance codes under incompatible status codes', async () => {
         const error = await apiFor({ code: 'finance_payer_required' }, 404).listExpenses(context).catch(e => e);
@@ -220,22 +253,22 @@ describe('stateful REST fixture', () => {
         await api.correctExpense(GROUP, first.key, { ...equal, name: 'Lunch', total: new Money(BigInt(1200)), expectedRevision: first.revision });
         await api.removeExpense(GROUP, first.key, rev('3'));
         const zero = await api.getBalances(at('0'));
-        expect(zero.revision.toString()).toBe('0');
+        expect(zero.revision.toDecimalString()).toBe('0');
         expect(zero.totalExpenses.amountMinor).toBe(BigInt(0));
         expect(zero.items.every(a => a.balance.amountMinor === BigInt(0))).toBe(true);
         expect((await api.getHistory(at('0'))).items).toEqual([]);
         const previous = await api.getExpense(at('2'), first.key);
-        expect(previous.revision.toString()).toBe('2');
-        expect(previous.expense.revision.toString()).toBe('1');
+        expect(previous.revision.toDecimalString()).toBe('2');
+        expect(previous.expense.revision.toDecimalString()).toBe('1');
         expect(previous.expense.name).toBe('Dinner');
         const balances = await api.getBalances(at('2'));
-        expect(balances.revision.toString()).toBe('2');
+        expect(balances.revision.toDecimalString()).toBe('2');
         expect(balances.totalExpenses.amountMinor).toBe(BigInt(1300));
         expect(balances.remaining.amountMinor).toBe(BigInt(366));
         expect(Object.fromEntries(balances.items.map(a => [a.userId, a.balance.amountMinor.toString()]))).toEqual({ [ALICE]: '366', [BOB]: '-33', [CHARLIE]: '-333' });
         const history = await api.getHistory(at('2'));
-        expect(history.revision.toString()).toBe('2');
-        expect(history.items.map(e => [e.revision.toString(), e.subject === 'expense' ? e.expenseName : 'group'])).toEqual([['2', 'Museum'], ['1', 'Dinner']]);
+        expect(history.revision.toDecimalString()).toBe('2');
+        expect(history.items.map(e => [e.revision.toDecimalString(), e.subject === 'expense' ? e.expenseName : 'group'])).toEqual([['2', 'Museum'], ['1', 'Dinner']]);
         await expect(api.getExpense(at('4'), first.key)).rejects.toMatchObject({ code: 'finance_expense_not_found' });
     });
     it('distinguishes unrelated writes, stale versions, and non-payer attempts without allocating failed revisions', async () => {
@@ -246,9 +279,9 @@ describe('stateful REST fixture', () => {
         await expect(api.removeExpense(GROUP, first.key, first.revision)).rejects.toMatchObject({ code: 'finance_payer_required' });
         fixture.callerId = ALICE;
         const updated = await api.correctExpense(GROUP, first.key, { ...equal, expectedRevision: first.revision });
-        expect(updated.revision.toString()).toBe('3');
+        expect(updated.revision.toDecimalString()).toBe('3');
         await expect(api.correctExpense(GROUP, first.key, { ...equal, expectedRevision: first.revision })).rejects.toMatchObject({ code: 'finance_expense_version_conflict' });
-        expect((await api.getHistory(context)).revision.toString()).toBe('3');
+        expect((await api.getHistory(context)).revision.toDecimalString()).toBe('3');
     });
     it('retains former actors in existing splits but cannot reintroduce a removed inactive participant', async () => {
         const { fixture, api } = fixtureApi();

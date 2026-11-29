@@ -80,7 +80,7 @@ describe('component-local Finance preconditions', () => {
         const result = await seed();
         const url = `http://localhost/api/finance/v1/groups/${GROUP}/expenses/${result.key}`;
         const wire = await (await fixture.fetch(url)).json();
-        wire.expense.allocations.push({ ...wire.expense.allocations[0], amountMinor: '250' });
+        wire.expense.allocations.push({ ...wire.expense.allocations[0], amountMinor: 250 });
         interceptFinance = request => request.endsWith(`/expenses/${result.key}`) ? Promise.resolve(json(200, wire)) : undefined;
         if (correction) editRoute(result.key); else detailRoute(result.key);
         render(<ContractErrorBoundary>{page(!correction)}</ContractErrorBoundary>, { onCaughtError: () => {} });
@@ -90,7 +90,7 @@ describe('component-local Finance preconditions', () => {
     it('displays the actual sum of stored shares without requiring conservation', async () => {
         const result = await seed();
         const wire = await (await fixture.fetch(`http://localhost/api/finance/v1/groups/${GROUP}/expenses/${result.key}`)).json();
-        wire.expense.allocations[0].amountMinor = '750';
+        wire.expense.allocations[0].amountMinor = 750;
         hold = Promise.resolve(json(200, wire));
         detailRoute(result.key); render(page(true));
         expect(await screen.findByRole('heading', { name: '€10.00' })).toBeVisible();
@@ -209,7 +209,7 @@ describe('P4.4 expense creation wizard', () => {
         act(() => { submit.click(); submit.click(); });
         await waitFor(() => expect(replace).toHaveBeenCalledOnce());
         expect(mutations()).toHaveLength(1);
-        expect(mutations()[0].body).toEqual({ name: 'Lunch', description: null, totalAmountMinor: '1000', participantIds: [ALICE, BOB, CHARLIE], splitStrategy: 'equal' });
+        expect(mutations()[0].body).toEqual({ name: 'Lunch', description: null, totalAmountMinor: 1000, participantIds: [ALICE, BOB, CHARLIE], splitStrategy: 'equal' });
         const key = (await api.listExpenses({ groupId: GROUP })).items[0].key;
         expect(replace).toHaveBeenCalledWith(`/app/groups/view/expenses/detail?id=${GROUP}&expenseKey=${key}`);
         detailRoute(key); view.rerender(page(true));
@@ -358,8 +358,8 @@ describe('P4.4 creation boundaries', () => {
         expect(within(allocationList).getAllByText('€0.00')).toHaveLength(2);
         await user.click(screen.getByRole('button', { name: 'Create expense' }));
         await waitFor(() => expect(replace).toHaveBeenCalledOnce());
-        expect(mutations()[0].body).toMatchObject({ totalAmountMinor: '2147483647', splitStrategy: 'fixed', allocations: [
-            { participantId: ALICE, amountMinor: '2147483647' }, { participantId: BOB, amountMinor: '0' }, { participantId: CHARLIE, amountMinor: '0' },
+        expect(mutations()[0].body).toMatchObject({ totalAmountMinor: 2147483647, splitStrategy: 'fixed', allocations: [
+            { participantId: ALICE, amountMinor: 2147483647 }, { participantId: BOB, amountMinor: 0 }, { participantId: CHARLIE, amountMinor: 0 },
         ] });
     });
     it('blocks excessive total and fixed share with localized field feedback', async () => {
@@ -443,6 +443,25 @@ async function openRemoval(user = userEvent.setup()) {
 }
 
 describe('P4.4 expense correction', () => {
+    it('blocks an excessive correction and submits the maximum with exact shares', async () => {
+        const result = await seed(); editRoute(result.key); render(page()); const user = userEvent.setup();
+        const total = await screen.findByRole('textbox', { name: /Total amount/ });
+        await user.clear(total); await user.type(total, '21474836.48');
+        await user.click(screen.getByRole('button', { name: 'Next' }));
+        expect(screen.getByText(/Enter a positive amount up to/)).toBeVisible();
+        const before = mutations().length;
+        expect(before).toBe(1);
+        await user.clear(total); await user.type(total, '21474836.47');
+        await user.click(screen.getByRole('button', { name: 'Next' }));
+        await user.click(screen.getByRole('combobox', { name: 'Split strategy' }));
+        await user.click(await screen.findByRole('option', { name: 'Equal split' }));
+        await user.click(screen.getByRole('button', { name: 'Next' }));
+        expect(screen.getByRole('heading', { name: 'Review expense' })).toBeVisible();
+        await user.click(screen.getByRole('button', { name: 'Save changes' }));
+        await waitFor(() => expect(mutations()).toHaveLength(before + 1));
+        expect(mutations().at(-1)?.body).toMatchObject({ totalAmountMinor: 2147483647, expectedRevision: '0000000000000001' });
+        await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+    });
     it('admits correction atomically and allows retry or return when actor choices fail', async () => {
         const result = await seed();
         const failActors = vi.fn(async () => problem(503, 'unavailable'));
@@ -474,7 +493,7 @@ describe('P4.4 expense correction', () => {
     it('shows the same persisted allocation sum in both steps of a metadata-only equal correction', async () => {
         const result = await api.createExpense(GROUP, { name: 'Dinner', description: null, total: new Money(BigInt(1000)), participantIds: [ALICE, BOB], split: { strategy: 'equal' } });
         const wire = await (await fixture.fetch(`http://localhost/api/finance/v1/groups/${GROUP}/expenses/${result.key}`)).json();
-        wire.expense.allocations[0].amountMinor = '250';
+        wire.expense.allocations[0].amountMinor = 250;
         interceptFinance = request => request.endsWith(`/expenses/${result.key}`) ? Promise.resolve(json(200, wire)) : undefined;
         editRoute(result.key); render(page()); const user = userEvent.setup();
         await user.type(await screen.findByRole('textbox', { name: 'Note' }), 'Updated note');
@@ -493,7 +512,7 @@ describe('P4.4 expense correction', () => {
     });
     it('retains a former participant and stored equal shares after a metadata-only correction with unrelated head advancement', async () => {
         const result = await api.createExpense(GROUP, { name: 'Legacy', description: null, total: new Money(BigInt(1)), participantIds: [ALICE, BOB], split: { strategy: 'equal' } });
-        fixture.seedLegacyEqualShares(result.key, [{ participantId: ALICE, amountMinor: '0' }, { participantId: BOB, amountMinor: '1' }]);
+        fixture.seedLegacyEqualShares(result.key, [{ participantId: ALICE, amountMinor: 0 }, { participantId: BOB, amountMinor: 1 }]);
         fixture.setActor(BOB, 'inactive'); fixture.setActor(CHARLIE, 'inactive');
         editRoute(result.key); const view = render(page()); const user = userEvent.setup();
         await user.type(await screen.findByRole('textbox', { name: 'Note' }), 'Updated description');
@@ -507,7 +526,7 @@ describe('P4.4 expense correction', () => {
         await api.createExpense(GROUP, { name: 'Unrelated', description: null, total: new Money(BigInt(1)), participantIds: [ALICE], split: { strategy: 'equal' } });
         await user.click(screen.getByRole('button', { name: 'Save changes' }));
         await waitFor(() => expect(replace).toHaveBeenCalledOnce());
-        expect(mutations().at(-1)?.body).toMatchObject({ expectedRevision: '1', participantIds: [ALICE, BOB], description: 'Updated description', splitStrategy: 'equal' });
+        expect(mutations().at(-1)?.body).toMatchObject({ expectedRevision: '0000000000000001', participantIds: [ALICE, BOB], description: 'Updated description', splitStrategy: 'equal' });
         const actual = await api.getExpense({ groupId: GROUP }, result.key);
         expect(actual.expense.allocations.map(a => [a.participantId, a.amount.amountMinor.toString()])).toEqual([[ALICE, '0'], [BOB, '1']]);
         detailRoute(result.key); view.rerender(page(true));
@@ -531,7 +550,7 @@ describe('P4.4 expense correction', () => {
         expect(screen.getByRole('textbox', { name: /^Name/ })).toHaveValue('My draft');
         await advanceCorrection(user); await user.click(screen.getByRole('button', { name: 'Save changes' }));
         await waitFor(() => expect(replace).toHaveBeenCalledOnce());
-        expect(mutations().filter(r => r.method === 'PUT').map(r => r.body)).toEqual([expect.objectContaining({ expectedRevision: '1', name: 'Their change' }), expect.objectContaining({ expectedRevision: '1', name: 'My draft' }), expect.objectContaining({ expectedRevision: '2', name: 'My draft' })]);
+        expect(mutations().filter(r => r.method === 'PUT').map(r => r.body)).toEqual([expect.objectContaining({ expectedRevision: '0000000000000001', name: 'Their change' }), expect.objectContaining({ expectedRevision: '0000000000000001', name: 'My draft' }), expect.objectContaining({ expectedRevision: '0000000000000002', name: 'My draft' })]);
         expect((await api.getExpense({ groupId: GROUP }, result.key)).expense.name).toBe('My draft');
     });
     it('requires review after a lost committed correction response and supports explicit discard', async () => {
@@ -620,7 +639,7 @@ describe('P4.4 expense removal', () => {
         act(() => { button.click(); button.click(); });
         await waitFor(() => expect(replace).toHaveBeenCalledOnce());
         expect(mutations().filter(r => r.method === 'DELETE')).toHaveLength(1);
-        expect(mutations().at(-1)?.url).toContain('expectedRevision=1');
+        expect(mutations().at(-1)?.url).toContain('expectedRevision=0000000000000001');
         path = '/app/groups/view'; search = `id=${GROUP}`; view.rerender(page());
         expect(await screen.findByRole('heading', { name: 'No expenses yet' })).toBeVisible(); expect(screen.getByText('Expense removed.')).toBeVisible();
         expect((await api.getHistory({ groupId: GROUP })).items[0]).toMatchObject({ kind: 'delete', expenseName: 'Dinner' });
@@ -637,7 +656,7 @@ describe('P4.4 expense removal', () => {
         const second = await openRemoval(user); expect(within(second).getByText(/revision 2/)).toBeVisible();
         await user.click(within(second).getByRole('button', { name: 'Remove expense' }));
         await waitFor(() => expect(replace).toHaveBeenCalledOnce());
-        expect(mutations().at(-1)?.url).toContain('expectedRevision=2');
+        expect(mutations().at(-1)?.url).toContain('expectedRevision=0000000000000002');
     });
     it('does not report success or retry automatically when a committed removal response is lost', async () => {
         const result = await seed(); detailRoute(result.key); render(page(true)); const user = userEvent.setup();
@@ -675,14 +694,14 @@ it('does not navigate on a correction response that settles after the expense ro
     await user.click(screen.getByRole('button', { name: 'Save changes' }));
     hold = undefined; detailRoute(second.key); view.rerender(page(true));
     expect(await screen.findByRole('heading', { name: 'Museum' })).toBeVisible();
-    await act(async () => pending.resolve(json(200, { groupId: GROUP, key: result.key, revision: '3' })));
+    await act(async () => pending.resolve(json(200, { groupId: GROUP, key: result.key, revision: '0000000000000003' })));
     expect(replace).not.toHaveBeenCalled(); expect(screen.getByRole('heading', { name: 'Museum' })).toBeVisible();
 });
 
 it('rejects a post-correction projection older than the committed acknowledgment', async () => {
     const result = await seed(); editRoute(result.key); const view = render(page()); const user = await advanceCorrection();
     await user.click(screen.getByRole('button', { name: 'Save changes' })); await waitFor(() => expect(replace).toHaveBeenCalledOnce());
-    hold = Promise.resolve(await fixture.fetch(`http://localhost/api/finance/v1/groups/${GROUP}/expenses/${result.key}?maxRevision=1`));
+    hold = Promise.resolve(await fixture.fetch(`http://localhost/api/finance/v1/groups/${GROUP}/expenses/${result.key}?maxRevision=0000000000000001`));
     detailRoute(result.key); view.rerender(page(true));
     expect(await screen.findByText(/older than its acknowledged version/)).toBeVisible(); expect(screen.queryByRole('heading', { name: 'Dinner' })).not.toBeInTheDocument();
     hold = undefined; await user.click(screen.getByRole('button', { name: 'Try again' }));
@@ -692,7 +711,7 @@ it('rejects a post-correction projection older than the committed acknowledgment
 it('rejects an inconsistent post-removal ledger rather than presenting a resurrected expense', async () => {
     const result = await seed(); detailRoute(result.key); const view = render(page(true)); const user = userEvent.setup(); const dialog = await openRemoval(user);
     await user.click(within(dialog).getByRole('button', { name: 'Remove expense' })); await waitFor(() => expect(replace).toHaveBeenCalledOnce());
-    const previous = await fixture.fetch(`http://localhost/api/finance/v1/groups/${GROUP}/expenses?maxRevision=1`);
+    const previous = await fixture.fetch(`http://localhost/api/finance/v1/groups/${GROUP}/expenses?maxRevision=0000000000000001`);
     hold = Promise.resolve(previous); path = '/app/groups/view'; search = `id=${GROUP}`; view.rerender(page());
     expect(await screen.findByText(/loaded ledger does not reflect/)).toBeVisible(); expect(screen.queryByRole('list', { name: 'Expenses' })).not.toBeInTheDocument();
     hold = undefined; await user.click(screen.getByRole('button', { name: 'Try again' }));
@@ -744,10 +763,10 @@ describe('P4.4 group balances and financial history', () => {
         expect(within(screen.getByRole('list', { name: 'Group balances' })).getAllByText('Settled')).toHaveLength(2);
     });
     it('renders exact aggregates exceeding int8 and a bounded graph without floating point amounts', async () => {
-        hold = Promise.resolve(json(200, { groupId: GROUP, revision: '2', state: 'open',
-            totalExpensesMinor: '18446744073709551614', remainingMinor: '18446744073709551614', items: [
-                { userId: ALICE, status: 'active', balanceMinor: '18446744073709551614' },
-                { userId: BOB, status: 'active', balanceMinor: '-18446744073709551614' },
+        hold = Promise.resolve(json(200, { groupId: GROUP, revision: '0000000000000002', state: 'open',
+            totalExpenses: { amountMinor: '18446744073709551614' }, remaining: { amountMinor: '18446744073709551614' }, items: [
+                { userId: ALICE, status: 'active', balance: { amountMinor: '18446744073709551614' } },
+                { userId: BOB, status: 'active', balance: { amountMinor: '-18446744073709551614' } },
             ] }));
         balanceRoute(); render(page()); const list = await screen.findByRole('list', { name: 'Group balances' });
         const amount = '€184,467,440,737,095,516.14';
@@ -793,7 +812,7 @@ describe('P4.4 group balances and financial history', () => {
     it('accepts a settled net projection with nonzero historical expenses', async () => {
         await attributedExpense(ALICE, BOB, BigInt(5000));
         const response = await fixture.fetch(`http://localhost/api/finance/v1/groups/${GROUP}/balances`); const wire = await response.json();
-        wire.remainingMinor = '0'; for (const item of wire.items) item.balanceMinor = '0';
+        wire.remaining = { amountMinor: '0' }; for (const item of wire.items) item.balance = { amountMinor: '0' };
         hold = Promise.resolve(json(200, wire)); balanceRoute(); render(page());
         const list = await screen.findByRole('list', { name: 'Group balances' });
         expect(personalBalance().getByText('Your net position is settled.')).toBeVisible(); expect(totalExpenses().getByText('€50.00')).toBeVisible();
@@ -801,7 +820,7 @@ describe('P4.4 group balances and financial history', () => {
     });
     it('rejects a malformed monetary representation, then retries authoritative data', async () => {
         await attributedExpense(ALICE, BOB, BigInt(5000));
-        const response = await fixture.fetch(`http://localhost/api/finance/v1/groups/${GROUP}/balances`); const wire = await response.json(); wire.items[0].balanceMinor = 1;
+        const response = await fixture.fetch(`http://localhost/api/finance/v1/groups/${GROUP}/balances`); const wire = await response.json(); wire.items[0].balance = { amountMinor: 1 };
         hold = Promise.resolve(json(200, wire)); balanceRoute(); render(page());
         const retry = await screen.findByRole('button', { name: 'Try again' });
         expect(screen.queryByRole('list', { name: 'Group balances' })).not.toBeInTheDocument();
