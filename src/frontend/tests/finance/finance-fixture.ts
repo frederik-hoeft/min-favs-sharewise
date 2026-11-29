@@ -1,5 +1,6 @@
 import { FinancialRevision, isCanonicalUuid } from '@/core/finance/identifiers';
-import { Money, MAX_INT8, parseInteger } from '@/core/finance/money';
+import { Money } from '@/core/finance/money';
+import { ExpenseAmount } from '@/core/finance/expense-amount';
 import { calculateSplit } from '@/core/finance/splitting';
 import type { SplitConfiguration, ActorRef, FinancialState } from '@/core/finance/models';
 import { validateExpenseMetadata } from '@/core/finance/metadata-validation';
@@ -10,10 +11,10 @@ export const ALICE = '20000000-0000-4000-8000-000000000001';
 export const BOB = '20000000-0000-4000-8000-000000000002';
 export const CHARLIE = '20000000-0000-4000-8000-000000000003';
 
-interface Share { participantId: string; amountMinor: string }
+interface Share { participantId: string; amountMinor: number }
 interface Version {
     key: string; revision: string; payerId: string; name: string; description: string | null;
-    totalAmountMinor: string; splitStrategy: 'equal' | 'fixed'; participantCount: number; allocations: Share[];
+    totalAmountMinor: number; splitStrategy: 'equal' | 'fixed'; participantCount: number; allocations: Share[];
     deleted: boolean;
 }
 type Entry = { revision: string; actorId: string; createdAt: string } & (
@@ -37,10 +38,15 @@ function object(value: unknown): Record<string, unknown> {
 }
 function array(value: unknown): unknown[] { if (!Array.isArray(value)) return invalid(); return value; }
 function uuid(value: unknown): string { if (!isCanonicalUuid(value)) return invalid(); return value; }
+const MAX_REVISION = BigInt('9223372036854775807');
+function revisionToken(value: bigint): string { return value.toString(16).padStart(16, '0'); }
 function revision(value: unknown, positive = false): bigint {
-    try { return FinancialRevision.parse(value, positive).value; } catch { return invalid(); }
+    try { return BigInt(`0x${FinancialRevision.parse(value, positive).value}`); } catch { return invalid(); }
 }
-function amount(value: unknown): Money { try { return new Money(parseInteger(value)); } catch { return invalid(); } }
+function amount(value: unknown): Money {
+    if (typeof value !== 'number' || !Number.isSafeInteger(value)) return invalid();
+    return new Money(BigInt(value));
+}
 function publicVersion(v: Version) {
     const { deleted: _deleted, ...result } = v;
     void _deleted;
@@ -53,15 +59,15 @@ function summary(v: Version) {
 }
 function effective(group: Group, bound: bigint): Version[] {
     const latest = new Map<string, Version>();
-    for (const v of group.versions) if (BigInt(v.revision) <= bound) latest.set(v.key, v);
-    return [...latest.values()].filter(v => !v.deleted).sort((a, b) => BigInt(a.revision) > BigInt(b.revision) ? -1 : 1);
+    for (const v of group.versions) if (BigInt(`0x${v.revision}`) <= bound) latest.set(v.key, v);
+    return [...latest.values()].filter(v => !v.deleted).sort((a, b) => BigInt(`0x${a.revision}`) > BigInt(`0x${b.revision}`) ? -1 : 1);
 }
 function refs(group: Group, ids?: ReadonlySet<string>): ActorRef[] {
     return [...group.actors].filter(([id]) => !ids || ids.has(id)).map(([userId, status]) => ({ userId, status }));
 }
 function snapshot(groupId: string, group: Group, bound: bigint) {
     const state = [...group.states].reverse().find(s => s.revision <= bound)!.state;
-    return { groupId, revision: bound.toString(), state };
+    return { groupId, revision: revisionToken(bound), state };
 }
 
 /** Test-only HTTP provider, not a Unicode-policy oracle. Script full provider text-policy rejections in consumer tests. Each instance owns its state. */
@@ -95,7 +101,7 @@ export class FinanceFixture {
         const version = group.versions.at(-1);
         if (!version || version.key !== key || version.deleted || version.splitStrategy !== 'equal' || group.versions.filter(v => v.key === key).length !== 1) throw new Error('Expected newly seeded equal expense');
         const originalIds = new Set(version.allocations.map(a => a.participantId));
-        if (shares.length !== originalIds.size || new Set(shares.map(a => a.participantId)).size !== shares.length || shares.some(a => !originalIds.has(a.participantId) || parseInteger(a.amountMinor) < BigInt(0)) || shares.reduce((sum, a) => sum + parseInteger(a.amountMinor), BigInt(0)) !== parseInteger(version.totalAmountMinor)) throw new Error('Invalid seeded shares');
+        if (shares.length !== originalIds.size || new Set(shares.map(a => a.participantId)).size !== shares.length || shares.some(a => !originalIds.has(a.participantId) || !Number.isSafeInteger(a.amountMinor) || !ExpenseAmount.tryFromMoney(new Money(BigInt(a.amountMinor)))) || shares.reduce((sum, a) => sum + BigInt(a.amountMinor), BigInt(0)) !== BigInt(version.totalAmountMinor)) throw new Error('Invalid seeded shares');
         group.versions[group.versions.length - 1] = { ...version, allocations: shares.map(a => ({ ...a })) };
     }
     setState(state: FinancialState, id = GROUP): void {
@@ -105,7 +111,7 @@ export class FinanceFixture {
         group.history.push({ ...this.entry(next), subject: 'group', kind: 'update', newState: state });
         group.head = next;
     }
-    private entry(next: bigint) { return { revision: next.toString(), actorId: this.callerId, createdAt: '2026-11-28T12:00:00Z' }; }
+    private entry(next: bigint) { return { revision: revisionToken(next), actorId: this.callerId, createdAt: '2026-11-28T12:00:00Z' }; }
 
     readonly fetch: typeof fetch = async (input, init) => {
         const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
@@ -130,14 +136,14 @@ export class FinanceFixture {
         if (method === 'GET') {
             let bound = group.head;
             if (url.searchParams.has('maxRevision')) {
-                try { bound = FinancialRevision.parse(url.searchParams.get('maxRevision')).value; }
+                try { bound = BigInt(`0x${FinancialRevision.parse(url.searchParams.get('maxRevision')).value}`); }
                 catch { return reject(400, 'finance_invalid_revision'); }
                 if (bound > group.head || resource === 'actors') return reject(400, 'finance_invalid_revision');
             }
             const head = snapshot(groupId, group, bound);
             const items = effective(group, bound);
             if (resource === 'actors') return json({ ...head, items: refs(group) });
-            if (resource === 'history') return json({ ...head, items: group.history.filter(e => BigInt(e.revision) <= bound).reverse() });
+            if (resource === 'history') return json({ ...head, items: group.history.filter(e => BigInt(`0x${e.revision}`) <= bound).reverse() });
             if (resource === 'balances') {
                 const values = new Map<string, bigint>();
                 for (const [id, status] of group.actors) if (status === 'active' || id === this.callerId) values.set(id, BigInt(0));
@@ -152,9 +158,9 @@ export class FinanceFixture {
                 let remaining = BigInt(0);
                 const balances = [...values].map(([userId, value]) => {
                     if (value > BigInt(0)) remaining += value;
-                    return { userId, status: group.actors.get(userId), balanceMinor: value.toString() };
+                    return { userId, status: group.actors.get(userId), balance: { amountMinor: value.toString() } };
                 });
-                return json({ ...head, totalExpensesMinor: total.toString(), remainingMinor: remaining.toString(), items: balances });
+                return json({ ...head, totalExpenses: { amountMinor: total.toString() }, remaining: { amountMinor: remaining.toString() }, items: balances });
             }
             const ids = new Set([this.callerId]);
             if (key) {
@@ -174,14 +180,14 @@ export class FinanceFixture {
         if (key && !existing) return reject(404, 'finance_expense_not_found');
         if (existing && existing.payerId !== this.callerId) return reject(403, 'finance_payer_required');
         const input = method === 'DELETE' ? undefined : object(body);
-        if (existing && revision(method === 'DELETE' ? url.searchParams.get('expectedRevision') : input?.expectedRevision, true) !== BigInt(existing.revision)) {
+        if (existing && revision(method === 'DELETE' ? url.searchParams.get('expectedRevision') : input?.expectedRevision, true) !== BigInt(`0x${existing.revision}`)) {
             return reject(409, 'finance_expense_version_conflict');
         }
         const next = group.head + BigInt(1);
-        if (next > MAX_INT8) return reject(500, 'finance_aggregate_out_of_range');
+        if (next > MAX_REVISION) return reject(500, 'finance_aggregate_out_of_range');
         const newKey = key ?? `30000000-0000-4000-8000-${this.nextKey.toString(16).padStart(12, '0')}`;
         const v: Version = method === 'DELETE'
-            ? { ...existing!, revision: next.toString(), deleted: true }
+            ? { ...existing!, revision: revisionToken(next), deleted: true }
             : this.buildVersion(group, newKey, next, input!, existing);
         // No state is changed before all checks finish.
         if (method === 'POST') this.nextKey++;
@@ -217,10 +223,10 @@ export class FinanceFixture {
             if (!previous.has(id)) this.requireActive(group, id);
             else if (!group.actors.has(id)) reject(409, 'finance_actor_not_ready');
         }
-        const sameSplit = existing && existing.totalAmountMinor === total.amountMinor.toString() && existing.splitStrategy === configuration.strategy &&
-            previous.size === ids.length && ids.every(id => previous.has(id)) && (configuration.strategy === 'equal' || result.allocations.every(a => previous.get(a.participantId) === a.amount.amountMinor.toString()));
-        const allocations = sameSplit ? existing.allocations : result.allocations.map(a => ({ participantId: a.participantId, amountMinor: a.amount.amountMinor.toString() }));
-        return { key, revision: next.toString(), payerId: this.callerId, name: stripJavaWhitespace(input.name), description: input.description === null ? null : stripJavaWhitespace(input.description) || null,
-            totalAmountMinor: total.amountMinor.toString(), splitStrategy: configuration.strategy, participantCount: ids.length, allocations, deleted: false };
+        const sameSplit = existing && existing.totalAmountMinor === Number(total.amountMinor) && existing.splitStrategy === configuration.strategy &&
+            previous.size === ids.length && ids.every(id => previous.has(id)) && (configuration.strategy === 'equal' || result.allocations.every(a => previous.get(a.participantId) === Number(a.amount.amountMinor)));
+        const allocations = sameSplit ? existing.allocations : result.allocations.map(a => ({ participantId: a.participantId, amountMinor: Number(a.amount.amountMinor) }));
+        return { key, revision: revisionToken(next), payerId: this.callerId, name: stripJavaWhitespace(input.name), description: input.description === null ? null : stripJavaWhitespace(input.description) || null,
+            totalAmountMinor: Number(total.amountMinor), splitStrategy: configuration.strategy, participantCount: ids.length, allocations, deleted: false };
     }
 }

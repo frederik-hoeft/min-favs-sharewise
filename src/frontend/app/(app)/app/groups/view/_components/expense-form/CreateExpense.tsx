@@ -86,7 +86,7 @@ function CreateExpenseOwner({ initialActors, payer }: { initialActors: ActorList
         {recovery && <Alert role="alert" title={recovery.kind === 'unknown' ? 'Creation outcome unknown' : 'Financial eligibility changed'} variant="light"><Stack gap="sm" align="flex-start">
             <Text size="sm">{recovery.message}</Text>
             {!recovery.ledger ? <Button type="button" variant="light" loading={operation.pending === 'reload'} onClick={() => reload(recovery.kind)}>Refresh {recovery.kind === 'unknown' ? 'ledger' : 'financial actors'}</Button> : <>
-                <Card padding="sm" w="100%"><Stack gap="xs"><Text fw={600}>Current expenses · revision {recovery.ledger.revision.toString()}</Text>
+                <Card padding="sm" w="100%"><Stack gap="xs"><Text fw={600}>Current expenses · revision {recovery.ledger.revision.toDecimalString()}</Text>
                     {recovery.ledger.items.length === 0 ? <Text size="sm">No expenses recorded.</Text> : recovery.ledger.items.map(item => <Group key={item.key} justify="space-between" wrap="wrap"><Text size="sm" className={styles.wrap}>{item.name}</Text><Text size="sm" fw={600}>{item.total.toString()}</Text></Group>)}</Stack></Card>
                 <Button type="button" variant="outline" disabled={eligibility !== 'eligible'} onClick={() => { if (window.confirm('The previous request may have committed. Continue editing and allow a new expense submission?')) setRecovery(undefined); }}>Continue editing after review</Button>
             </>}

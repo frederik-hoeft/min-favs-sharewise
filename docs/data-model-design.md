@@ -1,6 +1,6 @@
 # ShareWise domain model and financial history
 
-**Status:** Agreed conceptual model and business contracts. The IAM account, session and required display-name profiles, Group Management's group creation, metadata replacement, membership administration and invitations, and the Finance group/actor persistence foundation with its operations for applying Group creation and membership facts, which Group events deliver durably, are implemented. The [persistence architecture](architecture/persistence.md#finance-persistence) describes the physical Finance contract and projection operations; the wider business model below defines the target behavior. The [P4.0 design handoff](internal/integration/phase-4-foundation.md) proposes the MVP refinements described below; they require human approval before implementation. Specific policies in [open decisions](#open-decisions) remain unresolved.
+**Status:** Agreed conceptual model and business contracts. The IAM account, session and required display-name profiles, Group Management's group creation, metadata replacement, membership administration and invitations, and the Finance group/actor persistence foundation with its operations for applying Group creation and membership facts, which Group events deliver durably, are implemented. The pure monetary values and equal/fixed allocation calculator are implemented in Java and mirrored by the frontend preview; persisted expense operations and live Finance integration are separate tasks. The [persistence architecture](architecture/persistence.md#finance-persistence) describes the physical Finance contract and projection operations; the wider business model below defines the target behavior. The [P4.0 design handoff](internal/integration/phase-4-foundation.md) proposes the MVP refinements described below; they require human approval before implementation. Specific policies in [open decisions](#open-decisions) remain unresolved.
 
 ## Domain scope and diagrams
 
@@ -46,7 +46,7 @@ An Expense has a stable **logical ID**, a version identified by the group financ
 
 An Allocation represents one participant's **materialized share** of an expense revision. Invariants include:
 
-- Total expense amount is positive, exactly represented in the group's accounting currency (for instance integer minor units, not floating-point money).
+- Total expense amount is positive and bounded by 2147483647 integer minor units; each share is nonnegative within the same bound. The MVP uses implicit EUR cents. General Money and aggregates are arbitrary-precision signed integers; widening a constituent is lossless, narrowing is checked. The [P3.3 accounting contract](internal/integration/phase-3-foundation.md#p33-accounting-contract) defines these value semantics.
 - Every allocation belongs to a FinancialActor in the same group; at most one allocation for a given participant per expense revision.
 - New expenses reference active participants; corrections may retain former participants. The treatment of newly introduced former participants during correction is a P4.0 review decision. All referenced actors must exist in the same group.
 - The **sum of stored allocation amounts equals the expense total**, including after deterministic rounding.

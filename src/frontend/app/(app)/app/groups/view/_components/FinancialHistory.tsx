@@ -35,13 +35,13 @@ function HistoryContent({ data }: { data: JournalView }) {
     const identities = useFinanceIdentities(data.items.map(item => item.actorId), caller);
     assertUniqueBy(data.items, item => item.revision.toString(), 'Financial history');
     return <Stack gap="md">
-        <Text size="sm" c="dimmed">Committed financial changes · Financial revision {data.revision.toString()}</Text>
+        <Text size="sm" c="dimmed">Committed financial changes · Financial revision {data.revision.toDecimalString()}</Text>
         {data.items.length === 0 ? <Card padding="lg"><Title order={3} size="h4">No financial changes yet</Title><Text c="dimmed" size="sm">Committed financial changes will appear here.</Text></Card> : <Timeline role="list" aria-label="Financial changes" bulletSize={32} lineWidth={2}>
             {data.items.map(entry => {
                 const { title, operation, Icon } = entryPresentation(entry);
                 return <Timeline.Item key={entry.revision.toString()} role="listitem" bullet={<Icon size={16} aria-hidden />}><Card padding="md">
                     <Stack gap="xs" className={styles.historyEntry}>
-                        <Group justify="space-between" wrap="wrap" align="flex-start" gap="xs"><Text fw={650} className={styles.wrap}>{operation}</Text><Text size="xs" c="dimmed" className={styles.amount}>Revision {entry.revision.toString()}</Text></Group>
+                        <Group justify="space-between" wrap="wrap" align="flex-start" gap="xs"><Text fw={650} className={styles.wrap}>{operation}</Text><Text size="xs" c="dimmed" className={styles.amount}>Revision {entry.revision.toDecimalString()}</Text></Group>
                         <Text size="sm" className={styles.wrap}>{title}</Text>
                         <Group justify="space-between" align="center" gap="xs" wrap="wrap"><CompactUserIdentity userId={entry.actorId} profile={identities.values.get(entry.actorId)} secondaryId={identities.secondaryIds.get(entry.actorId)} own={entry.actorId === caller} /><Text component="time" dateTime={entry.createdAt} size="xs" c="dimmed">{timestampFormat.format(new Date(entry.createdAt))}</Text></Group>
                     </Stack>
