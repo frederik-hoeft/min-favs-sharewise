@@ -26,6 +26,8 @@ Every committed financial mutation allocates exactly one group revision and appe
 
 Optimistic concurrency compares the caller's expected revision with the latest version of the **affected logical entity**, never with `groups.current_revision`. Unrelated group changes therefore do not cause false edit conflicts. Revision tokens are opaque to clients; timestamps and UUID order do not establish financial order.
 
+The schema below describes the **target** constraints. P4.1 retains its original initial migration scope (already in pre-merge review); P4.2a owns a follow-up Flyway migration adding the two constituent upper-bound checks, including PostgreSQL boundary tests and jOOQ freshness. No revision storage change is required.
+
 ## P4 schema reference: `finance.expenses`
 
 Each row is one complete immutable version of an Expense, including deletion tombstones. The group and logical key are stable across revisions; the payer is immutable in the MVP. All columns are NOT NULL unless explicitly nullable. Types `bignatural0` and `bignatural1` reuse the P3 signed `int8` nonnegative/positive constraints or equivalent column checks.
@@ -336,6 +338,7 @@ The backlog defines the implementation order. The REST and accounting contracts 
 | P3 root/actors/revision | P3.1/2/4 → P4.1–4.3 | Shared root lock and allocator in the same transaction; projected actors, no second lock or competing sequence. |
 | Accounting | P3.3 → P4.2, P5 | [Binding P3.3 accounting contract](phase-3-foundation.md#p33-accounting-contract) and shared vectors; no percentage dependency. |
 | Persistence | P4.1a → P4.1b/P4.2/P4.3 | One migration owner, exact composite identities, generated metadata as required, journal constraints; no competing DDL. |
+| Constituent bounds | P4.2a → P4.2b/P4.3 | Follow-up upper-bound migration on existing int8 columns; verify constraint boundaries and generated metadata freshness. No change to P4.1 scope. |
 | Financial writes | P4.1b → P4.2a/b, P5 | Shared in-segment atomic persistence/journal capability; mutations own business validation and transaction outcome, not a duplicate write protocol. |
 | API authorization | P2.5 → P4.2/P4.3/P4.4 | Real verified attestations and shared frontend transport; live authorization acceptance in P4.5 and P4.4c. |
 | Query/API | P4.3 → P4.4 and P5.2 | Consistent revision-qualified projections; P5 extends the single balance implementation. |
