@@ -10,6 +10,7 @@ import static de.hsh.favs.sharewise.groups.internal.persistence.GroupE2ESupport.
 import static de.hsh.favs.sharewise.groups.internal.persistence.GroupE2ESupport.change;
 import static de.hsh.favs.sharewise.groups.internal.persistence.GroupE2ESupport.create;
 import static de.hsh.favs.sharewise.groups.internal.persistence.GroupE2ESupport.invitation;
+import static de.hsh.favs.sharewise.groups.internal.persistence.GroupE2ESupport.membershipRevision;
 import static de.hsh.favs.sharewise.groups.internal.persistence.GroupE2ESupport.ok;
 import static de.hsh.favs.sharewise.groups.internal.persistence.GroupE2ESupport.redeem;
 import static de.hsh.favs.sharewise.groups.internal.persistence.GroupE2ESupport.workspace;
@@ -60,8 +61,8 @@ import org.springframework.modulith.events.ResubmissionOptions;
 /**
  * The operator script that resolves a contradicting membership fact, executed from its production
  * file as the migrator against the real Group services, publication registry and Finance listener.
- * Each test starts from a group in which Bob joined at revision 2 and a false removal at the same
- * revision is retained as {@code FAILED}.
+ * The tests start from a group that Bob joined at revision 2, with a false removal at the same
+ * revision retained as {@code FAILED}; one test covers the opposite delivery order.
  */
 @Tag("e2e")
 class MembershipContradictionRecoveryE2E extends E2ETestBase {
@@ -108,6 +109,43 @@ class MembershipContradictionRecoveryE2E extends E2ETestBase {
             executeAsMigrator(fixture, "DELETE FROM messaging.event_publication");
             ok(redeem(fixture, BOB, contradiction.link()));
             awaitActor(fixture, group, BOB, MembershipState.ACTIVE, 3);
+            awaitDelivered(fixture);
+        });
+    }
+
+    /**
+     * The opposite delivery order: Finance applied the false removal first, so the real join is the
+     * contradicting fact and Group still has Bob as a member. Repeating the command changes nothing,
+     * and the next real fact applies normally.
+     */
+    @Test
+    void removedActorIsRestoredWhenTheRealAdditionIsOutstanding() {
+        runRecoveryTest(fixture -> {
+            Contradiction contradiction = groupWithContradictingAddition(fixture);
+            UUID group = contradiction.group();
+            FinancialActor alice = new FinancialActor(group, ALICE, MembershipState.ACTIVE, 1);
+            assertEquals(List.of(alice, new FinancialActor(group, BOB, MembershipState.REMOVED, CONTRADICTED)),
+                FinanceTestFixture.actors(fixture, group));
+            // All outside the pair: only the addition can show that its contradiction is outstanding.
+            retainFailedRemoval(fixture, group, BOB, 20);
+            retainFailedRemoval(fixture, group, ALICE, CONTRADICTED);
+            retainFailedRemoval(fixture, UUID.randomUUID(), BOB, CONTRADICTED);
+            List<StoredPublication> unrelated = publications(fixture).stream()
+                .filter(publication -> !isOfPair(publication, group)).toList();
+            assertEquals(3, unrelated.size());
+
+            recover(fixture, group);
+
+            assertEquals(List.of(alice, new FinancialActor(group, BOB, MembershipState.ACTIVE, CONTRADICTED)),
+                FinanceTestFixture.actors(fixture, group));
+            assertEquals(unrelated, publications(fixture));
+            assertEquals(CONTRADICTED, membershipRevision(fixture, group));
+
+            assertChangesNothing(fixture, () -> recover(fixture, group));
+
+            executeAsMigrator(fixture, "DELETE FROM messaging.event_publication");
+            ok(change(fixture, BOB, group, contradiction.bobMembership(), new MembershipChange.Remove()));
+            awaitActor(fixture, group, BOB, MembershipState.REMOVED, 3);
             awaitDelivered(fixture);
         });
     }
@@ -312,6 +350,21 @@ class MembershipContradictionRecoveryE2E extends E2ETestBase {
         return new Contradiction(group, link, workspace(fixture, BOB, group).callerMembershipId());
     }
 
+    /** Finance knows Bob only from a false removal at the revision that his join is then assigned. */
+    private static Contradiction groupWithContradictingAddition(IntegrationTestContext fixture) throws SQLException {
+        GroupTestFixture.provision(fixture, ALICE, BOB);
+        UUID group = ok(create(fixture, ALICE, "Trip")).id();
+        CreatedInvitation link = invitation(fixture, group, null, null);
+        TestEventPublisher.publishCommitted(fixture,
+            new GroupMemberRemovedV1(UUID.randomUUID(), group, BOB, CONTRADICTED, Instant.now()));
+        awaitActor(fixture, group, BOB, MembershipState.REMOVED, CONTRADICTED);
+        awaitDelivered(fixture);
+
+        ok(redeem(fixture, BOB, link));
+        awaitOnlyOutstanding(fixture, MEMBERSHIP_ADDED, MEMBERSHIP_REMOVED);
+        return new Contradiction(group, link, workspace(fixture, BOB, group).callerMembershipId());
+    }
+
     /**
      * The contradiction is resolved, with Bob active at revision 2. His leave at revision 3 has
      * committed in Group, but Finance cannot apply it until {@link #deliverLeave} is called.
@@ -339,8 +392,13 @@ class MembershipContradictionRecoveryE2E extends E2ETestBase {
 
     /** Waits until the contradicting removal has failed and no other publication is outstanding. */
     private static void awaitOnlyContradictionOutstanding(IntegrationTestContext fixture) throws SQLException {
-        EventPublications.awaitCompleted(fixture, List.of(MEMBERSHIP_ADDED));
-        EventPublications.awaitSingle(fixture, MEMBERSHIP_REMOVED, "failed contradicting removal",
+        awaitOnlyOutstanding(fixture, MEMBERSHIP_REMOVED, MEMBERSHIP_ADDED);
+    }
+
+    private static void awaitOnlyOutstanding(IntegrationTestContext fixture, String contradicting, String completed)
+            throws SQLException {
+        EventPublications.awaitCompleted(fixture, List.of(completed));
+        EventPublications.awaitSingle(fixture, contradicting, "failed contradicting fact of " + contradicting,
             publication -> FAILED.equals(publication.status()));
         assertEquals(1, publications(fixture).size());
     }
@@ -391,9 +449,21 @@ class MembershipContradictionRecoveryE2E extends E2ETestBase {
         executeAsMigrator(fixture, "DELETE FROM groups.group_members WHERE user_id = '" + user + "'");
     }
 
-    /** A publication as a failed delivery leaves it, derived from the retained contradicting fact. */
+    /** A failed addition, derived from the retained contradicting removal. */
     private static void retainFailedAddition(IntegrationTestContext fixture, UUID group, UUID user, long revision)
             throws SQLException {
+        retainFailed(fixture, MEMBERSHIP_ADDED, GroupMemberAddedV1.class, MEMBERSHIP_REMOVED, group, user, revision);
+    }
+
+    /** A failed removal, derived from the retained contradicting addition. */
+    private static void retainFailedRemoval(IntegrationTestContext fixture, UUID group, UUID user, long revision)
+            throws SQLException {
+        retainFailed(fixture, MEMBERSHIP_REMOVED, GroupMemberRemovedV1.class, MEMBERSHIP_ADDED, group, user, revision);
+    }
+
+    /** A publication as a failed delivery leaves it, derived from the contradicting listener's only one. */
+    private static void retainFailed(IntegrationTestContext fixture, String listener, Class<?> eventType,
+            String contradicting, UUID group, UUID user, long revision) throws SQLException {
         try (Connection migrator = fixture.database().connectAsMigrator();
              PreparedStatement insert = migrator.prepareStatement("""
                  INSERT INTO messaging.event_publication
@@ -402,12 +472,12 @@ class MembershipContradictionRecoveryE2E extends E2ETestBase {
                      'groupId', ?::uuid, 'userId', ?::uuid, 'membershipRevision', ?::bigint))::text, now(), 'FAILED', 1
                  FROM messaging.event_publication WHERE listener_id = ?
                  """)) {
-            insert.setString(1, MEMBERSHIP_ADDED);
-            insert.setString(2, GroupMemberAddedV1.class.getName());
+            insert.setString(1, listener);
+            insert.setString(2, eventType.getName());
             insert.setObject(3, group);
             insert.setObject(4, user);
             insert.setLong(5, revision);
-            insert.setString(6, MEMBERSHIP_REMOVED);
+            insert.setString(6, contradicting);
             assertEquals(1, insert.executeUpdate());
         }
     }
