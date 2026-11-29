@@ -1,6 +1,6 @@
 # Phase 4 design handoff: Expenses, history and balances
 
-**Status:** Proposed shared contract for human P4.0 approval; not an implemented Finance vertical. This document owns the shared schema, domain invariants and integration guarantees. The [backlog](../tasks/backlog.md#phase-4---expenses-history-and-balances-vertical-slice) owns task sequencing, ownership and acceptance gates. Individual implementation tasks retain their own specifications and reviews.
+**Status:** Proposed shared contract for human P4.0 approval; not an implemented Finance vertical. The physical schema of `finance.expenses`, `finance.allocations` and `finance.change_records` described below is implemented (P4.1a). This document owns the shared schema, domain invariants and integration guarantees. The [backlog](../tasks/backlog.md#phase-4---expenses-history-and-balances-vertical-slice) owns task sequencing, ownership and acceptance gates. Individual implementation tasks retain their own specifications and reviews.
 
 **Audience:** Owners of Finance persistence, expense mutations, financial projections, frontend integration and the subsequent Settlement vertical. Read this with the [Phase 3 foundation](phase-3-foundation.md), [conceptual domain model](../../data-model-design.md), [transaction architecture](../../architecture/transactions.md), [persistence architecture](../../architecture/persistence.md), [security design](../../stack/security.md) and [frontend architecture](../../architecture/frontend.md).
 

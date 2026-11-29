@@ -39,6 +39,8 @@ flowchart LR
 
 **Suggested commit:** `P4.1a-A: Add Finance expense, allocation and journal schema`
 
+**Phase A notes (2026-11-28):** Migration `finance/V202611281610__finance_expenses_allocations_journal.sql` and `FinanceExpenseSchemaE2E` (11 tests) added. Before delivery, the migration and every SQL statement and expected error code of the test were checked against a local PostgreSQL instance. An independent review against specification, foundation and ERD found no blockers; its fixes were applied (stricter upgrade test asserting the baseline version, exactly one executed migration and Flyway validation; immutable payer and copied shares in the history scenario; seeding as migration role; locale-independent formatting; complete P3 privilege assertions). `./mvnw clean verify` for `FinanceExpenseSchemaE2E` and `FinanceSchemaE2E` green in the dev container (16 tests).
+
 **Gate A:** Green `./mvnw clean verify`; human review of the migration SQL (especially the two journal checks and the privilege revoke) and of the test matrix.
 
 ## Phase B - jOOQ generation
@@ -61,6 +63,8 @@ flowchart LR
 
 **Suggested commit:** `P4.1a-B: Generate Finance expense and journal jOOQ metadata`
 
+**Phase B notes (2026-11-28):** Finance metadata regenerated with the `finance` execution: new tables, records and enums; updated `Finance`, `Keys`, `Tables`, and the inverse paths in `Actors` and `Groups`. `./mvnw -Punit-tests clean verify` green (529 tests, including `ApplicationModuleStructureTests`). Phases A and B were pushed together so that `verify-backend-jooq-codegen` checks the migration and its generated sources at once.
+
 **Gate B:** Generated sources match the migration (`verify-backend-jooq-codegen` green); module structure unchanged.
 
 ## Phase C - Documentation, review and acceptance
@@ -70,6 +74,8 @@ flowchart LR
   - Phase 4 foundation status note: P4.1a schema implemented, P4.1b pending;
   - [backend testing guide](../../../development/tests.md) only if the new test introduces a reusable pattern.
 - [ ] Independent agent review of the complete MR against the specification; resolve or justify findings and record the result here.
+
+**Phase C review (2026-11-29):** An independent review of the complete MR, merged with the current `main` (P2.2e) and checked against the open branches P3.2b and P4.4ab, found no blockers in migration or generated sources. Resolved: the upgrade test now migrates exactly to the P4.1a version, so unrelated later migrations do not affect it, while `LAST_VERSION_BEFORE_P41A` remains a deliberate ordering alarm; `persistence.md` describes only the implemented schema and states that no application code writes these tables yet; wording of the journal checks, group states and the privilege paragraph corrected. Coordination: P3.2b adds `groups/V202611281100` and `platform/V202611281110`, which sort before this migration. Merge P3.2b first, then update this branch from `main`, set `LAST_VERSION_BEFORE_P41A` to the new predecessor and keep both sentences in the conflicting `persistence.md` verification paragraph; the foundation status line also needs merging with P4.4ab.
 - [ ] Manual acceptance on a migrated local database (dev container): the three tables and enums exist; as `sharewise_app`, `INSERT` and `SELECT` work, while `UPDATE` and `DELETE` on the history tables are denied. Record the result here.
 - [ ] Backlog: check P4.1a only after the final gate.
 - [ ] Human merge authorization; update from `main` and re-check the migration version right before merging.

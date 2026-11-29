@@ -39,7 +39,12 @@ class FinanceExpenseSchemaE2E {
     private static final String OTHER_KEY = "'30000000-0000-0000-0000-000000000002'";
     private static final String TABLES = "('finance.expenses'::regclass, 'finance.allocations'::regclass, "
         + "'finance.change_records'::regclass)";
+    /**
+     * Immediate predecessor of the P4.1a migration. Deliberate ordering alarm: when another migration
+     * is merged before P4.1a's, update this constant (and reset local databases).
+     */
     private static final String LAST_VERSION_BEFORE_P41A = "202611281010";
+    private static final String P41A_VERSION = "202611281610";
     private static final String MAX = "9223372036854775807";
 
     @Test
@@ -437,8 +442,9 @@ class FinanceExpenseSchemaE2E {
                     + " '{}', now())");
                 String before = existingState(app);
 
-                Flyway upgraded = configuration.target(MigrationVersion.LATEST).load();
+                Flyway upgraded = configuration.target(P41A_VERSION).load();
                 assertEquals(1, upgraded.migrate().migrationsExecuted);
+                assertEquals(MigrationVersion.fromVersion(P41A_VERSION), upgraded.info().current().getVersion());
                 upgraded.validate();
 
                 assertEquals(before, existingState(app));
