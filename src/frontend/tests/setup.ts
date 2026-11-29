@@ -20,6 +20,11 @@ if (typeof window !== "undefined") {
     }),
   });
 
+  // jsdom does not implement scrolling; Combobox uses this to keep keyboard selection visible.
+  if (!("scrollIntoView" in HTMLElement.prototype)) {
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: () => {} });
+  }
+
   // jsdom has no CSS Font Loading API; Mantine's autosizing Textarea listens for font loads.
   if (!("fonts" in document)) {
     Object.defineProperty(document, "fonts", {

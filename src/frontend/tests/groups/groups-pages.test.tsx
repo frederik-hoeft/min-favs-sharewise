@@ -1,3 +1,4 @@
+import { GroupDirectoryProvider } from "@/app/(app)/app/_components/group-directory-context";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
@@ -8,19 +9,20 @@ import { RequireAuthentication } from "@/components/auth/RequireAuthentication";
 import { createIdentityRuntime, type IdentityRuntime } from "@/core/identity";
 import GroupsPage from "@/app/(app)/app/(standard)/groups/page";
 import NewGroupPage from "@/app/(app)/app/(standard)/groups/new/page";
-import OverviewPage from "@/app/(app)/app/groups/view/page";
 import GroupViewLayout from "@/app/(app)/app/groups/view/layout";
 import { useGroupWorkspace } from "@/app/(app)/app/groups/_components/group-workspace-context";
-function GroupViewPage() { return <GroupViewLayout><OverviewPage /></GroupViewLayout>; }
+// Group-specific tests exercise the layout independently of its Finance route consumer.
+function GroupViewPage() { return <GroupViewLayout><p>Group center view</p></GroupViewLayout>; }
 import { authenticationResponse, SESSION_TWO } from "../identity/support";
 import { TestProviders } from "../support/TestProviders";
+import { ContractErrorBoundary } from "../support/ContractErrorBoundary";
 import { GROUP_ID, deferred, details, json, problem, scriptedClient, summary, workspace } from "./support";
 
 const LIST = "/api/groups/v1/groups";
 const GROUP = `${LIST}/${GROUP_ID}`;
 const WORKSPACE = `${GROUP}/workspace`;
 
-let fake = scriptedClient(true);
+let fake = scriptedClient(true, true);
 // Pages obtain their client from the workspace guard's session facade, as in production; its transport is scripted.
 let runtime: IdentityRuntime = createIdentityRuntime({ fetchImpl: fake.fetchImpl });
 let search = "";
@@ -35,7 +37,7 @@ vi.mock("next/navigation", async (importOriginal) => ({
 }));
 
 beforeEach(() => {
-  fake = scriptedClient(true);
+  fake = scriptedClient(true, true);
   runtime = createIdentityRuntime({ fetchImpl: fake.fetchImpl });
   runtime.session.accept(authenticationResponse("group-access-token"));
   search = "";
@@ -46,10 +48,9 @@ beforeEach(() => {
 
 afterEach(() => { runtime.dispose(); vi.restoreAllMocks(); });
 
-function renderPage(page: ReactElement) {
-  return render(
-    <TestProviders><IdentityProvider runtime={runtime}><RequireAuthentication>{page}</RequireAuthentication></IdentityProvider></TestProviders>,
-  );
+function renderPage(page: ReactElement, observeContractFailure = false) {
+  const tree = <TestProviders><IdentityProvider runtime={runtime}><RequireAuthentication><GroupDirectoryProvider>{page}</GroupDirectoryProvider></RequireAuthentication></IdentityProvider></TestProviders>;
+  return observeContractFailure ? render(<ContractErrorBoundary>{tree}</ContractErrorBoundary>, { onCaughtError: () => {} }) : render(tree);
 }
 
 /** Mantine associates field errors through aria-describedby and marks the input invalid. */
@@ -90,6 +91,22 @@ async function expectNoAxeViolations(container: HTMLElement) {
   const results = await axe.run(container, { rules: { "color-contrast": { enabled: false } } });
   expect(results.violations).toEqual([]);
 }
+
+describe("component-local Group preconditions", () => {
+  it("fails fast on duplicate group navigation identities", async () => {
+    fake.respond("GET", LIST, json(200, { items: [summary(), summary({ name: "Conflicting group" })] }));
+    renderPage(<GroupsPage />, true);
+    expect(await screen.findByText("Group directory: expected unique identities")).toBeVisible();
+  });
+
+  it("fails fast on duplicate membership control identities", async () => {
+    search = `id=${GROUP_ID}`;
+    const roster = workspace();
+    fake.respond("GET", WORKSPACE, json(200, { ...roster, members: [...roster.members, roster.members[0]] }));
+    renderPage(<GroupViewPage />, true);
+    expect(await screen.findByText("Group membership controls: expected unique identities")).toBeVisible();
+  });
+});
 
 describe("GM-FT01 group list", () => {
   it("lists groups with links and member counts and searches descriptions", async () => {
@@ -334,13 +351,52 @@ describe("GM-FT03 group details", () => {
     expect(fake.requests).toHaveLength(1);
   });
 
+  it("keeps directory navigation active by group ID and reuses the list when switching groups", async () => {
+    search = `id=${GROUP_ID}`;
+    const secondId = "0193a5c4-7e1f-7c2a-9b3d-000000000002";
+    fake.respond("GET", LIST, json(200, { items: [summary(), summary({ id: secondId, name: "Ski trip" })] }));
+    fake.respond("GET", WORKSPACE, json(200, workspace()));
+    fake.respond("GET", `${LIST}/${secondId}/workspace`, json(200, workspace({ id: secondId, name: "Ski trip" })));
+    const tree = () => <TestProviders><IdentityProvider runtime={runtime}><RequireAuthentication><GroupDirectoryProvider><GroupViewPage /></GroupDirectoryProvider></RequireAuthentication></IdentityProvider></TestProviders>;
+    const view = render(tree());
+    await screen.findByRole("heading", { name: "Flat share", level: 1 });
+    const navigation = () => within(screen.getByRole("navigation", { name: "Workspace navigation" }));
+    expect(navigation().getByRole("link", { name: "Flat share" })).toHaveAttribute("aria-current", "location");
+    expect(navigation().getByRole("link", { name: "Ski trip" })).not.toHaveAttribute("aria-current");
+    search = `id=${secondId}`;
+    view.rerender(tree());
+    await screen.findByRole("heading", { name: "Ski trip", level: 1 });
+    expect(navigation().getByRole("link", { name: "Ski trip" })).toHaveAttribute("aria-current", "location");
+    expect(navigation().getByRole("link", { name: "Flat share" })).not.toHaveAttribute("aria-current");
+    expect(fake.directoryRequests).toHaveLength(1);
+  });
+
+  it("refreshes the shared directory after renaming a group", async () => {
+    search = `id=${GROUP_ID}`;
+    fake.respond("GET", LIST, json(200, { items: [summary()] }), json(200, { items: [summary({ name: "Renamed flat" })] }));
+    fake.respond("GET", WORKSPACE, json(200, workspace()), json(200, workspace({ name: "Renamed flat", version: 1 })));
+    fake.respond("PUT", GROUP, json(200, details({ name: "Renamed flat", version: 1 })));
+    const user = userEvent.setup();
+    renderPage(<GroupViewPage />);
+    await user.click(await screen.findByRole("button", { name: "Edit details" }));
+    const name = screen.getByRole("textbox", { name: /Name/ });
+    await user.clear(name);
+    await user.type(name, "Renamed flat");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await screen.findByRole("heading", { name: "Renamed flat", level: 1 });
+    const navigation = within(screen.getByRole("navigation", { name: "Workspace navigation" }));
+    expect(await navigation.findByRole("link", { name: "Renamed flat" })).toHaveAttribute("aria-current", "location");
+    expect(navigation.queryByRole("link", { name: "Flat share" })).not.toBeInTheDocument();
+    expect(fake.directoryRequests).toHaveLength(2);
+  });
+
   it("ignores an older group response after switching the query parameter", async () => {
     search = `id=${GROUP_ID}`;
     const stale = deferred<Response>();
     fake.respond("GET", WORKSPACE, stale.promise);
     const secondId = "0193a5c4-7e1f-7c2a-9b3d-000000000002";
     fake.respond("GET", `${LIST}/${secondId}/workspace`, json(200, workspace({ id: secondId, name: "Ski trip" })));
-    const tree = () => <TestProviders><IdentityProvider runtime={runtime}><RequireAuthentication><GroupViewPage /></RequireAuthentication></IdentityProvider></TestProviders>;
+    const tree = () => <TestProviders><IdentityProvider runtime={runtime}><RequireAuthentication><GroupDirectoryProvider><GroupViewPage /></GroupDirectoryProvider></RequireAuthentication></IdentityProvider></TestProviders>;
     const view = render(tree());
     await waitFor(() => expect(fake.requests).toHaveLength(1));
     search = `id=${secondId}`;
@@ -718,7 +774,7 @@ describe("GM-FT05 membership administration", () => {
     fake.respond("DELETE", callerPath, response.promise);
     const nextId = "0193a5c4-7e1f-7c2a-9b3d-000000000002";
     fake.respond("GET", `${LIST}/${nextId}/workspace`, json(200, workspace({ id: nextId, name: "Another group" })));
-    const tree = () => <TestProviders><IdentityProvider runtime={runtime}><RequireAuthentication><GroupViewPage /></RequireAuthentication></IdentityProvider></TestProviders>;
+    const tree = () => <TestProviders><IdentityProvider runtime={runtime}><RequireAuthentication><GroupDirectoryProvider><GroupViewPage /></GroupDirectoryProvider></RequireAuthentication></IdentityProvider></TestProviders>;
     const view = render(tree());
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Leave group" }));
@@ -858,6 +914,14 @@ async function openInvitations() {
 }
 
 describe("GI-FT16 invitation management", () => {
+  it("fails fast on duplicate invitation control identities", async () => {
+    search = `id=${GROUP_ID}`;
+    fake.respond("GET", WORKSPACE, json(200, workspace()));
+    fake.respond("GET", INVITATIONS, json(200, { items: [invitation, invitation] }));
+    renderPage(<GroupViewPage />, true);
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Manage invitation links" }));
+    expect(await screen.findByText("Invitation controls: expected unique identities")).toBeVisible();
+  });
   it("discloses a link only on creation, supports manual copy, and revokes with confirmation", async () => {
     fake.respond("GET", INVITATIONS, json(200, { items: [] }), json(200, { items: [invitation] }), json(200, { items: [] }));
     fake.respond("POST", INVITATIONS, json(201, { invitation, token: INVITATION_TOKEN }));
@@ -935,7 +999,7 @@ describe("GI-FT16 invitation management", () => {
     renderPage(<GroupViewPage />);
     await user.click(await screen.findByRole("button", { name: "Manage invitation links" }));
     expect(await screen.findByText("You are no longer an admin of this group.")).toBeVisible();
-    await screen.findByText("Your group workspace");
+    await screen.findByText("Group center view");
     expect(screen.queryByRole("button", { name: "Manage invitation links" })).not.toBeInTheDocument();
   });
 

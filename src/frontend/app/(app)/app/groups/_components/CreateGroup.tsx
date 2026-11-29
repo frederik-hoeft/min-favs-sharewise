@@ -10,6 +10,7 @@ import {
   type MetadataInput,
 } from "@/core/groups";
 import { useExclusiveOperation } from "@/lib/hooks/use-exclusive-operation";
+import { useGroupDirectory } from "../../_components/group-directory-context";
 import { useGroupsApi } from "@/app/use-groups-api";
 import { groupRoutes, groupViewHref } from "../../_components/app-routes";
 import {
@@ -36,6 +37,7 @@ const problemMessages = {
  */
 export function CreateGroup() {
   const api = useGroupsApi();
+  const { reload: refreshDirectory } = useGroupDirectory();
   const router = useRouter();
   const operation = useExclusiveOperation<"create">();
   const [values, setValues] = useState<MetadataInput>({ name: "", description: "" });
@@ -57,10 +59,12 @@ export function CreateGroup() {
       if (outcome.status === "fulfilled") {
         created.current = true;
         setOpening(true);
+        void refreshDirectory();
         router.push(groupViewHref(outcome.value.id));
         return;
       }
       const problem = classifyGroupProblem(outcome.error);
+      if (problem.kind === "unavailable") void refreshDirectory();
       if (problem.kind === "invalid") {
         const server = serverFieldMessages(problem.error);
         setErrors(server.fields);
