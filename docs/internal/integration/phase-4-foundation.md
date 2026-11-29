@@ -1,6 +1,6 @@
 # Phase 4 design handoff: Expenses, history and balances
 
-**Status:** Shared schema/domain design remains subject to P4.0 approval. The REST contract below is the required provider handoff from the accepted P4.4a/b frontend; live Finance operations are not implemented or verified by that work. This document owns the shared schema, domain invariants and integration guarantees. The [backlog](../tasks/backlog.md#phase-4---expenses-history-and-balances-vertical-slice) owns task sequencing, ownership and acceptance gates. Individual implementation tasks retain their own specifications and reviews.
+**Status:** Shared schema/domain design remains subject to P4.0 approval. The REST contract below is the required provider handoff, revised by the P3.3 design decision. The merged P4.4a/b consumer retains its original fixture representation until the [P3.3 reconciliation](../tasks/p3.3-fixed-unit-accounting/plan.md); live Finance operations are not implemented or verified by that work. This document owns the shared schema, domain invariants and integration guarantees. The [backlog](../tasks/backlog.md#phase-4---expenses-history-and-balances-vertical-slice) owns task sequencing, ownership and acceptance gates. Individual implementation tasks retain their own specifications and reviews.
 
 **Audience:** Owners of Finance persistence, expense mutations, financial projections, frontend integration and the subsequent Settlement vertical. Read this with the [Phase 3 foundation](phase-3-foundation.md), [conceptual domain model](../../data-model-design.md), [transaction architecture](../../architecture/transactions.md), [persistence architecture](../../architecture/persistence.md), [security design](../../stack/security.md) and [frontend architecture](../../architecture/frontend.md).
 
@@ -38,7 +38,7 @@ Each row is one complete immutable version of an Expense, including deletion tom
 | `payer_id` | `uuid`; composite FK `(group_id, payer_id)` → `actors(group_id, user_id)` | **DOM, DEC, ER:** The actor who paid; same-group integrity, distinct from general journal authorship. Caller is the payer in the MVP. |
 | `name` | `varchar(128)`; CHECK `length(btrim(name)) > 0` | **ER, DEC:** User-visible required expense label. Application validation rejects blank names. |
 | `description` | `varchar(1024)` nullable | **ER, DEC:** Optional user-visible description, versioned with the Expense. |
-| `total_amount_minor` | `bignatural1` | **DOM, P3, ER:** Exact positive total in the fixed implicit MVP minor unit. |
+| `total_amount_minor` | `bignatural1`; CHECK `total_amount_minor <= 2147483647` | **DOM, P3, ER:** Exact positive total in the fixed implicit MVP minor unit. |
 | `split_strategy` | `finance.split_strategy` enum (`equal`, `fixed`) | **DEC, DOM, ER:** Preserves the chosen input strategy for display and editing. No percentage feature or percentage column. |
 | `deleted` | `boolean DEFAULT false` | **DOM, ER:** Complete COW tombstone; historical versions remain available. |
 
@@ -54,7 +54,7 @@ One materialized participant share per Expense version. Allocations are immutabl
 | `expense_key` | `uuid`; second part of PK | **DEC, DOM, ER:** Logical Expense identity; explicit rather than relying on uniqueness of the revision alone. |
 | `expense_revision` | `bignatural1`; third part of PK | **DEC, DOM, ER:** References the exact immutable parent version. |
 | `participant_id` | `uuid`; fourth part of PK | **DOM, ER:** FinancialActor receiving the share, retained even after departure. |
-| `amount_minor` | `bignatural0` | **DOM, P3, ER:** Materialized nonnegative share; zero is valid, including when equal-split rounding produces zero. |
+| `amount_minor` | `bignatural0`; CHECK `amount_minor <= 2147483647` | **DOM, P3, ER:** Materialized nonnegative share; zero is valid, including when equal-split rounding produces zero. |
 
 `PRIMARY KEY (group_id, expense_key, expense_revision, participant_id)` prevents duplicate participants. The composite FK `(group_id, expense_key, expense_revision)` references `expenses(group_id, key, revision)`; `(group_id, participant_id)` references `actors(group_id, user_id)`. No surrogate Allocation ID, percentage input, cross-context FK or independent lifecycle is needed. Do not physically cascade deletion of financial history.
 
@@ -123,7 +123,7 @@ Journal entries identify the exact immutable subject version, including deletion
 
 The [P3 lifecycle/readiness contract](phase-3-foundation.md#lifecycle-versus-replication-readiness) applies before resolving any financial snapshot: after scoped authorization, a missing or provisioning root yields a not-ready result, regardless of revision. An activated revision-zero root is a valid empty financial snapshot. An omitted revision selects the current committed group revision. An explicit revision must be between zero and the group's current revision inclusive; invalid/future revisions are rejected predictably. A response includes the resolved group revision. Read the revision and all contributing data from a single consistent database snapshot (one SQL statement or suitable transaction isolation); independent read-committed statements are not a snapshot. Use targeted database-side projections via Finance-owned ports, not aggregate graph loading. Current and historical queries can be developed against invariant-preserving fixtures before the mutation service is available.
 
-The [domain balance formula](../../data-model-design.md#current-balances) reduces in P4 to paid expense totals minus assigned stored shares. Aggregate contributions without multiplying expense totals by their allocation count. Include all currently active actors, retained actors with financial contributions in the effective snapshot (even if their net balance is zero), and the replicated caller if present. Membership itself is not versioned by the financial revision; do not claim to reconstruct past organizational rosters or their zero-balance actors; keep this distinction explicit in historical results. Group balances sum to zero. At activated revision zero the expense total, remaining amount and all actor balances are zero; replicated zero-balance actors are allowed. Provider tests verify both invariants, journal prefix completeness and consistent snapshots; consumers do not recompute these invariants during response decoding. SQL sums and Java/API representations must handle aggregate values exactly, including totals beyond a single signed 64-bit expense; reject unrepresentable results explicitly rather than wrap or truncate. P5 adds signed Settlement contributions (`sent - received`) using the same revision and snapshot without matching them to expenses or recalculating allocations.
+The [domain balance formula](../../data-model-design.md#current-balances) reduces in P4 to paid expense totals minus assigned stored shares. Aggregate contributions without multiplying expense totals by their allocation count. Include all currently active actors, retained actors with financial contributions in the effective snapshot (even if their net balance is zero), and the replicated caller if present. Membership itself is not versioned by the financial revision; do not claim to reconstruct past organizational rosters or their zero-balance actors; keep this distinction explicit in historical results. Group balances sum to zero. At activated revision zero the expense total, remaining amount and all actor balances are zero; replicated zero-balance actors are allowed. Provider tests verify both invariants, journal prefix completeness and consistent snapshots; consumers do not recompute these invariants during response decoding. Use exact PostgreSQL `numeric` for aggregation and intermediate arithmetic (widen before any potentially overflowing operation); map jOOQ `BigDecimal` results through `toBigIntegerExact()` or an equivalent exact converter to Money. Fractional results violate the integer-minor-unit contract and fail observably. Treat an empty sum according to the zero projection contract, not as an arbitrary missing value. There is no fixed-width aggregate ceiling; do not narrow sums to int8 or round through floating point. Actual implementation resource limits must fail explicitly rather than wrap or truncate. Constituent reads use checked conversion to ExpenseAmount; P4.2 validates its bound before inserting. P5 adds signed Settlement contributions (`sent - received`) using the same revision and snapshot without matching them to expenses or recalculating allocations.
 
 ## API and frontend coordination
 
@@ -152,14 +152,16 @@ Expense creation and correction validate raw name/description using the [shared 
 
 ### Wire DTOs
 
-**API-03:** The following TypeScript-like declarations describe JSON, not the domain classes. All listed properties are required except explicit query omissions; nullable values are sent as JSON `null`. Numeric strings are canonical ASCII base-10: `0` or nonzero digit followed by digits; signed values may additionally use a leading `-` for negative numbers (no `-0`, leading zeros, plus sign, whitespace, exponent or fractional form). Revisions and individual amounts obey signed `int8` bounds, with positive versions/totals and nonnegative shares. Signed aggregate values are arbitrary precision within the provider's documented exact supported range; the consumer must not assume signed `int8` bounds for them. UUID, enum, discriminator, amount, revision and required-field validation occur at the boundary before use; DTO names are illustrative TypeScript names, field names are the required wire spelling. Unknown enum/subject values fail predictably rather than being misinterpreted.
+**API-03:** The following TypeScript-like declarations describe JSON, not the domain classes. All listed properties are required except explicit query omissions; nullable values are sent as JSON `null`. Expense totals and allocations use JSON integer numbers in `0..2147483647`, with totals strictly positive. Providers reject noninteger JSON tokens, quoted numbers and out-of-range values without lossy coercion; JavaScript consumers check the decoded numeric value is an exact safe integer in the appropriate bounded range. `MoneyDto.amountMinor` is a canonical signed ASCII base-10 integer string: `0` or nonzero digit followed by digits, optionally prefixed with `-` for negative values (no `-0`, leading zeros, plus sign, whitespace, exponent or fractional form). Money has no fixed-width aggregate limit and no currency property; EUR remains implicit for all financial amounts. Every financial revision token uses exactly 16 lowercase ASCII hex digits representing the nonnegative signed int8 coordinate in big-endian order (first digit `0..7`, no prefix). Zero is valid for group snapshots/bounds, not entity versions or expected write revisions. This representation applies equally to query parameters and JSON fields. Ordering of canonical tokens is ordinal lexicographic; decimal labels are presentation only. DTO names are illustrative; field names and representations are binding. Unknown enum/subject values fail predictably rather than being misinterpreted. Structural decoding, representation checks and correlation remain distinct from provider-owned business validation.
 
 ```typescript
 type Uuid = string;
-type Revision = string;              // canonical nonnegative int8
+type Revision = string;              // exactly 16 lowercase hex digits, first 0..7
 // Version is a Revision greater than zero.
-type Minor = string;                 // canonical nonnegative int8
-type AggregateMinor = string;        // canonical signed arbitrary-precision integer
+type ExpenseMinor = number;          // integer 0..2147483647
+interface MoneyDto {
+    amountMinor: string;             // canonical signed arbitrary-precision integer
+}
 type Instant = string;               // ISO 8601 timestamp with offset
 
 type FinancialState = "open" | "closed" | "archived";
@@ -183,7 +185,7 @@ interface ActorList extends Snapshot {
 
 interface Allocation {
     participantId: Uuid;
-    amountMinor: Minor;
+    amountMinor: ExpenseMinor;
 }
 
 interface ExpenseSummary {
@@ -192,7 +194,7 @@ interface ExpenseSummary {
     payerId: Uuid;
     name: string;
     description: string | null;
-    totalAmountMinor: Minor;          // positive
+    totalAmountMinor: ExpenseMinor;          // positive
     splitStrategy: SplitStrategy;
     participantCount: number;        // positive safe JSON integer
 }
@@ -210,7 +212,7 @@ interface ExpenseDetail extends Snapshot {
 type ExpenseInput = {
     name: string;
     description: string | null;
-    totalAmountMinor: Minor;
+    totalAmountMinor: ExpenseMinor;
 } & (
     | { splitStrategy: "equal"; participantIds: Uuid[] }
     | { splitStrategy: "fixed"; allocations: Allocation[] }
@@ -225,9 +227,9 @@ interface ExpenseMutationResult {
 }
 
 interface BalanceView extends Snapshot {
-    totalExpensesMinor: AggregateMinor; // nonnegative
-    remainingMinor: AggregateMinor;     // nonnegative; sum of positive balances
-    items: (ActorRef & { balanceMinor: AggregateMinor })[];
+    totalExpenses: MoneyDto;             // nonnegative
+    remaining: MoneyDto;                 // nonnegative; sum of positive balances
+    items: (ActorRef & { balance: MoneyDto })[];
 }
 
 type JournalEntry = {
@@ -247,7 +249,7 @@ interface JournalView extends Snapshot {
 
 **API-04:** `ExpenseList` and `ExpenseDetail` carry minimal actor status for determining action availability without depending on an additional current actor request. Their actor sets contain the referenced identities and caller if replicated, with no duplicate IDs; a missing caller is not an implicit active actor. `ActorList` supplies the complete current set for participant choice and is loaded for forms. It is not a historical snapshot and can change without financial revision movement. A detail/form load cannot guarantee the actor set remains valid through submission. A new expense loads current actor choices, which also supply readiness, lifecycle and caller eligibility; a direct link must work without earlier route data or fetching the entire ledger. Correction loads current detail and current actor choices. Failure to load either prevents submission. The frontend may display independently authorized detail where safe; an atomically admitted correction form can instead fail as a whole with a retry or return path. Terminal admission denials clear protected data. If the actor projection reports a newer financial head, that alone is not an edit conflict; the expected entity revision remains the one from detail. Current lifecycle from actor choices controls form availability. Server authority is not weakened by these UI hints. If future historical UI is added, writes must be unavailable for an explicit bound regardless of the returned state.
 
-**API-05:** All expense and journal keys are scoped to the group. The provider guarantees distinct actor/expense/participant IDs, version bounds, count consistency, positive expense totals, nonnegative shares and exact allocation conservation. Provider balance projections have unique actor IDs, exact sum zero, a remaining amount equal to the sum of positive positions, and nonnegative aggregate totals. Provider journal projections preserve complete revision order and valid subject/kind combinations. Verify these semantic guarantees in provider tests. The frontend adapter checks wire structure and representation (including subject/kind discriminators), response `groupId`, requested logical key where present, resolved bound and mutation acknowledgment correlation, following the [frontend validation guidelines](../../development/frontend.md#validation-at-frontend-boundaries). It neither revalidates the business invariants nor calculates authoritative balances from client expense records. A malformed or mismatched response must not trigger writes based on guessed/defaulted values. `BalanceView.items` includes every currently active actor (including zero) and retained actors with financial contribution in the effective snapshot, even if their net position is zero. Include the caller if replicated, regardless of status or contribution; other inactive actors with no effective contribution may be omitted. Historical actor inclusion is explicitly not a historic roster. The caller's personal net position is its corresponding row when present; absence means its actor has not replicated, rather than an invented zero balance. P5 adds settlement contributions without changing `balanceMinor` semantics. Journal labels are sourced from exact immutable expense versions using the existing journal FK, not the latest effective expense. No profile names or organizational role fields are stored in or supplied by Finance.
+**API-05:** All expense and journal keys are scoped to the group. The provider guarantees distinct actor/expense/participant IDs, version bounds, count consistency, positive expense totals, nonnegative shares and exact allocation conservation. Provider balance projections have unique actor IDs, exact sum zero, a remaining amount equal to the sum of positive positions, and nonnegative aggregate totals. Provider journal projections preserve complete revision order and valid subject/kind combinations. Verify these semantic guarantees in provider tests. The frontend adapter checks wire structure and representation (including subject/kind discriminators), response `groupId`, requested logical key where present, resolved bound and mutation acknowledgment correlation, following the [frontend validation guidelines](../../development/frontend.md#validation-at-frontend-boundaries). It neither revalidates the business invariants nor calculates authoritative balances from client expense records. A malformed or mismatched response must not trigger writes based on guessed/defaulted values. `BalanceView.items` includes every currently active actor (including zero) and retained actors with financial contribution in the effective snapshot, even if their net position is zero. Include the caller if replicated, regardless of status or contribution; other inactive actors with no effective contribution may be omitted. Historical actor inclusion is explicitly not a historic roster. The caller's personal net position is its corresponding row when present; absence means its actor has not replicated, rather than an invented zero balance. P5 adds settlement contributions without changing `balance` semantics. Journal labels are sourced from exact immutable expense versions using the existing journal FK, not the latest effective expense. No profile names or organizational role fields are stored in or supplied by Finance.
 
 ### Example create and correction
 
@@ -257,7 +259,7 @@ An equal expense of EUR 10.00 for two actors transmits a positive total in minor
 {
     "name": "Lunch",
     "description": null,
-    "totalAmountMinor": "1000",
+    "totalAmountMinor": 1000,
     "splitStrategy": "equal",
     "participantIds": [
         "00000000-0000-4000-8000-000000000001",
@@ -270,19 +272,37 @@ A correction of that logical expense (with current entity revision 7, even if un
 
 ```json
 {
-    "expectedRevision": "7",
+    "expectedRevision": "0000000000000007",
     "name": "Lunch",
     "description": "Corrected allocation",
-    "totalAmountMinor": "1000",
+    "totalAmountMinor": 1000,
     "splitStrategy": "fixed",
     "allocations": [
-        { "participantId": "00000000-0000-4000-8000-000000000001", "amountMinor": "1000" },
-        { "participantId": "00000000-0000-4000-8000-000000000002", "amountMinor": "0" }
+        { "participantId": "00000000-0000-4000-8000-000000000001", "amountMinor": 1000 },
+        { "participantId": "00000000-0000-4000-8000-000000000002", "amountMinor": 0 }
     ]
 }
 ```
 
 The mutation result returns the stable logical key and committed revision, not an uncommitted allocation preview. Reload detail to obtain the authoritative version and shares. If a subsequent operation has already changed it, display the latest effective state and indicate it changed if the returned version differs from the acknowledged one; a subsequent deletion leads to the ledger with an explanatory state.
+
+### Example balance projection and revision bounds
+
+The response contains Money objects even when a value fits in an ordinary integer. The resolved revision and every revision query/body token share the same encoding; for example `GET G/balances?maxRevision=0000000000000100` selects decimal revision 256. A removal with expected entity version 7 uses `DELETE G/expenses/{expenseKey}?expectedRevision=0000000000000007`. The maximum token is `7fffffffffffffff`; `8000000000000000` is outside the domain. The example below illustrates a large group aggregate (a possible projection after many expenses, not a single expense).
+
+```json
+{
+    "groupId": "00000000-0000-4000-8000-000000000003",
+    "revision": "0000000300000000",
+    "state": "open",
+    "totalExpenses": { "amountMinor": "18446744073709551614" },
+    "remaining": { "amountMinor": "500" },
+    "items": [
+        { "userId": "00000000-0000-4000-8000-000000000001", "status": "active", "balance": { "amountMinor": "500" } },
+        { "userId": "00000000-0000-4000-8000-000000000002", "status": "active", "balance": { "amountMinor": "-500" } }
+    ]
+}
+```
 
 ### Errors, authorization and recovery
 
@@ -329,14 +349,14 @@ These are acceptance obligations, not executed tests. Unit/property tests establ
 
 | Scenario | Required evidence |
 | --- | --- |
-| Schema/subject constraints | Reject wrong-group actor/expense FKs, duplicate participants, invalid revision/amount/name, invalid discriminator/payload/kind; allow valid group journal payload with nullable Expense FK. |
+| Schema/subject constraints | Reject wrong-group actor/expense FKs, duplicate participants, invalid revision/amount/name (including first constituent above 2147483647), invalid discriminator/payload/kind; allow valid group journal payload with nullable Expense FK. |
 | COW and conservation | Equal/fixed creation, zero shares, complete corrections/deletion, description-only copy, positive totals and exact conserved shares; old rows unchanged. No percentage requests accepted. |
 | Authorization/replication | Cross-group or mismatched credentials fail closed; non-payer mutation denied; attested reader without actor permitted on an activated root, including pre-join history; former actor without valid scoped authorization denied; mutation without active payer rejected; new expenses reject former participants; corrections retain former participants per approved policy. |
 | Conflicts and concurrency | Same-entity racing edits with identical expected revision yield one winner; unrelated expenses do not spuriously conflict; projection and financial mutation share root lock; different groups do not share a global lock. |
 | Atomic failure | Inject failure after revision allocation and after partial persistence/journal work; committed counter, versions, allocations and history remain unchanged. Verify commit completion, not just rollback-only fixtures. |
 | Readiness | Authorized business operations reject missing/provisioning roots; an activated revision-zero root returns a valid empty financial snapshot. Unauthorized callers receive no existence/readiness information. |
 | Historical queries | Reconstruct creation/correction/deletion at selected revisions, including zero and gaps between entity versions; no resurrection from early tombstone filtering; stored shares used; reads remain snapshot-consistent during concurrent writes. Any exposed version inspection distinguishes exact journal references (including deletion versions) from effective-state lookup; separate exact-version inspection is not required in P4. |
-| Balance correctness | Include retired actors' contributions, no double counting, exact sum zero and overflow behavior; P5 verifies Settlement contributions at the same revision. |
+| Balance correctness | Include retired actors' contributions, no double counting, exact sum zero, aggregates beyond int8 and exact numeric mapping; P5 verifies Settlement contributions at the same revision. |
 | Browser/API integration | Authorized user creates, edits and removes own expense, sees current balances and basic history, handles conflict and replication lag through the shared client. P4.4c requires live Group attestation and deployed static frontend smoke; no simulated provider substitutes for vertical acceptance. |
 
 The [P4 backlog](../tasks/backlog.md#phase-4---expenses-history-and-balances-vertical-slice) tracks review and ownership. P4.0 approval does not approve individual implementation specifications or establish that these features already exist.

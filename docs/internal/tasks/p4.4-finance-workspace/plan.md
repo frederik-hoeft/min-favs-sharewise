@@ -1,5 +1,7 @@
 # P4.4a/b: Implementation plan
 
+**Historical checkpoint record:** The original P4.4a/b implementation and acceptance below used int8 constituent limits and decimal-string wire values. The [P3.3 reconciliation](../p3.3-fixed-unit-accounting/plan.md) owns the superseding bounded constituent, MoneyDto and hexadecimal revision contract. Completed test evidence remains historical; do not interpret it as verification of the revised representation.
+
 **Status:** P4.4a/b specification and plan approved, autonomous phases A–E complete, mock-backed UI accepted by task owner and CI reported green. Approved early-merge scope split: Phase F/live acceptance moves to P4.4c; Phase G reconciles frontend and provider handoffs before independent final review and merge authorization.
 
 ## Baseline, delegation and prerequisites

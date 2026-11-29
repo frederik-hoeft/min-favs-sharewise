@@ -1,0 +1,56 @@
+# P3.3 - Fixed-unit accounting: implementation plan
+
+**Status:** Proposed; no implementation phase authorized or completed. Read with the [specification](specification.md), [Phase 3 accounting contract](../../integration/phase-3-foundation.md#p33-accounting-contract), [Phase 4 wire contract](../../integration/phase-4-foundation.md#wire-dtos) and [AI development workflow](../../../development/ai-development-workflow.md). Use human-gated implementation unless explicitly authorized to use the autonomous extension. The initial spec/contract patch is a design checkpoint, not a behavior change.
+
+## Baseline and prerequisites
+
+Start from the accepted `main` baseline including P4.4a/b (GitHub mirror commit `902e6fe22ae78318f3538e82ddccd21a2a92852a`, source tree `a369288c2b8ed70a537fbc4ffce8b5ba57653d16`) plus the approved specification/plan patch. Confirm the authoritative branch and actual tree before implementation. Read `AGENTS.md`, applicable engineering-quality/documentation skills, backend/frontend instructions, existing Finance module/result, accounting models, codecs, fixtures and tests. Restore the matching offline JDK/Maven and Node/npm toolchains and caches, verify archive/descriptor hashes and record exact versions. Do not change dependencies or generated code to work around an offline environment.
+
+- [ ] Human approves specification, plan, target contract and vector migration scope; explicitly authorizes autonomous execution if desired.
+- [ ] Establish unchanged backend Unit and frontend full regression/build baseline using repository scripts (`cd src/backend/sharewise && ./mvnw -B -ntp -o -Punit-tests clean verify` with the isolated Maven cache as needed; `cd src/frontend && npm run lint`, `npm run typecheck`, `npm run test:typecheck`, `npm test -- --maxWorkers=2`, `npm run build`, `npm run build:static`, `npm run test:static-export`), with exact commands/results and environment gaps. Record actual test counts rather than assuming P4.4 historical counts. Verify Maven Unit includes module verification and select the normal repository Unit profile per [test guide](../../../development/tests.md).
+- [ ] Create task branch `task/p3.3-fixed-unit-accounting`; publish incremental patch/checkpoint and review report for each phase. Record predecessor/resulting trees, digest, commit message and replay validation. Do not push or merge without human authorization.
+
+## Phase A - Pure Java monetary domain and calculation
+
+**Commit:** `P3.3-A: Implement exact monetary values and deterministic split calculation`
+
+- [ ] Implement ACC-01–05 and SPL-01–05 in Finance-internal accounting; use explicit Java types, immutable values/collections, shared Result for expected outcomes, no unnecessary DI or framework dependence.
+- [ ] Add independent Java Unit tests T01–T04, covering exact general Money, checked narrowing, candidate vs accepted allocation, deterministic canonical UUID order, typed error precedence and all boundary behaviors. Keep this checkpoint standalone: use literal targeted Java tests; do not bind Java tests to the old version-1 corpus yet.
+- [ ] Implement pure revision value/codec as required by WIRE-03 for future API adapters, not root allocation or generated persistence mapping. Test T05 including zero versus entity positive. Keep existing group root `long` persistence/revision ownership unchanged.
+- [ ] Run backend Unit and module verification, focused review checklist; confirm no SQL/HTTP or dependencies added. Publish checkpoint.
+
+## Phase B - Cross-language model and conformance corpus
+
+**Commit:** `P3.3-B: Reconcile bounded expense values and shared accounting vectors`
+
+- [ ] Update TypeScript Money/ExpenseAmount and split candidate/result types; explicit lossless widening and fallible narrowing; keep current raw draft text, currency formatting, exact summation and response/command validation separation.
+- [ ] Adapt Finance domain models, draft/editor eligibility, metadata-only preview, allocation list/detail/review and sums to use the bounded constituent types and Money where appropriate. Replace oversized single-expense fixtures, but retain large aggregate Money tests. No UI redesign; make excessive amounts a normal localized validation outcome.
+- [ ] Update the shared mathematical corpus to version 2 and both test harnesses in the same checkpoint. Preserve cases, explicitly change obsolete expected outcomes, add max/first-invalid and nonconserving sums, exercise encoding failures and verify ordered outputs. Java consumes actual file from a deterministic Maven test resource/path, TS continues reading the same file. Assert corpus version and test cases; no duplicate data file.
+- [ ] Keep existing wire adapter temporarily compatible with the *current* fixture representation within the intermediate branch, mapping bounded domain amounts exactly. Final target contract is Phase C; do not merge intermediate checkpoints. Ensure executable intermediate tests pass with their existing wire expectations updated only where constituent limits changed.
+- [ ] Run Java Unit, frontend lint/types and affected/full Finance tests (T01–T04, T07). Confirm no silent narrowing or recalculation of stored allocations. Publish checkpoint.
+
+## Phase C - Target REST consumer and revision representation
+
+**Commit:** `P3.3-C: Adopt typed money DTOs and hexadecimal financial revisions`
+
+- [ ] Implement WIRE-01–04 across `finance-api`, codecs, `FinancialRevision`, fixtures, models and all tests. Numeric expense commands/read values, object aggregates without currency, canonical fixed-width hex revisions. Preserve literal decimal user-facing revision labels through a separate formatting method. Encode/decode revision in fixture arithmetic separately; no numeric arithmetic in frontend revision comparison.
+- [ ] Update scripted HTTP payloads, query tests and fixture simulations, including historical bounds, corrections/removals, stale and uncertain outcomes and post-commit acknowledgment. Reject superseded wire forms rather than maintaining dual decoding. Verify local-only preview harness compatibility if available, without merging it. No provider controllers, migration or live endpoint introduced.
+- [ ] Add independent literal wire assertions T05–T07; test max/min, unsafe/invalid numbers, malformed nested Money objects, huge signed decimal aggregates, hex ordering and canonicalization, group/key/revision correlation, all affected routes and field feedback. Preserve the fail-fast consumer precondition and no redundant business validation policies.
+- [ ] Full backend Unit, frontend lint, both type checks, full Vitest, production/static builds and static-export serving verification. Inspect source/static output for fixture-only leakage. Review complete implementation against all requirements, record findings/fixes and publish checkpoint/aggregate diff.
+
+## Human gate 1 - Aggregate implementation acceptance
+
+- [ ] Human reviews all increments, CI, mock-backed UI paths (create/correct max and too-high amount, equal/fixed previews, balance/decimal revision labels), and any additional findings. Verify prior P4.4 behavior is preserved apart from agreed representations and bounds. If browser cannot run in the hosted container, explicitly record alternative evidence and human execution.
+- [ ] No real Finance providers exist in the baseline. Meaningful live Finance smoke cannot be claimed; human explicitly approves a justified exception if applicable, with deferred P4.4c verification per workflow section 6. Run unaffected local deployment smoke where meaningful; distinguish unavailable from passing. This does not waive later provider SQL/HTTP and live integration obligations.
+
+## Phase D - Documentation reconciliation and final review
+
+**Commit:** `P3.3-D: Reconcile accounting and Finance wire contract documentation`
+
+- [ ] Reconcile proposed contract notes, actual type/API names, vector version/count and test evidence in both foundations, frontend development guide, backlog and task docs. Keep earlier P4.4 checkpoint evidence historical; link the superseding P3.3 contract. Check links/anchors, wire examples and all dependent provider tasks. Mark target consumer/Java status only after behavior accepted. Keep P3.3 unchecked until final authorization.
+- [ ] Self-review with repository checklist; verify docs and exact patch replay. Obtain independent review of entire current MR; resolve findings, revalidate affected paths, repeat acceptance when behavior changes.
+- [ ] Human authorizes merge after evidence review. Only then mark P3.3 complete in a final backlog commit. P4.1–P4.3/P4.4c and P3.4 remain open; no actual merge by the agent without explicit authorization.
+
+## Checkpoint evidence template
+
+For each phase record the exact input/output tree, patch digest in the external ordered manifest, tools and commands, test counts and failures, self-review findings/resolutions, scope decisions and outstanding human gates. For doc-only initial checkpoint, inspect links, source/contract consistency and patch replay; no executable change or test run is claimed. Provider integration evidence belongs to the provider tasks, not to this pure/consumer branch.
