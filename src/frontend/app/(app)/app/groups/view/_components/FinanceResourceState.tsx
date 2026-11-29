@@ -9,7 +9,7 @@ export function FinanceLoading({ label }: { label: string }) {
 
 export function FinanceFailure({ problem, onRetry }: { problem: FinanceProblem; onRetry: () => void }) {
     const kind = problem.kind;
-    const content = kind === 'denied' ? { title: 'Financial access unavailable', text: 'You do not have access to this financial information.', retry: false }
+    const content = kind === 'denied' ? { title: 'Financial access unavailable', text: 'The requested financial information does not exist or you do not have access to it.', retry: false }
         : kind === 'finance_expense_not_found' ? { title: 'Expense not found', text: 'This expense is no longer available.', retry: false }
         : kind === 'finance_group_not_ready' ? { title: 'Finances are being prepared', text: 'The financial workspace is not ready yet.', retry: true }
         : kind === 'finance_invalid_revision' ? { title: 'Invalid financial revision', text: 'The requested financial state is unavailable.', retry: false }

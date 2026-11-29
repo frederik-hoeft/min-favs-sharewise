@@ -39,10 +39,16 @@ export function CorrectExpense() {
     return isCanonicalUuid(key) ? <CorrectionResource key={key} expenseKey={key} /> : <FinanceFailure problem={{ kind: 'finance_expense_not_found' }} onRetry={() => {}} />;
 }
 function CorrectionResource({ expenseKey }: { expenseKey: string }) {
+    const context = useFinancialReadContext();
     const load = useCorrectionLoader(expenseKey);
     const resource = useFinanceResource(load);
     if (resource.state.status === 'loading') return <FinanceLoading label="Loading expense for correction…" />;
-    if (resource.state.status === 'failed') return <FinanceFailure problem={resource.state.problem} onRetry={() => void resource.reload()} />;
+    if (resource.state.status === 'failed') return <Stack>
+        <FinanceFailure problem={resource.state.problem} onRetry={() => void resource.reload()} />
+        {resource.state.problem.kind === 'denied' || resource.state.problem.kind === 'finance_expense_not_found'
+            ? <Anchor component={Link} href={groupViewHref(context.groupId)}>Back to expenses</Anchor>
+            : <Anchor component={Link} href={expenseDetailHref(context.groupId, expenseKey)}>Back to expense</Anchor>}
+    </Stack>;
     return <CorrectionAdmission source={resource.state.data} reload={() => void resource.reload()} />;
 }
 function CorrectionAdmission({ source, reload }: { source: CorrectionSource; reload: () => void }) {

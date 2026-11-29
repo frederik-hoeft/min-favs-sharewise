@@ -28,6 +28,7 @@ let api: FinanceApi;
 let path: string;
 let search: string;
 let hold: Promise<Response> | undefined;
+let interceptFinance: ((url: string, init?: RequestInit) => Promise<Response> | undefined) | undefined;
 const push = vi.fn();
 const replace = vi.fn();
 vi.mock('next/navigation', async importOriginal => ({
@@ -53,8 +54,8 @@ beforeEach(() => {
     vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
     fixture = new FinanceFixture(); groups = scriptedClient(true, true); api = new FinanceApi(createApiClient([], fixture.fetch));
     groups.respond('GET', groupPath(), json(200, roster()));
-    path = '/app/groups/view'; search = `id=${GROUP}`; hold = undefined; push.mockReset(); replace.mockReset();
-    runtime = createIdentityRuntime({ fetchImpl: (input, init) => String(input).includes('/api/finance/') ? hold ?? fixture.fetch(input, init) : groups.fetchImpl(input, init) });
+    path = '/app/groups/view'; search = `id=${GROUP}`; hold = undefined; interceptFinance = undefined; push.mockReset(); replace.mockReset();
+    runtime = createIdentityRuntime({ fetchImpl: (input, init) => String(input).includes('/api/finance/') ? interceptFinance?.(String(input), init) ?? hold ?? fixture.fetch(input, init) : groups.fetchImpl(input, init) });
     runtime.session.accept(authenticationResponse('finance-access-token'));
     vi.spyOn(window, 'matchMedia').mockImplementation(query => ({ matches: query.includes('min-width'), media: query, onchange: null, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false }));
 });
@@ -111,6 +112,18 @@ describe('P4.4 expense read routes', () => {
         await waitFor(() => expect(groups.requests.filter(r => r.path === groupPath())).toHaveLength(2));
         expect(screen.getByRole('complementary', { name: 'Group information' })).toBeInTheDocument();
         expect(fixture.requests).toHaveLength(1);
+    });
+    it('treats a missing Finance provider as a non-disclosing denial without losing authorized group information', async () => {
+        const missing = vi.fn(async () => json(404, { status: 404, title: 'Not Found' }));
+        interceptFinance = missing;
+        groups.respond('GET', groupPath(), json(200, roster()));
+        render(page());
+        expect(await screen.findByText('The requested financial information does not exist or you do not have access to it.')).toBeVisible();
+        await waitFor(() => expect(groups.requests.filter(r => r.path === groupPath())).toHaveLength(2));
+        expect(screen.getByRole('complementary', { name: 'Group information' })).toBeVisible();
+        expect(screen.queryByRole('link', { name: 'Add expense' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+        expect(missing).toHaveBeenCalledOnce();
     });
     it('clears private workspace information when organizational admission fails', async () => {
         fixture.denied = true; groups.respond('GET', groupPath(), problem(404, 'group_not_found')); render(page());
@@ -352,6 +365,34 @@ async function openRemoval(user = userEvent.setup()) {
 }
 
 describe('P4.4 expense correction', () => {
+    it('admits correction atomically and allows retry or return when actor choices fail', async () => {
+        const result = await seed();
+        const failActors = vi.fn(async () => problem(503, 'unavailable'));
+        interceptFinance = url => url.endsWith('/actors') ? failActors() : undefined;
+        editRoute(result.key); render(page());
+        const retry = await screen.findByRole('button', { name: 'Try again' });
+        expect(fixture.requests.filter(r => r.method === 'GET' && r.url.endsWith(`/expenses/${result.key}`))).toHaveLength(1);
+        expect(failActors).toHaveBeenCalledOnce();
+        expect(screen.queryByRole('textbox', { name: /^Name/ })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
+        expect(screen.getByRole('link', { name: 'Back to expense' })).toHaveAttribute('href', `/app/groups/view/expenses/detail?id=${GROUP}&expenseKey=${result.key}`);
+        interceptFinance = undefined;
+        await userEvent.setup().click(retry);
+        expect(await screen.findByRole('textbox', { name: /^Name/ })).toHaveValue('Dinner');
+        expect(fixture.requests.filter(r => r.method === 'GET' && r.url.endsWith(`/expenses/${result.key}`))).toHaveLength(2);
+    });
+    it('does not expose partially loaded correction data after actor admission is denied', async () => {
+        const result = await seed('Private expense');
+        interceptFinance = url => url.endsWith('/actors') ? Promise.resolve(problem(404, 'not_found')) : undefined;
+        groups.respond('GET', groupPath(), json(200, roster()));
+        editRoute(result.key); render(page());
+        expect(await screen.findByText('The requested financial information does not exist or you do not have access to it.')).toBeVisible();
+        expect(screen.queryByText('Private expense')).not.toBeInTheDocument();
+        expect(screen.queryByRole('textbox', { name: /^Name/ })).not.toBeInTheDocument();
+        expect(screen.getByRole('link', { name: 'Back to expenses' })).toHaveAttribute('href', `/app/groups/view?id=${GROUP}`);
+        await waitFor(() => expect(groups.requests.filter(r => r.path === groupPath())).toHaveLength(2));
+        expect(screen.getByRole('complementary', { name: 'Group information' })).toBeVisible();
+    });
     it('retains a former participant and stored equal shares after a metadata-only correction with unrelated head advancement', async () => {
         const result = await api.createExpense(GROUP, { name: 'Legacy', description: null, total: new Money(BigInt(1)), participantIds: [ALICE, BOB], split: { strategy: 'equal' } });
         fixture.seedLegacyEqualShares(result.key, [{ participantId: ALICE, amountMinor: '0' }, { participantId: BOB, amountMinor: '1' }]);
