@@ -6,7 +6,6 @@ import static de.hsh.favs.sharewise.groups.internal.persistence.generated.Tables
 import de.hsh.favs.sharewise.groups.GroupRole;
 import de.hsh.favs.sharewise.groups.internal.application.GroupWriteFailure;
 import de.hsh.favs.sharewise.groups.internal.application.MissingCallerProjection;
-import de.hsh.favs.sharewise.groups.internal.application.membership.MembershipInsertion;
 import de.hsh.favs.sharewise.shared.result.Result;
 import java.util.Objects;
 import java.util.UUID;

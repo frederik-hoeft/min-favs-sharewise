@@ -79,12 +79,13 @@ class GroupStatementBudgetE2E extends E2ETestBase {
                 .dispatch(GroupInvitationService.class, service -> service.redeem(link.token().value()))));
             assertEquals(InvitationRedemption.Outcome.JOINED, ok(redemption.value()).outcome());
             List<String> sql = redemption.sql();
-            assertEquals(5, sql.size(), redemption::toString);
+            assertEquals(6, sql.size(), redemption::toString);
             assertTrue(sql.get(0).startsWith("select"), redemption::toString);
             assertTrue(sql.get(1).contains("for update"), redemption::toString);
             assertTrue(sql.get(2).startsWith("select") && sql.get(2).contains("exists"), redemption::toString);
             assertTrue(sql.get(3).startsWith("insert into") && sql.get(3).contains("select"), redemption::toString);
-            assertTrue(sql.get(4).startsWith("update"), redemption::toString);
+            assertTrue(sql.get(4).startsWith("update \"groups\".\"groups\" set \"membership_revision\""), redemption::toString);
+            assertTrue(sql.get(5).startsWith("update \"groups\".\"invitations\""), redemption::toString);
         }, ProductionEntityScanConfiguration.class, IdentityTestConfiguration.class, GroupStatementCapture.CaptureConfiguration.class);
     }
 

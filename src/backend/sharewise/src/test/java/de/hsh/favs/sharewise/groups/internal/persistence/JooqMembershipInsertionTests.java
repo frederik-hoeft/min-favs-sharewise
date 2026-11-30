@@ -8,7 +8,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import de.hsh.favs.sharewise.groups.GroupRole;
 import de.hsh.favs.sharewise.groups.internal.application.GroupWriteFailure;
 import de.hsh.favs.sharewise.groups.internal.application.MissingCallerProjection;
-import de.hsh.favs.sharewise.groups.internal.application.membership.MembershipInsertion;
 import de.hsh.favs.sharewise.shared.result.Result;
 import java.sql.SQLException;
 import java.util.Locale;

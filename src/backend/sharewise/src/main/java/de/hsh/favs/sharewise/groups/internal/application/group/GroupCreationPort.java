@@ -11,6 +11,8 @@ public interface GroupCreationPort {
     /**
      * Inserts a group and the creator's {@code admin} membership in the current segment.
      * A missing caller projection is a typed failure; the caller must roll back the segment.
+     * Creation does not advance the membership revision: the new group's initial revision is the
+     * owner membership's revision.
      */
-    Result<GroupDetails, GroupWriteFailure> createWithAdministrator(UUID creatorId, GroupMetadata metadata);
+    Result<CreatedGroup, GroupWriteFailure> createWithAdministrator(UUID creatorId, GroupMetadata metadata);
 }
