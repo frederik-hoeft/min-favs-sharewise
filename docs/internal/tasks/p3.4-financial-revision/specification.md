@@ -1,6 +1,6 @@
 # P3.4 - Transactional financial revision allocation
 
-**Status:** Proposed for task-owner approval. Read with the [Phase 3 foundation](../../integration/phase-3-foundation.md#finance-provisioning-ordering-and-concurrency), [financial history model](../../../data-model-design.md#financial-revisions-and-history), [Finance persistence architecture](../../../architecture/persistence.md#group-root-provisioning-and-locking) and [Phase 4 foundation](../../integration/phase-4-foundation.md). P3.4 supplies the revision primitive, not the complete business-write protocol.
+**Status:** Approved by the task owner on 2026-11-30; Phase A implemented, pending PostgreSQL verification and implementation acceptance. Read with the [Phase 3 foundation](../../integration/phase-3-foundation.md#finance-provisioning-ordering-and-concurrency), [financial history model](../../../data-model-design.md#financial-revisions-and-history), [Finance persistence architecture](../../../architecture/persistence.md#group-root-provisioning-and-locking) and [Phase 4 foundation](../../integration/phase-4-foundation.md). P3.4 supplies the revision primitive, not the complete business-write protocol.
 
 ## Architecture and scope
 

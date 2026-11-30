@@ -13,8 +13,9 @@ import de.hsh.favs.sharewise.finance.internal.actor.FinancialActorStore;
 import de.hsh.favs.sharewise.finance.internal.actor.MembershipState;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroup;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupState;
-import de.hsh.favs.sharewise.finance.internal.persistence.FinanceTestFixture;
+import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
 import de.hsh.favs.sharewise.finance.internal.persistence.FinanceTestFixture.CommittedState;
+import de.hsh.favs.sharewise.finance.internal.persistence.FinanceTestFixture;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.ActorsRecord;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.GroupsRecord;
 import de.hsh.favs.sharewise.testsupport.e2e.E2ETestBase;
@@ -53,7 +54,7 @@ class FinanceProjectionServiceE2E extends E2ETestBase {
         runFinanceTest(fixture -> {
             UUID absent = UUID.randomUUID();
             assertEquals(ActivationOutcome.ACTIVATED, activate(fixture, absent));
-            assertEquals(Optional.of(new FinancialGroup(absent, FinancialGroupState.OPEN, 0)),
+            assertEquals(Optional.of(new FinancialGroup(absent, FinancialGroupState.OPEN, new FinancialRevision(0))),
                     FinanceTestFixture.root(fixture, absent));
             assertEquals(List.of(), FinanceTestFixture.actors(fixture, absent));
             // A repeated creation fact must not change the opened root.
@@ -65,7 +66,7 @@ class FinanceProjectionServiceE2E extends E2ETestBase {
             FinanceTestFixture.seedRoot(fixture, provisioning, FinancialGroupState.PROVISIONING, SEEDED_REVISION);
             assertEquals(ActivationOutcome.ACTIVATED, activate(fixture, provisioning));
             GroupsRecord activated = FinanceTestFixture.rootRow(fixture, provisioning).orElseThrow();
-            assertEquals(new FinancialGroup(provisioning, FinancialGroupState.OPEN, SEEDED_REVISION),
+            assertEquals(new FinancialGroup(provisioning, FinancialGroupState.OPEN, new FinancialRevision(SEEDED_REVISION)),
                     FinanceTestFixture.root(fixture, provisioning).orElseThrow());
             assertTrue(SEEDED_AT.isEqual(activated.getCreatedAt()), activated::toString);
 
@@ -86,7 +87,7 @@ class FinanceProjectionServiceE2E extends E2ETestBase {
             UUID unknownGroup = UUID.randomUUID();
             UUID owner = UUID.randomUUID();
             assertEquals(MembershipOutcome.INSERTED, apply(fixture, unknownGroup, owner, 1, MembershipState.ACTIVE));
-            assertEquals(Optional.of(new FinancialGroup(unknownGroup, FinancialGroupState.PROVISIONING, 0)),
+            assertEquals(Optional.of(new FinancialGroup(unknownGroup, FinancialGroupState.PROVISIONING, new FinancialRevision(0))),
                     FinanceTestFixture.root(fixture, unknownGroup));
             assertEquals(List.of(new FinancialActor(unknownGroup, owner, MembershipState.ACTIVE, 1)),
                     FinanceTestFixture.actors(fixture, unknownGroup));
@@ -309,7 +310,7 @@ class FinanceProjectionServiceE2E extends E2ETestBase {
 
             assertEquals(List.of(MembershipOutcome.INSERTED, MembershipOutcome.SUPERSEDED, MembershipOutcome.DUPLICATE,
                     MembershipOutcome.STALE, ActivationOutcome.ACTIVATED, ActivationOutcome.UNCHANGED), outcomes);
-            assertEquals(Optional.of(new FinancialGroup(group, FinancialGroupState.OPEN, SEEDED_REVISION)),
+            assertEquals(Optional.of(new FinancialGroup(group, FinancialGroupState.OPEN, new FinancialRevision(SEEDED_REVISION))),
                     FinanceTestFixture.root(fixture, group));
         });
     }
@@ -378,7 +379,7 @@ class FinanceProjectionServiceE2E extends E2ETestBase {
 
     private static void assertRoot(IntegrationTestContext fixture, UUID group, FinancialGroupState state)
             throws SQLException {
-        assertEquals(Optional.of(new FinancialGroup(group, state, 0)), FinanceTestFixture.root(fixture, group));
+        assertEquals(Optional.of(new FinancialGroup(group, state, new FinancialRevision(0))), FinanceTestFixture.root(fixture, group));
     }
 
     /** An open root at revision zero whose actors are exactly the given users at revisions 1, 2, ... */

@@ -39,4 +39,14 @@ public interface FinancialGroupStore {
      * as an outcome.
      */
     FinancialGroup activate(FinancialGroup locked);
+
+    /**
+     * Advance a locked, initialized root by one financial revision and return its pending snapshot.
+     * The caller must hold the root lock and supply the current snapshot from this segment. The
+     * store rejects provisioning and mismatched snapshots; it does not verify lock ownership or
+     * decide operation-specific lifecycle eligibility. Exhaustion throws rather than wrapping.
+     * The caller must allocate once and commit the business change and journal entry together
+     * with this increment, or roll back the entire segment. This method never commits or provisions.
+     */
+    FinancialGroup advanceRevision(FinancialGroup locked);
 }

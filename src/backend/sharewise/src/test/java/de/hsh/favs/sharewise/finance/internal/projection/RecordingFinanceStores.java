@@ -6,6 +6,7 @@ import de.hsh.favs.sharewise.finance.internal.group.FinancialGroup;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupLookup;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupState;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupStore;
+import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
 import de.hsh.favs.sharewise.shared.infra.transactions.TransactionDecision;
 import de.hsh.favs.sharewise.shared.infra.transactions.TransactionOutcome;
 import de.hsh.favs.sharewise.shared.infra.transactions.Transactions;
@@ -97,7 +98,7 @@ final class RecordingFinanceStores {
             call("groups.ensureAndLock");
             locked.add(groupId);
             return roots.computeIfAbsent(groupId,
-                    id -> new FinancialGroup(id, FinancialGroupState.PROVISIONING, 0));
+                    id -> new FinancialGroup(id, FinancialGroupState.PROVISIONING, new FinancialRevision(0)));
         }
 
         @Override
@@ -119,6 +120,11 @@ final class RecordingFinanceStores {
             FinancialGroup open = new FinancialGroup(snapshot.id(), FinancialGroupState.OPEN, snapshot.currentRevision());
             roots.put(open.id(), open);
             return open;
+        }
+
+        @Override
+        public FinancialGroup advanceRevision(FinancialGroup snapshot) {
+            throw new AssertionError("Membership projection must not allocate a financial revision");
         }
     };
 

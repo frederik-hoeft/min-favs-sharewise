@@ -26,7 +26,7 @@ class FinancialGroupLookupTests {
     @Test
     void provisioningIsNotReadyRegardlessOfRevision() {
         for (long revision : List.of(0L, Long.MAX_VALUE)) {
-            FinancialGroup root = new FinancialGroup(UUID.randomUUID(), FinancialGroupState.PROVISIONING, revision);
+            FinancialGroup root = new FinancialGroup(UUID.randomUUID(), FinancialGroupState.PROVISIONING, new FinancialRevision(revision));
             FinancialGroupLookup lookup = new FinancialGroupLookup(Optional.of(root));
             assertEquals(Optional.of(root), lookup.group());
             assertEquals(Result.err(FinancialGroupFailure.NOT_READY), lookup.requireReady());
@@ -37,7 +37,7 @@ class FinancialGroupLookupTests {
     void activatedRootIsReadyRegardlessOfLifecycleOrRevision() {
         for (FinancialGroupState state : List.of(FinancialGroupState.OPEN, FinancialGroupState.CLOSED, FinancialGroupState.ARCHIVED)) {
             for (long revision : List.of(0L, Long.MAX_VALUE)) {
-                FinancialGroup root = new FinancialGroup(UUID.randomUUID(), state, revision);
+                FinancialGroup root = new FinancialGroup(UUID.randomUUID(), state, new FinancialRevision(revision));
                 FinancialGroupLookup lookup = new FinancialGroupLookup(Optional.of(root));
                 assertEquals(Result.ok(root), lookup.requireReady());
             }

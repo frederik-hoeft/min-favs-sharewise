@@ -12,7 +12,9 @@ import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupFailure;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupLookup;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupState;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupStore;
+import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.GroupState;
+import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.ActorsRecord;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.GroupsRecord;
 import de.hsh.favs.sharewise.shared.infra.persistence.jooq.JooqAccess;
 import de.hsh.favs.sharewise.shared.infra.transactions.TransactionOutcome;
@@ -41,7 +43,7 @@ class JooqFinancialGroupStoreIT extends IntegrationTestBase {
                 FinancialGroupLookup absent = store.lockExisting(id);
                 assertEquals(Optional.empty(), absent.group());
                 assertEquals(Result.err(FinancialGroupFailure.NOT_READY), absent.requireReady());
-                FinancialGroup expected = new FinancialGroup(id, FinancialGroupState.PROVISIONING, 0);
+                FinancialGroup expected = new FinancialGroup(id, FinancialGroupState.PROVISIONING, new FinancialRevision(0));
                 assertEquals(expected, store.ensureAndLock(id));
                 FinancialGroupLookup provisioning = store.lockExisting(id);
                 assertEquals(Optional.of(expected), provisioning.group());
@@ -72,7 +74,7 @@ class JooqFinancialGroupStoreIT extends IntegrationTestBase {
                     db.insertInto(GROUPS).columns(GROUPS.ID, GROUPS.STATE, GROUPS.CURRENT_REVISION, GROUPS.CREATED_AT)
                             .values(id, persisted, Long.MAX_VALUE, created).execute();
                     String tuple = tupleId(db, id);
-                    FinancialGroup expected = new FinancialGroup(id, state, Long.MAX_VALUE);
+                    FinancialGroup expected = new FinancialGroup(id, state, new FinancialRevision(Long.MAX_VALUE));
                     assertEquals(expected, store.ensureAndLock(id));
                     assertEquals(expected, store.ensureAndLock(id));
                     FinancialGroupLookup lookup = store.lockExisting(id);
@@ -119,7 +121,7 @@ class JooqFinancialGroupStoreIT extends IntegrationTestBase {
                 db.insertInto(GROUPS).columns(GROUPS.ID, GROUPS.CURRENT_REVISION, GROUPS.CREATED_AT)
                         .values(id, 5L, created).execute();
                 FinancialGroup locked = store.ensureAndLock(id);
-                FinancialGroup opened = new FinancialGroup(id, FinancialGroupState.OPEN, 5);
+                FinancialGroup opened = new FinancialGroup(id, FinancialGroupState.OPEN, new FinancialRevision(5));
                 assertEquals(opened, store.activate(locked));
                 assertEquals(opened, store.lockExisting(id).group().orElseThrow());
                 GroupsRecord row = db.selectFrom(GROUPS).where(GROUPS.ID.eq(id)).fetchSingle();
@@ -147,17 +149,80 @@ class JooqFinancialGroupStoreIT extends IntegrationTestBase {
                     assertTranslated(IllegalArgumentException.class, () -> store.activate(locked));
                     // A snapshot claiming provisioning must not reopen a stored root in another state.
                     assertTranslated(IllegalStateException.class,
-                            () -> store.activate(new FinancialGroup(id, FinancialGroupState.PROVISIONING, 0)));
+                            () -> store.activate(new FinancialGroup(id, FinancialGroupState.PROVISIONING, new FinancialRevision(0))));
                     assertEquals(locked, store.lockExisting(id).group().orElseThrow());
                     assertEquals(tuple, tupleId(db, id), "Rejected activation must not update the root");
                 }
                 UUID missing = UUID.randomUUID();
                 assertTranslated(IllegalStateException.class,
-                        () -> store.activate(new FinancialGroup(missing, FinancialGroupState.PROVISIONING, 0)));
+                        () -> store.activate(new FinancialGroup(missing, FinancialGroupState.PROVISIONING, new FinancialRevision(0))));
                 assertTrue(store.lockExisting(missing).group().isEmpty());
                 assertThrows(NullPointerException.class, () -> store.activate(null));
                 return TransactionOutcome.abstain(null);
             });
+        });
+    }
+
+    @Test
+    void advancementChangesOnlyTheRevisionOfAnInitializedRoot() {
+        runServiceTest(FinancialGroupStore.class, (store, scope) -> {
+            scope.resolve(Transactions.class).execute(() -> {
+                DSLContext db = scope.resolve(JooqAccess.class).dsl();
+                for (FinancialGroupState state : new FinancialGroupState[]{FinancialGroupState.OPEN, FinancialGroupState.CLOSED}) {
+                    UUID id = UUID.randomUUID();
+                    UUID actorId = UUID.randomUUID();
+                    long previous = state == FinancialGroupState.OPEN ? 0L : 17L;
+                    db.insertInto(GROUPS).columns(GROUPS.ID, GROUPS.STATE, GROUPS.CURRENT_REVISION)
+                            .values(id, persisted(state), previous).execute();
+                    db.insertInto(ACTORS).columns(ACTORS.GROUP_ID, ACTORS.USER_ID, ACTORS.DELETED, ACTORS.UPSTREAM_REVISION)
+                            .values(id, actorId, false, 5L).execute();
+                    ActorsRecord actor = db.selectFrom(ACTORS).where(ACTORS.GROUP_ID.eq(id)).fetchSingle();
+                    GroupsRecord before = db.selectFrom(GROUPS).where(GROUPS.ID.eq(id)).fetchSingle();
+                    FinancialGroup locked = store.lockExisting(id).group().orElseThrow();
+                    FinancialGroup expected = new FinancialGroup(id, state, new FinancialRevision(previous + 1));
+                    assertEquals(expected, store.advanceRevision(locked));
+                    assertEquals(expected, store.lockExisting(id).group().orElseThrow());
+                    assertEquals(new FinancialRevision(previous), locked.currentRevision());
+                    GroupsRecord after = db.selectFrom(GROUPS).where(GROUPS.ID.eq(id)).fetchSingle();
+                    assertEquals(previous + 1, after.getCurrentRevision());
+                    assertEquals(before.getId(), after.getId());
+                    assertEquals(before.getState(), after.getState());
+                    assertEquals(before.getCreatedAt(), after.getCreatedAt());
+                    assertEquals(actor, db.selectFrom(ACTORS).where(ACTORS.GROUP_ID.eq(id)).fetchSingle());
+                }
+                return TransactionOutcome.abstain(null);
+            });
+        });
+    }
+
+    @Test
+    void advancementRejectsInvalidSnapshotsAndMissingSegmentWithoutWriting() {
+        runServiceTest(FinancialGroupStore.class, (store, scope) -> {
+            UUID id = UUID.randomUUID();
+            FinancialGroup initial = new FinancialGroup(id, FinancialGroupState.OPEN, new FinancialRevision(0));
+            assertNoActiveSegment(() -> store.advanceRevision(initial));
+            scope.resolve(Transactions.class).execute(() -> {
+                DSLContext db = scope.resolve(JooqAccess.class).dsl();
+                assertThrows(NullPointerException.class, () -> store.advanceRevision(null));
+                assertTranslated(IllegalStateException.class, () -> store.advanceRevision(initial));
+                assertTrue(store.lockExisting(id).group().isEmpty());
+                FinancialGroup provisioning = store.ensureAndLock(id);
+                String provisioningTuple = tupleId(db, id);
+                assertTranslated(IllegalArgumentException.class, () -> store.advanceRevision(provisioning));
+                assertTranslated(IllegalStateException.class, () -> store.advanceRevision(initial));
+                assertEquals(provisioningTuple, tupleId(db, id));
+                FinancialGroup opened = store.activate(provisioning);
+                assertEquals(initial, opened);
+                FinancialGroup advanced = store.advanceRevision(opened);
+                String advancedTuple = tupleId(db, id);
+                assertTranslated(IllegalStateException.class, () -> store.advanceRevision(initial));
+                FinancialGroup wrongState = new FinancialGroup(id, FinancialGroupState.CLOSED, advanced.currentRevision());
+                assertTranslated(IllegalStateException.class, () -> store.advanceRevision(wrongState));
+                assertEquals(advanced, store.lockExisting(id).group().orElseThrow());
+                assertEquals(advancedTuple, tupleId(db, id));
+                return TransactionOutcome.abstain(null);
+            });
+            assertNoActiveSegment(() -> store.advanceRevision(initial));
         });
     }
 

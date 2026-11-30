@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroup;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupState;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupStore;
+import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.GroupState;
 import de.hsh.favs.sharewise.shared.infra.di.ServiceScopeFactory;
 import de.hsh.favs.sharewise.shared.infra.persistence.jooq.JooqAccess;
@@ -49,7 +50,7 @@ class JooqFinancialGroupStoreE2E extends E2ETestBase {
 
     private static void assertConcurrentProvisioning(IntegrationTestContext fixture, boolean rollback) {
         UUID id = UUID.randomUUID();
-        FinancialGroup initial = new FinancialGroup(id, FinancialGroupState.PROVISIONING, 0);
+        FinancialGroup initial = new FinancialGroup(id, FinancialGroupState.PROVISIONING, new FinancialRevision(0));
         try (ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor()) {
             CompletableFuture<Integer> contenderPid = new CompletableFuture<>();
             Future<FinancialGroup> contender = inSegment(fixture, (store, db) -> {
@@ -91,7 +92,7 @@ class JooqFinancialGroupStoreE2E extends E2ETestBase {
             boolean ensureOwner) {
         UUID id = UUID.randomUUID();
         FinancialGroup initial = seedOpenRoot(fixture, id);
-        FinancialGroup expected = new FinancialGroup(id, FinancialGroupState.OPEN, rollback ? 3 : 4);
+        FinancialGroup expected = new FinancialGroup(id, FinancialGroupState.OPEN, new FinancialRevision(rollback ? 3 : 4));
         try (ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor()) {
             CompletableFuture<Integer> contenderPid = new CompletableFuture<>();
             Future<FinancialGroup> contender = inSegment(fixture, (store, db) -> {
@@ -121,7 +122,7 @@ class JooqFinancialGroupStoreE2E extends E2ETestBase {
             UUID firstId = UUID.randomUUID();
             UUID secondId = UUID.randomUUID();
             FinancialGroup first = seedOpenRoot(fixture, firstId);
-            FinancialGroup second = new FinancialGroup(secondId, FinancialGroupState.PROVISIONING, 0);
+            FinancialGroup second = new FinancialGroup(secondId, FinancialGroupState.PROVISIONING, new FinancialRevision(0));
             try (ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor()) {
                 inSegment(fixture, (store, db) -> {
                     assertEquals(Optional.of(first), store.lockExisting(firstId).group());
@@ -148,7 +149,7 @@ class JooqFinancialGroupStoreE2E extends E2ETestBase {
         runFinanceTest(fixture -> {
             UUID id = UUID.randomUUID();
             inSegment(fixture, (store, db) -> {
-                assertEquals(new FinancialGroup(id, FinancialGroupState.PROVISIONING, 0), store.ensureAndLock(id));
+                assertEquals(new FinancialGroup(id, FinancialGroupState.PROVISIONING, new FinancialRevision(0)), store.ensureAndLock(id));
                 return TransactionOutcome.rollback(null);
             });
             inSegment(fixture, (store, db) -> {
@@ -181,6 +182,108 @@ class JooqFinancialGroupStoreE2E extends E2ETestBase {
         });
     }
 
+    @Test
+    void revisionMaximumCommitsAndOverflowLeavesItUnchanged() {
+        runFinanceTest(fixture -> {
+            UUID id = UUID.randomUUID();
+            FinanceTestFixture.seedRoot(fixture, id, FinancialGroupState.OPEN, Long.MAX_VALUE - 1);
+            FinancialGroup maximum = new FinancialGroup(id, FinancialGroupState.OPEN, new FinancialRevision(Long.MAX_VALUE));
+            assertEquals(maximum, inSegment(fixture, (store, db) -> TransactionOutcome.commit(
+                    store.advanceRevision(store.lockExisting(id).group().orElseThrow()))));
+            assertCommittedRoot(fixture, maximum);
+            assertThrows(ArithmeticException.class, () -> inSegment(fixture, (store, db) -> TransactionOutcome.commit(
+                    store.advanceRevision(store.lockExisting(id).group().orElseThrow()))));
+            assertCommittedRoot(fixture, maximum);
+        });
+    }
+
+    @Test
+    void revisionAdvancementParticipatesInCommitRollbackAbstentionAndFailure() {
+        runFinanceTest(fixture -> {
+            UUID id = UUID.randomUUID();
+            FinanceTestFixture.seedRoot(fixture, id, FinancialGroupState.OPEN, 0);
+            FinancialGroup initial = new FinancialGroup(id, FinancialGroupState.OPEN, new FinancialRevision(0));
+            FinancialGroup first = new FinancialGroup(id, FinancialGroupState.OPEN, new FinancialRevision(1));
+            assertEquals(first, inSegment(fixture, (store, db) -> TransactionOutcome.rollback(
+                    store.advanceRevision(store.lockExisting(id).group().orElseThrow()))));
+            assertCommittedRoot(fixture, initial);
+            assertEquals(first, inSegment(fixture, (store, db) -> TransactionOutcome.abstain(
+                    store.advanceRevision(store.lockExisting(id).group().orElseThrow()))));
+            assertCommittedRoot(fixture, initial);
+            IllegalStateException failure = new IllegalStateException("injected failure after advancement");
+            assertEquals(failure, assertThrows(IllegalStateException.class, () -> inSegment(fixture, (store, db) -> {
+                assertEquals(first, store.advanceRevision(store.lockExisting(id).group().orElseThrow()));
+                throw failure;
+            })));
+            assertCommittedRoot(fixture, initial);
+            assertEquals(first, inSegment(fixture, (store, db) -> TransactionOutcome.commit(
+                    store.advanceRevision(store.lockExisting(id).group().orElseThrow()))));
+            assertCommittedRoot(fixture, first);
+        });
+    }
+
+    @Test
+    void concurrentRevisionAdvancementCommitsConsecutiveCoordinates() {
+        runFinanceTest(fixture -> assertConcurrentAdvancement(fixture, false));
+    }
+
+    @Test
+    void concurrentRevisionAdvancementReusesRolledBackCoordinate() {
+        runFinanceTest(fixture -> assertConcurrentAdvancement(fixture, true));
+    }
+
+    private static void assertConcurrentAdvancement(IntegrationTestContext fixture, boolean rollback) throws SQLException {
+        UUID id = UUID.randomUUID();
+        FinanceTestFixture.seedRoot(fixture, id, FinancialGroupState.OPEN, 0);
+        FinancialGroup first = new FinancialGroup(id, FinancialGroupState.OPEN, new FinancialRevision(1));
+        FinancialGroup second = new FinancialGroup(id, FinancialGroupState.OPEN, new FinancialRevision(rollback ? 1 : 2));
+        try (ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor()) {
+            CompletableFuture<Integer> contenderPid = new CompletableFuture<>();
+            Future<FinancialGroup> contender = inSegment(fixture, (store, db) -> {
+                FinancialGroup locked = store.lockExisting(id).group().orElseThrow();
+                assertEquals(first, store.advanceRevision(locked));
+                Future<FinancialGroup> pending = workers.submit(() -> inSegment(fixture, (other, otherDb) -> {
+                    contenderPid.complete(backendPid(otherDb));
+                    FinancialGroup current = other.lockExisting(id).group().orElseThrow();
+                    assertEquals(new FinancialRevision(rollback ? 0 : 1), current.currentRevision());
+                    return TransactionOutcome.commit(other.advanceRevision(current));
+                }));
+                awaitBlockedBy(db, contenderPid, pending);
+                return rollback ? TransactionOutcome.rollback(pending) : TransactionOutcome.commit(pending);
+            });
+            assertEquals(second, await(contender));
+        }
+        assertCommittedRoot(fixture, second);
+    }
+
+    @Test
+    void unrelatedGroupAdvancementCommitsWhileFirstGroupIsLocked() {
+        runFinanceTest(fixture -> {
+            UUID firstId = UUID.randomUUID();
+            UUID secondId = UUID.randomUUID();
+            FinanceTestFixture.seedRoot(fixture, firstId, FinancialGroupState.OPEN, 0);
+            FinanceTestFixture.seedRoot(fixture, secondId, FinancialGroupState.OPEN, 0);
+            FinancialGroup first = new FinancialGroup(firstId, FinancialGroupState.OPEN, new FinancialRevision(1));
+            FinancialGroup second = new FinancialGroup(secondId, FinancialGroupState.OPEN, new FinancialRevision(1));
+            try (ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor()) {
+                inSegment(fixture, (store, db) -> {
+                    assertEquals(first, store.advanceRevision(store.lockExisting(firstId).group().orElseThrow()));
+                    int firstPid = backendPid(db);
+                    Future<FinancialGroup> pending = workers.submit(() -> inSegment(fixture, (other, otherDb) -> {
+                        assertNotEquals(firstPid, backendPid(otherDb));
+                        return TransactionOutcome.commit(other.advanceRevision(other.lockExisting(secondId).group().orElseThrow()));
+                    }));
+                    assertEquals(second, await(pending));
+                    assertEquals(1L, db.select(GROUPS.CURRENT_REVISION).from(GROUPS)
+                            .where(GROUPS.ID.eq(secondId)).fetchSingle().value1());
+                    return TransactionOutcome.commit(null);
+                });
+            }
+            assertCommittedRoot(fixture, first);
+            assertCommittedRoot(fixture, second);
+        });
+    }
+
     private void runFinanceTest(TestCallbacks.Action<IntegrationTestContext> test) {
         runTest(test, ProductionEntityScanConfiguration.class);
     }
@@ -198,7 +301,7 @@ class JooqFinancialGroupStoreE2E extends E2ETestBase {
         return inSegment(fixture, (store, db) -> {
             db.insertInto(GROUPS).columns(GROUPS.ID, GROUPS.STATE, GROUPS.CURRENT_REVISION)
                     .values(id, GroupState.open, 3L).execute();
-            return TransactionOutcome.commit(new FinancialGroup(id, FinancialGroupState.OPEN, 3));
+            return TransactionOutcome.commit(new FinancialGroup(id, FinancialGroupState.OPEN, new FinancialRevision(3)));
         });
     }
 
