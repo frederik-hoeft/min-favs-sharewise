@@ -100,8 +100,8 @@ Every committed financial mutation obeys one group-local transaction protocol:
 
 1. Serialize financial writes for the group through the [Finance root lock](architecture/persistence.md#group-root-provisioning-and-locking); verify the authoritative lifecycle state, authorization, and expected individual revision.
 2. Check domain invariants, using database-side predicates/targeted projections where efficient.
-3. Allocate the next group financial revision, persist a complete immutable revised expense/settlement state (or valid lifecycle transition), and append the corresponding ChangeRecord.
-4. Commit atomically, together with any required durable integration-event publication record. On failure, none of these changes becomes visible.
+3. Allocate the next group financial revision through the [transactional root-store capability](architecture/persistence.md#transactional-financial-revision-advancement), persist a complete immutable revised expense/settlement state (or valid lifecycle transition), and append the corresponding ChangeRecord.
+4. Commit atomically, together with any required durable integration-event publication record. Confirmed rollback leaves none of these changes visible; an uncertain commit outcome is not evidence that the mutation rolled back.
 
 A standalone auto-increment ID doesn't establish business commit ordering. Historical queries select the **latest version of each logical record at or before a selected group revision**, omit tombstones and aggregate the stored amounts. Reads must use one consistent committed snapshot.
 

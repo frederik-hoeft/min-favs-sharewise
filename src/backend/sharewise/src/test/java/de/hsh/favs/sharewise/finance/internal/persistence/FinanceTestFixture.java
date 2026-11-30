@@ -7,6 +7,7 @@ import de.hsh.favs.sharewise.finance.internal.actor.FinancialActor;
 import de.hsh.favs.sharewise.finance.internal.actor.MembershipState;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroup;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupState;
+import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.GroupState;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.ActorsRecord;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.GroupsRecord;
@@ -69,7 +70,7 @@ public final class FinanceTestFixture {
 
     public static Optional<FinancialGroup> root(IntegrationTestContext fixture, UUID id) throws SQLException {
         return rootRow(fixture, id).map(row -> new FinancialGroup(row.getId(), toDomain(row.getState()),
-                row.getCurrentRevision()));
+                new FinancialRevision(row.getCurrentRevision())));
     }
 
     public static Optional<GroupsRecord> rootRow(IntegrationTestContext fixture, UUID id) throws SQLException {

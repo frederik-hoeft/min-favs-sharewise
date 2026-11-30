@@ -8,6 +8,11 @@ public record FinancialRevision(long value) implements Comparable<FinancialRevis
         }
     }
 
+    /** Return the next coordinate, failing rather than wrapping at the signed int64 limit. */
+    public FinancialRevision next() {
+        return new FinancialRevision(Math.incrementExact(value));
+    }
+
     public FinancialRevision requirePositive() {
         if (value == 0) {
             throw new IllegalArgumentException("Entity revision must be positive");

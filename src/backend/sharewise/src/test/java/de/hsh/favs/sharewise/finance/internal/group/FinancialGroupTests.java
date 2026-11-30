@@ -9,15 +9,16 @@ import org.junit.jupiter.api.Test;
 class FinancialGroupTests {
 
     @Test
-    void snapshotRequiresIdentityLifecycleAndNonnegativeRevision() {
+    void snapshotRequiresIdentityLifecycleAndRevision() {
         UUID id = UUID.randomUUID();
         assertThrows(NullPointerException.class,
-                () -> new FinancialGroup(null, FinancialGroupState.PROVISIONING, 0));
-        assertThrows(NullPointerException.class, () -> new FinancialGroup(id, null, 0));
-        assertThrows(IllegalArgumentException.class,
-                () -> new FinancialGroup(id, FinancialGroupState.OPEN, -1));
-        assertEquals(0L, new FinancialGroup(id, FinancialGroupState.PROVISIONING, 0).currentRevision());
-        assertEquals(Long.MAX_VALUE,
-                new FinancialGroup(id, FinancialGroupState.ARCHIVED, Long.MAX_VALUE).currentRevision());
+                () -> new FinancialGroup(null, FinancialGroupState.PROVISIONING, new FinancialRevision(0)));
+        assertThrows(NullPointerException.class, () -> new FinancialGroup(id, null, new FinancialRevision(0)));
+        assertThrows(NullPointerException.class,
+                () -> new FinancialGroup(id, FinancialGroupState.OPEN, null));
+        FinancialRevision zero = new FinancialRevision(0);
+        FinancialRevision maximum = new FinancialRevision(Long.MAX_VALUE);
+        assertEquals(zero, new FinancialGroup(id, FinancialGroupState.PROVISIONING, zero).currentRevision());
+        assertEquals(maximum, new FinancialGroup(id, FinancialGroupState.ARCHIVED, maximum).currentRevision());
     }
 }

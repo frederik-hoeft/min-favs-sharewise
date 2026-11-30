@@ -7,6 +7,7 @@ import de.hsh.favs.sharewise.finance.internal.actor.FinancialActor;
 import de.hsh.favs.sharewise.finance.internal.actor.MembershipState;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroup;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupState;
+import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
 import de.hsh.favs.sharewise.shared.infra.transactions.TransactionOutcome;
 import java.util.List;
 import java.util.Optional;
@@ -23,7 +24,7 @@ class RecordingFinanceStoresTests {
 
     @Test
     void committingARollbackOnlySegmentFailsLikeSpringTransactionsAndRestoresTheStartState() {
-        FinancialGroup seeded = new FinancialGroup(GROUP, FinancialGroupState.PROVISIONING, 6);
+        FinancialGroup seeded = new FinancialGroup(GROUP, FinancialGroupState.PROVISIONING, new FinancialRevision(6));
         stores.seedRoot(seeded);
 
         IllegalStateException failure = assertThrows(IllegalStateException.class,

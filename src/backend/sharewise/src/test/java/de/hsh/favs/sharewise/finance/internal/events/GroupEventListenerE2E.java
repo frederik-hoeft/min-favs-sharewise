@@ -10,6 +10,7 @@ import de.hsh.favs.sharewise.finance.internal.actor.FinancialActor;
 import de.hsh.favs.sharewise.finance.internal.actor.MembershipState;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroup;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupState;
+import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
 import de.hsh.favs.sharewise.finance.internal.persistence.FinanceTestFixture;
 import de.hsh.favs.sharewise.finance.internal.persistence.FinanceTestFixture.CommittedState;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.ActorsRecord;
@@ -236,7 +237,7 @@ class GroupEventListenerE2E extends E2ETestBase {
     }
 
     private static FinancialGroup root(UUID group, FinancialGroupState state) {
-        return new FinancialGroup(group, state, 0);
+        return new FinancialGroup(group, state, new FinancialRevision(0));
     }
 
     private static FinancialActor active(UUID group, UUID user, long revision) {
