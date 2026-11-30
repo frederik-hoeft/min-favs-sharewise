@@ -130,7 +130,7 @@ class GroupApplicationServiceTests {
         authority.allow();
         GroupDetails created = assertOk(create(UNKNOWN, new CreateGroupCommand("Trip", null)));
         assertEquals(Map.of(UNKNOWN, GroupRole.ADMIN), store.stored(created.id()).orElseThrow().members());
-        assertEquals(List.of("create", "provision", "create"), store.calls());
+        assertEquals(List.of("create", "provision", "create", "publish:groupCreated", "publish:memberAdded"), store.calls());
         assertEquals(List.of(TransactionDecision.ROLLBACK, TransactionDecision.COMMIT, TransactionDecision.COMMIT),
             transactions.decisions());
         assertEquals(1, authority.calls());
@@ -162,7 +162,7 @@ class GroupApplicationServiceTests {
         assertEquals(List.of("list", "list", "find", "workspace"), store.calls());
         store.clearCalls();
         assertTrue(change(ALICE, group, memberId(snapshot, BOB), new MembershipChange.Remove()).isSuccess());
-        assertEquals(List.of("lock", "changeContext", "remove"), store.calls());
+        assertEquals(List.of("lock", "changeContext", "remove", "publish:memberRemoved"), store.calls());
     }
 
     @Test

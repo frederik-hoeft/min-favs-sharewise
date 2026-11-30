@@ -1,10 +1,12 @@
 package de.hsh.favs.sharewise.identity.internal.auth;
 
+import static de.hsh.favs.sharewise.testsupport.execution.Eventually.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assertions.fail;
 
+import de.hsh.favs.sharewise.finance.internal.actor.MembershipState;
+import de.hsh.favs.sharewise.finance.internal.events.GroupDeliveryFixture;
 import de.hsh.favs.sharewise.groups.internal.application.group.CreateGroupCommand;
 import de.hsh.favs.sharewise.groups.internal.application.group.GroupCreationService;
 import de.hsh.favs.sharewise.groups.internal.application.group.GroupDetails;
@@ -22,10 +24,9 @@ import de.hsh.favs.sharewise.testsupport.e2e.E2ETestBase;
 import de.hsh.favs.sharewise.testsupport.integration.IntegrationTestContext;
 import de.hsh.favs.sharewise.testsupport.identity.TestAccessTokenConfiguration;
 import de.hsh.favs.sharewise.testsupport.identity.TestAccessTokens;
+import de.hsh.favs.sharewise.testsupport.messaging.EventPublications;
+import de.hsh.favs.sharewise.testsupport.postgres.MigrationScripts;
 import de.hsh.favs.sharewise.testsupport.postgres.ProductionEntityScanConfiguration;
-import java.io.IOException;
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -39,7 +40,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -173,6 +173,13 @@ class IamUserProjectionE2E extends E2ETestBase {
                 "SELECT use_count FROM groups.invitations WHERE id = ?", invitation.invitation().id()));
             assertTrue(projected(fixture, creator.userId()));
             assertTrue(projected(fixture, joiner.userId()));
+            // Only the successful attempts published facts: the owner at 1 and the joiner at 2.
+            GroupDeliveryFixture.awaitOpenRoot(fixture, group.id());
+            GroupDeliveryFixture.awaitActor(fixture, group.id(), creator.userId(), MembershipState.ACTIVE, 1);
+            GroupDeliveryFixture.awaitActor(fixture, group.id(), joiner.userId(), MembershipState.ACTIVE, 2);
+            GroupDeliveryFixture.awaitDelivered(fixture);
+            assertEquals(0, count(fixture, "SELECT count(*) FROM finance.groups WHERE id <> ?", group.id()),
+                "a rolled-back attempt delivers no Finance root");
 
             // Recover the same publications; the real listener's idempotent write must complete both.
             asMigrator(fixture, "UPDATE messaging.event_publication"
@@ -238,9 +245,8 @@ class IamUserProjectionE2E extends E2ETestBase {
             }
             assertFalse(projected(fixture, existing));
 
-            String bootstrap = classpathText(BOOTSTRAP_MIGRATION);
-            asMigrator(fixture, bootstrap);
-            asMigrator(fixture, bootstrap);
+            MigrationScripts.executeAsMigrator(fixture.database(), BOOTSTRAP_MIGRATION);
+            MigrationScripts.executeAsMigrator(fixture.database(), BOOTSTRAP_MIGRATION);
 
             assertEquals(1, count(fixture, "select count(*) from groups.users where id = ?", existing));
         }, ProductionEntityScanConfiguration.class, IamAuthenticationE2E.Fixtures.class);
@@ -273,9 +279,8 @@ class IamUserProjectionE2E extends E2ETestBase {
         return count(fixture, "select count(*) from groups.users where id = ?", userId) == 1;
     }
 
-    private static int groupPublications(IntegrationTestContext fixture) {
-        return count(fixture, "select count(*) from messaging.event_publication where listener_id = ?",
-            GROUP_LISTENER_ID);
+    private static int groupPublications(IntegrationTestContext fixture) throws SQLException {
+        return EventPublications.count(fixture, GROUP_LISTENER_ID);
     }
 
     private static int waitingLocks(IntegrationTestContext fixture) {
@@ -289,10 +294,8 @@ class IamUserProjectionE2E extends E2ETestBase {
         }
     }
 
-    private static int failedGroupPublications(IntegrationTestContext fixture) {
-        return count(fixture,
-            "select count(*) from messaging.event_publication where listener_id = ? and status = 'FAILED'",
-            GROUP_LISTENER_ID);
+    private static int failedGroupPublications(IntegrationTestContext fixture) throws SQLException {
+        return EventPublications.count(fixture, GROUP_LISTENER_ID, "FAILED");
     }
 
     private static int count(IntegrationTestContext fixture, String sql, Object parameter) {
@@ -317,30 +320,4 @@ class IamUserProjectionE2E extends E2ETestBase {
         }
     }
 
-    private static String classpathText(String resource) {
-        try (InputStream input = IamUserProjectionE2E.class.getClassLoader().getResourceAsStream(resource)) {
-            if (input == null) {
-                throw new AssertionError("Missing classpath resource " + resource);
-            }
-            return new String(input.readAllBytes(), StandardCharsets.UTF_8);
-        } catch (IOException failure) {
-            throw new AssertionError("Unable to read " + resource, failure);
-        }
-    }
-
-    private static void await(String description, BooleanSupplier condition) {
-        long deadline = System.nanoTime() + TIMEOUT.toNanos();
-        while (System.nanoTime() < deadline) {
-            if (condition.getAsBoolean()) {
-                return;
-            }
-            try {
-                Thread.sleep(50);
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                throw new AssertionError("Interrupted while waiting for " + description, interrupted);
-            }
-        }
-        fail("Timed out waiting for " + description);
-    }
 }

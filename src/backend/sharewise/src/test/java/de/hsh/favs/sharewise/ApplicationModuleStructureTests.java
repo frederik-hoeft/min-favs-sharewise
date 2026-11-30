@@ -103,11 +103,22 @@ class ApplicationModuleStructureTests {
     }
 
     @Test
-    void financePublishesNoApiAndDependsOnlyOnJooqResultAndTransactions() {
+    void groupsPublishesExactlyItsVersionedIntegrationEvents() {
+        assertEquals(List.of(
+                "groups :: events publishes de.hsh.favs.sharewise.groups.events.GroupCreatedV1",
+                "groups :: events publishes de.hsh.favs.sharewise.groups.events.GroupMemberAddedV1",
+                "groups :: events publishes de.hsh.favs.sharewise.groups.events.GroupMemberRemovedV1"),
+                ModulePublications.publishedTypesIn(modules, "de.hsh.favs.sharewise.groups.events"),
+                "event type names are persisted in the publication registry; publish only the reviewed contracts");
+    }
+
+    @Test
+    void financePublishesNoApiAndConsumesOnlyGroupEventsAndItsSharedContracts() {
         ApplicationModule finance = modules.getModuleByName("finance")
                 .orElseThrow(() -> new AssertionError("module 'finance' must exist"));
-        assertEquals(List.of("shared::jooq", "shared::result", "shared::transactions"),
-                ApplicationModuleInformation.of(finance.getBasePackage()).getDeclaredDependencies());
+        assertEquals(List.of("groups::events", "shared::di", "shared::jooq", "shared::result", "shared::transactions"),
+                ApplicationModuleInformation.of(finance.getBasePackage()).getDeclaredDependencies(),
+                "finance may consume only Group integration events (P3.2b) and its declared shared contracts");
         assertEquals(List.of(), ModulePublications.publishedTypesDirectlyIn(modules,
                 finance.getBasePackage().getName()));
     }
