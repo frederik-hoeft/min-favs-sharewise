@@ -20,10 +20,11 @@ import de.hsh.favs.sharewise.groups.internal.application.invitation.CreatedInvit
 import de.hsh.favs.sharewise.groups.internal.application.invitation.GroupInvitationService;
 import de.hsh.favs.sharewise.groups.internal.application.invitation.InvitationPreview;
 import de.hsh.favs.sharewise.groups.internal.application.invitation.InvitationRedemption;
-import de.hsh.favs.sharewise.groups.internal.persistence.GroupStatementCapture.Captured;
 import de.hsh.favs.sharewise.shared.result.Result;
 import de.hsh.favs.sharewise.testsupport.e2e.E2ETestBase;
 import de.hsh.favs.sharewise.testsupport.identity.IdentityTestConfiguration;
+import de.hsh.favs.sharewise.testsupport.postgres.JooqStatementCapture;
+import de.hsh.favs.sharewise.testsupport.postgres.JooqStatementCapture.Captured;
 import de.hsh.favs.sharewise.testsupport.postgres.ProductionEntityScanConfiguration;
 import java.util.List;
 import java.util.UUID;
@@ -37,7 +38,7 @@ class GroupStatementBudgetE2E extends E2ETestBase {
     @Test
     void commonPathsUseOnlyTheirDomainStatements() {
         runTest(fixture -> {
-            GroupStatementCapture capture = fixture.context().getBean(GroupStatementCapture.class);
+            JooqStatementCapture capture = fixture.context().getBean(JooqStatementCapture.class);
             GroupTestFixture.provision(fixture, ALICE, BOB);
             UUID unknown = UUID.randomUUID();
             Captured<UUID> creation = capture.run(() -> ok(create(fixture, ALICE, "Trip")).id());
@@ -86,7 +87,7 @@ class GroupStatementBudgetE2E extends E2ETestBase {
             assertTrue(sql.get(3).startsWith("insert into") && sql.get(3).contains("select"), redemption::toString);
             assertTrue(sql.get(4).startsWith("update \"groups\".\"groups\" set \"membership_revision\""), redemption::toString);
             assertTrue(sql.get(5).startsWith("update \"groups\".\"invitations\""), redemption::toString);
-        }, ProductionEntityScanConfiguration.class, IdentityTestConfiguration.class, GroupStatementCapture.CaptureConfiguration.class);
+        }, ProductionEntityScanConfiguration.class, IdentityTestConfiguration.class, JooqStatementCapture.CaptureConfiguration.class);
     }
 
     private static void assertSingleRead(Captured<?> captured) {

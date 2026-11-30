@@ -5,8 +5,10 @@ import static de.hsh.favs.sharewise.testsupport.postgres.PostgresLockWaits.await
 import static de.hsh.favs.sharewise.testsupport.postgres.PostgresLockWaits.awaitBlockedBy;
 import static de.hsh.favs.sharewise.testsupport.postgres.PostgresLockWaits.backendPid;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroup;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupState;
@@ -21,8 +23,11 @@ import de.hsh.favs.sharewise.testsupport.e2e.E2ETestBase;
 import de.hsh.favs.sharewise.testsupport.execution.TestCallbacks;
 import de.hsh.favs.sharewise.testsupport.integration.IntegrationTestContext;
 import de.hsh.favs.sharewise.testsupport.operation.OperationTestHarness;
+import de.hsh.favs.sharewise.testsupport.postgres.JooqStatementCapture;
+import de.hsh.favs.sharewise.testsupport.postgres.JooqStatementCapture.Captured;
 import de.hsh.favs.sharewise.testsupport.postgres.ProductionEntityScanConfiguration;
 import java.sql.SQLException;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -33,6 +38,7 @@ import java.util.function.BiFunction;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.InvalidDataAccessApiUsageException;
 
 /** Real physical transaction and PostgreSQL row-lock behavior of the Finance root port. */
 @Tag("e2e")
@@ -184,17 +190,85 @@ class JooqFinancialGroupStoreE2E extends E2ETestBase {
 
     @Test
     void revisionMaximumCommitsAndOverflowLeavesItUnchanged() {
-        runFinanceTest(fixture -> {
+        runTest(fixture -> {
+            JooqStatementCapture capture = fixture.context().getBean(JooqStatementCapture.class);
             UUID id = UUID.randomUUID();
             FinanceTestFixture.seedRoot(fixture, id, FinancialGroupState.OPEN, Long.MAX_VALUE - 1);
             FinancialGroup maximum = new FinancialGroup(id, FinancialGroupState.OPEN, new FinancialRevision(Long.MAX_VALUE));
-            assertEquals(maximum, inSegment(fixture, (store, db) -> TransactionOutcome.commit(
-                    store.advanceRevision(store.lockExisting(id).group().orElseThrow()))));
+            assertEquals(maximum, inSegment(fixture, (store, db) -> {
+                FinancialGroup locked = store.lockExisting(id).group().orElseThrow();
+                Captured<FinancialGroup> result = capture.run(() -> store.advanceRevision(locked));
+                assertSingleRevisionUpdate(result.sql());
+                return TransactionOutcome.commit(result.value());
+            }));
             assertCommittedRoot(fixture, maximum);
-            assertThrows(ArithmeticException.class, () -> inSegment(fixture, (store, db) -> TransactionOutcome.commit(
-                    store.advanceRevision(store.lockExisting(id).group().orElseThrow()))));
+            assertThrows(ArithmeticException.class, () -> inSegment(fixture, (store, db) -> {
+                FinancialGroup locked = store.lockExisting(id).group().orElseThrow();
+                Captured<ArithmeticException> overflow = capture.run(() ->
+                        assertThrows(ArithmeticException.class, () -> store.advanceRevision(locked)));
+                assertTrue(overflow.sql().isEmpty(), overflow::toString);
+                // Preserve the real failed-segment rollback assertion outside the capture.
+                throw overflow.value();
+            }));
             assertCommittedRoot(fixture, maximum);
-        });
+        }, ProductionEntityScanConfiguration.class, JooqStatementCapture.CaptureConfiguration.class);
+    }
+
+    @Test
+    void revisionAdvancementUsesOnlyRequiredStatements() {
+        runTest(fixture -> {
+            JooqStatementCapture capture = fixture.context().getBean(JooqStatementCapture.class);
+            UUID id = UUID.randomUUID();
+            UUID provisioningId = UUID.randomUUID();
+            UUID missingId = UUID.randomUUID();
+            FinanceTestFixture.seedRoot(fixture, id, FinancialGroupState.OPEN, 0);
+            FinanceTestFixture.seedRoot(fixture, provisioningId, FinancialGroupState.PROVISIONING, 0);
+            FinancialGroup first = new FinancialGroup(id, FinancialGroupState.OPEN, new FinancialRevision(1));
+            FinancialGroup provisioning = new FinancialGroup(provisioningId, FinancialGroupState.PROVISIONING,
+                    new FinancialRevision(0));
+            inSegment(fixture, (store, db) -> {
+                FinancialGroup locked = store.lockExisting(id).group().orElseThrow();
+                Captured<FinancialGroup> result = capture.run(() -> store.advanceRevision(locked));
+                assertSingleRevisionUpdate(result.sql());
+                assertEquals(first, result.value());
+
+                FinancialGroup wrongState = new FinancialGroup(id, FinancialGroupState.CLOSED, first.currentRevision());
+                FinancialGroup missing = new FinancialGroup(missingId, FinancialGroupState.OPEN, new FinancialRevision(0));
+                assertEquals(Optional.empty(), store.lockExisting(missingId).group());
+                for (FinancialGroup mismatch : List.of(locked, wrongState, missing)) {
+                    Captured<InvalidDataAccessApiUsageException> rejected = capture.run(() ->
+                            assertThrows(InvalidDataAccessApiUsageException.class, () -> store.advanceRevision(mismatch)));
+                    assertInstanceOf(IllegalStateException.class, rejected.value().getCause());
+                    assertSingleRevisionUpdate(rejected.sql());
+                }
+
+                FinancialGroup lockedProvisioning = store.lockExisting(provisioningId).group().orElseThrow();
+                Captured<InvalidDataAccessApiUsageException> rejected = capture.run(() ->
+                        assertThrows(InvalidDataAccessApiUsageException.class, () -> store.advanceRevision(lockedProvisioning)));
+                assertInstanceOf(IllegalArgumentException.class, rejected.value().getCause());
+                assertTrue(rejected.sql().isEmpty(), rejected::toString);
+                assertEquals(Optional.of(first), store.lockExisting(id).group());
+                assertEquals(Optional.of(provisioning), store.lockExisting(provisioningId).group());
+                assertEquals(Optional.empty(), store.lockExisting(missingId).group());
+                return TransactionOutcome.commit(null);
+            });
+            assertCommittedRoot(fixture, first);
+            assertCommittedRoot(fixture, provisioning);
+            assertEquals(Optional.empty(), FinanceTestFixture.root(fixture, missingId));
+        }, ProductionEntityScanConfiguration.class, JooqStatementCapture.CaptureConfiguration.class);
+    }
+
+    private static void assertSingleRevisionUpdate(List<String> statements) {
+        assertEquals(1, statements.size(), statements::toString);
+        String sql = statements.getFirst();
+        assertTrue(sql.startsWith("update \"finance\".\"groups\" set \"current_revision\""), sql);
+        int where = sql.indexOf(" where ");
+        int returning = sql.indexOf(" returning ");
+        assertTrue(where >= 0 && returning > where, sql);
+        String predicates = sql.substring(where, returning);
+        for (String column : List.of("id", "state", "current_revision")) {
+            assertTrue(predicates.contains("\"" + column + "\" ="), sql);
+        }
     }
 
     @Test
