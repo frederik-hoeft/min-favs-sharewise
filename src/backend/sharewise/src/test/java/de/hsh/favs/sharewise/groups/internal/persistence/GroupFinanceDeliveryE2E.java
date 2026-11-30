@@ -28,6 +28,7 @@ import de.hsh.favs.sharewise.finance.internal.actor.FinancialActor;
 import de.hsh.favs.sharewise.finance.internal.actor.MembershipState;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroup;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupState;
+import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
 import de.hsh.favs.sharewise.finance.internal.persistence.FinanceTestFixture;
 import de.hsh.favs.sharewise.finance.internal.persistence.FinanceTestFixture.CommittedState;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.ActorsRecord;
@@ -217,7 +218,7 @@ class GroupFinanceDeliveryE2E extends E2ETestBase {
             assertEquals(List.of(), EventPublications.forListeners(fixture, LISTENERS), "nothing to deliver");
 
             MigrationScripts.executeAsMigrator(fixture.database(), FINANCE_BACKFILL);
-            assertEquals(Optional.of(new FinancialGroup(group, FinancialGroupState.OPEN, 0)),
+            assertEquals(Optional.of(new FinancialGroup(group, FinancialGroupState.OPEN, new FinancialRevision(0))),
                 FinanceTestFixture.root(fixture, group));
             assertEquals(List.of(new FinancialActor(group, ALICE, MembershipState.ACTIVE, 1)),
                 FinanceTestFixture.actors(fixture, group));

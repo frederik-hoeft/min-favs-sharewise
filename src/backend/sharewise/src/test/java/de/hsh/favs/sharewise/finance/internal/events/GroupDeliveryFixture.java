@@ -4,6 +4,7 @@ import de.hsh.favs.sharewise.finance.internal.actor.FinancialActor;
 import de.hsh.favs.sharewise.finance.internal.actor.MembershipState;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroup;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupState;
+import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
 import de.hsh.favs.sharewise.finance.internal.persistence.FinanceTestFixture;
 import de.hsh.favs.sharewise.testsupport.execution.Eventually;
 import de.hsh.favs.sharewise.testsupport.integration.IntegrationTestContext;
@@ -35,7 +36,7 @@ public final class GroupDeliveryFixture {
 
     /** Waits until the group's Finance root is open with financial revision zero. */
     public static void awaitOpenRoot(IntegrationTestContext fixture, UUID groupId) {
-        FinancialGroup expected = new FinancialGroup(groupId, FinancialGroupState.OPEN, 0);
+        FinancialGroup expected = new FinancialGroup(groupId, FinancialGroupState.OPEN, new FinancialRevision(0));
         Eventually.await("open Finance root " + groupId,
             () -> FinanceTestFixture.root(fixture, groupId).equals(Optional.of(expected)));
     }
