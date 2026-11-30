@@ -17,13 +17,18 @@ import de.hsh.favs.sharewise.finance.internal.group.FinancialGroup;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupLookup;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupState;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupStore;
+import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
 import de.hsh.favs.sharewise.finance.internal.persistence.FinanceTestFixture;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.ActorsRecord;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.GroupsRecord;
+import de.hsh.favs.sharewise.shared.infra.di.ServiceScopeFactory;
 import de.hsh.favs.sharewise.shared.infra.persistence.jooq.JooqAccess;
+import de.hsh.favs.sharewise.shared.infra.transactions.TransactionOutcome;
+import de.hsh.favs.sharewise.shared.infra.transactions.Transactions;
 import de.hsh.favs.sharewise.testsupport.e2e.E2ETestBase;
 import de.hsh.favs.sharewise.testsupport.execution.TestCallbacks;
 import de.hsh.favs.sharewise.testsupport.integration.IntegrationTestContext;
+import de.hsh.favs.sharewise.testsupport.operation.OperationTestHarness;
 import de.hsh.favs.sharewise.testsupport.postgres.BoundedStatementsConfiguration;
 import de.hsh.favs.sharewise.testsupport.postgres.PostgresLockWaits;
 import de.hsh.favs.sharewise.testsupport.postgres.ProductionEntityScanConfiguration;
@@ -41,6 +46,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
+import org.jooq.DSLContext;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -85,7 +91,7 @@ class FinanceProjectionConcurrencyE2E extends E2ETestBase {
 
             assertEquals(List.of(MembershipOutcome.INSERTED, MembershipOutcome.INSERTED, ActivationOutcome.ACTIVATED),
                     outcomes);
-            assertEquals(Optional.of(new FinancialGroup(group, FinancialGroupState.OPEN, 0)),
+            assertEquals(Optional.of(new FinancialGroup(group, FinancialGroupState.OPEN, new FinancialRevision(0))),
                     FinanceTestFixture.root(fixture, group));
             assertEquals(List.of(new FinancialActor(group, FIRST, MembershipState.ACTIVE, 1),
                     new FinancialActor(group, SECOND, MembershipState.ACTIVE, 2)),
@@ -139,7 +145,7 @@ class FinanceProjectionConcurrencyE2E extends E2ETestBase {
                 // The waiter's transaction started after the winner's, so any write would have moved updated_at.
                 ActorsRecord winner = FinanceTestFixture.actorRow(fixture, group, FIRST);
                 assertTrue(winner.getCreatedAt().isEqual(winner.getUpdatedAt()), winner::toString);
-                assertEquals(Optional.of(new FinancialGroup(group, FinancialGroupState.PROVISIONING, 0)),
+                assertEquals(Optional.of(new FinancialGroup(group, FinancialGroupState.PROVISIONING, new FinancialRevision(0))),
                         FinanceTestFixture.root(fixture, group));
             }
         });
@@ -159,12 +165,41 @@ class FinanceProjectionConcurrencyE2E extends E2ETestBase {
                 assertEquals(ActivationOutcome.ACTIVATED, await(workers.submit(() -> activate(fixture, other))));
 
                 // Committed and visible while the first root is still locked.
-                assertEquals(Optional.of(new FinancialGroup(other, FinancialGroupState.OPEN, 0)),
+                assertEquals(Optional.of(new FinancialGroup(other, FinancialGroupState.OPEN, new FinancialRevision(0))),
                         FinanceTestFixture.root(fixture, other));
                 assertEquals(List.of(new FinancialActor(other, FIRST, MembershipState.ACTIVE, 1)),
                         FinanceTestFixture.actors(fixture, other));
                 awaitLockWaiters(fixture, holder, 0, WAIT);
                 holder.rollback();
+            }
+        });
+    }
+
+    @Test
+    void membershipProjectionWaitsForFinancialAdvancementWithoutAdvancingTheHead() {
+        runConcurrencyTest(fixture -> {
+            for (boolean rollback : new boolean[]{false, true}) {
+                UUID group = UUID.randomUUID();
+                FinanceTestFixture.seedRoot(fixture, group, FinancialGroupState.OPEN, 0);
+                try (ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor()) {
+                    Future<MembershipOutcome> pending = new OperationTestHarness(fixture.context().getBean(ServiceScopeFactory.class))
+                            .inOperationScope(scope -> scope.resolve(Transactions.class).execute(() -> {
+                                FinancialGroupStore store = scope.resolve(FinancialGroupStore.class);
+                                FinancialGroup advanced = store.advanceRevision(store.lockExisting(group).group().orElseThrow());
+                                assertEquals(new FinancialRevision(1), advanced.currentRevision());
+                                Future<MembershipOutcome> contender = workers.submit(() ->
+                                        apply(fixture, group, FIRST, 1, MembershipState.ACTIVE));
+                                DSLContext db = scope.resolve(JooqAccess.class).dsl();
+                                db.connection(holder -> awaitLockWaiters(fixture, holder, 1, WAIT));
+                                assertFalse(contender.isDone());
+                                return rollback ? TransactionOutcome.rollback(contender) : TransactionOutcome.commit(contender);
+                            }));
+                    assertEquals(MembershipOutcome.INSERTED, await(pending));
+                }
+                assertEquals(Optional.of(new FinancialGroup(group, FinancialGroupState.OPEN,
+                        new FinancialRevision(rollback ? 0 : 1))), FinanceTestFixture.root(fixture, group));
+                assertEquals(List.of(new FinancialActor(group, FIRST, MembershipState.ACTIVE, 1)),
+                        FinanceTestFixture.actors(fixture, group));
             }
         });
     }
@@ -338,6 +373,11 @@ class FinanceProjectionConcurrencyE2E extends E2ETestBase {
                 @Override
                 public FinancialGroup activate(FinancialGroup locked) {
                     return delegate.activate(locked);
+                }
+
+                @Override
+                public FinancialGroup advanceRevision(FinancialGroup locked) {
+                    return delegate.advanceRevision(locked);
                 }
             };
         }

@@ -8,6 +8,7 @@ import de.hsh.favs.sharewise.finance.internal.actor.FinancialActor;
 import de.hsh.favs.sharewise.finance.internal.actor.MembershipState;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroup;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupState;
+import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
@@ -34,25 +35,25 @@ class FinanceProjectionServiceTests {
         assertEquals(ActivationOutcome.ACTIVATED, service.activate(new ActivateFinancialGroup(GROUP)));
 
         assertEquals(List.of("begin", "groups.ensureAndLock", "groups.activate", "COMMIT"), stores.journal());
-        assertEquals(Optional.of(new FinancialGroup(GROUP, FinancialGroupState.OPEN, 0)), stores.root(GROUP));
+        assertEquals(Optional.of(new FinancialGroup(GROUP, FinancialGroupState.OPEN, new FinancialRevision(0))), stores.root(GROUP));
         assertEquals(0, stores.actorCount());
     }
 
     @Test
     void activationOfAProvisioningRootPreservesItsRevision() {
-        stores.seedRoot(new FinancialGroup(GROUP, FinancialGroupState.PROVISIONING, 9));
+        stores.seedRoot(new FinancialGroup(GROUP, FinancialGroupState.PROVISIONING, new FinancialRevision(9)));
 
         assertEquals(ActivationOutcome.ACTIVATED, service.activate(new ActivateFinancialGroup(GROUP)));
 
         assertEquals(List.of("begin", "groups.ensureAndLock", "groups.activate", "COMMIT"), stores.journal());
-        assertEquals(Optional.of(new FinancialGroup(GROUP, FinancialGroupState.OPEN, 9)), stores.root(GROUP));
+        assertEquals(Optional.of(new FinancialGroup(GROUP, FinancialGroupState.OPEN, new FinancialRevision(9))), stores.root(GROUP));
     }
 
     @Test
     void activationLeavesEveryLaterLifecycleStateUntouchedAndAbstains() {
         for (FinancialGroupState state : List.of(FinancialGroupState.OPEN, FinancialGroupState.CLOSED,
                 FinancialGroupState.ARCHIVED)) {
-            FinancialGroup root = new FinancialGroup(GROUP, state, 4);
+            FinancialGroup root = new FinancialGroup(GROUP, state, new FinancialRevision(4));
             stores.seedRoot(root);
             stores.resetJournal();
 
@@ -75,7 +76,7 @@ class FinanceProjectionServiceTests {
             assertEquals(Optional.of(new FinancialActor(GROUP, user, state, 2)), stores.actor(GROUP, user));
         }
         // The first fact provisioned the root without activating it.
-        assertEquals(Optional.of(new FinancialGroup(GROUP, FinancialGroupState.PROVISIONING, 0)), stores.root(GROUP));
+        assertEquals(Optional.of(new FinancialGroup(GROUP, FinancialGroupState.PROVISIONING, new FinancialRevision(0))), stores.root(GROUP));
     }
 
     @Test
@@ -158,7 +159,7 @@ class FinanceProjectionServiceTests {
     }
 
     private FinancialGroup seedRoot(FinancialGroupState state) {
-        FinancialGroup root = new FinancialGroup(GROUP, state, 6);
+        FinancialGroup root = new FinancialGroup(GROUP, state, new FinancialRevision(6));
         stores.seedRoot(root);
         return root;
     }

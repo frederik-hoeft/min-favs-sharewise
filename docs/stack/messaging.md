@@ -1,6 +1,6 @@
 # Cross-context messaging architecture
 
-**Status:** Target-state design. The [messaging architecture](../architecture/messaging.md) describes the implemented part: the publication registry, delivery, recovery and the IAM → Group user projection. Consumer inboxes, retention policies and broker externalization remain design. The [application architecture](../architecture.md) defines module and transaction boundaries; the [domain model](../data-model-design.md) defines the consistency and authorization contracts; the [persistence architecture](../architecture/persistence.md) defines schema ownership and database validation.
+**Status:** Target-state design. The [messaging architecture](../architecture/messaging.md) describes the implemented part: the publication registry, delivery, recovery, the IAM → Group user projection and the Group → Finance membership projection. Consumer inboxes, retention policies and broker externalization remain design. The [application architecture](../architecture.md) defines module and transaction boundaries; the [domain model](../data-model-design.md) defines the consistency and authorization contracts; the [persistence architecture](../architecture/persistence.md) defines schema ownership and database validation.
 
 **Contents:**
 

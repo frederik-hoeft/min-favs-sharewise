@@ -18,7 +18,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import de.hsh.favs.sharewise.groups.internal.application.GroupFailure;
 import de.hsh.favs.sharewise.groups.internal.application.MissingCallerProjection;
-import de.hsh.favs.sharewise.groups.internal.persistence.GroupStatementCapture.Captured;
 import de.hsh.favs.sharewise.groups.internal.application.group.GroupDetails;
 import de.hsh.favs.sharewise.groups.internal.application.invitation.CreateInvitationCommand;
 import de.hsh.favs.sharewise.groups.internal.application.invitation.CreatedInvitation;
@@ -37,6 +36,8 @@ import de.hsh.favs.sharewise.testsupport.execution.TestCallbacks;
 import de.hsh.favs.sharewise.testsupport.identity.IdentityTestConfiguration;
 import de.hsh.favs.sharewise.testsupport.integration.IntegrationTestContext;
 import de.hsh.favs.sharewise.testsupport.postgres.BoundedStatementsConfiguration;
+import de.hsh.favs.sharewise.testsupport.postgres.JooqStatementCapture;
+import de.hsh.favs.sharewise.testsupport.postgres.JooqStatementCapture.Captured;
 import de.hsh.favs.sharewise.testsupport.postgres.ProductionEntityScanConfiguration;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -81,7 +82,7 @@ class GroupReconciliationE2E extends E2ETestBase {
         runBoundaryScenario(fixture -> {
             seedEligible(fixture, BOB);
             revokeSession(fixture, BOB);
-            GroupStatementCapture capture = fixture.context().getBean(GroupStatementCapture.class);
+            JooqStatementCapture capture = fixture.context().getBean(JooqStatementCapture.class);
             CompletedSegments segments = fixture.context().getBean(CompletedSegments.class);
             AtomicInteger completions = new AtomicInteger();
             try (ExecutorService pool = Executors.newSingleThreadExecutor(); Hold hold = new Hold(1)) {
@@ -115,7 +116,7 @@ class GroupReconciliationE2E extends E2ETestBase {
         runBoundaryScenario(fixture -> {
             seedEligible(fixture, BOB);
             revokeSession(fixture, BOB);
-            GroupStatementCapture capture = fixture.context().getBean(GroupStatementCapture.class);
+            JooqStatementCapture capture = fixture.context().getBean(JooqStatementCapture.class);
             CompletedSegments segments = fixture.context().getBean(CompletedSegments.class);
             AtomicInteger completions = new AtomicInteger();
             try (ExecutorService pool = Executors.newSingleThreadExecutor(); Hold hold = new Hold(1)) {
@@ -412,7 +413,7 @@ class GroupReconciliationE2E extends E2ETestBase {
     private void runBoundaryScenario(TestCallbacks.Action<IntegrationTestContext> scenario) {
         runTest(scenario, ProductionEntityScanConfiguration.class, IdentityTestConfiguration.class,
             BoundedStatementsConfiguration.class, AuthorityConfiguration.class,
-            GroupStatementCapture.CaptureConfiguration.class, SegmentObservationConfiguration.class);
+            JooqStatementCapture.CaptureConfiguration.class, SegmentObservationConfiguration.class);
     }
 
     private static void revokeSession(IntegrationTestContext fixture, UUID caller) throws SQLException {

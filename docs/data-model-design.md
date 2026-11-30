@@ -1,6 +1,6 @@
 # ShareWise domain model and financial history
 
-**Status:** Agreed conceptual model and business contracts. The IAM account, session and required display-name profiles, Group Management's group creation, metadata replacement, membership administration and invitations, and the Finance group/actor persistence foundation with its operations for applying Group creation and membership facts are implemented; delivering real Group events to those operations remains future work. The [persistence architecture](architecture/persistence.md#finance-persistence) describes the physical Finance contract and projection operations; the wider business model below defines the target behavior. The [P4.0 design handoff](internal/integration/phase-4-foundation.md) proposes the MVP refinements described below; they require human approval before implementation. Specific policies in [open decisions](#open-decisions) remain unresolved.
+**Status:** Agreed conceptual model and business contracts. The IAM account, session and required display-name profiles, Group Management's group creation, metadata replacement, membership administration and invitations, and the Finance group/actor persistence foundation with its operations for applying Group creation and membership facts, which Group events deliver durably, are implemented. The pure monetary values and equal/fixed allocation calculator are implemented in Java and mirrored by the frontend preview; persisted expense operations and live Finance integration are separate tasks. The [persistence architecture](architecture/persistence.md#finance-persistence) describes the physical Finance contract and projection operations; the wider business model below defines the target behavior. The [P4.0 design handoff](internal/integration/phase-4-foundation.md) proposes the MVP refinements described below; they require human approval before implementation. Specific policies in [open decisions](#open-decisions) remain unresolved.
 
 ## Domain scope and diagrams
 
@@ -46,7 +46,7 @@ An Expense has a stable **logical ID**, a version identified by the group financ
 
 An Allocation represents one participant's **materialized share** of an expense revision. Invariants include:
 
-- Total expense amount is positive, exactly represented in the group's accounting currency (for instance integer minor units, not floating-point money).
+- Total expense amount is positive and bounded by 2147483647 integer minor units; each share is nonnegative within the same bound. The MVP uses implicit EUR cents. General Money and aggregates are arbitrary-precision signed integers; widening a constituent is lossless, narrowing is checked. The [P3.3 accounting contract](internal/integration/phase-3-foundation.md#p33-accounting-contract) defines these value semantics.
 - Every allocation belongs to a FinancialActor in the same group; at most one allocation for a given participant per expense revision.
 - New expenses reference active participants; corrections may retain former participants. The treatment of newly introduced former participants during correction is a P4.0 review decision. All referenced actors must exist in the same group.
 - The **sum of stored allocation amounts equals the expense total**, including after deterministic rounding.
@@ -100,8 +100,8 @@ Every committed financial mutation obeys one group-local transaction protocol:
 
 1. Serialize financial writes for the group through the [Finance root lock](architecture/persistence.md#group-root-provisioning-and-locking); verify the authoritative lifecycle state, authorization, and expected individual revision.
 2. Check domain invariants, using database-side predicates/targeted projections where efficient.
-3. Allocate the next group financial revision, persist a complete immutable revised expense/settlement state (or valid lifecycle transition), and append the corresponding ChangeRecord.
-4. Commit atomically, together with any required durable integration-event publication record. On failure, none of these changes becomes visible.
+3. Allocate the next group financial revision through the [transactional root-store capability](architecture/persistence.md#transactional-financial-revision-advancement), persist a complete immutable revised expense/settlement state (or valid lifecycle transition), and append the corresponding ChangeRecord.
+4. Commit atomically, together with any required durable integration-event publication record. Confirmed rollback leaves none of these changes visible; an uncertain commit outcome is not evidence that the mutation rolled back.
 
 A standalone auto-increment ID doesn't establish business commit ordering. Historical queries select the **latest version of each logical record at or before a selected group revision**, omit tombstones and aggregate the stored amounts. Reads must use one consistent committed snapshot.
 
@@ -132,7 +132,7 @@ These points remain intentionally unresolved and require business clarification 
 
 | Topic | Decision still needed |
 | --- | --- |
-| **Currency conversion** | The MVP has one implicit fixed denomination; per-group currency management and any foreign-origin exchange-rate policy are deferred. |
+| **Currency conversion** | The MVP has one implicit fixed EUR denomination with two minor digits ([P3.3 contract](internal/integration/phase-3-foundation.md#p33-accounting-contract)); per-group currency management and any foreign-origin exchange-rate policy are deferred. |
 | **Inactive FinancialActors** | Newly introduced former participants during expense correction (P4.0); former-member eligibility for settlements (P5). |
 | **Settlement authority** | Who may record, change or confirm a settlement on behalf of another participant. |
 | **Expense authorship (post-MVP)** | Whether to permit recording or changing an expense on behalf of another payer beyond the MVP payer-only rule. |

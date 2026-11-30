@@ -1,6 +1,6 @@
 # Phase 3 design handoff: Finance foundations
 
-**Status:** Approved shared Phase 3 contract (P3.0). This design defines the target model and integration semantics, not the implementation or deployment status of every task. This document owns the **cross-team model, invariants and integration guarantees**; the [backlog](../tasks/backlog.md#phase-3---finance-actor-synchronization-and-accounting-foundations) owns sequencing, task boundaries and acceptance gates. Read it with the [domain model](../../data-model-design.md), [Phase 2 identity/Group handoff](phase-2-foundation.md), [persistence foundation](../../architecture/persistence.md), [messaging architecture](../../stack/messaging.md) and [security design](../../stack/security.md).
+**Status:** Approved shared Phase 3 contract (P3.0). The Finance schema and root lock (P3.1), the projection operations (P3.2a), the Group producer with its durable delivery to Finance (P2.4b, P3.2b, P2.4c) and the accounting algorithms (P3.3) are implemented; financial revision coordination (P3.4) remains open. This design defines the target model and integration semantics, not the implementation or deployment status of every task. This document owns the **cross-team model, invariants and integration guarantees**; the [backlog](../tasks/backlog.md#phase-3---finance-actor-synchronization-and-accounting-foundations) owns sequencing, task boundaries and acceptance gates. Read it with the [domain model](../../data-model-design.md), [Phase 2 identity/Group handoff](phase-2-foundation.md), [persistence foundation](../../architecture/persistence.md), [messaging architecture](../../stack/messaging.md) and [security design](../../stack/security.md).
 
 **Audience:** Independent owners of Finance schema/provisioning (P3.1), membership projection (P3.2), pure accounting (P3.3), financial revision coordination (P3.4), and the Group-side event producer (P2.4b). This handoff specifies **only the two Phase 3 Finance tables** and their Group-side prerequisites; Expenses, Settlements and ChangeRecords belong to later phases.
 
@@ -69,7 +69,7 @@ The Group-side diagram adds `groups.groups.membership_revision: bignatural1 = 1`
 
 Each later successful membership addition/removal atomically advances `groups.groups.membership_revision` **exactly once** under Group-local serialization and publishes a stable, versioned event carrying `eventId`, `groupId`, `userId`, the committed positive `membershipRevision`, and the **resulting** membership state (`deleted`/active). A removal retains the affected user ID even though Group Management may delete the original `group_members` row. Both independent creation facts must have durable publication obligations in the Group creation transaction when the corresponding subscriber exists. A retry preserves the original event identity and version. Role-only changes do not increment the membership revision or grant Finance authority. Insertion of the initial owner is **revision 1**, not a second increment to 2.
 
-The `group_members.id` UUIDv7 identifies one organizational membership incarnation, not its removal or group-wide commit order. Finance never needs that row ID. The Group-side counter is an approved P2.4b schema requirement; P2.0c's existing ER asset does not yet show it.
+The `group_members.id` UUIDv7 identifies one organizational membership incarnation, not its removal or group-wide commit order. Finance never needs that row ID. The Group-side counter is an approved P2.4b schema requirement, shown in the ER asset since P3.0. The implemented events also carry `occurredAt` as occurrence metadata, which never orders facts; the [messaging architecture](../../architecture/messaging.md#group-to-finance-membership-projection) lists the implemented contracts and listener IDs.
 
 ## Finance provisioning, ordering and concurrency
 
@@ -105,9 +105,47 @@ Later `open → closed`, `closed → open`, and terminal `archived` transitions 
 
 ## MVP monetary scope, rollout and recovery
 
-P3.3 supplies pure, exact `Money` and equal/fixed split-strategy calculations (percentage splitting and `Percentage` are post-MVP under the [P4.0 scope proposal](phase-4-foundation.md)), not persisted expense, allocation, settlement or journal tables. The MVP uses one implicit **application-wide fixed two-decimal denomination**, without a currency column or per-group selection. The frontend displays one consistently chosen unit. Its actual code/symbol must be fixed before money-writing features ship; a future currency-management vertical may use a coordinated **Flyway** migration to label prior amounts with that fixed unit **without conversion**, not reinterpret historical values.
+P3.3 supplies pure, exact `Money` and equal/fixed split-strategy calculations (percentage splitting and `Percentage` are post-MVP), not persisted expense, allocation, settlement or journal tables. The MVP uses one implicit application-wide EUR denomination (symbol `€`, two minor digits), without a currency column or per-group selection. A future currency-management vertical may use a coordinated Flyway migration to label prior amounts with EUR without conversion, not reinterpret historical values.
 
-The MVP's first Finance listener must be registered before new organizational Group data requiring replication is created. Earlier disposable data is explicitly reset/reseeded or backfilled via a separately verified, writes-suspended Flyway release migration. The publication registry does not retroactively publish facts from before listener registration. Failed ordinary deliveries remain pending/recoverable through the existing Modulith registry and operator-visible retry mechanisms; P3 introduces no separate queue, periodic reconciliation or custom scheduler. Permanent loss of a never-published event is **not** automatically repaired. Optional snapshot-based drift repair and periodic retries remain conditional [Phase 8 hardening](../tasks/backlog.md#phase-8---operational-hardening-and-full-mvp-readiness), not a P3 prerequisite.
+The MVP's first Finance listener must be registered before new organizational Group data requiring replication is created. Earlier data is backfilled by a writes-suspended Flyway release migration (P3.2b), which initializes open roots and active actors at the group's current membership revision. The publication registry does not retroactively publish facts from before listener registration. Failed ordinary deliveries remain pending/recoverable through the existing Modulith registry and operator-visible retry mechanisms; P3 introduces no separate queue, periodic reconciliation or custom scheduler. Permanent loss of a never-published event is **not** automatically repaired. Optional snapshot-based drift repair and periodic retries remain conditional [Phase 8 hardening](../tasks/backlog.md#phase-8---operational-hardening-and-full-mvp-readiness), not a P3 prerequisite.
+
+## P3.3 accounting contract
+
+P3.3 implements the pure Java accounting model in `finance.internal.accounting` and the matching TypeScript preview in `core/finance`. Both Unit suites consume the same version-2 [shared mathematical corpus](../../../src/tests/resources/finance/split-vectors.json) of 34 cases, including simultaneous-failure precedence. The revised contract supersedes the original P4.4a/b monetary limits and wire representation. The [P3.3 specification](../tasks/p3.3-fixed-unit-accounting/specification.md) defines the requirements; the [implementation plan](../tasks/p3.3-fixed-unit-accounting/plan.md) records verification and outstanding acceptance. Live provider integration remains separate.
+
+`Money` is an immutable exact signed integer in the implicit EUR minor unit (two decimal digits), represented by Java `BigInteger` and TypeScript `bigint`. There is no fixed-width aggregate ceiling; implementation resource limits still apply. `ExpenseAmount` is a distinct immutable nonnegative constituent in `0..2147483647` minor units, backed by Java `int` and a bounded TypeScript `bigint`. Expense totals are strictly positive; shares may be zero. Widening to Money is lossless; narrowing Money to ExpenseAmount checks the range and never truncates. Arithmetic on general Money is exact, with currency mismatch an implementation error. Expected narrowing failures from user input return typed errors; invalid trusted persisted constituents fail observably. P4.1 retains its original int8 storage scope; P4.2a owns the follow-up upper-bound migration and constraint tests. P4.3 aggregates in exact SQL numeric, mapping through exact `BigDecimal.toBigIntegerExact()` or equivalent. The [P4 REST contract](phase-4-foundation.md#wire-dtos) uses JSON integers for constituents, a MoneyDto object containing a canonical decimal string for aggregate Money, and fixed-width hexadecimal revision tokens. Currency remains implicit in every DTO. JSON parsing and authorization belong to adapters/application operations, not the calculator.
+
+The pure calculator (`SplitCalculator.calculateSplit` in Java, `calculateSplit` in TypeScript) has the following language-neutral interface:
+
+```text
+calculateSplit(total: Money, participants: UUID[], configuration: SplitConfiguration)
+    -> Success(Allocation[]) | Failure(SplitIssue)
+SplitConfiguration = Equal | Fixed(AllocationCandidate[])
+AllocationCandidate = (participantId: UUID, amount: Money)
+Allocation = (participantId: UUID, amount: ExpenseAmount)
+```
+
+The calculator accepts candidate Money values so invalid totals/shares can yield typed issues. A successful total is positive and bounded; participants are a nonempty distinct set of UUIDs (canonical lowercase hyphenated at the textual boundary). Fixed input supplies exactly one nonnegative bounded share per selected UUID. Return a complete immutable ordered allocation list, including explicit zero shares, or a typed issue; never a partial allocation. No dependency on HTTP, persistence, transactions, authorization, membership or a clock. The application operation enforces actor eligibility and passes validated identities; it copies existing allocations for metadata-only corrections rather than recalculating them.
+
+For equal splits, sort canonical lowercase hyphenated UUID strings in ascending ASCII lexical order (not Java `UUID.compareTo()` or locale collation). Divide the total by participant count in integer arithmetic; assign quotient + 1 minor unit to the first `total mod count` participants and the quotient to the rest. The result order is canonical regardless of input order. For fixed splits, preserve each supplied share exactly, require exact sum equal to the total (including invalid sums above the constituent range), and return in the same canonical order. All successful results contain exactly the selected IDs and conserve the total.
+
+The semantic failure categories, with validation precedence matching the shared corpus and reference calculator, are:
+
+| Issue | Condition |
+| --- | --- |
+| `invalid_total` | Nonpositive or out-of-range total (including invalid minor-unit encoding at the input boundary). |
+| `invalid_participants` | Empty set, duplicate or malformed participant IDs. |
+| `invalid_allocations` | Fixed shares refer to an unselected ID, duplicate ID or omit a selected ID. |
+| `invalid_share` | Negative, out-of-range or invalidly encoded fixed amount. |
+| `nonconservation` | Complete valid fixed shares do not sum exactly to the total. |
+
+For typed inputs, validate the total first, then participant identities; for fixed input, inspect each supplied share in input order (identity/duplication before amount), then check missing shares and conservation. Malformed textual amounts are rejected when constructing typed inputs, before calculation. The vector harness must verify these conversion failures as well as calculator failures. Keep result semantics independent of Java exception or HTTP status choices. The version-2 mathematical corpus uses decimal strings independently of the REST wire format and either `expected` allocations or `error`. Both Unit suites supplement it with independent permutation, conservation and boundary tests. Update the shared test resource and both harnesses together when the accounting contract changes; see the [shared test resource convention](../../development/tests.md#shared-cross-language-test-resources). No database or messaging prerequisite is needed.
+
+## P3.4 financial revision contract
+
+`FinancialGroupStore.advanceRevision(locked)` supplies the [transactional revision primitive](../../architecture/persistence.md#transactional-financial-revision-advancement) for P4/P5. The Finance root snapshot contains a `FinancialRevision` value; its checked successor is persisted by one guarded update under the existing root lock in the caller's active segment. The caller supplies the current initialized root snapshot from that segment, enforces operation-specific lifecycle and business policy, and allocates once per financial mutation. A mismatched snapshot or exhausted coordinate fails observably. The returned coordinate is pending until commit; rollback restores the previous head. Membership projection and initial activation do not use this allocator. No change to int8 storage, hexadecimal wire representation or membership source revisions is required.
+
+P4.1b/P4.2/P5 must commit the allocated coordinate, the business change and its single ChangeRecord together. P3.4 establishes the allocator and locking guarantees, not the complete business-write or journal invariant. See the [P3.4 specification](../tasks/p3.4-financial-revision/specification.md) and [implementation plan](../tasks/p3.4-financial-revision/plan.md) for test design and evidence.
 
 ## Cross-team handoffs and acceptance
 
@@ -119,7 +157,7 @@ The ownership boundary is the **contract**, not the internal service or reposito
 | Durable delivery | **P2.4a + P2.4b → P3.2b**, accepted with **P2.4c** | Source transaction/publication atomicity, independent Finance commit, incomplete-publication recovery and at-least-once redelivery. The consumer's per-actor source version guard supplies idempotency. |
 | Finance persistence | **P3.1a/b → P3.2a and P3.4** | One Finance-owned migration and one idempotent root-creation/row-lock contract, shared by membership and financial write paths. No duplicate schema or competing lock primitive. |
 | Authorization | **P2.5 → future Finance APIs (P4/P5)** | Verified, session-bound Group attestations authorize scoped access; actor existence/eligibility governs financial participation separately. Neither is a substitute for the other. |
-| Arithmetic | **P3.3 → future money-writing features (P4/P5)** | One fixed two-decimal unit, exact arithmetic, equal/fixed splits, deterministic allocation/rounding and conserved totals; no persistence or Group integration in the P3.3 deliverable. |
+| Arithmetic | **P3.3 → future money-writing features (P4/P5)** | [Binding accounting contract](#p33-accounting-contract), exact EUR arithmetic and shared conformance vectors; no persistence or Group integration in P3.3. |
 
 ### Integration scenarios that require coordination
 

@@ -107,7 +107,8 @@ class GroupInvitationServiceTests {
         assertEquals(List.of("previewContext"), groups.calls());
         groups.clearCalls();
         assertEquals(InvitationRedemption.Outcome.JOINED, redeem(OUTSIDER, link).outcome());
-        assertEquals(List.of("previewContext", "redemptionLock", "redemptionContext", "addMember", "consumeInvitation"), groups.calls());
+        assertEquals(List.of("previewContext", "redemptionLock", "redemptionContext", "addMember", "consumeInvitation",
+            "publish:memberAdded"), groups.calls());
         groups.clearCalls();
         assertEquals(InvitationRedemption.Outcome.ALREADY_MEMBER, redeem(OUTSIDER, link).outcome());
         assertEquals(List.of("previewContext", "redemptionLock", "redemptionContext"), groups.calls());
@@ -135,7 +136,7 @@ class GroupInvitationServiceTests {
         transactions.reset();
         assertEquals(InvitationRedemption.Outcome.JOINED, redeem(UNKNOWN, link).outcome());
         assertEquals(List.of("previewContext", "redemptionLock", "redemptionContext", "addMember", "provision",
-            "previewContext", "redemptionLock", "redemptionContext", "addMember", "consumeInvitation"), groups.calls());
+            "previewContext", "redemptionLock", "redemptionContext", "addMember", "consumeInvitation", "publish:memberAdded"), groups.calls());
         assertEquals(List.of(TransactionDecision.ROLLBACK, TransactionDecision.COMMIT, TransactionDecision.COMMIT), transactions.decisions());
         assertEquals(1, authority.calls());
         assertEquals(1, ok(call(ADMIN, service -> service.list(group))).getFirst().useCount());

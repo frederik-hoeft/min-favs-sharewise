@@ -6,12 +6,14 @@ import de.hsh.favs.sharewise.finance.internal.group.FinancialGroup;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupLookup;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupState;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupStore;
+import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.GroupState;
 import de.hsh.favs.sharewise.shared.infra.persistence.jooq.JooqAccess;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import org.jooq.DSLContext;
+import org.jooq.Record3;
 import org.springframework.context.annotation.Scope;
 import org.springframework.stereotype.Repository;
 
@@ -58,15 +60,45 @@ class JooqFinancialGroupStore implements FinancialGroupStore {
         return database.dsl().update(GROUPS).set(GROUPS.STATE, GroupState.open)
                 .where(GROUPS.ID.eq(locked.id()).and(GROUPS.STATE.eq(GroupState.provisioning)))
                 .returningResult(GROUPS.ID, GROUPS.STATE, GROUPS.CURRENT_REVISION)
-                .fetchOptional(row -> new FinancialGroup(row.value1(), state(row.value2()), row.value3()))
+                .fetchOptional(JooqFinancialGroupStore::snapshot)
                 .orElseThrow(() -> new IllegalStateException(
                         "Finance group is missing or no longer provisioning: " + locked.id()));
+    }
+
+    @Override
+    public FinancialGroup advanceRevision(FinancialGroup locked) {
+        Objects.requireNonNull(locked, "locked");
+        DSLContext db = database.dsl();
+        if (locked.state() == FinancialGroupState.PROVISIONING) {
+            throw new IllegalArgumentException("Cannot advance a provisioning Finance group: " + locked.id());
+        }
+        FinancialRevision next = locked.currentRevision().next();
+        return db.update(GROUPS).set(GROUPS.CURRENT_REVISION, next.value())
+                .where(GROUPS.ID.eq(locked.id())
+                        .and(GROUPS.STATE.eq(databaseState(locked.state())))
+                        .and(GROUPS.CURRENT_REVISION.eq(locked.currentRevision().value())))
+                .returningResult(GROUPS.ID, GROUPS.STATE, GROUPS.CURRENT_REVISION)
+                .fetchOptional(JooqFinancialGroupStore::snapshot)
+                .orElseThrow(() -> new IllegalStateException("Finance group no longer matches locked snapshot: " + locked));
+    }
+
+    private static GroupState databaseState(FinancialGroupState state) {
+        return switch (state) {
+            case PROVISIONING -> GroupState.provisioning;
+            case OPEN -> GroupState.open;
+            case CLOSED -> GroupState.closed;
+            case ARCHIVED -> GroupState.archived;
+        };
     }
 
     private static Optional<FinancialGroup> lock(DSLContext db, UUID groupId) {
         return db.select(GROUPS.ID, GROUPS.STATE, GROUPS.CURRENT_REVISION)
                 .from(GROUPS).where(GROUPS.ID.eq(groupId)).forUpdate()
-                .fetchOptional(row -> new FinancialGroup(row.value1(), state(row.value2()), row.value3()));
+                .fetchOptional(JooqFinancialGroupStore::snapshot);
+    }
+
+    private static FinancialGroup snapshot(Record3<UUID, GroupState, Long> row) {
+        return new FinancialGroup(row.value1(), state(row.value2()), new FinancialRevision(row.value3()));
     }
 
     private static FinancialGroupState state(GroupState state) {

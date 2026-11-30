@@ -87,6 +87,21 @@ Group Management maintains its local `groups.users` registry automatically: regi
 
 To exercise membership administration and invitation acceptance, register two accounts (for example in separate browser profiles), create a group as one, issue an invitation from its group information panel and open the link as the other. Confirm the displayed group name and explicitly join, then use the administrator’s member controls to promote, demote or remove that membership.
 
+### Inspect the Finance projection of groups
+
+Finance mirrors every group and its members automatically: each group creation, join, leave and removal publishes an event, and Finance's listeners update `finance.groups` and `finance.actors` asynchronously, usually within milliseconds. Role changes do not affect Finance. To inspect the projection, connect as `sharewise_app` and compare it with Group's membership:
+
+```sql
+SELECT g.id, g.membership_revision, f.state, f.current_revision
+FROM groups.groups g LEFT JOIN finance.groups f ON f.id = g.id;
+
+SELECT group_id, user_id, deleted, upstream_revision, updated_at
+FROM finance.actors
+ORDER BY group_id, user_id;
+```
+
+Each actor's `upstream_revision` is the group's membership revision of that user's last join or departure; a departed member stays as a row with `deleted = true`. Groups that existed before this integration are initialized by the migration `V202611281110` on the next start. Stop the running backend before starting the upgraded one, because Flyway migrates during startup and no Group write may happen between the initialization and the start of the new listeners. With Compose, `docker compose up -d --build` replaces the backend container in this order.
+
 ### Inspect and resubmit event publications
 
 Pending and failed deliveries are visible in the registry. Completed publications are deleted, so an empty table means everything was delivered. Connect as `sharewise_app` (password `sharewise_app_dev`) to database `sharewise` and run:
@@ -97,7 +112,37 @@ FROM messaging.event_publication
 ORDER BY publication_date;
 ```
 
-`FAILED` rows are resubmitted automatically by `FailedPublicationResubmitter` with exponential backoff (see [recovery](architecture/messaging.md#recovery)). To retry sooner, restart the backend: outstanding publications are republished on startup. Rows already in status `RESUBMITTED` are not republished; they become `FAILED` after the 10-minute staleness period and are then retried. Do not delete rows by hand unless the publication is deliberately resolved, as described for renamed or removed listeners.
+`FAILED` rows are resubmitted automatically by `FailedPublicationResubmitter` with exponential backoff (see [recovery](architecture/messaging.md#recovery)). To retry sooner, restart the backend: outstanding publications are republished on startup. Rows already in status `RESUBMITTED` are not republished; they become `FAILED` after the 10-minute staleness period and are then retried. Do not delete rows by hand unless the publication is deliberately resolved, as described for renamed or removed listeners and for a contradicting membership fact below.
+
+### Resolve a contradicting membership fact
+
+A `ConflictingMembershipFactException` in the backend log names the group, user and revision of two Group facts that disagree. Read the [contradiction contract](architecture/messaging.md#group-to-finance-membership-projection) first. Correct the Group producer defect and deploy the correction, then run [`resolve_membership_contradiction.sql`](../src/backend/sharewise/src/main/resources/db/recovery/resolve_membership_contradiction.sql) with `psql` as `sharewise_migrator`, passing the values from the exception:
+
+```sh
+psql -X -h <host> -U sharewise_migrator -d sharewise \
+  -v group_id=<group> -v user_id=<user> -v revision=<revision> \
+  -f src/backend/sharewise/src/main/resources/db/recovery/resolve_membership_contradiction.sql
+```
+
+If `psql` is available only in the PostgreSQL container, run it there with `docker exec -i`, omit `-h` and `-f`, and redirect the script to standard input.
+
+The script is one transaction that blocks membership changes and Finance writes of the group until it commits. Run it unmodified and as a whole. Do not replace it with a separate read and update: a membership event processed between them could be overwritten.
+
+After taking the locks, the script prints `contradiction_outstanding`. It is `false` if no outstanding publication contradicts the actor at this revision; the script then changes nothing and can be repeated safely. The results of `UPDATE` and `DELETE` show what happened; record them with the decision:
+
+| Actor updated | Publications deleted | Meaning |
+| --- | --- | --- |
+| yes | at least one | Finance retained the wrong state; it is corrected and the pair is settled. |
+| no | at least one | Finance already agreed with Group; only the pair's publications are removed. |
+| no | none | `contradiction_outstanding` is `false`: a newer fact superseded the pair, and its redelivery completes the publication, or the pair is already resolved. If the log still reports the contradiction, check the values. A remaining publication that agrees with the actor completes by itself or through redelivery. |
+
+Any reported error rolls the transaction back, so no actor or publication has changed. After a lock timeout, run the script again.
+
+`Group root … does not exist` or `Finance root … does not exist` means that the script could not lock both roots. Do not retry, create the missing root or edit the actor and publications by hand. Check the group ID against the exception first. If it is correct, investigate why the root is missing: ShareWise has no operation that deletes a group, and Finance creates the root before any actor, so a missing root indicates data loss or a manual change. The outstanding publications continue to be retried in the meantime, and a redelivery provisions a missing Finance root again; a root that reappears this way still needs the investigation.
+
+`Revision … exceeds membership revision … of group …` means that Group has not assigned the contradicted revision. Check the revision against the exception first. If it is correct, do not retry, delete the publications or lower the actor's revision by hand. Finance discards Group's real membership facts for this user as stale until Group reaches that revision, so establish which facts the producer published and whether other users or groups are affected, and have the maintainers decide on a correction. The outstanding publication continues to be retried in the meantime and keeps the problem visible in the log.
+
+A backend restart is not needed. Inspect the [Finance projection](#inspect-the-finance-projection-of-groups) and the registry afterwards. One further logged contradiction is possible if a delivery was already in progress; it changes nothing and is not retried.
 
 ## Build, test and run
 
@@ -260,6 +305,16 @@ The repository includes a Git pre-commit hook that enforces UTF-8 without a BOM 
 Offline SDK/cache provisioning is an **external developer-environment workflow**, not a product repository contract. Keep downloaded JDKs, Maven repositories, npm caches, container images, credentials and other machine-specific setup artifacts outside the source tree.
 
 For task specification, phased agent implementation, independent review and human acceptance, see the [AI-assisted development and QA workflow](development/ai-development-workflow.md). The [ChatGPT workspace guide](development/chatgpt-development-workflow.md) describes the hosted offline-toolchain and GitHub mirror workflow.
+
+### Failure handling and contract ownership
+
+Distinguish failures by whether they are possible in a correctly functioning system and by what the consumer needs for its own correctness (see [Vexing exceptions](https://ericlippert.com/2008/09/10/vexing-exceptions/)).
+
+- **Expected operational failures:** Handle relevant business rejections, invalid user input, concurrent changes and exogenous failures (for example unavailable services or interrupted connections) explicitly. Prefer typed outcomes for expected conditions, and provide graceful degradation or safe recovery where appropriate. An uncertain mutation outcome must not be interpreted as rollback.
+- **Violated implementation preconditions:** Assert assumptions on which the consumer directly relies, such as unique identities when constructing a keyed collection. Let existing library assertions do their work instead of duplicating them. Fail observably rather than silently repairing an impossible state; an exception and diagnostic stack trace through the normal error boundary are sufficient for the MVP. Retain simple existing error handling where useful; do not introduce elaborate recovery for programming or integration defects.
+- **Other semantic contract violations:** The owning component enforces its domain rules and verifies them in its tests. Consumers of trusted components must not redundantly validate, hide, or silently correct unexpected semantic values when their own operation does not depend on those invariants. A visualization can present inconsistent authoritative amounts without independently verifying the accounting behind them.
+
+Security and trust boundaries take precedence: validate transport representations, correlate responses with their originating requests and authenticated lifetimes, enforce authorization and preserve safe rendering. Correct consumer behavior includes mutation construction, not only rendering; never collapse ambiguous persisted values into an editable command. Keep diagnostics free of credentials and unnecessary private data. The [frontend validation guidelines](development/frontend.md#validation-at-frontend-boundaries) apply these principles to browser consumers.
 
 ## Portable offline dependency handoff
 
