@@ -1,12 +1,12 @@
 # P3.4 - Transactional financial revision allocation
 
-**Status:** Approved by the task owner on 2026-11-30; Phase A implemented, pending PostgreSQL verification and implementation acceptance. Read with the [Phase 3 foundation](../../integration/phase-3-foundation.md#finance-provisioning-ordering-and-concurrency), [financial history model](../../../data-model-design.md#financial-revisions-and-history), [Finance persistence architecture](../../../architecture/persistence.md#group-root-provisioning-and-locking) and [Phase 4 foundation](../../integration/phase-4-foundation.md). P3.4 supplies the revision primitive, not the complete business-write protocol.
+**Status:** Approved by the task owner on 2026-11-30; Phase A implemented and accepted by the task owner, who reported green CI on 2026-11-30; Phase B reconciles the implemented contract. Final review, merge compatibility and deployment smoke evidence remain open (see the [implementation plan](plan.md)). Read with the [Phase 3 foundation](../../integration/phase-3-foundation.md#finance-provisioning-ordering-and-concurrency), [financial history model](../../../data-model-design.md#financial-revisions-and-history), [Finance persistence architecture](../../../architecture/persistence.md#group-root-provisioning-and-locking) and [Phase 4 foundation](../../integration/phase-4-foundation.md). P3.4 supplies the revision primitive, not the complete business-write protocol.
 
 ## Architecture and scope
 
 `finance.groups.current_revision` is the authoritative group-local financial coordinate. P3.1 already supplies the nonnegative int8 column, default zero, and `FinancialGroupStore.lockExisting()`; P3.2a uses the same root lock for membership projection and activation. P3.3 supplies the immutable `FinancialRevision` and its hexadecimal API codec. Extend these existing Finance-internal capabilities rather than add a separate allocator service, transaction manager, database sequence or schema.
 
-The proposed port extension is:
+The implemented port extension is:
 
 ```java
 FinancialGroup advanceRevision(FinancialGroup locked);
