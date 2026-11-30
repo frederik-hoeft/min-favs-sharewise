@@ -195,7 +195,7 @@ Each lane may develop and unit-test against approved contracts/fixtures before i
 
 ### P4.0 - Shared contract review gate
 
-- [ ] **P4.0 - Approve the Phase 4 foundation:** Review the [P4 handoff](../integration/phase-4-foundation.md) and updated authoritative [yEd ERD](../../assets/er-data-model.pdf), including the three new tables, logical/composite version identity, shared financial revision, COW, typed journal, payer-only mutations and participant eligibility, revision-consistent reads, API/fixture handoffs and MVP scope. Confirm the preceding-version retention policy and binding P3.3 and REST handoffs; no new former participant unless active. Coordinate with P5 on the journal and balance extension. **Design-only gate**; no implementation is delivered by P4.0.
+- [x] **P4.0 - Approve the Phase 4 foundation:** Review the [P4 handoff](../integration/phase-4-foundation.md) and updated authoritative [yEd ERD](../../assets/er-data-model.pdf), including the three new tables, logical/composite version identity, shared financial revision, COW, typed journal, payer-only mutations and participant eligibility, revision-consistent reads, API/fixture handoffs and MVP scope. Confirm the preceding-version retention policy and binding P3.3 and REST handoffs; no new former participant unless active. Coordinate with P5 on the journal and balance extension. **Design-only gate**; no implementation is delivered by P4.0.
 
 ### Execution order and parallel work
 
@@ -244,7 +244,7 @@ The Finance endpoint paths below are relative to `/api/finance/v1/groups/{groupI
 
 ### P5.0 - Shared contract review gate
 
-- [ ] **P5.0 - Approve the Phase 5 foundation:** Review the [P5 handoff](../integration/phase-5-foundation.md) and separately supplied authoritative [yEd ERD](../../assets/er-data-model.pdf), including Settlement identity, monetary domains, journal extension, bilateral mutation authority/immutable parties, former-member counterparty eligibility, lifecycle authorization and settled archival, exact balance projection, API/fixture handoffs and historical workspace. Confirm migration ownership and the critical integration boundaries below. **Design-only gate**; no implementation delivered by P5.0.
+- [x] **P5.0 - Approve the Phase 5 foundation:** Review the [P5 handoff](../integration/phase-5-foundation.md) and separately supplied authoritative [yEd ERD](../../assets/er-data-model.pdf), including Settlement identity, monetary domains, journal extension, bilateral mutation authority/immutable parties, former-member counterparty eligibility, lifecycle authorization and settled archival, exact balance projection, API/fixture handoffs and historical workspace. Confirm migration ownership and the critical integration boundaries below. **Design-only gate**; no implementation delivered by P5.0.
 
 ### Execution order and parallel work
 
