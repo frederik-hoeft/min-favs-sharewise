@@ -48,7 +48,7 @@ An Allocation represents one participant's **materialized share** of an expense 
 
 - Total expense amount is positive and bounded by 2147483647 integer minor units; each share is nonnegative within the same bound. The MVP uses implicit EUR cents. General Money and aggregates are arbitrary-precision signed integers; widening a constituent is lossless, narrowing is checked. The [P3.3 accounting contract](internal/integration/phase-3-foundation.md#p33-accounting-contract) defines these value semantics.
 - Every allocation belongs to a FinancialActor in the same group; at most one allocation for a given participant per expense revision.
-- New expenses reference active participants; corrections may retain former participants. The treatment of newly introduced former participants during correction is a P4.0 review decision. All referenced actors must exist in the same group.
+- New expenses reference active participants; corrections may retain former participants from the immediately preceding live version, but newly introduced participants must be active. All referenced actors must exist in the same group.
 - The **sum of stored allocation amounts equals the expense total**, including after deterministic rounding.
 - Changing the amount, strategy or participant set produces a valid **new expense revision**; the old committed revision is immutable.
 
@@ -56,7 +56,7 @@ Persisting computed allocation amounts is intentional; balance queries must not 
 
 ### Settlements
 
-A Settlement records money exchanged *outside* ShareWise from a sending FinancialActor to a receiving FinancialActor. Its sender and recipient must be different and belong to the same financial group; amount must be positive. It does not consume or match individual expenses/debts. Corrections and removals produce immutable revisions. The journal's modifying actor can differ from the sender/recipient.
+A Settlement records money exchanged *outside* ShareWise from a sending FinancialActor to a receiving FinancialActor. Both parties must exist in the same financial group and be distinct; the amount is positive and bounded by 2147483647 minor units. It does not consume or match individual expenses/debts. For the proposed P5 MVP, either party may create, correct or remove the report when authorized and active; the other party may be a retained inactive actor. Sender and recipient are immutable, and corrections replace the amount only. Corrections and removals produce complete immutable revisions. The journal identifies the actual modifying party. Settlement reporting neither initiates nor verifies a payment. See the [P5 handoff](internal/integration/phase-5-foundation.md#settlement-operations-and-authorization).
 
 ### Current balances
 
@@ -73,12 +73,12 @@ A positive balance indicates a member is owed money; a negative balance indicate
 
 | FinancialGroup state | Expense modifications | Settlement modifications | Historical reads |
 | --- | --- | --- | --- |
-| **PROVISIONING** | Forbidden (not ready) | Forbidden (not ready) | API-specific initialization policy |
+| **PROVISIONING** | Forbidden (not ready) | Forbidden (not ready) | Forbidden (not ready) |
 | **OPEN** | Allowed subject to authorization/invariants | Allowed | Allowed |
 | **CLOSED** | Frozen | Allowed | Allowed |
 | **ARCHIVED** | Forbidden | Forbidden | Allowed |
 
-`PROVISIONING` is a technical initialization state, not an activated financial business state; all group-scoped business operations require an activated root as defined by the [P3 readiness contract](internal/integration/phase-3-foundation.md#lifecycle-versus-replication-readiness). `OPEN → CLOSED`, `CLOSED → OPEN` and transitions to terminal `ARCHIVED` are business operations. Closing is not equivalent to settling all balances. Business archival is final and read-only; physical offloading, retention and hard deletion are separate decisions. Finance alone authorizes financial writes against its own state within its transaction; group metadata and membership remain owned by Group Management.
+`PROVISIONING` is a technical initialization state, not an activated financial business state; all group-scoped business operations require an activated root as defined by the [P3 readiness contract](internal/integration/phase-3-foundation.md#lifecycle-versus-replication-readiness). `OPEN → CLOSED`, `CLOSED → OPEN` and transitions to terminal `ARCHIVED` are business operations. Closing is not equivalent to settling all balances. The proposed P5 contract permits direct archival from `OPEN` or `CLOSED` only when every financial position is zero, including retained inactive actors. Business archival is final and read-only; physical offloading, retention and hard deletion are separate decisions. Close/reopen require scoped administrator attestations; archival additionally requires fresh authoritative Group administrator verification outside the Finance transaction. Lifecycle mutations require the expected group-head revision and atomically update state, revision and journal under the Finance root lock. See the [P5 lifecycle contract](internal/integration/phase-5-foundation.md#financial-lifecycle). Finance alone authorizes financial writes against its own state within its transaction; group metadata and membership remain owned by Group Management.
 
 ## Financial revisions and history
 
@@ -133,8 +133,8 @@ These points remain intentionally unresolved and require business clarification 
 | Topic | Decision still needed |
 | --- | --- |
 | **Currency conversion** | The MVP has one implicit fixed EUR denomination with two minor digits ([P3.3 contract](internal/integration/phase-3-foundation.md#p33-accounting-contract)); per-group currency management and any foreign-origin exchange-rate policy are deferred. |
-| **Inactive FinancialActors** | Newly introduced former participants during expense correction (P4.0); former-member eligibility for settlements (P5). |
-| **Settlement authority** | Who may record, change or confirm a settlement on behalf of another participant. |
+| **Inactive and managed FinancialActors (post-MVP)** | Broader former-member access or participation policies, and managed external actors without registered IAM accounts. The MVP retains all observed FinancialActors; inactive actors are eligible as retained expense participants or Settlement counterparties, subject to the P4/P5 contracts. |
+| **Settlement extensions (post-MVP)** | Delegated reporting, counterparty confirmation, debt waivers, external contributions and automatic settlement suggestions. |
 | **Expense authorship (post-MVP)** | Whether to permit recording or changing an expense on behalf of another payer beyond the MVP payer-only rule. |
 | **Attachment history** | Whether attachment-only edits must be revisioned/journaled for exact point-in-time reconstruction. |
 | **Deletion and retention** | Hard group deletion behavior versus read-only business archival and history retention. |
