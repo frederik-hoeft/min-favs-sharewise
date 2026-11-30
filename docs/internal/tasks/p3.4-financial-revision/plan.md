@@ -33,8 +33,8 @@
 
 ### Human gate 2 - Independent review and merge
 
-- [ ] Obtain independent review of the complete current MR, resolve findings or explicitly justify them, and repeat affected verification/acceptance. Confirm compatibility with merged P4.1a/P3.2b changes and the latest target branch.
-- [ ] Obtain final human authorization after reviewing CI, PostgreSQL, smoke/manual acceptance evidence, documentation and residual risks. Only then mark P3.4 complete in a final backlog commit. Do not merge or push on the owner's behalf without explicit authorization.
+- [x] Obtain independent review of the complete current MR, resolve findings or explicitly justify them, and repeat affected verification/acceptance. Confirm compatibility with merged P4.1a/P3.2b changes and the latest target branch.
+- [x] Obtain final human authorization after reviewing CI, PostgreSQL, smoke/manual acceptance evidence, documentation and residual risks. Only then mark P3.4 complete in a final backlog commit. Do not merge or push on the owner's behalf without explicit authorization.
 
 ## Checkpoint evidence
 
