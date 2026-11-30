@@ -24,9 +24,9 @@ A logical Expense is identified by `(group_id, key)`. Its immutable version is i
 
 Every committed financial mutation allocates exactly one group revision and appends exactly one ChangeRecord. Committed group revisions are consecutive from 1 through the current head, without rollback gaps; individual entity versions and filtered histories need not be consecutive. In P4/P5 a mutation affects one Expense, one Settlement or the group's business lifecycle. The Expense version PK expresses logical version identity independently of this operation cardinality; `UNIQUE(group_id, revision)` expresses the current one-version-per-operation policy within the Expense table. The shared journal PK and transactional write protocol enforce aggregate-wide ordering across subjects. Neither membership synchronization nor `provisioning → open` allocates a financial revision.
 
-Optimistic concurrency compares the caller's expected revision with the latest version of the **affected logical entity**, never with `groups.current_revision`. Unrelated group changes therefore do not cause false edit conflicts. Revision tokens are opaque to clients; timestamps and UUID order do not establish financial order.
+Expense and Settlement correction/removal compare the caller's expected revision with the latest live version of the **affected logical entity**, not `groups.current_revision`. Unrelated group changes therefore do not cause false edit conflicts. P5 lifecycle mutations instead compare the expected group-head revision (zero permitted) with the locked current head, as defined in the [P5 lifecycle contract](phase-5-foundation.md#financial-lifecycle). Revision tokens are opaque to clients; timestamps and UUID order do not establish financial order.
 
-The schema below describes the **target** constraints. P4.1 retains its original initial migration scope (already in pre-merge review); P4.2a owns a follow-up Flyway migration adding the two constituent upper-bound checks, including PostgreSQL boundary tests and jOOQ freshness. No revision storage change is required.
+The schema below describes the **target** constraints. P4.1 retains its original initial migration scope; P4.2a owns a follow-up Flyway migration to the shared bounded payment domains in the [P5 monetary contract](phase-5-foundation.md#shared-monetary-storage-contract), including PostgreSQL boundary tests and jOOQ freshness. No revision storage change is required.
 
 ## P4 schema reference: `finance.expenses`
 
@@ -40,7 +40,7 @@ Each row is one complete immutable version of an Expense, including deletion tom
 | `payer_id` | `uuid`; composite FK `(group_id, payer_id)` → `actors(group_id, user_id)` | **DOM, DEC, ER:** The actor who paid; same-group integrity, distinct from general journal authorship. Caller is the payer in the MVP. |
 | `name` | `varchar(128)`; CHECK `length(btrim(name)) > 0` | **ER, DEC:** User-visible required expense label. Application validation rejects blank names. |
 | `description` | `varchar(1024)` nullable | **ER, DEC:** Optional user-visible description, versioned with the Expense. |
-| `total_amount_minor` | `bignatural1`; CHECK `total_amount_minor <= 2147483647` | **DOM, P3, ER:** Exact positive total in the fixed implicit MVP minor unit. |
+| `total_amount_minor` | `payment_minor1` (positive `int8`, at most 2147483647) | **DOM, P3, ER:** Exact positive total in the fixed implicit MVP minor unit. |
 | `split_strategy` | `finance.split_strategy` enum (`equal`, `fixed`) | **DEC, DOM, ER:** Preserves the chosen input strategy for display and editing. No percentage feature or percentage column. |
 | `deleted` | `boolean DEFAULT false` | **DOM, ER:** Complete COW tombstone; historical versions remain available. |
 
@@ -56,7 +56,7 @@ One materialized participant share per Expense version. Allocations are immutabl
 | `expense_key` | `uuid`; second part of PK | **DEC, DOM, ER:** Logical Expense identity; explicit rather than relying on uniqueness of the revision alone. |
 | `expense_revision` | `bignatural1`; third part of PK | **DEC, DOM, ER:** References the exact immutable parent version. |
 | `participant_id` | `uuid`; fourth part of PK | **DOM, ER:** FinancialActor receiving the share, retained even after departure. |
-| `amount_minor` | `bignatural0`; CHECK `amount_minor <= 2147483647` | **DOM, P3, ER:** Materialized nonnegative share; zero is valid, including when equal-split rounding produces zero. |
+| `amount_minor` | `payment_minor0` (nonnegative `int8`, at most 2147483647) | **DOM, P3, ER:** Materialized nonnegative share; zero is valid, including when equal-split rounding produces zero. |
 
 `PRIMARY KEY (group_id, expense_key, expense_revision, participant_id)` prevents duplicate participants. The composite FK `(group_id, expense_key, expense_revision)` references `expenses(group_id, key, revision)`; `(group_id, participant_id)` references `actors(group_id, user_id)`. No surrogate Allocation ID, percentage input, cross-context FK or independent lifecycle is needed. Do not physically cascade deletion of financial history.
 
@@ -154,7 +154,7 @@ Expense creation and correction validate raw name/description using the [shared 
 
 ### Wire DTOs
 
-**API-03:** The following TypeScript-like declarations describe JSON, not the domain classes. All listed properties are required except explicit query omissions; nullable values are sent as JSON `null`. Expense totals and allocations use JSON integer numbers in `0..2147483647`, with totals strictly positive. Providers reject noninteger JSON tokens, quoted numbers and out-of-range values without lossy coercion; JavaScript consumers check the decoded numeric value is an exact safe integer in the appropriate bounded range. `MoneyDto.amountMinor` is a canonical signed ASCII base-10 integer string: `0` or nonzero digit followed by digits, optionally prefixed with `-` for negative values (no `-0`, leading zeros, plus sign, whitespace, exponent or fractional form). Money has no fixed-width aggregate limit and no currency property; EUR remains implicit for all financial amounts. Every financial revision token uses exactly 16 lowercase ASCII hex digits representing the nonnegative signed int8 coordinate in big-endian order (first digit `0..7`, no prefix). Zero is valid for group snapshots/bounds, not entity versions or expected write revisions. This representation applies equally to query parameters and JSON fields. Ordering of canonical tokens is ordinal lexicographic; decimal labels are presentation only. DTO names are illustrative; field names and representations are binding. Unknown enum/subject values fail predictably rather than being misinterpreted. Structural decoding, representation checks and correlation remain distinct from provider-owned business validation.
+**API-03:** The following TypeScript-like declarations describe JSON, not the domain classes. All listed properties are required except explicit query omissions; nullable values are sent as JSON `null`. Expense totals and allocations use JSON integer numbers in `0..2147483647`, with totals strictly positive. Providers reject noninteger JSON tokens, quoted numbers and out-of-range values without lossy coercion; JavaScript consumers check the decoded numeric value is an exact safe integer in the appropriate bounded range. `MoneyDto.amountMinor` is a canonical signed ASCII base-10 integer string: `0` or nonzero digit followed by digits, optionally prefixed with `-` for negative values (no `-0`, leading zeros, plus sign, whitespace, exponent or fractional form). Money has no fixed-width aggregate limit and no currency property; EUR remains implicit for all financial amounts. Every financial revision token uses exactly 16 lowercase ASCII hex digits representing the nonnegative signed int8 coordinate in big-endian order (first digit `0..7`, no prefix). Zero is valid for group snapshots/bounds, not entity versions or expected entity write revisions. P5 lifecycle commands use an expected group-head revision, for which zero is valid. This representation applies equally to query parameters and JSON fields. Ordering of canonical tokens is ordinal lexicographic; decimal labels are presentation only. DTO names are illustrative; field names and representations are binding. Unknown enum/subject values fail predictably rather than being misinterpreted. Structural decoding, representation checks and correlation remain distinct from provider-owned business validation.
 
 ```typescript
 type Uuid = string;
@@ -286,7 +286,7 @@ A correction of that logical expense (with current entity revision 7, even if un
 }
 ```
 
-The mutation result returns the stable logical key and committed revision, not an uncommitted allocation preview. Reload detail to obtain the authoritative version and shares. If a subsequent operation has already changed it, display the latest effective state and indicate it changed if the returned version differs from the acknowledged one; a subsequent deletion leads to the ledger with an explanatory state.
+The mutation result returns the stable logical key and committed revision, not an uncommitted allocation preview. Reload the relevant view to obtain the authoritative version and shares. A subsequent operation may have changed or removed the record; display the returned effective state or handle not found normally. The [P5 workspace contract](phase-5-foundation.md#shared-historical-workspace-and-expense-history) supersedes the P4 cross-request acknowledgment checks as part of P5.4c: keep mutation-response correlation and transient user feedback, but do not validate later projections against retained mutation acknowledgments.
 
 ### Example balance projection and revision bounds
 
@@ -338,13 +338,13 @@ The backlog defines the implementation order. The REST and accounting contracts 
 | P3 root/actors/revision | P3.1/2/4 → P4.1–4.3 | Shared root lock and allocator in the same transaction; projected actors, no second lock or competing sequence. |
 | Accounting | P3.3 → P4.2, P5 | [Binding P3.3 accounting contract](phase-3-foundation.md#p33-accounting-contract) and shared vectors; no percentage dependency. |
 | Persistence | P4.1a → P4.1b/P4.2/P4.3 | One migration owner, exact composite identities, generated metadata as required, journal constraints; no competing DDL. |
-| Constituent bounds | P4.2a → P4.2b/P4.3 | Follow-up upper-bound migration on existing int8 columns; verify constraint boundaries and generated metadata freshness. No change to P4.1 scope. |
+| Constituent bounds | P4.2a → P4.2b/P4.3 | Follow-up migration to bounded payment domains on existing int8 columns; verify constraint boundaries and generated metadata freshness. Coordinate P5.1a; no change to P4.1 scope. |
 | Financial writes | P4.1b → P4.2a/b, P5 | Shared in-segment atomic persistence/journal capability; mutations own business validation and transaction outcome, not a duplicate write protocol. |
 | API authorization | P2.5 → P4.2/P4.3/P4.4 | Real verified attestations and shared frontend transport; live authorization acceptance in P4.5 and P4.4c. |
 | Query/API | P4.3 → P4.4 and P5.2 | Consistent revision-qualified projections; P5 extends the single balance implementation. |
 | Frontend | P4.2/P4.3 + P2 Group workspace → P4.4 | Shared REST contract, implemented consumer and fixture evidence from P4.4a/b; live integration, deployed smoke and manual multi-account acceptance in P4.4c. |
 
-P5 design can start once P4.0's revision/journal contracts are agreed; Settlement persistence extends the journal after P4.1a's migration (coordinate migration ordering), and its operations depend on the common write/revision boundary, not the completed expense UI. P5.2 extends the shared balance query contract; do not build a second competing accounting projection. Settlement authority and lifecycle authorization remain P5 decisions. Any proposed deferral of lifecycle operations or history UI beyond the existing MVP commitment needs explicit human scope approval.
+P5 design can start once P4.0's revision/journal contracts are agreed; Settlement persistence extends the journal after P4.1a's migration (coordinate migration ordering), and its operations depend on the common write/revision boundary, not the completed expense UI. P5.2 extends the shared balance query contract; do not build a second competing accounting projection. The [P5 foundation](phase-5-foundation.md) specifies bilateral Settlement authority, lifecycle authorization/archival and historical workspace contracts, subject to P5.0 approval. Any proposed deferral of lifecycle operations or history UI beyond the existing MVP commitment needs explicit human scope approval.
 
 ### Shared integration scenarios
 
