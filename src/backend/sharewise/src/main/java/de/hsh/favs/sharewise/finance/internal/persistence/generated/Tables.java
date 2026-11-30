@@ -5,6 +5,9 @@ package de.hsh.favs.sharewise.finance.internal.persistence.generated;
 
 
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Actors;
+import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Allocations;
+import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.ChangeRecords;
+import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Expenses;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Groups;
 
 
@@ -18,6 +21,21 @@ public class Tables {
      * The table <code>finance.actors</code>.
      */
     public static final Actors ACTORS = Actors.ACTORS;
+
+    /**
+     * The table <code>finance.allocations</code>.
+     */
+    public static final Allocations ALLOCATIONS = Allocations.ALLOCATIONS;
+
+    /**
+     * The table <code>finance.change_records</code>.
+     */
+    public static final ChangeRecords CHANGE_RECORDS = ChangeRecords.CHANGE_RECORDS;
+
+    /**
+     * The table <code>finance.expenses</code>.
+     */
+    public static final Expenses EXPENSES = Expenses.EXPENSES;
 
     /**
      * The table <code>finance.groups</code>.
