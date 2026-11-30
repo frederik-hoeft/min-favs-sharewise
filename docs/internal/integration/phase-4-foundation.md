@@ -24,7 +24,7 @@ A logical Expense is identified by `(group_id, key)`. Its immutable version is i
 
 Every committed financial mutation allocates exactly one group revision and appends exactly one ChangeRecord. Committed group revisions are consecutive from 1 through the current head, without rollback gaps; individual entity versions and filtered histories need not be consecutive. In P4/P5 a mutation affects one Expense, one Settlement or the group's business lifecycle. The Expense version PK expresses logical version identity independently of this operation cardinality; `UNIQUE(group_id, revision)` expresses the current one-version-per-operation policy within the Expense table. The shared journal PK and transactional write protocol enforce aggregate-wide ordering across subjects. Neither membership synchronization nor `provisioning → open` allocates a financial revision.
 
-Optimistic concurrency compares the caller's expected revision with the latest version of the **affected logical entity**, never with `groups.current_revision`. Unrelated group changes therefore do not cause false edit conflicts. Revision tokens are opaque to clients; timestamps and UUID order do not establish financial order.
+Expense and Settlement correction/removal compare the caller's expected revision with the latest live version of the **affected logical entity**, not `groups.current_revision`. Unrelated group changes therefore do not cause false edit conflicts. P5 lifecycle mutations instead compare the expected group-head revision (zero permitted) with the locked current head, as defined in the [P5 lifecycle contract](phase-5-foundation.md#financial-lifecycle). Revision tokens are opaque to clients; timestamps and UUID order do not establish financial order.
 
 The schema below describes the **target** constraints. P4.1 retains its original initial migration scope; P4.2a owns a follow-up Flyway migration to the shared bounded payment domains in the [P5 monetary contract](phase-5-foundation.md#shared-monetary-storage-contract), including PostgreSQL boundary tests and jOOQ freshness. No revision storage change is required.
 
@@ -286,7 +286,7 @@ A correction of that logical expense (with current entity revision 7, even if un
 }
 ```
 
-The mutation result returns the stable logical key and committed revision, not an uncommitted allocation preview. Reload detail to obtain the authoritative version and shares. If a subsequent operation has already changed it, display the latest effective state and indicate it changed if the returned version differs from the acknowledged one; a subsequent deletion leads to the ledger with an explanatory state.
+The mutation result returns the stable logical key and committed revision, not an uncommitted allocation preview. Reload the relevant view to obtain the authoritative version and shares. A subsequent operation may have changed or removed the record; display the returned effective state or handle not found normally. The [P5 workspace contract](phase-5-foundation.md#shared-historical-workspace-and-expense-history) supersedes the P4 cross-request acknowledgment checks as part of P5.4c: keep mutation-response correlation and transient user feedback, but do not validate later projections against retained mutation acknowledgments.
 
 ### Example balance projection and revision bounds
 
