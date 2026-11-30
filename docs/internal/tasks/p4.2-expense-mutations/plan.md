@@ -1,0 +1,256 @@
+# P4.2 - Expense mutation operations and HTTP API: implementation plan
+
+**Status:** Approved by the maintainer (2026-11-30). Implementation has not started; it begins with Phase A on the maintainer's instruction. Phases A to D may proceed, and work stops at the [P4.1b gate](#gate---p41b-available). Follows the approved [specification](specification.md). Checkboxes denote verified and human-approved work, not merely written code. The [AI development workflow](../../../development/ai-development-workflow.md) applies in its default human-gated form; no autonomous execution is authorized.
+
+## Approach
+
+Everything that does not touch expense persistence comes first: the bounds migration, the input rules, the actor lookup and the HTTP representation. Then the work **stops until P4.1b is merged**. The operations follow in three steps (create, then correct and remove, then the routes), so no route exists before its authorization and its transaction protocol are in place.
+
+```mermaid
+flowchart LR
+    A["A: Bounds migration"] --> B["B: Expense input"]
+    B --> C["C: Actor lookup"]
+    C --> D["D: HTTP representation"]
+    D --> G1{{"Gate: P4.1b merged"}}
+    G1 --> E["E: Create"]
+    E --> F["F: Correct and remove"]
+    F --> G["G: Routes"]
+    G --> H["H: Concurrency and failure"]
+    H --> I["I: Acceptance"]
+    I --> J["J: Documentation"]
+    J --> K["K: Review and merge"]
+```
+
+The operations are deliberately not started against a locally invented write port. That port belongs to P4.1b, and a second definition would have to be reconciled later. The pure rules they need (input, shares, participant eligibility) are written in Phases B and C without it.
+
+### Structure
+
+| Package | Content |
+| --- | --- |
+| `finance.internal.expense` | Expense name and description, split input, validation, share and participant rules, commands, results, failures and the application operations. |
+| `finance.internal.actor`, `finance.internal.persistence` | Set-based actor lookup on the existing port and adapter. |
+| `finance.internal.api` | Request and response DTOs, decoding, problem mapping, controller; next to the existing `FinancialRevisionCodec`. |
+
+Class names below are working names. The final placement next to P4.1b's types is settled at its gate.
+
+Phases B to D add code that production does not call yet. It stays package-private or unregistered where possible, is fully tested, and is either used by Phase G or removed.
+
+### Working rules
+
+- Each phase is one focused change set, staged for human review with a self-review record and a review guide. The next phase starts after approval.
+- During the phases, only tests affected by the change run. **The maintainer runs the full Unit, Integration and E2E suites in Phase I**; CI runs them on every push. The plan records any suite that has not run as outstanding.
+- The engineering-quality skill is reread at the start of every phase; the documentation skill before Phase J.
+- Java code uses explicit local types, and generated sources are never edited.
+- No new dependency, POM change or frontend change is expected. If one becomes necessary, it returns to review first.
+
+## Baseline and prerequisites
+
+- [x] Maintainer approves the specification, including D1 to D6 (2026-11-30).
+- [x] Create `task/p4.2-expense-mutations` from `main` at `6a3ea45`; commit and push the specification (`c34d6f0`).
+- [x] Maintainer approves this plan, including PQ1 and PQ2 (2026-11-30); it is committed and pushed before implementation.
+- [ ] Update the branch from `main` if it has advanced, and confirm a green pipeline on the resulting baseline.
+- [ ] Send WRT-01 to WRT-05 to the P4.1b owner and record the answer here. This does not block Phases A to D.
+- [ ] Inform the P5.1a owner about the migration order (U2).
+
+## Phase A - Constituent bounds migration
+
+**Covers:** EXM-M01 to M05; EXM-T01, T02.
+
+- [ ] Add `db/migration/finance/V<timestamp>__finance_payment_domains.sql`, versioned after every migration on `main` (currently `V202611281610`). It creates both domains with named checks, sets the type privileges, and changes the two columns. It contains no data statement.
+- [ ] Regenerate the Finance jOOQ metadata with the `finance` execution of the `jooq-codegen` profile, as described in the [development guide](../../../development.md#database). Use a disposable database: the migration may be renumbered before the merge, and a renumbered version must not remain in a shared development database.
+- [ ] Adapt `FinanceExpenseSchemaE2E`: the two column domains and the amount boundaries. Keep the runtime privilege, journal and referential cases and the upgrade test pinned to `P41A_VERSION`.
+- [ ] Add the upgrade tests: in-range rows including the maximum survive unchanged; a row with 2147483648 makes the migration fail and leaves the previous version with the data intact.
+- [ ] Run `FinanceExpenseSchemaE2E`, `FinanceSchemaE2E` and the new test; repeat the generation and confirm that it produces no further diff.
+
+**Suggested commit:** `P4.2-A: Bound expense and allocation amounts`
+
+**Gate A:** Human reviews the migration, its failure on excessive amounts, the generated diff (domains and column types only) and the changed assertions.
+
+## Phase B - Expense input and share rules
+
+**Covers:** EXM-I01 to I05, I08, O06; EXM-T03, T04, and the share rule behind T08.
+
+- [ ] Add `ExpenseName` and `ExpenseDescription`, modeled on the Group values: `UnicodeTextValidator` on the raw text, then `strip()`, limits of 128 and 1024 code points. They are Finance-owned; nothing is shared with Groups beyond the validator.
+- [ ] Add the input conversion as a `DomainObjectFactory` from raw, transport-neutral input to a validated expense input. It collects every field error in one `ValidationErrors`, with request property names and indices.
+- [ ] Use `SplitCalculator` for all share results. Detect index-specific errors (invalid participant ID, duplicate, share out of range) before calling it, so the calculator's remaining issues map to one field each. Check that detection and calculator cannot disagree.
+- [ ] Add the share rule: copy the stored shares if strategy, total and split input are equivalent, otherwise calculate. It takes plain values and no persistence type.
+- [ ] Unit tests, including the shared split corpus and an equal split whose stored remainder distribution differs from the algorithm.
+- [ ] Add `shared::validation` to Finance's `allowedDependencies` and run `ApplicationModuleStructureTests`.
+
+**Suggested commit:** `P4.2-B: Validate expense input and determine shares`
+
+**Gate B:** Human reviews the limits, the field paths and the copy rule.
+
+## Phase C - Actor lookup and participant eligibility
+
+**Covers:** EXM-O03 and O05 (eligibility rules), the parameter-limit rule; parts of EXM-T06, T09, T22.
+
+- [ ] Extend `FinancialActorStore` with a lookup of the states of a set of users in one group, under the port's existing root-lock precondition. The adapter binds the IDs as one array, so the statement does not grow with the request, and issues exactly one query.
+- [ ] Extend `RecordingFinanceStores` accordingly.
+- [ ] Add the participant rule as a pure function: given the required participants, the participants of the preceding version and the actor states, report eligible, not ready or inactive; unknown takes precedence over inactive.
+- [ ] Unit tests for the rule (keep, drop, add again, introduce, other group). `JooqFinancialActorStoreIT`: subset, unknown IDs, another group's actor with the same user ID, empty set, and more than 65535 IDs.
+- [ ] Verify the single statement with `JooqStatementCapture`.
+
+**Suggested commit:** `P4.2-C: Resolve participant eligibility`
+
+**Gate C:** Human reviews the port contract and the eligibility rule against EXM-O05.
+
+## Phase D - HTTP representation
+
+**Covers:** EXM-I03, I04, I06, I07, D2 to D5; the decoding and problem part of EXM-T14 and T21. No route is registered.
+
+- [ ] Add request records with `BigInteger` amounts, so an integer of any size reaches validation as a field error while other tokens fail decoding under the existing strict JSON settings. Both split lists are nullable properties, which lets validation report a wrong list by name.
+- [ ] Add canonical UUID parsing that rejects noncanonical spellings, and decoding of the expected revision through `FinancialRevisionCodec`. Values that belong to the path are rejected at once; all others travel in the command and are reported after the membership check (EXM-A04).
+- [ ] Add the typed operation failures and their mapping to `ProblemDetail`: fixed texts without request detail, codes and statuses exactly as in the specification, and the attestation challenge with a stable requirement ID and `path_affine`.
+- [ ] Add `ExpenseMutationResult` with the existing revision encoding.
+- [ ] Component test against the application's configured JSON mapper: the frontend's fixture payloads, `1.0`, `1e3`, `"1000"`, huge integers, `null` elements, unknown fields, missing lists. This is where the strict settings are confirmed for `BigInteger`; if they do not hold, the fix is proposed before it is made, because the settings are shared.
+- [ ] Add `groups`, `shared::claims` and `shared::web` to `allowedDependencies` and run `ApplicationModuleStructureTests`.
+
+**Suggested commit:** `P4.2-D: Represent expense mutations over HTTP`
+
+**Gate D:** Human compares codes, statuses and field paths with the [REST contract](../../integration/phase-4-foundation.md#errors-authorization-and-recovery).
+
+## Gate - P4.1b available
+
+Mandatory stop. Phases E to K do not start before all of this holds:
+
+- [ ] P4.1b is merged into `main` and this branch is updated from it; the affected tests of Phases A to D pass again.
+- [ ] The migration still sorts last, and the generated metadata is still fresh.
+- [ ] The merged contract is compared with WRT-01 to WRT-05 one by one. A deviation goes back to the specification before implementation; a missing capability is agreed with its owner and not added locally as a second write path.
+- [ ] Names and package placement for Phases E to G are settled against the merged types.
+
+If P4.1b's port interface is merged before its adapter, Phase E may start with Unit tests after the human agrees. Its database evidence still waits.
+
+## Phase E - Create
+
+**Covers:** EXM-A01 to A03, A05, O01 to O03, O09, O10; EXM-T05, T06, T22 (creation), and the creation parts of T13 and T14.
+
+- [ ] Add the operation-scoped creation service. Order: caller identity, `requireMember`, input validation, then one `Transactions.executeWrite` segment with `lockExisting`, readiness, open state, caller actor, participants, `advanceRevision`, and P4.1b's append.
+- [ ] Extract the steps shared with Phase F (admission and lock, state, caller actor) into one collaborator, so the order of checks exists once.
+- [ ] Generate the key with `uuidv7()` once in the segment, through the port agreed at the gate.
+- [ ] Unit tests with recording stores: order of checks, exactly one advancement, no write before all checks pass, no effect on every rejection.
+- [ ] Integration tests for rejections and other-group actors; E2E tests for committed creations, all three rows at one revision; creation with at least 13108 participants.
+- [ ] Extend `FinanceTestFixture` with expense, allocation and journal seeds and whole-state comparison.
+- [ ] Add `identity` to `allowedDependencies`.
+
+**Suggested commit:** `P4.2-E: Create expenses`
+
+**Gate E:** Human reviews the transaction protocol and the order of checks.
+
+## Phase F - Correct and remove
+
+**Covers:** EXM-O04 to O09, and A05, O01, O02, O10 for both operations; EXM-T07 to T12 and the remaining parts of T13 and T14.
+
+- [ ] Add the correction service: latest version, not found, payer, expected revision, participants, shares by the Phase B rule, append with `update`.
+- [ ] Add the removal service: same checks without participant eligibility, complete copy marked as deleted, append with `delete`.
+- [ ] Unit tests for precedence, including a removed expense with a stale revision and a non-payer with a stale revision.
+- [ ] Integration tests for payer and revision rules and copied shares; E2E tests for correction sequences, former participants across several versions, and removal. All seed expenses directly and do not use the creation service.
+
+**Suggested commit:** `P4.2-F: Correct and remove expenses`
+
+**Gate F:** Human reviews the former-participant cases, the copy of shares, and terminal removal.
+
+## Phase G - Routes
+
+**Covers:** EXM-A01 to A04, the HTTP contract; EXM-T20, T21, T23.
+
+- [ ] Add the controller with the three routes. It decodes, dispatches one operation through `OperationIngressDispatcher` and maps the result; the routes require the verified IAM bearer through `@ApiAccess`.
+- [ ] HTTP E2E with real credentials and a Group-issued attestation: each missing or mismatched credential, the challenge with acquisition and replay, and the proof that a challenged request had no effect. Reuse the fixtures of `GroupAuthorizationHttpTests` and `GroupAttestationE2E`.
+- [ ] HTTP tests for success bodies, `Location`, cache headers, each domain code, and the adversarial inputs at route level.
+- [ ] Assert that responses before admission are identical for existing, missing and provisioning groups.
+- [ ] Run the module structure tests.
+
+**Suggested commit:** `P4.2-G: Expose expense mutations over HTTP`
+
+**Gate G:** Human reviews authorization, non-disclosure and the wire contract.
+
+## Phase H - Concurrency and failure evidence
+
+**Covers:** Concurrency and consistency; EXM-T15 to T19.
+
+- [ ] Concurrency E2E with observed lock waits (`PostgresLockWaits`) instead of sleeps: same-expense corrections, correction against removal, two expenses of one group, two groups, and creation against membership removal in both orders through the real projection service.
+- [ ] Failure E2E: test-only triggers, created by the migration role in the disposable database, fail the insert into each of the three tables; a further case fails directly after `advanceRevision`. Each case checks the complete committed state and that the next success uses the same revision. No production test hook is added.
+- [ ] Commit failure E2E at the service boundary with `CommitFailures`, which affects only the thread that arms it: no success result and exactly one attempt. A deferred constraint trigger in the disposable database fails a real commit behind the HTTP route: generic `500` without internal detail.
+- [ ] Run the new classes with several workers to expose fixture races.
+
+**Suggested commit:** `P4.2-H: Verify expense mutation concurrency and atomicity`
+
+**Gate H:** Human reviews whether each test would fail if the guarantee were broken.
+
+## Phase I - Aggregate acceptance
+
+- [ ] Agent reviews the complete branch against the specification and the [review checklist](../../../../.agents/skills/engineering-quality/references/review-checklist.md), resolves findings and records them here.
+- [ ] Maintainer runs the full Unit, Integration and E2E suites, or accepts the CI results on the branch head, and records which.
+- [ ] Maintainer runs `cd deploy && ./scripts/test-compose.sh` on the integrated revision and records revision and result. The smoke does not exercise expense mutations (Q5).
+- [ ] Maintainer performs the six manual scenarios of the [acceptance gate](specification.md#acceptance-gate). The agent prepares the requests and SQL queries as a runbook in this directory beforehand.
+- [ ] Maintainer accepts the implementation behavior.
+
+## Phase J - Documentation
+
+- [ ] [Persistence architecture](../../../architecture/persistence.md): payment domains, the expense mutation protocol, and removal of the statement that no application code writes the tables, in agreement with what P4.1b documented.
+- [ ] [Phase 4 foundation](../../integration/phase-4-foundation.md): status line (Q6), implemented migration and provider status of the mutation routes.
+- [ ] [Domain model](../../../data-model-design.md) and [security design](../../../stack/security.md): implementation status, including Finance as the first production consumer of attestations, with P4.5 still open.
+- [ ] Search for further statements that describe expense mutations or the monetary migration as future work, including the [Phase 3 foundation](../../integration/phase-3-foundation.md).
+- [ ] Validate links, headings and whitespace; record the self-review.
+
+**Suggested commit:** `P4.2-J: Document expense mutations`
+
+**Gate J:** Human reviews the documentation against the implemented behavior.
+
+## Phase K - Independent review and merge
+
+- [ ] Independent agent review of the complete merge request; findings resolved or justified, affected checks repeated.
+- [ ] Update from `main`; check migration order, generated metadata and CI again.
+- [ ] Hand over to the P4.4c, P4.5 and P5.1a owners as listed under [Coordination](specification.md#coordination). P4.3 follows from the merged P4.2 with the same maintainer (Q7).
+- [ ] Maintainer authorizes the merge. Only then mark P4.2 and its three subitems complete in a final backlog commit.
+
+## Coverage
+
+| Requirement | Phase |
+| --- | --- |
+| EXM-M01 to M05 | A |
+| EXM-I01, I02, I05, I08 | B |
+| EXM-I03, I04 | B, D |
+| EXM-I06, I07 | D |
+| EXM-A01 to A04 | D, E, G |
+| EXM-A05 | E, F |
+| EXM-O01 to O03, O09, O10 | E, F (O03 eligibility also C) |
+| EXM-O04, O07, O08 | F |
+| EXM-O05 | C, F |
+| EXM-O06 | B, F |
+| WRT-01 to WRT-05 | Gate |
+
+| Test | Phase |
+| --- | --- |
+| EXM-T01, T02 | A |
+| EXM-T03, T04 | B |
+| EXM-T05, T06 | E (T06 lookup also C) |
+| EXM-T07 to T12 | F (T08 rule also B, T09 rule also C) |
+| EXM-T13 | E, F |
+| EXM-T14 | D, E, F |
+| EXM-T15 to T19 | H |
+| EXM-T20, T23 | G |
+| EXM-T21 | D, G |
+| EXM-T22 | C, E |
+
+## Risks
+
+| Risk | Handling |
+| --- | --- |
+| P4.1b takes long or differs from WRT-01 to WRT-05 | Early agreement; mandatory comparison at the gate; nothing before it depends on P4.1b types. |
+| P4.1b's tests use amounts above the new bound | Inform its owner now; whichever branch merges second adapts its fixtures. |
+| Another migration merges first | Check the version at the gate and in Phase K; generate from a disposable database. |
+| P4.3 starts only after P4.2, so a delay at the P4.1b gate also delays P4.3 | Accepted by the maintainer (Q7); P4.4c and P5.2, which need P4.3, are told if the gate is delayed. |
+| Long-lived branch while waiting | Update from `main` regularly; Phases A to D are small and separately reviewed. |
+| The strict JSON settings do not cover `BigInteger` as expected | Tested first in Phase D; a change to shared settings needs approval. |
+
+## Decisions
+
+| ID | Question | Decision (2026-11-30) |
+| --- | --- | --- |
+| PQ1 | Is Phase A merged early as its own merge request? | No. P4.2 stays on one branch. P4.3 does not need it earlier, because it follows P4.2 (Q7). |
+| PQ2 | Do Phases B to D start before P4.1b is available? | Yes, after Phase A. The gate after Phase D is binding; nothing beyond it starts early except under the exception stated there. |
+
+## Phase records
+
+Each phase adds its baseline, results, exact commands and outcomes, self-review findings with their resolution, and outstanding checks here.

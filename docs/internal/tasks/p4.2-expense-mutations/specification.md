@@ -1,6 +1,6 @@
 # P4.2 - Expense mutation operations and HTTP API: specification
 
-**Status:** Approved by the maintainer (2026-11-30), including the [decisions on Q1 to Q6](#decided). No code is implemented. Work that needs P4.1b waits for that task and for its owner's agreement on the [required write capability](#required-write-capability). **Scope:** [P4.2](../backlog.md#phase-4---expenses-history-and-balances-vertical-slice) as one task on one branch: the constituent bounds migration, P4.2a (create) and P4.2b (correct and remove). **Shared contract:** the [Phase 4 foundation](../../integration/phase-4-foundation.md) is authoritative for the business rules, the REST representation and the error codes; this specification turns the P4.2 part into verifiable requirements and records the decisions the foundation leaves to the provider. **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md); the implementation plan follows after approval.
+**Status:** Approved by the maintainer (2026-11-30), including the [decisions on Q1 to Q7](#decided). No code is implemented. Work that needs P4.1b waits for that task and for its owner's agreement on the [required write capability](#required-write-capability). **Scope:** [P4.2](../backlog.md#phase-4---expenses-history-and-balances-vertical-slice) as one task on one branch: the constituent bounds migration, P4.2a (create) and P4.2b (correct and remove). **Shared contract:** the [Phase 4 foundation](../../integration/phase-4-foundation.md) is authoritative for the business rules, the REST representation and the error codes; this specification turns the P4.2 part into verifiable requirements and records the decisions the foundation leaves to the provider. **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md); the implementation plan follows after approval.
 
 ## Goal and scope
 
@@ -254,6 +254,7 @@ These follow from the contracts but are not spelled out there. They are approved
 | Q4 | Is there a maximum number of participants per expense? | No business limit. The ingress limits the body to 1 MiB, every participant must be an existing actor, and the parameter-limit rule prevents technical failures. |
 | Q5 | Is the deployed smoke extended with mutation requests? | Not in P4.2, because results cannot be read back through the API before P4.3. The existing smoke runs unchanged; P4.4c adds the Finance workflow. |
 | Q6 | The status lines of the Phase 4 and Phase 5 foundations still say "subject to approval" while the backlog marks P4.0 and P5.0 complete. | The backlog is decisive. The final documentation step corrects the Phase 4 line; the Phase 5 line stays with its owner. |
+| Q7 | How does P4.3 relate to this task? | The maintainer of P4.2 implements P4.3 (a and b) after P4.2, so P4.3 starts from the completed P4.2 and is not developed in parallel. P4.3a still owns revision-bounded read selection; the in-segment latest-version read for writes is WRT-01. |
 
 ### Freshness of membership
 
@@ -267,14 +268,13 @@ A call to `GroupAuthorizationPort.verifyCurrent` before the transaction would ma
 | --- | --- | --- |
 | U1 | Whether any existing database contains expense amounts above the bound, for example manually inserted development data. | No application code can have written them. If one exists, the migration fails by design (EXM-M03) and the row is corrected manually. |
 | U2 | Which migrations merge before this branch, in particular from P5.1a or P4.1b. | Choose the version when implementing and check it again before merging. P5.1a must follow this migration; inform its owner. |
-| U3 | Whether P4.3 is being developed in parallel with its own latest-version query. | Coordinate with its owner: P4.3a owns revision-bounded read selection; the in-segment latest-version read for writes is WRT-01. |
 
 ## Coordination
 
 | Counterpart | Handoff |
 | --- | --- |
 | P4.1b owner | Agreement on WRT-01 to WRT-05 (Q1), and notice when P4.1b is merged. |
-| P4.3a/b owners | Bounded payment domains and regenerated metadata; stored shares and journal entries as their input. |
+| P4.3a/b (same maintainer, after P4.2) | Bounded payment domains and regenerated metadata; stored shares and journal entries as its input (Q7). |
 | P4.4c owner | Implemented error codes, field paths and attestation requirement ID. |
 | P4.5 owner | Division of authorization work (Q2) and the freshness decision for expense mutations (Q2b). |
 | P5.1a owner | Payment domains to reuse for settlements, and migration order. |
