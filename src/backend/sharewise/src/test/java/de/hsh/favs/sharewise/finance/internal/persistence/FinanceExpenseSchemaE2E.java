@@ -43,7 +43,7 @@ class FinanceExpenseSchemaE2E {
      * Immediate predecessor of the P4.1a migration. Deliberate ordering alarm: when another migration
      * is merged before P4.1a's, update this constant (and reset local databases).
      */
-    private static final String LAST_VERSION_BEFORE_P41A = "202611281010";
+    private static final String LAST_VERSION_BEFORE_P41A = "202611281110";
     private static final String P41A_VERSION = "202611281610";
     private static final String MAX = "9223372036854775807";
 
@@ -431,7 +431,6 @@ class FinanceExpenseSchemaE2E {
                 .locations("classpath:db/migration").defaultSchema("flyway").schemas("flyway").outOfOrder(false);
             Flyway baseline = configuration.target(LAST_VERSION_BEFORE_P41A).load();
             baseline.migrate();
-            // Fails when a newer migration lands on main before this one: re-check ordering and this constant.
             assertEquals(MigrationVersion.fromVersion(LAST_VERSION_BEFORE_P41A), baseline.info().current().getVersion());
             try (Connection app = database.connectAsApplication(); Connection migrator = database.connectAsMigrator()) {
                 assertEquals("true", scalar(app, "SELECT (to_regclass('finance.expenses') IS NULL)::text"));
@@ -443,7 +442,8 @@ class FinanceExpenseSchemaE2E {
                 String before = existingState(app);
 
                 Flyway upgraded = configuration.target(P41A_VERSION).load();
-                assertEquals(1, upgraded.migrate().migrationsExecuted);
+                assertEquals(1, upgraded.migrate().migrationsExecuted,
+                    "Re-check LAST_VERSION_BEFORE_P41A if another migration was merged before P4.1a");
                 assertEquals(MigrationVersion.fromVersion(P41A_VERSION), upgraded.info().current().getVersion());
                 upgraded.validate();
 
