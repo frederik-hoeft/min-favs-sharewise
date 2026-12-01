@@ -173,11 +173,13 @@ function GroupWorkspaceOwner({ groupId, children }: { groupId: string; children:
           onEdit={() => {
             if (view !== "overview" || confirmation || operation.isRunning() || !mayLeaveDraft()) return;
             setNotice(null);
+            setFinancialNotice(null);
             setView("edit");
           }}
           onInvitations={() => {
             if (view !== "overview" || confirmation || operation.isRunning() || !mayLeaveDraft()) return;
             setNotice(null);
+            setFinancialNotice(null);
             setView("invitations");
           }}
           onMemberAction={(action, restoreFocus) => {

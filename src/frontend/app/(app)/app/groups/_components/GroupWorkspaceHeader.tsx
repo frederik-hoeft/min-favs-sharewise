@@ -25,6 +25,7 @@ export function GroupWorkspaceHeader({ name, description }: { name: string; desc
 
 function GroupDescription({ text }: { text: string }) {
   const ref = useRef<HTMLParagraphElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
   const id = useId();
   const [expanded, setExpanded] = useState(false);
   const [truncated, setTruncated] = useState(false);
@@ -38,6 +39,10 @@ function GroupDescription({ text }: { text: string }) {
       const lineHeight = Number.parseFloat(getComputedStyle(element).lineHeight);
       const collapsedHeight = expanded && Number.isFinite(lineHeight) ? DESCRIPTION_LINES * lineHeight : element.clientHeight;
       const overflow = element.scrollHeight - collapsedHeight > 1;
+      // Preserve focus before removing a focused expansion control.
+      if (!overflow && toggleRef.current && document.activeElement === toggleRef.current) {
+        element.focus({ preventScroll: true });
+      }
       setTruncated(overflow);
       if (!overflow && expanded) setExpanded(false);
     };
@@ -49,8 +54,8 @@ function GroupDescription({ text }: { text: string }) {
   }, [expanded, text]);
 
   return <Stack gap={4} align="flex-start">
-    <Text ref={ref} id={id} size="sm" c="dimmed" lineClamp={expanded ? undefined : DESCRIPTION_LINES} className={styles.description}>{text}</Text>
-    {truncated && <Anchor component="button" type="button" size="xs" fw={600} aria-expanded={expanded} aria-controls={id}
+    <Text ref={ref} tabIndex={-1} id={id} size="sm" c="dimmed" lineClamp={expanded ? undefined : DESCRIPTION_LINES} className={styles.description}>{text}</Text>
+    {truncated && <Anchor ref={toggleRef} component="button" type="button" size="xs" fw={600} aria-expanded={expanded} aria-controls={id}
       onClick={() => setExpanded(value => !value)}>{expanded ? "Show less" : "Show more"}</Anchor>}
   </Stack>;
 }

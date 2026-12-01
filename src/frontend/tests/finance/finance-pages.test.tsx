@@ -740,6 +740,26 @@ it('discards command feedback when navigation abandons the intended destination'
     expect(screen.queryByText('Expense corrected.')).not.toBeInTheDocument();
 });
 
+it.each([
+    ['Edit details', 'Edit details', 'Cancel'],
+    ['Manage invitation links', 'Invitation links', 'Back to overview'],
+])('discards command feedback when %s replaces the center view without navigation', async (action, heading, returnAction) => {
+    const result = await seed(); detailRoute(result.key); const view = render(page(true)); const user = userEvent.setup(); const dialog = await openRemoval(user);
+    await user.click(within(dialog).getByRole('button', { name: 'Remove expense' })); await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+    path = '/app/groups/view'; search = `id=${GROUP}`; view.rerender(page());
+    expect(await screen.findByRole('heading', { name: 'No expenses yet' })).toBeVisible();
+    expect(screen.getByText('Expense removed.')).toBeVisible();
+    groups.respond('GET', `/api/groups/v1/groups/${GROUP}/invitations`, json(200, { items: [] }));
+    groups.respond('GET', groupPath(), json(200, roster()));
+    await user.click(screen.getByRole('button', { name: action }));
+    expect(await screen.findByRole('heading', { name: heading })).toBeVisible();
+    expect(screen.queryByText('Expense removed.')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: returnAction }));
+    expect(await screen.findByRole('heading', { name: 'No expenses yet' })).toBeVisible();
+    expect(screen.queryByText('Expense removed.')).not.toBeInTheDocument();
+    expect(replace).toHaveBeenCalledOnce();
+});
+
 function balanceRoute(id = GROUP) { path = '/app/groups/view/balances'; search = `id=${id}`; }
 function historyRoute(id = GROUP) { path = '/app/groups/view/history'; search = `id=${id}`; }
 async function attributedExpense(payer: string, participant: string, amount: bigint, groupId = GROUP) {

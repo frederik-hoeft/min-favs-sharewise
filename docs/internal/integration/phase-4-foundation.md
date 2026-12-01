@@ -288,7 +288,7 @@ A correction of that logical expense (with current entity revision 7, even if un
 }
 ```
 
-The mutation result returns the stable logical key and committed revision, not an uncommitted allocation preview. Reload the relevant view to obtain the authoritative version and shares. A subsequent operation may have changed or removed the record; display the returned effective state or handle not found normally. The [P5 workspace contract](phase-5-foundation.md#shared-historical-workspace-and-expense-history) supersedes the P4 cross-request acknowledgment checks as part of P5.4c: keep mutation-response correlation and transient user feedback, but do not validate later projections against retained mutation acknowledgments.
+The mutation result returns the stable logical key and committed revision, not an uncommitted allocation preview. Reload the relevant view to obtain the authoritative version and shares. A subsequent operation may have changed or removed the record; display the returned effective state or handle not found normally. The [P5 workspace contract](phase-5-foundation.md#shared-historical-workspace-and-entity-history) supersedes the P4 cross-request acknowledgment checks in the P5.4 preparation increment: retain operation-local mutation-response correlation and transient user feedback, but do not validate later projections against retained mutation acknowledgments. The preparation increment preserves the P4 wire contract.
 
 ### Example balance projection and revision bounds
 

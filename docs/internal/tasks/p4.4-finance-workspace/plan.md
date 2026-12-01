@@ -4,6 +4,8 @@
 
 **Status:** P4.4a/b are merged following independent review and human merge authorization. The historical checkpoints below record the original mock-backed UI acceptance and task-owner-reported green CI. Phase F/live acceptance remains deferred to P4.4c. P3.3 supplies the revised accounting and REST consumer implementation and the shared version-2 test resource.
 
+**Supersession note:** [P5.4 preparation](../p5.4-finance-workspace/specification.md#2-preparatory-refactoring) supersedes the retained acknowledgment checks described in the historical checkpoints below. The [current frontend architecture](../../../architecture/frontend.md#financial-workspace) owns operation-local correlation and authoritative resource reconciliation; the P4 wire contract is unchanged by preparation.
+
 ## Baseline, delegation and prerequisites
 
 - Supplied source: `min-favs-sharewise-task-p4.4ab-finance-frontend.zip` (975 files), described by the task owner as old main plus the approved P4.4 specification and merged P2.2e. The archive has no Git history. Reconstructed local baseline commit `b1fe784a91c84fdc7e983a44c150e6ffd05df80a`, tree `aa6ce538b9c637714f56e3aa76b2e6c9f9a7d548`, branch `main`; task branch `task/p4.4ab-finance-frontend`. The upstream commit ID is not independently established. The specification in the archive matches the previously delivered specification byte for byte before the M-04 clarification. Preserve the supplied baseline unchanged; do not reapply the previous specification patch.
