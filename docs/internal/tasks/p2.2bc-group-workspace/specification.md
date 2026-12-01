@@ -1,6 +1,6 @@
 # P2.2b/c - Group membership, invitations and workspace
 
-**Supersession note:** The historical local caller-admission and registration-lag rejection policy in this specification is superseded by [P2.2e](../p2.2e-authoritative-iam-lookup/specification.md). See [Group persistence](../../../architecture/persistence.md#group-persistence) for the current contract.
+**Supersession note:** The historical local caller-admission and registration-lag rejection policy in this specification is superseded by [P2.2e](../p2.2e-authoritative-iam-lookup/specification.md). See [Group persistence](../../../architecture/persistence.md#group-persistence) for the current contract. [P5.4 preparation](../p5.4-finance-workspace/specification.md) supersedes the workspace header, description, information disclosure and member role presentation in GW-03; see the [current frontend architecture](../../../architecture/frontend.md) and [design foundation](../../../design/sharewise-design-foundation.md).
 
 **Status:** Approved by the maintainer (November 25, 2026). The [implementation plan](plan.md) and [task-local workflow](workflow.md) are review artifacts, not steady-state architecture. **Backlog:** [P2.2b and P2.2c](../backlog.md).
 

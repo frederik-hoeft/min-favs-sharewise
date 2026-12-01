@@ -129,6 +129,8 @@ The [domain balance formula](../../data-model-design.md#current-balances) reduce
 
 ## API and frontend coordination
 
+**P5 evolution:** The following wire contract describes P4. The [P5 read contract](phase-5-foundation.md#rest-and-frontend-handoffs) replaces the Expense entity revision field with nested change metadata, extends journal entries with compact subject-specific payloads and requires dedicated Expense and Settlement history endpoints. P4.3a and P5.1c coordinate one query provider and a compatible consumer migration. P4 write, accounting, admission and revision semantics remain binding.
+
 The following required wire contract is derived from the approved P4.4a/b consumer specification and its implemented adapter and REST fixtures. P4.2 owns the mutation routes, P4.3a the expense, actor and journal reads, and P4.3b the balance read. These contracts are requirements for provider implementation, not evidence that the providers exist. P4.5 integrates the real authorization policy using the standard challenge protocol. Incompatible changes require shared contract review; P4.4c verifies live conformance. The DTOs describe operation-specific projections rather than persistence rows.
 
 ### Routes and operations
@@ -286,7 +288,7 @@ A correction of that logical expense (with current entity revision 7, even if un
 }
 ```
 
-The mutation result returns the stable logical key and committed revision, not an uncommitted allocation preview. Reload the relevant view to obtain the authoritative version and shares. A subsequent operation may have changed or removed the record; display the returned effective state or handle not found normally. The [P5 workspace contract](phase-5-foundation.md#shared-historical-workspace-and-expense-history) supersedes the P4 cross-request acknowledgment checks as part of P5.4c: keep mutation-response correlation and transient user feedback, but do not validate later projections against retained mutation acknowledgments.
+The mutation result returns the stable logical key and committed revision, not an uncommitted allocation preview. Reload the relevant view to obtain the authoritative version and shares. A subsequent operation may have changed or removed the record; display the returned effective state or handle not found normally. The [P5 workspace contract](phase-5-foundation.md#shared-historical-workspace-and-entity-history) supersedes the P4 cross-request acknowledgment checks in the P5.4 preparation increment: retain operation-local mutation-response correlation and transient user feedback, but do not validate later projections against retained mutation acknowledgments. The preparation increment preserves the P4 wire contract.
 
 ### Example balance projection and revision bounds
 

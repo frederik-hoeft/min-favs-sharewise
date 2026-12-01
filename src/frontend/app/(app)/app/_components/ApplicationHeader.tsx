@@ -3,12 +3,11 @@
 import { Burger } from "@mantine/core";
 import { usePathname } from "next/navigation";
 import { AccountMenu } from "./AccountMenu";
-import type { ReactNode } from "react";
 import { appBreadcrumbs, type AppBreadcrumb } from "./app-routes";
 import styles from "./ApplicationHeader.module.scss";
 import { ResponsiveBreadcrumbs } from "./ResponsiveBreadcrumbs";
 
-export function ApplicationHeader({ opened, toggleNavigation, breadcrumbs, asideControl }: { opened: boolean; toggleNavigation: () => void; breadcrumbs?: AppBreadcrumb[]; asideControl?: ReactNode }) {
+export function ApplicationHeader({ opened, toggleNavigation, breadcrumbs }: { opened: boolean; toggleNavigation: () => void; breadcrumbs?: AppBreadcrumb[] }) {
   const pathname = usePathname();
   const crumbs = breadcrumbs ?? appBreadcrumbs(pathname);
 
@@ -26,7 +25,6 @@ export function ApplicationHeader({ opened, toggleNavigation, breadcrumbs, aside
       />
       <ResponsiveBreadcrumbs key={pathname} crumbs={crumbs} />
       <div className={styles.account}>
-        {asideControl}
         <AccountMenu />
       </div>
     </div>

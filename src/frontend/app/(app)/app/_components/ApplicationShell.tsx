@@ -1,10 +1,9 @@
 "use client";
 
-import { ActionIcon, AppShell, AppShellAside, AppShellHeader, AppShellMain, AppShellNavbar, Container, Drawer, Paper, VisuallyHidden, useMantineTheme } from "@mantine/core";
-import { InfoIcon } from "@phosphor-icons/react";
+import { AppShell, AppShellAside, AppShellHeader, AppShellMain, AppShellNavbar, Container, Drawer, Paper, VisuallyHidden, useMantineTheme } from "@mantine/core";
 import type { AppBreadcrumb } from "./app-routes";
 import { useDisclosure, useMediaQuery } from "@mantine/hooks";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import Link from "next/link";
 import { Brand } from "@/components/brand/Brand";
@@ -30,10 +29,13 @@ interface ApplicationShellProps {
 /** The application owns its shell geometry; public routes keep their separate floating layout. */
 export function ApplicationShell({ children, breadcrumbs, aside, activeGroupId }: ApplicationShellProps) {
   const [mobileOpened, { toggle, close }] = useDisclosure(false);
-  const [asideOpened, { open: openAside, close: closeAside }] = useDisclosure(false);
+  const [drawerOpened, { toggle: toggleDrawer, close: closeAside }] = useDisclosure(false);
+  const [desktopAsideOpened, { toggle: toggleDesktopAside }] = useDisclosure(true);
+  const asideId = useId();
   const [expandedForPath, setExpandedForPath] = useState<string | null>(null);
   const [suppressRailHover, setSuppressRailHover] = useState(false);
   const asideToggle = useRef<HTMLButtonElement>(null);
+  const registerAsideTrigger = useCallback((element: HTMLButtonElement | null) => { asideToggle.current = element; }, []);
   const main = useRef<HTMLElement>(null);
   const pathname = usePathname();
   const railExpanded = expandedForPath === pathname;
@@ -54,10 +56,19 @@ export function ApplicationShell({ children, breadcrumbs, aside, activeGroupId }
   }, [desktop, close]);
 
   const restoreAsideFocus = useCallback((origin: HTMLElement | null) => {
-    const destination = origin?.isConnected && !origin.hasAttribute("disabled") ? origin : asideToggle.current ?? main.current;
+    // Drawer content may still be connected during its exit transition. Never restore focus there.
+    const destination = origin?.isConnected && !origin.hasAttribute("disabled") && !origin.closest('[role="dialog"]') ? origin : asideToggle.current ?? main.current;
     destination?.focus({ preventScroll: true });
   }, []);
-  const asideControls: ShellAsideControls = { dismiss: closeAside, restoreFocus: restoreAsideFocus };
+  const asideControls: ShellAsideControls = {
+    expanded: wide ? desktopAsideOpened : drawerOpened,
+    modal: !wide,
+    panelId: asideId,
+    registerTrigger: registerAsideTrigger,
+    toggle: () => { if (wide) toggleDesktopAside(); else { close(); toggleDrawer(); } },
+    dismiss: closeAside,
+    restoreFocus: restoreAsideFocus,
+  };
 
   function dismissRail() {
     setExpandedForPath(null);
@@ -67,19 +78,18 @@ export function ApplicationShell({ children, breadcrumbs, aside, activeGroupId }
   }
 
   return (
-    <>
+    <ShellAsideControlsContext.Provider value={aside ? asideControls : null}>
       <SkipLink href="#app-main" />
       <AppShell
         layout="alt"
         padding={0}
         withBorder={false}
         header={{ height: "var(--sw-app-header-height)" }}
-        aside={aside ? { width: aside.width ?? "21rem", breakpoint: "lg", collapsed: { mobile: true } } : undefined}
+        aside={aside ? { width: aside.width ?? "21rem", breakpoint: "lg", collapsed: { mobile: true, desktop: !desktopAsideOpened } } : undefined}
         navbar={{ width: { sm: "var(--sw-app-navbar-rail-width)", lg: "var(--sw-app-navbar-width)" }, breakpoint: "sm", collapsed: { mobile: true } }}
       >
         <AppShellHeader className={styles.header} withBorder={false}>
-          <ApplicationHeader opened={mobileOpened} breadcrumbs={breadcrumbs} toggleNavigation={() => { closeAside(); toggle(); }}
-            asideControl={aside && !wide ? <ActionIcon ref={asideToggle} variant="subtle" size="lg" aria-label={aside.label} title={aside.label} aria-expanded={asideOpened} aria-controls="mobile-app-aside" onClick={() => { close(); openAside(); }}><InfoIcon size="1.25rem" aria-hidden="true" /></ActionIcon> : undefined} />
+          <ApplicationHeader opened={mobileOpened} breadcrumbs={breadcrumbs} toggleNavigation={() => { closeAside(); toggle(); }} />
         </AppShellHeader>
         <AppShellNavbar className={styles.navbar} withBorder={false} aria-label="Workspace navigation">
           <Paper
@@ -118,10 +128,10 @@ export function ApplicationShell({ children, breadcrumbs, aside, activeGroupId }
             {children}
           </Container>
         </AppShellMain>
-        {aside && wide ? <AppShellAside className={styles.aside} aria-label={aside.label}><ShellAsideControlsContext.Provider value={asideControls}>{aside.content}</ShellAsideControlsContext.Provider></AppShellAside> : null}
+        {aside && wide && desktopAsideOpened ? <AppShellAside id={asideId} className={styles.aside} aria-label={aside.label}>{aside.content}</AppShellAside> : null}
       </AppShell>
-      {aside && !wide ? <Drawer id="mobile-app-aside" opened={asideOpened} onClose={closeAside} position="right" size="min(23rem, 100vw)" title={aside.label} closeButtonProps={{ "aria-label": `Close ${aside.label.toLowerCase()}` }} overlayProps={{ backgroundOpacity: 0.55, blur: 2 }} classNames={{ content: styles.mobileDrawerContent, header: styles.mobileDrawerHeader }}>
-        <ShellAsideControlsContext.Provider value={asideControls}>{aside.content}</ShellAsideControlsContext.Provider>
+      {aside && !wide ? <Drawer id={asideId} opened={drawerOpened} onClose={closeAside} position="right" size="min(23rem, 100vw)" title={aside.label} closeButtonProps={{ "aria-label": `Close ${aside.label.toLowerCase()}` }} overlayProps={{ backgroundOpacity: 0.55, blur: 2 }} classNames={{ content: styles.mobileDrawerContent, header: styles.mobileDrawerHeader }}>
+        {aside.content}
       </Drawer> : null}
       <Drawer
         opened={mobileOpened}
@@ -147,6 +157,6 @@ export function ApplicationShell({ children, breadcrumbs, aside, activeGroupId }
           <AppNavigation activeGroupId={activeGroupId} onNavigate={close} />
         </nav>
       </Drawer>
-    </>
+    </ShellAsideControlsContext.Provider>
   );
 }

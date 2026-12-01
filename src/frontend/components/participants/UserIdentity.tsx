@@ -12,12 +12,14 @@ export interface UserIdentityProps {
   own?: boolean;
   showSecondaryId?: boolean;
   nameAccessory?: ReactNode;
+  identifierAccessory?: ReactNode;
   wrapName?: boolean;
 }
 
 /** Use the same contextual secondary ID in a list and the corresponding confirmation. */
-export function UserIdentity({ userId, profile, secondaryId = shortUserId(userId), own = false, showSecondaryId = true, nameAccessory, wrapName = false }: UserIdentityProps) {
+export function UserIdentity({ userId, profile, secondaryId = shortUserId(userId), own = false, showSecondaryId = true, nameAccessory, identifierAccessory, wrapName = false }: UserIdentityProps) {
   const name = profile?.status === 'resolved' || profile?.status === 'unavailable' ? profile.displayName : undefined;
+  const identifier = <Text size="xs" c="dimmed" className={styles.identifier} title={userId}><bdi dir="ltr">{secondaryId}</bdi></Text>;
   return <Group wrap="nowrap" gap="sm" align="center" className={styles.identity}>
     <UserAvatar userId={userId} displayName={name} />
     <Stack gap={2} className={styles.label}>
@@ -28,7 +30,7 @@ export function UserIdentity({ userId, profile, secondaryId = shortUserId(userId
         </Text>
         {nameAccessory}
       </div>
-      {showSecondaryId && <Text size="xs" c="dimmed" className={styles.identifier} title={userId}><bdi dir="ltr">{secondaryId}</bdi></Text>}
+      {showSecondaryId && (identifierAccessory === undefined ? identifier : <div className={styles.identifierRow}>{identifier}{identifierAccessory}</div>)}
       {profile?.status === 'unavailable' && name !== undefined && <Text size="xs" c="dimmed">Name may be outdated</Text>}
     </Stack>
   </Group>;

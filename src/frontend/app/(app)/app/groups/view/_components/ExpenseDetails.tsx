@@ -2,9 +2,9 @@
 import { Alert, Anchor, Card, Divider, Group, Stack, Text, Title } from '@mantine/core';
 import { ArrowLeftIcon, ClockCounterClockwiseIcon } from '@phosphor-icons/react';
 import Link from 'next/link';
-import { useRouter, useSearchParams } from 'next/navigation';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { useFinancialAcknowledgment, useGroupAdmissionRevalidation } from '../../_components/group-workspace-context';
+import { useSearchParams } from 'next/navigation';
+import { useCallback, useState } from 'react';
+import { useGroupAdmissionRevalidation } from '../../_components/group-workspace-context';
 import { useFinanceApi } from '@/app/use-finance-api';
 import { isCanonicalUuid } from '@/core/finance/identifiers';
 import type { ExpenseDetail } from '@/core/finance/models';
@@ -32,11 +32,6 @@ function DetailResource({ expenseKey }: { expenseKey: string }) {
     const api = useFinanceApi();
     const load = useCallback((signal: AbortSignal) => api.getExpense(context, expenseKey, signal), [api, context, expenseKey]);
     const resource = useFinanceResource(load);
-    const router = useRouter();
-    const { acknowledgment, publish } = useFinancialAcknowledgment();
-    const [committed] = useState(() => acknowledgment?.key === expenseKey && (acknowledgment.operation === 'created' || acknowledgment.operation === 'corrected') ? acknowledgment : null);
-    useEffect(() => { if (committed) publish(null); }, [committed, publish]);
-    const redirected = useRef(false);
     const revalidate = useGroupAdmissionRevalidation();
     const [denied, setDenied] = useState(false);
     const [removalNotice, setRemovalNotice] = useState<string>();
@@ -51,14 +46,10 @@ function DetailResource({ expenseKey }: { expenseKey: string }) {
             : 'The removal outcome is unknown. Current state has been requested; review it before confirming another removal.');
         void resource.reload();
     }
-    const disappeared = committed && resource.state.status === 'failed' && resource.state.problem.kind === 'finance_expense_not_found';
-    useEffect(() => { if (disappeared && !redirected.current) { redirected.current = true; publish({ ...committed, operation: 'missing' }); router.replace(groupViewHref(context.groupId)); } }, [disappeared, committed, publish, router, context.groupId]);
     if (denied) return <FinanceFailure problem={{ kind: 'denied' }} onRetry={() => {}} />;
-    if (disappeared) return <FinanceLoading label="Returning to expenses…" />;
     if (resource.state.status === 'loading') return <FinanceLoading label="Loading expense…" />;
     if (resource.state.status === 'failed') return <Stack>{resource.state.problem.kind !== 'denied' && removalNotice && <Alert role="alert">{removalNotice}</Alert>}<FinanceFailure problem={resource.state.problem} onRetry={() => void resource.reload()} /></Stack>;
-    if (committed && resource.state.data.expense.revision.compareTo(committed.revision) < 0) return <Stack><Alert role="alert">The write was committed, but the loaded expense is older than its acknowledged version.</Alert><FinanceFailure problem={{ kind: 'unavailable' }} onRetry={() => void resource.reload()} /></Stack>;
-    return <Stack gap="sm">{removalNotice && <Alert role="alert">{removalNotice}</Alert>}{committed && <Alert variant="light" role="status">Expense {committed.operation}.{resource.state.data.expense.revision.compareTo(committed.revision) > 0 ? ' It has changed since your write; the latest committed version is shown.' : ''}</Alert>}<DetailContent data={resource.state.data} reload={() => void resource.reload()} onRemovalFailure={removalFailure} payerDenied={payerDenied} /></Stack>;
+    return <Stack gap="sm">{removalNotice && <Alert role="alert">{removalNotice}</Alert>}<DetailContent data={resource.state.data} reload={() => void resource.reload()} onRemovalFailure={removalFailure} payerDenied={payerDenied} /></Stack>;
 }
 function DetailContent({ data, reload, onRemovalFailure, payerDenied }: { data: ExpenseDetail; reload: () => void; onRemovalFailure: (problem: FinanceProblem) => void; payerDenied: boolean }) {
     const { expense, actors } = data;
