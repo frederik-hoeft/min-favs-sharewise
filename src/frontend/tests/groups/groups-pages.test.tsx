@@ -24,7 +24,11 @@ const WORKSPACE = `${GROUP}/workspace`;
 
 let fake = scriptedClient(true, true);
 // Pages obtain their client from the workspace guard's session facade, as in production; its transport is scripted.
-let runtime: IdentityRuntime = createIdentityRuntime({ fetchImpl: fake.fetchImpl });
+// The shared financial header is independently loaded. Keep its WIP provider response
+// separate from the Group request ledger these tests assert against.
+const groupTestFetch: typeof fetch = (input, init) => String(input).includes('/api/finance/v1/')
+  ? Promise.resolve(problem(409, 'finance_group_not_ready')) : fake.fetchImpl(input, init);
+let runtime: IdentityRuntime = createIdentityRuntime({ fetchImpl: groupTestFetch });
 let search = "";
 const push = vi.fn();
 const replace = vi.fn();
@@ -38,7 +42,7 @@ vi.mock("next/navigation", async (importOriginal) => ({
 
 beforeEach(() => {
   fake = scriptedClient(true, true);
-  runtime = createIdentityRuntime({ fetchImpl: fake.fetchImpl });
+  runtime = createIdentityRuntime({ fetchImpl: groupTestFetch });
   runtime.session.accept(authenticationResponse("group-access-token"));
   search = "";
   push.mockReset();

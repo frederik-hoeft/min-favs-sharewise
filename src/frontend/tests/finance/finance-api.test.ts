@@ -394,3 +394,30 @@ describe('P5 read contract', () => {
         expect((await api.getExpenseHistory(context, second.key)).items).toHaveLength(1);
     });
 });
+
+describe('P5 lifecycle command contract', () => {
+    it('sends an exact zero expected head and correlates the committed successor', async () => {
+        const { fixture, api } = fixtureApi();
+        const result = await api.transition(GROUP, { newState: 'closed', expectedRevision: rev('0') });
+        expect(result).toMatchObject({ groupId: GROUP, state: 'closed', revision: { value: '0000000000000001' } });
+        expect(fixture.requests).toEqual([{ method: 'POST', url: `${base}/transitions`, body: { newState: 'closed', expectedRevision: '0000000000000000' } }]);
+    });
+    it.each([{ groupId: BOB }, { revision: '0000000000000000' }, { revision: '0000000000000002' }, { state: 'open' }])('rejects mismatched transition acknowledgment %j', async delta => {
+        await expect(apiFor({ ...snapshot, state: 'closed', ...delta }).transition(GROUP, { newState: 'closed', expectedRevision: rev('0') })).rejects.toMatchObject({ code: 'invalid_response' });
+    });
+    it('correlates high hexadecimal revisions without loss of precision', async () => {
+        const expectedRevision = FinancialRevision.parse('7ffffffffffffffe');
+        await expect(apiFor({ ...snapshot, revision: '7fffffffffffffff', state: 'closed' }).transition(GROUP, { newState: 'closed', expectedRevision })).resolves.toMatchObject({ revision: { value: '7fffffffffffffff' } });
+        await expect(apiFor({ ...snapshot, revision: '7fffffffffffffff', state: 'closed' }).transition(GROUP, { newState: 'closed', expectedRevision: expectedRevision.successor() })).rejects.toMatchObject({ code: 'invalid_response' });
+    });
+    it.each([
+        ['finance_settlement_not_found', 404], ['finance_settlement_version_conflict', 409], ['finance_settlement_party_required', 403],
+        ['finance_group_archived', 409], ['finance_group_revision_conflict', 409], ['finance_invalid_transition', 409],
+        ['finance_group_unsettled', 409], ['finance_authority_unavailable', 503],
+    ] as const)('classifies only the agreed %s status pair', async (code, status) => {
+        const result = await apiFor({ status, code, title: code }, status).transition(GROUP, { newState: 'closed', expectedRevision: rev('0') }).catch(classifyFinanceProblem);
+        expect(result).toMatchObject({ kind: code });
+        const mismatched = await apiFor({ status: 500, code, title: code }, 500).transition(GROUP, { newState: 'closed', expectedRevision: rev('0') }).catch(classifyFinanceProblem);
+        expect(mismatched).toMatchObject({ kind: 'unavailable' });
+    });
+});

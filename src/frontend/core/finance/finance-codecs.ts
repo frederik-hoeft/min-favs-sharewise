@@ -5,7 +5,7 @@ import { ExpenseAmount } from './expense-amount.ts';
 import { calculateSplit } from './splitting.ts';
 import { validateExpenseMetadata } from './metadata-validation.ts';
 import type { Allocation, ActorList, ActorRef, BalanceView, ExpenseDetail, ExpenseInput, ExpenseList, ExpenseMutationResult,
-    ChangeMetadata, EntityHistorySelection, Settlement, SettlementDetail, SettlementList, ExpenseSummary, FinancialReadContext, FinancialState, JournalEntry, JournalView, Snapshot } from './models/index.ts';
+    ChangeMetadata, EntityHistorySelection, Settlement, SettlementDetail, SettlementList, ExpenseSummary, FinancialReadContext, FinancialState, JournalEntry, JournalView, Snapshot, LifecycleInput } from './models/index.ts';
 
 // Decode the wire representation and correlate the response; the provider owns business invariants.
 function requireThat(condition: unknown, message: string): asserts condition {
@@ -188,4 +188,12 @@ export function encodeExpense(input: ExpenseInput) {
     return input.split.strategy === 'equal'
         ? { ...base, splitStrategy: 'equal' as const, participantIds: [...input.participantIds] }
         : { ...base, splitStrategy: 'fixed' as const, allocations: result.allocations.map(a => ({ participantId: a.participantId, amountMinor: Number(a.amount.amountMinor) })) };
+}
+
+export function decodeLifecycle(value: unknown, groupId: string, input: LifecycleInput): Snapshot {
+    return decode(value, v => {
+        const result = snapshot(v, { groupId, maxRevision: input.expectedRevision.successor() });
+        requireThat(result.state === input.newState, 'Unexpected lifecycle state');
+        return result;
+    });
 }

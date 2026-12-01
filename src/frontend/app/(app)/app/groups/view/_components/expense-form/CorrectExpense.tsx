@@ -1,4 +1,5 @@
 'use client';
+import { writeEligibility } from '@/core/finance/financial-capabilities';
 import { Alert, Anchor, Button, Card, Group, Stack, Text, Title } from '@mantine/core';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -9,7 +10,7 @@ import type { ActorList, ExpenseDetail, ExpenseInput } from '@/core/finance/mode
 import { expenseDetailHref, groupViewHref, parseEntityHistory } from '@/lib/navigation/group-routes';
 import { useGroupAdmissionRevalidation } from '../../../_components/group-workspace-context';
 import { useFinanceCaller, useFinancialReadContext } from '../finance-context';
-import { FinanceFailure, FinanceLoading, WriteEligibilityNotice, writeEligibility } from '../FinanceResourceState';
+import { FinanceFailure, FinanceLoading, WriteEligibilityNotice } from '../FinanceResourceState';
 import { FinanceIdentity, useFinanceIdentities } from '../FinanceIdentity';
 import { useFinanceResource } from '../use-finance-resource';
 import { ExpenseForm } from './ExpenseForm';

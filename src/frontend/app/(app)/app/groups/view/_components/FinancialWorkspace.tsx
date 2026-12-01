@@ -1,7 +1,7 @@
 'use client';
 import { Alert, Anchor, Group, Stack, Text } from '@mantine/core';
 import Link from 'next/link';
-import { createContext, useCallback, useContext, useMemo, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
 import { useFinanceApi } from '@/app/use-finance-api';
 import { FinancialRevision } from '@/core/finance/identifiers';
 import type { JournalView } from '@/core/finance/models';
@@ -14,6 +14,7 @@ import { FinanceFailure, WriteEligibilityNotice } from './FinanceResourceState';
 import { useFinanceResource } from './use-finance-resource';
 import { FinancialTimestamp } from './FinancialTimestamp';
 import { focusJournalRevision } from './JournalTimeline';
+import { FinancialLifecycle } from './FinancialLifecycle';
 
 const HistoricalJournalContext = createContext<Resource<JournalView, FinanceProblem> | null>(null);
 export function useHistoricalJournal() { return useContext(HistoricalJournalContext); }
@@ -27,11 +28,20 @@ export function FinancialWorkspace({ groupId, pathname, query, maxRevision, chil
     if (maxRevision === null) return <Stack><FinanceFailure problem={{ kind: 'finance_invalid_revision' }} onRetry={() => {}} /><Anchor component={Link} href={groupViewHref(groupId)}>Back to current</Anchor></Stack>;
     if (pathname === financeRoutes.history && parseEntityHistory(new URLSearchParams(query)) === null) return <Stack><Alert role="alert" title="Invalid history selection">Select only one valid financial entity.</Alert><Anchor component={Link} href={historyHref(groupId, maxRevision)}>Back to financial history</Anchor></Stack>;
     const mutation = pathname === financeRoutes.create || pathname === financeRoutes.edit;
+    const validDetail = pathname !== financeRoutes.detail || parseEntityHistory(new URLSearchParams(query))?.subject === 'expense';
     const content = <><FinanceSectionNavigation groupId={groupId} pathname={pathname} />{maxRevision !== undefined && mutation
         ? <Stack><WriteEligibilityNotice eligibility="historical" onRetry={() => {}} /><Anchor component={Link} href={groupViewHref(groupId, maxRevision)}>Back to expenses</Anchor></Stack> : children}</>;
     return <FinancialReadContextProvider.Provider value={readContext}>
-        {maxRevision === undefined ? <Stack key="current" gap="md">{content}</Stack> : <HistoricalWorkspace key={token} pathname={pathname} query={query}>{content}</HistoricalWorkspace>}
+        {maxRevision === undefined ? <CurrentWorkspace key="current" route={`${pathname}?${query}`} showLifecycle={!mutation && validDetail}>{content}</CurrentWorkspace> : <HistoricalWorkspace key={token} pathname={pathname} query={query}>{content}</HistoricalWorkspace>}
     </FinancialReadContextProvider.Provider>;
+}
+
+function CurrentWorkspace({ route, showLifecycle, children }: { route: string; showLifecycle: boolean; children: ReactNode }) {
+    const [generation, setGeneration] = useState(0);
+    return <Stack gap="md">
+        {showLifecycle && <FinancialLifecycle key={route} onReconcile={() => setGeneration(value => value + 1)} />}
+        <Stack key={generation} gap="md">{children}</Stack>
+    </Stack>;
 }
 
 function HistoricalWorkspace({ pathname, query, children }: { pathname: string; query: string; children: ReactNode }) {

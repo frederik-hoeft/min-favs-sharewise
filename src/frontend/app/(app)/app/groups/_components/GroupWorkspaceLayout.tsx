@@ -84,12 +84,12 @@ function GroupWorkspaceOwner({ groupId, children }: { groupId: string; children:
     setNoticeRoute(route);
     if (maxRevision !== undefined || financialNotice?.href !== route) setFinancialNotice(null);
   }
-  const draftGuard = useRef<(() => boolean) | null>(null);
+  const draftGuards = useRef(new Set<() => boolean>());
   const registerDraftGuard = useCallback((guard: () => boolean) => {
-    draftGuard.current = guard;
-    return () => { if (draftGuard.current === guard) draftGuard.current = null; };
+    draftGuards.current.add(guard);
+    return () => { draftGuards.current.delete(guard); };
   }, []);
-  const mayLeaveDraft = () => draftGuard.current?.() ?? true;
+  const mayLeaveDraft = () => [...draftGuards.current].every(guard => guard());
   useEffect(() => {
     const click = (event: MouseEvent) => {
       if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || !(event.target instanceof Element)) return;
@@ -97,7 +97,7 @@ function GroupWorkspaceOwner({ groupId, children }: { groupId: string; children:
       if (!(link instanceof HTMLAnchorElement) || (link.target && link.target !== "_self") || link.hasAttribute("download")) return;
       const next = new URL(link.href);
       if (next.pathname === location.pathname && next.search === location.search && next.origin === location.origin) return;
-      if (draftGuard.current && !draftGuard.current()) { event.preventDefault(); event.stopPropagation(); }
+      if (![...draftGuards.current].every(guard => guard())) { event.preventDefault(); event.stopPropagation(); }
     };
     document.addEventListener("click", click, true);
     return () => document.removeEventListener("click", click, true);

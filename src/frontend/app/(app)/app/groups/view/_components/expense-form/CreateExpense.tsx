@@ -1,4 +1,5 @@
 'use client';
+import { writeEligibility } from '@/core/finance/financial-capabilities';
 import { assertUniqueBy } from '@/lib/collections';
 import { Alert, Button, Card, Group, Stack, Text, Title } from '@mantine/core';
 import { useRouter } from 'next/navigation';
@@ -9,7 +10,7 @@ import type { ActorList, ExpenseInput, ExpenseList } from '@/core/finance/models
 import { groupViewHref } from '@/lib/navigation/group-routes';
 import { useGroupAdmissionRevalidation } from '../../../_components/group-workspace-context';
 import { useFinanceCaller, useFinancialReadContext } from '../finance-context';
-import { FinanceFailure, FinanceLoading, WriteEligibilityNotice, writeEligibility } from '../FinanceResourceState';
+import { FinanceFailure, FinanceLoading, WriteEligibilityNotice } from '../FinanceResourceState';
 import { useFinanceResource } from '../use-finance-resource';
 import { ExpenseForm } from './ExpenseForm';
 import { useExpenseWrite } from '../use-expense-write';

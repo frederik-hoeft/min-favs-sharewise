@@ -39,8 +39,8 @@ vi.mock('next/navigation', async importOriginal => ({
     useRouter: () => ({ push, replace, back: vi.fn(), forward: vi.fn(), refresh: vi.fn(), prefetch: vi.fn() }),
 }));
 const groupPath = (id = GROUP) => `/api/groups/v1/groups/${id}/workspace`;
-function roster(id = GROUP) {
-    const value = workspace({ id });
+function roster(id = GROUP, callerRole: 'admin' | 'member' = 'admin') {
+    const value = workspace({ id, callerRole });
     return { ...value, members: value.members.map((member, i) => ({ ...member, userId: [ALICE, BOB, CHARLIE][i] })) };
 }
 function page(detail = false) {
@@ -56,7 +56,7 @@ beforeEach(() => {
     fixture = new FinanceFixture(); groups = scriptedClient(true, true); api = new FinanceApi(createApiClient([], fixture.fetch));
     groups.respond('GET', groupPath(), json(200, roster()));
     path = '/app/groups/view'; search = `id=${GROUP}`; hold = undefined; interceptFinance = undefined; push.mockReset(); replace.mockReset();
-    runtime = createIdentityRuntime({ fetchImpl: (input, init) => String(input).includes('/api/finance/') ? interceptFinance?.(String(input), init) ?? hold ?? fixture.fetch(input, init) : groups.fetchImpl(input, init) });
+    runtime = createIdentityRuntime({ fetchImpl: (input, init) => String(input).includes('/api/finance/') ? interceptFinance?.(String(input), init) ?? (String(input).endsWith('/actors') && !path.endsWith('/expenses/new') && !path.endsWith('/expenses/edit') ? undefined : hold?.then(response => response.clone())) ?? fixture.fetch(input, init) : groups.fetchImpl(input, init) });
     runtime.session.accept(authenticationResponse('finance-access-token'));
     vi.spyOn(window, 'matchMedia').mockImplementation(query => ({ matches: query.includes('min-width'), media: query, onchange: null, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false }));
 });
@@ -149,7 +149,7 @@ describe('P4.4 expense read routes', () => {
         expect(await screen.findByRole('heading', { name: 'Financial access unavailable' })).toBeVisible();
         await waitFor(() => expect(groups.requests.filter(r => r.path === groupPath())).toHaveLength(2));
         expect(screen.getByRole('complementary', { name: 'Group information' })).toBeInTheDocument();
-        expect(fixture.requests).toHaveLength(1);
+        expect(fixture.requests.filter(r => !r.url.endsWith('/actors'))).toHaveLength(1);
     });
     it('treats a missing Finance provider as a non-disclosing denial without losing authorized group information', async () => {
         const missing = vi.fn(async () => json(404, { status: 404, title: 'Not Found' }));
@@ -161,7 +161,7 @@ describe('P4.4 expense read routes', () => {
         expect(screen.getByRole('complementary', { name: 'Group information' })).toBeVisible();
         expect(screen.queryByRole('link', { name: 'Add expense' })).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
-        expect(missing).toHaveBeenCalledOnce();
+        expect(missing).toHaveBeenCalledTimes(2);
     });
     it('clears private workspace information when organizational admission fails', async () => {
         fixture.denied = true; groups.respond('GET', groupPath(), problem(404, 'group_not_found')); render(page());
@@ -589,7 +589,7 @@ describe('P4.4 expense correction', () => {
         expect(signal?.aborted).toBe(true);
         const late = await fixture.fetch(`http://localhost/api/finance/v1/groups/${GROUP}/expenses/${result.key}`);
         await act(async () => pending.resolve(late));
-        expect(actorsFetch).not.toHaveBeenCalled();
+        expect(actorsFetch).toHaveBeenCalledOnce(); // current Balances header, not the abandoned correction
         expect(replace).not.toHaveBeenCalled();
         expect(screen.getByRole('list', { name: 'Group balances' })).toBeVisible();
         expect(screen.queryByRole('button', { name: 'Rebase my draft' })).not.toBeInTheDocument();
@@ -617,7 +617,7 @@ describe('P4.4 expense correction', () => {
     it.each(['inactive', 'closed', 'archived'] as const)('does not expose a correction form when %s', async state => {
         const result = await seed(); if (state === 'inactive') fixture.setActor(ALICE, 'inactive'); else fixture.setState(state);
         editRoute(result.key); render(page());
-        expect(await screen.findByText(state === 'inactive' ? /financial actor is inactive/ : /financial group is read-only/)).toBeVisible();
+        expect(await screen.findByText(state === 'inactive' ? /financial actor is inactive/ : /Expenses are read-only in this financial group/)).toBeVisible();
         expect(screen.queryByRole('textbox', { name: /^Name/ })).not.toBeInTheDocument();
     });
     it('clears protected draft and committed versions after admission denial', async () => {
@@ -1039,4 +1039,105 @@ it('suppresses an earlier bounded response and shares metadata across a same-bou
     await userEvent.setup().click(screen.getByRole('link', { name: 'Show in history' }));
     expect(within(list).getByText('Revision 2').closest('[tabindex="-1"]')).toHaveFocus();
     expect(fixture.requests.filter(r => r.url.endsWith('/history?maxRevision=0000000000000002'))).toHaveLength(calls);
+});
+
+describe('P5 financial lifecycle', () => {
+    async function confirmTransition(user: ReturnType<typeof userEvent.setup>, name: string) {
+        await user.click(await screen.findByRole('button', { name: 'Financial lifecycle actions' }));
+        await user.click(await screen.findByRole('menuitem', { name }));
+        return screen.findByRole('dialog', { name: `${name}?` });
+    }
+    it('closes, reopens and archives an empty group, refreshing the active projection', async () => {
+        render(page()); const user = userEvent.setup();
+        let dialog = await confirmTransition(user, 'Close financial group');
+        expect(dialog).toHaveTextContent('Expected financial revision: 0');
+        await user.click(within(dialog).getByRole('button', { name: 'Close financial group' }));
+        expect(await screen.findByText('Financial group closed.')).toBeVisible();
+        await waitFor(() => expect(screen.queryByRole('link', { name: 'Add expense' })).not.toBeInTheDocument());
+        dialog = await confirmTransition(user, 'Reopen financial group');
+        await user.click(within(dialog).getByRole('button', { name: 'Reopen financial group' }));
+        expect(await screen.findByText('Financial group reopened.')).toBeVisible();
+        expect(await screen.findByRole('link', { name: 'Add expense' })).toBeVisible();
+        dialog = await confirmTransition(user, 'Archive financial group');
+        expect(dialog).toHaveTextContent('Archiving is permanent.');
+        expect(dialog).toHaveTextContent('Observed remaining to settle: €0.00');
+        await user.click(within(dialog).getByRole('button', { name: 'Archive financial group' }));
+        expect(await screen.findByText('Financial group archived.')).toBeVisible();
+        expect(await screen.findByText('All financial records are read-only.')).toBeVisible();
+        expect(screen.queryByRole('button', { name: 'Financial lifecycle actions' })).not.toBeInTheDocument();
+        expect(fixture.requests.filter(r => r.url.endsWith('/transitions')).map(r => r.body)).toEqual([
+            { newState: 'closed', expectedRevision: '0000000000000000' },
+            { newState: 'open', expectedRevision: '0000000000000001' },
+            { newState: 'archived', expectedRevision: '0000000000000002' },
+        ]);
+    });
+    it.each(['inactive', null] as const)('does not offer lifecycle actions for actor %s', async status => {
+        fixture.setActor(ALICE, status); render(page());
+        expect(await screen.findByText('Expenses and settlements can be changed.')).toBeVisible();
+        expect(screen.queryByRole('button', { name: 'Financial lifecycle actions' })).not.toBeInTheDocument();
+    });
+    it('does not offer lifecycle actions to a nonadministrator', async () => {
+        groups = scriptedClient(true, true); groups.respond('GET', groupPath(), json(200, roster(GROUP, 'member')));
+        render(page()); expect(await screen.findByText('Expenses and settlements can be changed.')).toBeVisible();
+        expect(screen.queryByRole('button', { name: 'Financial lifecycle actions' })).not.toBeInTheDocument();
+    });
+    it('does not offer lifecycle actions in historical mode at the explicit head', async () => {
+        search += '&maxRevision=0000000000000000'; render(page());
+        expect(await screen.findByText('Initial financial state')).toBeVisible();
+        expect(screen.queryByRole('button', { name: 'Financial lifecycle actions' })).not.toBeInTheDocument();
+        expect(fixture.requests.filter(r => r.url.endsWith('/actors'))).toHaveLength(0);
+    });
+    it('uses the reviewed head, reports a conflict and never automatically resubmits', async () => {
+        render(page()); const user = userEvent.setup(); const dialog = await confirmTransition(user, 'Close financial group');
+        await seed(); await user.click(within(dialog).getByRole('button', { name: 'Close financial group' }));
+        expect(await screen.findByText(/financial group changed. Review/)).toBeVisible();
+        expect(await screen.findByRole('link', { name: /Dinner/ })).toBeVisible();
+        expect(fixture.requests.filter(r => r.url.endsWith('/transitions'))).toHaveLength(1);
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    it('shows an unsettled archive rejection with a link to balances', async () => {
+        await api.createExpense(GROUP, { name: 'Outstanding', description: null, total: new Money(BigInt(1000)), participantIds: [BOB], split: { strategy: 'equal' } });
+        fixture.setActor(BOB, 'inactive'); render(page()); const user = userEvent.setup(); const dialog = await confirmTransition(user, 'Archive financial group');
+        expect(dialog).toHaveTextContent('Observed remaining to settle: €10.00');
+        await user.click(within(dialog).getByRole('button', { name: 'Archive financial group' }));
+        expect(await screen.findByText(/cannot be archived while balances remain unsettled/)).toBeVisible();
+        expect(screen.getByRole('link', { name: 'View balances' })).toHaveAttribute('href', `/app/groups/view/balances?id=${GROUP}`);
+    });
+    it('distinguishes fresh authority unavailability from permission denial', async () => {
+        fixture.authorityUnavailable = true; render(page()); const user = userEvent.setup(); const dialog = await confirmTransition(user, 'Archive financial group');
+        await user.click(within(dialog).getByRole('button', { name: 'Archive financial group' }));
+        expect(await screen.findByText(/Current administrator authority could not be verified/)).toBeVisible();
+        expect(await screen.findByRole('button', { name: 'Financial lifecycle actions' })).toBeVisible();
+    });
+    it('reconciles an uncertain committed transition without replay', async () => {
+        fixture.loseNextMutationResponse = true; render(page()); const user = userEvent.setup(); const dialog = await confirmTransition(user, 'Close financial group');
+        await user.click(within(dialog).getByRole('button', { name: 'Close financial group' }));
+        expect(await screen.findByText(/transition outcome is unknown/)).toBeVisible();
+        expect(await screen.findByText('Expenses are read-only. Settlements remain available.')).toBeVisible();
+        expect(fixture.requests.filter(r => r.url.endsWith('/transitions'))).toHaveLength(1);
+    });
+    it('treats a malformed successful acknowledgment as uncertain and never replays', async () => {
+        render(page()); const user = userEvent.setup(); const dialog = await confirmTransition(user, 'Close financial group');
+        const post = vi.fn(async () => json(200, { groupId: GROUP, state: 'closed', revision: '0000000000000002' }));
+        interceptFinance = (url, init) => url.endsWith('/transitions') && init?.method === 'POST' ? post() : undefined;
+        await user.click(within(dialog).getByRole('button', { name: 'Close financial group' }));
+        expect(await screen.findByText(/transition outcome is unknown/)).toBeVisible();
+        expect(await screen.findByText('Expenses and settlements can be changed.')).toBeVisible();
+        expect(post).toHaveBeenCalledOnce();
+    });
+    it('suppresses transition controls after a terminal authorization rejection', async () => {
+        fixture.administrator = false; groups.respond('GET', groupPath(), json(200, roster())); render(page());
+        const user = userEvent.setup(); const dialog = await confirmTransition(user, 'Close financial group');
+        await user.click(within(dialog).getByRole('button', { name: 'Close financial group' }));
+        expect(await screen.findByText('You no longer have permission for this transition.')).toBeVisible();
+        await waitFor(() => expect(groups.requests.filter(r => r.path === groupPath())).toHaveLength(2));
+        expect(screen.queryByRole('button', { name: 'Financial lifecycle actions' })).not.toBeInTheDocument();
+        expect(fixture.requests.filter(r => r.url.endsWith('/transitions'))).toHaveLength(1);
+    });
+    it('cancels confirmation without a mutation and restores focus', async () => {
+        render(page()); const user = userEvent.setup(); const dialog = await confirmTransition(user, 'Archive financial group');
+        await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+        expect(fixture.requests.filter(r => r.url.endsWith('/transitions'))).toHaveLength(0);
+        expect(await screen.findByRole('button', { name: 'Financial lifecycle actions' })).toHaveFocus();
+    });
 });

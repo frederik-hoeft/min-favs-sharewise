@@ -1,8 +1,8 @@
 import type { ApiClient } from '@/lib/api';
 import { FinancialRevision, isCanonicalUuid } from './identifiers.ts';
-import { decodeActors, decodeBalances, decodeExpense, decodeExpenses, decodeHistory, decodeMutation, decodeSettlement, decodeSettlements, encodeExpense } from './finance-codecs.ts';
+import { decodeActors, decodeBalances, decodeExpense, decodeExpenses, decodeHistory, decodeLifecycle, decodeMutation, decodeSettlement, decodeSettlements, encodeExpense } from './finance-codecs.ts';
 import type { ActorList, BalanceView, CorrectExpenseInput, ExpenseDetail, ExpenseInput, ExpenseList,
-    ExpenseMutationResult, FinancialReadContext, JournalView, SettlementList, SettlementDetail } from './models/index.ts';
+    ExpenseMutationResult, FinancialReadContext, JournalView, SettlementList, SettlementDetail, LifecycleInput, Snapshot } from './models/index.ts';
 
 function groupPath(groupId: string): string {
     if (!isCanonicalUuid(groupId)) throw new RangeError('Invalid group UUID');
@@ -49,6 +49,10 @@ export class FinanceApi {
     }
     async getHistory(context: FinancialReadContext, signal?: AbortSignal): Promise<JournalView> {
         return decodeHistory(await this.client.get<unknown>(bounded(`${groupPath(context.groupId)}/history`, context), { expectedStatus: 200, signal }), context);
+    }
+    async transition(groupId: string, input: LifecycleInput, signal?: AbortSignal): Promise<Snapshot> {
+        const body = { newState: input.newState, expectedRevision: FinancialRevision.parse(input.expectedRevision.value).value };
+        return decodeLifecycle(await this.client.post<unknown>(`${groupPath(groupId)}/transitions`, body, { expectedStatus: 200, signal }), groupId, input);
     }
     async listSettlements(context: FinancialReadContext, signal?: AbortSignal): Promise<SettlementList> {
         return decodeSettlements(await this.client.get<unknown>(bounded(`${groupPath(context.groupId)}/settlements`, context), { expectedStatus: 200, signal }), context);

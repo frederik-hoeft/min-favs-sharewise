@@ -1,4 +1,5 @@
 'use client';
+import { writeEligibility } from '@/core/finance/financial-capabilities';
 import { assertUniqueBy } from '@/lib/collections';
 import { Button, Card, Group, Paper, Stack, Text, TextInput, Title, VisuallyHidden } from '@mantine/core';
 import { MagnifyingGlassIcon, CaretRightIcon, PlusIcon } from '@phosphor-icons/react';
@@ -9,7 +10,7 @@ import { expenseCreateHref, expenseDetailHref } from '@/lib/navigation/group-rou
 import type { ExpenseList } from '@/core/finance/models';
 import { useFinanceIdentities } from './FinanceIdentity';
 import { useFinanceCaller, useFinancialReadContext } from './finance-context';
-import { FinanceFailure, FinanceLoading, writeEligibility, WriteEligibilityNotice } from './FinanceResourceState';
+import { FinanceFailure, FinanceLoading, WriteEligibilityNotice } from './FinanceResourceState';
 import { useFinanceResource } from './use-finance-resource';
 import { CompactUserIdentity } from '@/components/participants/CompactUserIdentity';
 import styles from './finance.module.scss';

@@ -20,3 +20,4 @@ export type { SplitIssue } from './SplitIssue.ts';
 export type { SplitResult } from './SplitResult.ts';
 export type { ChangeMetadata, VersionedFinancialEntity } from './ChangeMetadata.ts';
 export type { Settlement, SettlementList, SettlementDetail } from './Settlement.ts';
+export type { LifecycleInput } from './LifecycleInput.ts';

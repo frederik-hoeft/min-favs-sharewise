@@ -1,4 +1,5 @@
 'use client';
+import { writeEligibility } from '@/core/finance/financial-capabilities';
 import { Alert, Anchor, Card, Divider, Group, Stack, Text, Title } from '@mantine/core';
 import { ArrowLeftIcon } from '@phosphor-icons/react';
 import Link from 'next/link';
@@ -14,7 +15,7 @@ import { FinanceAllocationList } from './FinanceAllocationList';
 import { groupViewHref, historyHref, parseEntityHistory } from '@/lib/navigation/group-routes';
 import { FinanceIdentity, useFinanceIdentities } from './FinanceIdentity';
 import { useFinanceCaller, useFinancialReadContext } from './finance-context';
-import { FinanceFailure, FinanceLoading, WriteEligibilityNotice, writeEligibility } from './FinanceResourceState';
+import { FinanceFailure, FinanceLoading, WriteEligibilityNotice } from './FinanceResourceState';
 import { useFinanceResource } from './use-finance-resource';
 import styles from './finance.module.scss';
 import { FinancialTimestamp } from './FinancialTimestamp';
