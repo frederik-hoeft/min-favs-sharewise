@@ -4,12 +4,12 @@ import { useRouter } from 'next/navigation';
 import type { ExpenseMutationResult } from '@/core/finance/models';
 import { expenseDetailHref, groupViewHref } from '@/lib/navigation/group-routes';
 import { useExclusiveOperation, type OperationOutcome } from '@/lib/hooks/use-exclusive-operation';
-import { useFinancialAcknowledgment } from '../../_components/group-workspace-context';
+import { usePublishFinancialSuccess } from '../../_components/group-workspace-context';
 
 /** A write remains exclusive through its committed acknowledgment and route transition. */
 export function useExpenseWrite() {
     const router = useRouter();
-    const { publish } = useFinancialAcknowledgment();
+    const publish = usePublishFinancialSuccess();
     const completed = useRef(false);
     const [navigating, setNavigating] = useState(false);
     const operation = useExclusiveOperation<'submit' | 'reload'>();
@@ -29,8 +29,9 @@ export function useExpenseWrite() {
     function commit(result: ExpenseMutationResult, kind: 'created' | 'corrected' | 'removed') {
         completed.current = true;
         setNavigating(true);
-        publish({ key: result.key, revision: result.revision, operation: kind });
-        router.replace(kind === 'removed' ? groupViewHref(result.groupId) : expenseDetailHref(result.groupId, result.key));
+        const href = kind === 'removed' ? groupViewHref(result.groupId) : expenseDetailHref(result.groupId, result.key);
+        publish({ href, message: `Expense ${kind}.` });
+        router.replace(href);
     }
     return { completed, navigating, operation, startRecoveryRead, commit };
 }

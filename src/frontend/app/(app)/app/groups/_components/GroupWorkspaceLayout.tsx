@@ -8,7 +8,7 @@ import { classifyGroupProblem, isGroupId, type GroupProblem, type GroupWorkspace
 import { ApplicationShell } from "../../_components/ApplicationShell";
 import { useShellAsideControls } from "../../_components/shell-aside-context";
 import { appBreadcrumbs, groupRoutes, groupViewHref } from "../../_components/app-routes";
-import { GroupWorkspaceContext, GroupAdmissionContext, GroupDraftGuardContext, FinancialAcknowledgmentContext, type FinancialAcknowledgment } from "./group-workspace-context";
+import { GroupWorkspaceContext, GroupAdmissionContext, GroupDraftGuardContext, FinancialSuccessContext, type FinancialSuccessNotice } from "./group-workspace-context";
 import { InvitationManagement } from "./InvitationManagement";
 import { GroupEditor } from "./GroupEditor";
 import { GroupInformationPanel } from "./GroupInformationPanel";
@@ -72,7 +72,14 @@ function GroupWorkspaceOwner({ groupId, children }: { groupId: string; children:
   const canceledFocus = useRef<(() => void) | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [left, setLeft] = useState(false);
-  const [acknowledgment, setAcknowledgment] = useState<FinancialAcknowledgment | null>(null);
+  const route = `${path}?${useSearchParams().toString()}`;
+  const [noticeRoute, setNoticeRoute] = useState(route);
+  const [financialNotice, setFinancialNotice] = useState<FinancialSuccessNotice | null>(null);
+  // Retain feedback only for the intended destination, never for a later unrelated visit.
+  if (route !== noticeRoute) {
+    setNoticeRoute(route);
+    if (financialNotice?.href !== route) setFinancialNotice(null);
+  }
   const draftGuard = useRef<(() => boolean) | null>(null);
   const registerDraftGuard = useCallback((guard: () => boolean) => {
     draftGuard.current = guard;
@@ -154,7 +161,7 @@ function GroupWorkspaceOwner({ groupId, children }: { groupId: string; children:
     <GroupWorkspaceContext.Provider value={workspace}>
     <GroupAdmissionContext.Provider value={revalidateAdmission}>
     <GroupDraftGuardContext.Provider value={registerDraftGuard}>
-    <FinancialAcknowledgmentContext.Provider value={{ acknowledgment, publish: setAcknowledgment }}>
+    <FinancialSuccessContext.Provider value={setFinancialNotice}>
       <ApplicationShell activeGroupId={groupId} breadcrumbs={breadcrumbs} aside={{
         label: "Group information",
         content: <GroupWorkspaceAside
@@ -183,6 +190,7 @@ function GroupWorkspaceOwner({ groupId, children }: { groupId: string; children:
         <Stack gap="xl">
           <Title order={1} className={styles.wrap}>{group.name}</Title>
           {status}
+          {view === "overview" && financialNotice?.href === route && <Alert variant="light" role="status">{financialNotice.message}</Alert>}
           {editing && group.callerRole === "admin" ? <GroupEditor
             group={group}
             onCancel={() => setView("overview")}
@@ -215,7 +223,7 @@ function GroupWorkspaceOwner({ groupId, children }: { groupId: string; children:
           }}
         /> : null}
       </ApplicationShell>
-    </FinancialAcknowledgmentContext.Provider>
+    </FinancialSuccessContext.Provider>
     </GroupDraftGuardContext.Provider>
     </GroupAdmissionContext.Provider>
     </GroupWorkspaceContext.Provider>
