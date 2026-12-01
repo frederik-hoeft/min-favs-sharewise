@@ -1,7 +1,7 @@
 "use client";
 
 import { assertUniqueBy } from '@/lib/collections';
-import { Alert, Stack, Title } from "@mantine/core";
+import { Alert, Stack } from "@mantine/core";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { classifyGroupProblem, isGroupId, type GroupProblem, type GroupWorkspace } from "@/core/groups";
@@ -19,7 +19,7 @@ import { useExclusiveOperation } from "@/lib/hooks/use-exclusive-operation";
 import { useGroupsApi } from "@/app/use-groups-api";
 import { useGroupDirectory } from "../../_components/group-directory-context";
 import { useGroupResource } from "@/app/use-group-resource";
-import styles from "./GroupInformationPanel.module.scss";
+import { GroupWorkspaceHeader } from "./GroupWorkspaceHeader";
 import { useUserProfiles } from "@/app/use-user-profiles";
 import { FinanceSectionNavigation } from "../view/_components/FinanceSectionNavigation";
 import { disambiguateUserIds } from "@/components/participants/user-presentation";
@@ -188,7 +188,7 @@ function GroupWorkspaceOwner({ groupId, children }: { groupId: string; children:
         />,
       }}>
         <Stack gap="xl">
-          <Title order={1} className={styles.wrap}>{group.name}</Title>
+          <GroupWorkspaceHeader name={group.name} description={group.description} />
           {status}
           {view === "overview" && financialNotice?.href === route && <Alert variant="light" role="status">{financialNotice.message}</Alert>}
           {editing && group.callerRole === "admin" ? <GroupEditor
