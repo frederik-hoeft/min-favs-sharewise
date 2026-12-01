@@ -9,7 +9,7 @@ import java.util.List;
  * Untrusted expense content as sent by a client, independent of the transport. Every value may be
  * missing or invalid, and lists may contain {@code null} elements; their order is the request order.
  */
-record ExpenseInput(
+public record ExpenseInput(
         String name,
         String description,
         BigInteger totalAmountMinor,
@@ -17,12 +17,12 @@ record ExpenseInput(
         List<String> participantIds,
         List<Share> allocations) {
 
-    ExpenseInput {
+    public ExpenseInput {
         participantIds = immutableCopy(participantIds);
         allocations = immutableCopy(allocations);
     }
 
-    record Share(String participantId, BigInteger amountMinor) {
+    public record Share(String participantId, BigInteger amountMinor) {
     }
 
     /** {@link List#copyOf} would reject the {@code null} elements that validation has to report. */

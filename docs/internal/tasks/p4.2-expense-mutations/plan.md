@@ -1,6 +1,6 @@
 # P4.2 - Expense mutation operations and HTTP API: implementation plan
 
-**Status:** Approved by the maintainer (2026-11-30). Phases A to C are complete and approved; see the [phase records](#phase-records). Phases A to D may proceed, and work stops at the [P4.1b gate](#gate---p41b-available). Follows the approved [specification](specification.md). Checkboxes denote verified and human-approved work, not merely written code. The [AI development workflow](../../../development/ai-development-workflow.md) applies in its default human-gated form; no autonomous execution is authorized.
+**Status:** Approved by the maintainer (2026-11-30). Phases A to D are complete and approved; see the [phase records](#phase-records). Work is stopped at the [P4.1b gate](#gate---p41b-available). Follows the approved [specification](specification.md). Checkboxes denote verified and human-approved work, not merely written code. The [AI development workflow](../../../development/ai-development-workflow.md) applies in its default human-gated form; no autonomous execution is authorized.
 
 ## Approach
 
@@ -99,12 +99,12 @@ Phases B to D add code that production does not call yet. It stays package-priva
 
 **Covers:** EXM-I03, I04, I06, I07, D2 to D5; the decoding and problem part of EXM-T14 and T21. No route is registered.
 
-- [ ] Add request records with `BigInteger` amounts, so an integer of any size reaches validation as a field error while other tokens fail decoding under the existing strict JSON settings. Both split lists are nullable properties, which lets validation report a wrong list by name.
-- [ ] Add canonical UUID parsing that rejects noncanonical spellings, and decoding of the expected revision through `FinancialRevisionCodec`. Values that belong to the path are rejected at once; all others travel in the command and are reported after the membership check (EXM-A04).
-- [ ] Add the typed operation failures and their mapping to `ProblemDetail`: fixed texts without request detail, codes and statuses exactly as in the specification, and the attestation challenge with a stable requirement ID and `path_affine`.
-- [ ] Add `ExpenseMutationResult` with the existing revision encoding.
-- [ ] Component test against the application's configured JSON mapper: the frontend's fixture payloads, `1.0`, `1e3`, `"1000"`, huge integers, `null` elements, unknown fields, missing lists. This is where the strict settings are confirmed for `BigInteger`; if they do not hold, the fix is proposed before it is made, because the settings are shared.
-- [ ] Add `groups`, `shared::claims` and `shared::web` to `allowedDependencies` and run `ApplicationModuleStructureTests`.
+- [x] Add request records with `BigInteger` amounts, so an integer of any size reaches validation as a field error while other tokens fail decoding under the existing strict JSON settings. Both split lists are nullable properties, which lets validation report a wrong list by name.
+- [x] Add canonical UUID parsing that rejects noncanonical spellings, and decoding of the expected revision through `FinancialRevisionCodec`. Values that belong to the path are rejected at once; all others travel in the command and are reported after the membership check (EXM-A04).
+- [x] Add the typed operation failures and their mapping to `ProblemDetail`: fixed texts without request detail, codes and statuses exactly as in the specification, and the attestation challenge with a stable requirement ID and `path_affine`.
+- [x] Add `ExpenseMutationResult` with the existing revision encoding.
+- [x] Component test against the application's configured JSON mapper: the frontend's fixture payloads, `1.0`, `1e3`, `"1000"`, huge integers, `null` elements, unknown fields, missing lists. This is where the strict settings are confirmed for `BigInteger`; if they do not hold, the fix is proposed before it is made, because the settings are shared.
+- [x] Add `groups`, `shared::claims` and `shared::web` to `allowedDependencies` and run `ApplicationModuleStructureTests`.
 
 **Suggested commit:** `P4.2-D: Represent expense mutations over HTTP`
 
@@ -251,6 +251,9 @@ If P4.1b's port interface is merged before its adapter, Phase E may start with U
 | PQ1 | Is Phase A merged early as its own merge request? | No. P4.2 stays on one branch. P4.3 does not need it earlier, because it follows P4.2 (Q7). |
 | PQ2 | Do Phases B to D start before P4.1b is available? | Yes, after Phase A. The gate after Phase D is binding; nothing beyond it starts early except under the exception stated there. |
 | B1 | Is the number of reported field errors limited? | Yes, to the first 100 (2026-12-01, Gate B); see [EXM-I08](specification.md#input). |
+| GD1 | How are integers of more than 1000 digits reported? | As malformed (2026-12-01): the shared parser limit stays, and [EXM-I03](specification.md#input) is amended. |
+| GD2 | How is an amount of whitespace in quotes (`" "`) reported? | As malformed (2026-12-01): the shared JSON configuration no longer reads blank strings as `null` for integers. |
+| GD3 | Are repeated properties of one JSON object accepted? | No (2026-12-01): the shared JSON configuration rejects them for all endpoints, and EXM-I03 is amended. |
 
 ## Phase records
 
@@ -367,3 +370,48 @@ Each phase adds its baseline, results, exact commands and outcomes, self-review 
 **For Phase J:** the [persistence architecture](../../../architecture/persistence.md) still describes the actor port as reading one actor.
 
 **Outstanding:** the full Unit, Integration and E2E suites (Phase I, maintainer) and the pipeline result for this phase.
+
+### Phase D - HTTP representation
+
+**Status:** Implemented and approved at Gate D by the maintainer (2026-12-01), including the [decisions GD1 to GD3](#decisions). **Baseline:** `3fa09be`. After `git fetch`, `origin/main` is ahead with frontend and documentation changes only (`df9019b`). They leave the P4 write contract binding and merge without conflicts; the branch has not been updated yet.
+
+**Result**
+
+- `ExpenseRequest` and `CorrectExpenseRequest` are the wire types, with `BigInteger` amounts and optional lists. `ExpenseMutationResult` is the acknowledgment with the existing revision encoding. All three, the conversion and the mapping are package-private in `finance.internal.api`, and no route is registered.
+- `ExpenseCommands` converts requests into `CreateExpenseCommand`, `CorrectExpenseCommand` and `RemoveExpenseCommand`. It rejects only noncanonical path identifiers, all of them together. Invalid content travels unchanged. The expected revision travels as a `Result` that holds either a positive revision or its field error, so Phase F can report it after the membership check and within the limit of B1.
+- `ExpenseFailure` lists the typed failures in the order of the failure table, and `ExpenseProblems` maps them. The membership challenge uses the requirement ID `group-membership` and `path_affine`. `InsufficientPermissions` cannot result from a membership requirement and is treated as a defect (`500`).
+- `CommittedExpense` is the application result. `ExpenseInput` and `CanonicalUuid` are public within Finance, because the adapter is in another package.
+- Finance declares `groups`, `shared::claims` and `shared::web`; `ApplicationModuleStructureTests` expects them.
+
+| Outcome | Status and code |
+| --- | --- |
+| Missing evidence | `401 attestation_required` with challenge |
+| Unauthenticated | `401 authentication_required` |
+| Invalid path identifier, field value or expected revision | `400 validation_failed` with field errors |
+| Root missing or provisioning | `409 finance_group_not_ready` |
+| Closed or archived | `409 finance_group_not_open` |
+| Actor unknown / inactive | `409 finance_actor_not_ready` / `409 finance_actor_inactive` |
+| Expense unknown or removed | `404 finance_expense_not_found` |
+| Not the payer | `403 finance_payer_required` |
+| Stale or future expected revision | `409 finance_expense_version_conflict` |
+
+New field errors are `groupId` and `expenseKey` (`invalid`) and `expectedRevision` (`required`, `invalid`).
+
+GD2 and GD3 change `StrictJsonConfiguration` for all endpoints and are a separate commit before this phase's commit. `IamAccountHttpTests` and `GroupHttpE2E` cover the effect on existing endpoints.
+
+| Check, run in a copy of the staged files | Outcome |
+| --- | --- |
+| `./mvnw -B -ntp -Punit-tests -Dtest='ExpenseCommandsTests,ExpenseProblemsTests,ExpenseRequestJsonTests,FinancialRevisionCodecTests,ExpenseTermsFactoryTests,ExpenseTextTests,ExpenseSplitTests,ApplicationModuleStructureTests,TestSelectionConventionsTests,Iam*HttpTests,GroupAuthorizationHttpTests,AuthorizationSmokeFixtureTests,ApiExceptionHandlerComponentTests,FullApplicationIamIngressTests,PhaseDIamIngressTests,GroupEventPublicationTests' test` | 212 tests, no failures |
+| `./mvnw -B -ntp -Pe2e-tests -Dit.test='GroupHttpE2E,EventPublicationRegistryE2E,EventPublicationRecoveryE2E,GroupFinanceDeliveryE2E,GroupEventListenerE2E,IamHttpAuthenticationE2E' verify` (other users of the JSON mapper) | 39 tests, no failures |
+| Six temporary mutations in copies: UUIDs not compared with their canonical spelling, revision zero accepted, first of a repeated revision used, other cache affinity, blank integers accepted, repeated properties accepted | Each makes a test fail |
+
+**Self-review**
+
+- The strict settings hold for `BigInteger`: fractions, exponents, quoted numbers, the empty string, booleans, arrays and objects are rejected, and integers of up to 1000 digits arrive exactly. The probe found GD1 to GD3, which were decided before any shared setting was changed.
+- Persisted event payloads use the same mapper. The event E2E tests pass, and a serialized record has no repeated properties.
+- For a nested array in `participantIds`, the parser stops early and the request fails only as having a trailing token. It is always rejected, and tests cover two such bodies.
+- A first UUID mutation failed only through an exception on the empty string and proved nothing about spelling; the one listed above replaced it.
+- A `null` body does not reach the conversion, because Spring rejects it for a required `@RequestBody`. Phase G verifies this, the `400 malformed_request` mapping and the cache headers over HTTP, together with the decoding of a missing query parameter.
+- The expense tests use the application's JSON mapper, but not the MVC message converter. `IamAccountHttpTests` shows that the converter applies GD3.
+
+**Outstanding:** the full Unit, Integration and E2E suites (Phase I, maintainer), the pipeline result for this phase, and the update from `main`, at the latest at the P4.1b gate.
