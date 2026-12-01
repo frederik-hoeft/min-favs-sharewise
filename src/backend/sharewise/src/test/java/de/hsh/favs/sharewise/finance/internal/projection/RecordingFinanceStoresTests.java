@@ -10,7 +10,9 @@ import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupState;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
 import de.hsh.favs.sharewise.shared.infra.transactions.TransactionOutcome;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -40,5 +42,30 @@ class RecordingFinanceStoresTests {
                 stores.journal());
         assertEquals(Optional.of(seeded), stores.root(GROUP));
         assertEquals(0, stores.actorCount());
+    }
+
+    @Test
+    void findStatesIsGroupLocalAndRequiresTheRootLock() {
+        UUID otherGroup = UUID.fromString("10000000-0000-0000-0000-000000000002");
+        UUID removed = UUID.fromString("20000000-0000-0000-0000-000000000002");
+        UUID elsewhere = UUID.fromString("20000000-0000-0000-0000-000000000003");
+        for (UUID group : List.of(GROUP, otherGroup)) {
+            stores.seedRoot(new FinancialGroup(group, FinancialGroupState.OPEN, new FinancialRevision(0)));
+        }
+        stores.seedActor(new FinancialActor(GROUP, USER, MembershipState.ACTIVE, 1));
+        stores.seedActor(new FinancialActor(GROUP, removed, MembershipState.REMOVED, 2));
+        stores.seedActor(new FinancialActor(otherGroup, elsewhere, MembershipState.ACTIVE, 1));
+        Set<UUID> users = Set.of(USER, removed, elsewhere);
+
+        assertThrows(IllegalStateException.class, () -> stores.actors().findStates(GROUP, users));
+        assertThrows(IllegalStateException.class, () -> stores.transactions().execute(() ->
+                TransactionOutcome.abstain(stores.actors().findStates(GROUP, users))));
+        stores.resetJournal();
+        assertEquals(Map.of(USER, MembershipState.ACTIVE, removed, MembershipState.REMOVED),
+                stores.transactions().execute(() -> {
+                    stores.groups().lockExisting(GROUP);
+                    return TransactionOutcome.abstain(stores.actors().findStates(GROUP, users));
+                }));
+        assertEquals(List.of("begin", "groups.lockExisting", "actors.findStates", "ABSTAIN"), stores.journal());
     }
 }

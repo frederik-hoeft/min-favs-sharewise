@@ -2,6 +2,7 @@ package de.hsh.favs.sharewise.finance.internal.projection;
 
 import de.hsh.favs.sharewise.finance.internal.actor.FinancialActor;
 import de.hsh.favs.sharewise.finance.internal.actor.FinancialActorStore;
+import de.hsh.favs.sharewise.finance.internal.actor.MembershipState;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroup;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupLookup;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupState;
@@ -134,6 +135,17 @@ final class RecordingFinanceStores {
             call("actors.find");
             requireLocked(groupId);
             return Optional.ofNullable(actors.get(new ActorKey(groupId, userId)));
+        }
+
+        @Override
+        public Map<UUID, MembershipState> findStates(UUID groupId, Set<UUID> userIds) {
+            call("actors.findStates");
+            requireLocked(groupId);
+            Map<UUID, MembershipState> states = new HashMap<>();
+            for (UUID userId : Set.copyOf(userIds)) {
+                actor(groupId, userId).ifPresent(actor -> states.put(userId, actor.state()));
+            }
+            return Map.copyOf(states);
         }
 
         @Override

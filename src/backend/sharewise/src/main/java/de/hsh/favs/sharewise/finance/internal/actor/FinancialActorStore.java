@@ -1,6 +1,8 @@
 package de.hsh.favs.sharewise.finance.internal.actor;
 
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -25,6 +27,14 @@ public interface FinancialActorStore {
 
     /** The actor's current state, or empty if Finance has never observed this member of the group. */
     Optional<FinancialActor> find(UUID groupId, UUID userId);
+
+    /**
+     * The current states of those of the given users whom Finance has observed as members of the group.
+     * A user without an entry is unknown to this group, even if another group has an actor with that
+     * ID. One query reads all states, and its number of bind parameters does not depend on the number
+     * of users.
+     */
+    Map<UUID, MembershipState> findStates(UUID groupId, Set<UUID> userIds);
 
     /** Inserts a previously unknown actor; the keys reject an existing actor or a missing root. */
     void insert(FinancialActor actor);

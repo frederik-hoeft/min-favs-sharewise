@@ -1,6 +1,6 @@
 # P4.2 - Expense mutation operations and HTTP API: implementation plan
 
-**Status:** Approved by the maintainer (2026-11-30). Phases A and B are complete and approved; see the [phase records](#phase-records). Phase C has not started and begins on the maintainer's instruction. Phases A to D may proceed, and work stops at the [P4.1b gate](#gate---p41b-available). Follows the approved [specification](specification.md). Checkboxes denote verified and human-approved work, not merely written code. The [AI development workflow](../../../development/ai-development-workflow.md) applies in its default human-gated form; no autonomous execution is authorized.
+**Status:** Approved by the maintainer (2026-11-30). Phases A to C are complete and approved; see the [phase records](#phase-records). Phases A to D may proceed, and work stops at the [P4.1b gate](#gate---p41b-available). Follows the approved [specification](specification.md). Checkboxes denote verified and human-approved work, not merely written code. The [AI development workflow](../../../development/ai-development-workflow.md) applies in its default human-gated form; no autonomous execution is authorized.
 
 ## Approach
 
@@ -85,11 +85,11 @@ Phases B to D add code that production does not call yet. It stays package-priva
 
 **Covers:** EXM-O03 and O05 (eligibility rules), the parameter-limit rule; parts of EXM-T06, T09, T22.
 
-- [ ] Extend `FinancialActorStore` with a lookup of the states of a set of users in one group, under the port's existing root-lock precondition. The adapter binds the IDs as one array, so the statement does not grow with the request, and issues exactly one query.
-- [ ] Extend `RecordingFinanceStores` accordingly.
-- [ ] Add the participant rule as a pure function: given the required participants, the participants of the preceding version and the actor states, report eligible, not ready or inactive; unknown takes precedence over inactive.
-- [ ] Unit tests for the rule (keep, drop, add again, introduce, other group). `JooqFinancialActorStoreIT`: subset, unknown IDs, another group's actor with the same user ID, empty set, and more than 65535 IDs.
-- [ ] Verify the single statement with `JooqStatementCapture`.
+- [x] Extend `FinancialActorStore` with a lookup of the states of a set of users in one group, under the port's existing root-lock precondition. The adapter binds the IDs as one array, so the statement does not grow with the request, and issues exactly one query.
+- [x] Extend `RecordingFinanceStores` accordingly.
+- [x] Add the participant rule as a pure function: given the required participants, the participants of the preceding version and the actor states, report eligible, not ready or inactive; unknown takes precedence over inactive.
+- [x] Unit tests for the rule (keep, drop, add again, introduce, other group). `JooqFinancialActorStoreIT`: subset, unknown IDs, another group's actor with the same user ID, empty set, and more than 65535 IDs.
+- [x] Verify the single statement with `JooqStatementCapture`.
 
 **Suggested commit:** `P4.2-C: Resolve participant eligibility`
 
@@ -329,5 +329,41 @@ Each phase adds its baseline, results, exact commands and outcomes, self-review 
 - **B1 (2026-12-01):** The response reports at most the first 100 errors. Without a limit, 349525 elements `{}` (1 MiB) yielded 65 MB of error data in 160 ms. `FieldErrors` keeps no more than 100 while validating, and EXM-I08 is extended accordingly. Phase F reports an invalid `expectedRevision` within the same limit and before the list elements.
 
 **For the P4.1b gate:** P4.1b may define its own split strategy type, in which case only one remains. `ExpenseName` and `ExpenseDescription` also validate in their constructors. If stored versions are read through them, a later change of the Unicode policy could make an old version unreadable and block its removal; reading stored texts must not depend on that policy.
+
+**Outstanding:** the full Unit, Integration and E2E suites (Phase I, maintainer) and the pipeline result for this phase.
+
+### Phase C - Actor lookup and participant eligibility
+
+**Status:** Implemented and approved at Gate C by the maintainer (2026-12-01). **Baseline:** `c5e9a65`; after `git fetch`, the branch contains all of `origin/main`.
+
+**Result**
+
+- `FinancialActorStore.findStates(groupId, userIds)` returns the state of each requested user that the group knows; a missing entry means unknown. The port's root-lock precondition applies unchanged. The adapter binds the IDs as one array and always issues exactly one query, also for an empty set.
+- `ParticipantEligibility.of(requested, preceding, states)` is the pure rule. It skips participants of the preceding version, requires all others to be active, and reports `NOT_READY` before `INACTIVE` in any order. Creation passes an empty preceding set. Nothing in production calls it or `findStates` yet.
+- `RecordingFinanceStores` and the delegating store in `FinanceProjectionServiceE2E` implement the new method.
+
+| EXM-O05 case | Expected |
+| --- | --- |
+| Former participant of the preceding version stays or leaves | `ELIGIBLE` |
+| Former participant dropped in the preceding version is added again | `INACTIVE` |
+| Inactive actor is introduced | `INACTIVE` |
+| Unknown user, or an actor of another group only, is introduced | `NOT_READY` |
+| Unknown and inactive actors are introduced together | `NOT_READY` |
+
+| Check, run in a copy of the staged files | Outcome |
+| --- | --- |
+| `./mvnw -B -ntp -Punit-tests -Dtest=ParticipantEligibilityTests,RecordingFinanceStoresTests,FinanceProjectionServiceTests,ApplicationModuleStructureTests test` | 28 tests, no failures |
+| `./mvnw -B -ntp -Pintegration-tests -Dit.test=JooqFinancialActorStoreIT verify`, also with `-DtestParallelism=4` | 10 tests, no failures |
+| `./mvnw -B -ntp -Pe2e-tests -Dit.test=FinanceProjectionServiceE2E verify` | 13 tests, no failures |
+| Four temporary mutations in copies: `IN` list, no group predicate, preceding version ignored, return at the first inactive participant | Each makes a test fail |
+
+**Self-review**
+
+- With an `IN` list, 70000 actors are still read without a driver failure. The parameter limit therefore does not show up as an error here; the guarantee is tested by comparing the statements for 65536, one and zero IDs, which must be identical.
+- The statement capture is attached to the real adapter by appending a listener to the segment's jOOQ configuration, which keeps its segment checks. The shared Integration context needs no change.
+- The rule also accepts a preceding participant without a state. The foreign key from `finance.allocations` to `finance.actors` excludes this case in stored versions.
+- EXM-T09 (several versions) and the 13108-participant cases of EXM-T22 need the operations and follow in Phases E and F.
+
+**For Phase J:** the [persistence architecture](../../../architecture/persistence.md) still describes the actor port as reading one actor.
 
 **Outstanding:** the full Unit, Integration and E2E suites (Phase I, maintainer) and the pipeline result for this phase.

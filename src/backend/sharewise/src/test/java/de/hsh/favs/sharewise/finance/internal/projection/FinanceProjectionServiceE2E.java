@@ -25,7 +25,9 @@ import de.hsh.favs.sharewise.testsupport.postgres.ProductionEntityScanConfigurat
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Tag;
@@ -356,6 +358,11 @@ class FinanceProjectionServiceE2E extends E2ETestBase {
                 @Override
                 public Optional<FinancialActor> find(UUID groupId, UUID userId) {
                     return delegate.find(groupId, userId);
+                }
+
+                @Override
+                public Map<UUID, MembershipState> findStates(UUID groupId, Set<UUID> userIds) {
+                    return delegate.findStates(groupId, userIds);
                 }
 
                 @Override
