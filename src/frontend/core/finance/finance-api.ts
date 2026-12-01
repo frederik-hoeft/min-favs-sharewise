@@ -1,8 +1,8 @@
 import type { ApiClient } from '@/lib/api';
 import { FinancialRevision, isCanonicalUuid } from './identifiers.ts';
-import { decodeActors, decodeBalances, decodeExpense, decodeExpenses, decodeHistory, decodeMutation, encodeExpense } from './finance-codecs.ts';
+import { decodeActors, decodeBalances, decodeExpense, decodeExpenses, decodeHistory, decodeMutation, decodeSettlement, decodeSettlements, encodeExpense } from './finance-codecs.ts';
 import type { ActorList, BalanceView, CorrectExpenseInput, ExpenseDetail, ExpenseInput, ExpenseList,
-    ExpenseMutationResult, FinancialReadContext, JournalView } from './models/index.ts';
+    ExpenseMutationResult, FinancialReadContext, JournalView, SettlementList, SettlementDetail } from './models/index.ts';
 
 function groupPath(groupId: string): string {
     if (!isCanonicalUuid(groupId)) throw new RangeError('Invalid group UUID');
@@ -11,6 +11,10 @@ function groupPath(groupId: string): string {
 function expensePath(groupId: string, key: string): string {
     if (!isCanonicalUuid(key)) throw new RangeError('Invalid expense UUID');
     return `${groupPath(groupId)}/expenses/${key}`;
+}
+function settlementPath(groupId: string, key: string): string {
+    if (!isCanonicalUuid(key)) throw new RangeError('Invalid settlement UUID');
+    return `${groupPath(groupId)}/settlements/${key}`;
 }
 function bounded(path: string, context: FinancialReadContext): string {
     return context.maxRevision === undefined ? path : `${path}?maxRevision=${context.maxRevision.toString()}`;
@@ -46,4 +50,17 @@ export class FinanceApi {
     async getHistory(context: FinancialReadContext, signal?: AbortSignal): Promise<JournalView> {
         return decodeHistory(await this.client.get<unknown>(bounded(`${groupPath(context.groupId)}/history`, context), { expectedStatus: 200, signal }), context);
     }
+    async listSettlements(context: FinancialReadContext, signal?: AbortSignal): Promise<SettlementList> {
+        return decodeSettlements(await this.client.get<unknown>(bounded(`${groupPath(context.groupId)}/settlements`, context), { expectedStatus: 200, signal }), context);
+    }
+    async getSettlement(context: FinancialReadContext, key: string, signal?: AbortSignal): Promise<SettlementDetail> {
+        return decodeSettlement(await this.client.get<unknown>(bounded(settlementPath(context.groupId, key), context), { expectedStatus: 200, signal }), context, key);
+    }
+    async getExpenseHistory(context: FinancialReadContext, key: string, signal?: AbortSignal): Promise<JournalView> {
+        return decodeHistory(await this.client.get<unknown>(bounded(`${expensePath(context.groupId, key)}/history`, context), { expectedStatus: 200, signal }), context, { subject: 'expense', key });
+    }
+    async getSettlementHistory(context: FinancialReadContext, key: string, signal?: AbortSignal): Promise<JournalView> {
+        return decodeHistory(await this.client.get<unknown>(bounded(`${settlementPath(context.groupId, key)}/history`, context), { expectedStatus: 200, signal }), context, { subject: 'settlement', key });
+    }
+
 }

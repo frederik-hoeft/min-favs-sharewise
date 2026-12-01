@@ -18,6 +18,7 @@ import { useFinanceCaller, useFinancialReadContext } from './finance-context';
 import { FinanceFailure, FinanceLoading, WriteEligibilityNotice, writeEligibility } from './FinanceResourceState';
 import { useFinanceResource } from './use-finance-resource';
 import styles from './finance.module.scss';
+import { FinancialTimestamp } from './FinancialTimestamp';
 
 export function ExpenseDetails() {
     const key = useSearchParams().get('expenseKey');
@@ -74,7 +75,8 @@ function DetailContent({ data, reload, onRemovalFailure, payerDenied }: { data: 
             <Title order={3} size="h4">Allocations</Title>
             <FinanceAllocationList label="Allocations" allocations={expense.allocations} actors={actors} identities={identities} /><Divider />
             <Group justify="space-between" wrap="wrap"><Text fw={600}>Total allocated</Text><Text fw={700} className={styles.amount}>{allocated.toString()}</Text></Group>
-            <Text size="sm" c="dimmed">Expense version: revision {expense.revision.toDecimalString()}</Text>
+            <Group gap="xs" wrap="wrap"><Text size="sm" c="dimmed">Last modified by</Text><FinanceIdentity userId={expense.change.actorId} identities={identities} status={status.get(expense.change.actorId)} /><FinancialTimestamp value={expense.change.createdAt} /></Group>
+            <Text size="sm" c="dimmed">Expense version: revision {expense.change.revision.toDecimalString()}</Text>
         </Stack></Card>
         <Card padding="md"><Group wrap="nowrap" align="flex-start"><ClockCounterClockwiseIcon size={24} aria-hidden /><Stack gap={2}>
             <Text fw={600}>Expense history</Text><Text size="sm" c="dimmed">Expense-specific history will be available in a later update.</Text>

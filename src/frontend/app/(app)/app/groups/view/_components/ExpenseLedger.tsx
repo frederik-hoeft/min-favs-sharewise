@@ -13,6 +13,7 @@ import { FinanceFailure, FinanceLoading, writeEligibility, WriteEligibilityNotic
 import { useFinanceResource } from './use-finance-resource';
 import { CompactUserIdentity } from '@/components/participants/CompactUserIdentity';
 import styles from './finance.module.scss';
+import { FinancialTimestamp } from './FinancialTimestamp';
 import listStyles from '@/components/LinkedRecordList.module.scss';
 
 export function ExpenseLedger() {
@@ -55,6 +56,7 @@ function LedgerContent({ data, reload }: { data: ExpenseList; reload: () => void
                             <Text component="span" size="xs" className={styles.ledgerPayerLabel}>Paid by</Text>
                             <CompactUserIdentity userId={item.payerId} profile={identities.values.get(item.payerId)} secondaryId={identities.secondaryIds.get(item.payerId)} own={item.payerId === caller} status={status.get(item.payerId) === 'inactive' ? 'Left' : undefined} />
                             <Text component="span" size="xs" c="dimmed"><span aria-hidden="true">· </span>{item.participantCount} {item.participantCount === 1 ? 'participant' : 'participants'}</Text>
+                            <Text component="span" size="xs" c="dimmed">· Last modified</Text><FinancialTimestamp value={item.change.createdAt} />
                         </div>
                         <CaretRightIcon aria-hidden className={`${listStyles.chevron} ${styles.ledgerChevron}`} />
                     </Link></li>)}

@@ -96,14 +96,14 @@ function CorrectionOwner({ source }: { source: CorrectionSource }) {
             }
             const latest = outcome.value;
             if (kind === 'payer' || latest.detail.expense.payerId !== caller) { setCurrent(latest); setRecovery({ kind: 'payer', message: 'Only the original payer may correct this expense.' }); return; }
-            if (kind === 'unknown' || kind === 'conflict' || latest.detail.expense.revision.toString() !== current.detail.expense.revision.toString()) {
+            if (kind === 'unknown' || kind === 'conflict' || latest.detail.expense.change.revision.toString() !== current.detail.expense.change.revision.toString()) {
                 setRecovery({ kind: kind === 'unknown' ? 'unknown' : 'conflict', message: 'Review the current committed version before deciding how to continue. Your draft has not been replaced.', latest });
             } else { setCurrent(latest); setRecovery(undefined); }
         });
     }
     function submit(input: ExpenseInput, draft: ExpenseDraft) {
         if (write.completed.current || recovery || eligibility !== 'eligible' || caller !== payer) return;
-        write.operation.start('submit', () => api.correctExpense(context.groupId, current.detail.expense.key, { ...input, expectedRevision: current.detail.expense.revision }), outcome => {
+        write.operation.start('submit', () => api.correctExpense(context.groupId, current.detail.expense.key, { ...input, expectedRevision: current.detail.expense.change.revision }), outcome => {
             if (outcome.status === 'fulfilled') { write.commit(outcome.value, 'corrected'); return; }
             const problem = classifyFinanceProblem(outcome.error);
             if (problem.kind === 'denied') terminalDenial();
@@ -141,7 +141,7 @@ function VersionComparison({ original, latest }: { original: ExpenseDetail; late
     const caller = useFinanceCaller();
     const identities = useFinanceIdentities([...original.actors, ...latest.actors].map(a => a.userId), caller);
     return <Stack gap="xs" aria-label="Committed expense versions">{[original, latest].map((data, i) => <Card key={i} padding="sm"><Stack gap="xs">
-        <Text fw={600}>{i === 0 ? 'Originally loaded' : 'Current committed'} · revision {data.expense.revision.toDecimalString()}</Text>
+        <Text fw={600}>{i === 0 ? 'Originally loaded' : 'Current committed'} · revision {data.expense.change.revision.toDecimalString()}</Text>
         <Text className={styles.wrap}>{data.expense.name}</Text>
         {data.expense.description && <Text size="sm" className={styles.description}>{data.expense.description}</Text>}
         <Group justify="space-between"><FinanceIdentity userId={data.expense.payerId} identities={identities} /><Text fw={600} className={styles.amount}>{data.expense.total.toString()}</Text></Group>

@@ -434,7 +434,7 @@ async function advanceCorrection(user = userEvent.setup()) {
 async function externalCorrection(key: string, name: string) {
     const current = await api.getExpense({ groupId: GROUP }, key);
     const e = current.expense;
-    return api.correctExpense(GROUP, key, { name, description: e.description, total: e.total.toMoney(), participantIds: e.allocations.map(a => a.participantId), split: { strategy: 'fixed', allocations: e.allocations.map(a => ({ participantId: a.participantId, amount: a.amount.toMoney() })) }, expectedRevision: e.revision });
+    return api.correctExpense(GROUP, key, { name, description: e.description, total: e.total.toMoney(), participantIds: e.allocations.map(a => a.participantId), split: { strategy: 'fixed', allocations: e.allocations.map(a => ({ participantId: a.participantId, amount: a.amount.toMoney() })) }, expectedRevision: e.change.revision });
 }
 async function openRemoval(user = userEvent.setup()) {
     await user.click(await screen.findByRole('button', { name: 'Expense actions' }));
@@ -642,7 +642,7 @@ describe('P4.4 expense removal', () => {
         expect(mutations().at(-1)?.url).toContain('expectedRevision=0000000000000001');
         path = '/app/groups/view'; search = `id=${GROUP}`; view.rerender(page());
         expect(await screen.findByRole('heading', { name: 'No expenses yet' })).toBeVisible(); expect(screen.getByText('Expense removed.')).toBeVisible();
-        expect((await api.getHistory({ groupId: GROUP })).items[0]).toMatchObject({ kind: 'delete', expenseName: 'Dinner' });
+        expect((await api.getHistory({ groupId: GROUP })).items[0]).toMatchObject({ kind: 'delete', expense: { name: 'Dinner' } });
         detailRoute(result.key); view.rerender(page(true)); expect(await screen.findByRole('heading', { name: 'Expense not found' })).toBeVisible();
     });
     it('reloads stale removal and requires confirmation against the latest version', async () => {
@@ -724,7 +724,7 @@ it('handles an expense removed after a successful correction as ordinary not-fou
     const result = await seed(); editRoute(result.key); const view = render(page()); const user = await advanceCorrection();
     await user.click(screen.getByRole('button', { name: 'Save changes' })); await waitFor(() => expect(replace).toHaveBeenCalledOnce());
     const current = await api.getExpense({ groupId: GROUP }, result.key);
-    await api.removeExpense(GROUP, result.key, current.expense.revision);
+    await api.removeExpense(GROUP, result.key, current.expense.change.revision);
     detailRoute(result.key); view.rerender(page(true));
     expect(await screen.findByRole('heading', { name: 'Expense not found' })).toBeVisible();
     expect(screen.getByText('Expense corrected.')).toBeVisible();
@@ -837,12 +837,12 @@ describe('P4.4 group balances and financial history', () => {
         expect(personalBalance().getByText('€0.00')).toBeVisible(); expect(totalExpenses().getByText('€0.00')).toBeVisible();
         fixture.setState('closed');
         const response = await fixture.fetch(`http://localhost/api/finance/v1/groups/${GROUP}/history`);
-        const wire = await response.json(); wire.items[0].createdAt = '2026-11-27T12:00:00+01:00';
+        const wire = await response.json(); wire.items[0].createdAt = '2026-11-27T11:00:00Z';
         hold = Promise.resolve(json(200, wire)); historyRoute(); view.rerender(page());
         const journal = await screen.findByRole('list', { name: 'Financial changes' }); const rows = within(journal).getAllByRole('listitem');
         expect(rows.map(row => within(row).getByText(/^Revision /).textContent)).toEqual(['Revision 4', 'Revision 3', 'Revision 2', 'Revision 1']);
         expect(within(rows[0]).getByText('Group state changed to closed')).toBeVisible();
-        expect(rows[0].querySelector('time')).toHaveAttribute('datetime', '2026-11-27T12:00:00+01:00');
+        expect(rows[0].querySelector('time')).toHaveAttribute('datetime', '2026-11-27T11:00:00Z');
         expect(within(rows[1]).getByText('Lunch updated')).toBeVisible(); expect(within(rows[1]).getByText('Expense removed')).toBeVisible();
         expect(within(rows[2]).getByText('Lunch updated')).toBeVisible(); expect(within(rows[2]).getByText('Expense corrected')).toBeVisible();
         expect(within(rows[3]).getByText('Lunch')).toBeVisible(); expect(within(rows[3]).getByText('Expense created')).toBeVisible();
@@ -891,5 +891,30 @@ describe('P4.4 group balances and financial history', () => {
         await act(async () => runtime.session.accept(authenticationResponse('other-token', undefined, SESSION_TWO)));
         await waitFor(() => expect(screen.getByRole('textbox', { name: /^Name/ })).toHaveValue(''));
         expect(mutations()).toHaveLength(0);
+    });
+});
+
+describe('P5 polymorphic financial history', () => {
+    it('renders exact subject payloads, tombstones and ordered lifecycle transitions through the shared timeline', async () => {
+        const created = await seed();
+        const wire = await (await fixture.fetch(`http://localhost/api/finance/v1/groups/${GROUP}/history`)).json();
+        const metadata = { actorId: BOB, createdAt: '2026-11-29T13:00:00Z' };
+        wire.revision = '0000000000000004';
+        wire.items = [
+            { ...metadata, revision: '0000000000000004', subject: 'group', kind: 'update', newState: 'open' },
+            { ...metadata, revision: '0000000000000003', subject: 'settlement', kind: 'delete', settlement: { key: created.key, senderId: CHARLIE, recipientId: ALICE, amountMinor: 725 } },
+            { ...metadata, revision: '0000000000000002', subject: 'group', kind: 'update', newState: 'closed' },
+            ...wire.items,
+        ];
+        hold = Promise.resolve(json(200, wire)); historyRoute(); render(page());
+        const journal = await screen.findByRole('list', { name: 'Financial changes' });
+        const rows = within(journal).getAllByRole('listitem');
+        expect(within(rows[0]).getByText('closed → open')).toBeVisible();
+        expect(within(rows[1]).getByText('Settlement removed')).toBeVisible();
+        expect(within(rows[1]).getByText('€7.25')).toBeVisible();
+        expect(within(rows[1]).getByText('Removed from effective state at this revision.')).toBeVisible();
+        expect(within(rows[2]).getByText('open → closed')).toBeVisible();
+        expect(within(rows[3]).getByText('Dinner')).toBeVisible();
+        expect(within(rows[3]).getByText('€10.00')).toBeVisible();
     });
 });
