@@ -1,11 +1,12 @@
 'use client';
 import { assertUniqueBy } from '@/lib/collections';
 import { ActionIcon, Card, Group, Menu, Stack, Text, Timeline, Title } from '@mantine/core';
-import { ArrowRightIcon, ClockCounterClockwiseIcon, DotsThreeIcon, PencilSimpleIcon, PlusCircleIcon, TrashIcon } from '@phosphor-icons/react';
+import { ClockCounterClockwiseIcon, DotsThreeIcon, PencilSimpleIcon, PlusCircleIcon, TrashIcon } from '@phosphor-icons/react';
 import type { ReactNode } from 'react';
 import type { EntityChangeKind, FinancialState, JournalEntry, JournalView } from '@/core/finance/models';
 import { useFinanceIdentities, type FinanceIdentities } from './FinanceIdentity';
 import { CompactUserIdentity } from '@/components/participants/CompactUserIdentity';
+import { UserIdentityReference } from '@/components/participants/UserIdentityReference';
 import { useFinanceCaller } from './finance-context';
 import { FinancialTimestamp } from './FinancialTimestamp';
 import styles from './finance.module.scss';
@@ -19,19 +20,31 @@ function identity(id: string, context: PresentationContext) {
     const { identities } = context;
     return <CompactUserIdentity userId={id} profile={identities.values.get(id)} own={id === identities.callerId} />;
 }
+function reference(id: string, context: PresentationContext) {
+    const { identities } = context;
+    return <UserIdentityReference userId={id} profile={identities.values.get(id)} own={id === identities.callerId} />;
+}
+
+/** Keep prose naturally wrapping and amounts independently right-aligned. */
+function HistoryNarrative({ children, amount }: { children: ReactNode; amount?: string }) {
+    return <Group justify="space-between" align="baseline" wrap="wrap" gap="xs">
+        <Text component="div" size="sm" className={styles.historyNarrative}>{children}</Text>
+        {amount !== undefined && <Text fw={600} className={styles.historyAmount}>{amount}</Text>}
+    </Group>;
+}
+const expenseVerbs = { create: 'created an expense for', update: 'corrected the expense', delete: 'removed the expense' } satisfies Record<EntityChangeKind, string>;
+const settlementVerbs = { create: 'recorded a settlement payment', update: 'corrected the reported settlement', delete: 'removed the reported settlement' } satisfies Record<EntityChangeKind, string>;
+const stateLabels = { open: 'Open', closed: 'Closed', archived: 'Archived' } satisfies Record<FinancialState, string>;
 const renderers = {
-    expense: (entry, context) => ({ operation: `Expense ${operationLabels[entry.kind]}`, content: <Stack gap={4}>
-        <Group justify="space-between" wrap="wrap"><Text size="sm" className={styles.wrap}>{entry.expense.name}</Text><Text fw={600} className={styles.historyAmount}>{entry.expense.total.toString()}</Text></Group>
-        <Group gap="xs"><Text size="xs" c="dimmed">Paid by</Text>{identity(entry.expense.payerId, context)}</Group>
-    </Stack> }),
-    settlement: (entry, context) => ({ operation: `Settlement ${entry.kind === 'create' ? 'recorded' : operationLabels[entry.kind]}`, content: <Group justify="space-between" wrap="wrap" gap="xs">
-        <Group gap="xs" wrap="wrap" className={styles.historyTransfer} role="group" aria-label="Sender to recipient">
-            {identity(entry.settlement.senderId, context)}
-            <Group gap="xs" wrap="nowrap" className={styles.historyTransferDestination}><ArrowRightIcon size={16} aria-hidden className={styles.transferArrow} />{identity(entry.settlement.recipientId, context)}</Group>
-        </Group>
-        <Text fw={600} className={styles.historyAmount}>{entry.settlement.amount.toString()}</Text>
-    </Group> }),
-    group: (entry, context) => ({ operation: `Group state changed to ${entry.newState}`, content: <Text size="sm">{context.previousState ? `${context.previousState} → ${entry.newState}` : entry.newState}</Text> }),
+    expense: (entry, context) => ({ operation: `Expense ${operationLabels[entry.kind]}`, content: <HistoryNarrative amount={entry.expense.total.toString()}>
+        {reference(entry.actorId, context)} {expenseVerbs[entry.kind]} “<bdi>{entry.expense.name}</bdi>” {entry.kind === 'create' ? 'that was paid by' : 'paid by'} {reference(entry.expense.payerId, context)}.
+    </HistoryNarrative> }),
+    settlement: (entry, context) => ({ operation: `Settlement ${entry.kind === 'create' ? 'recorded' : operationLabels[entry.kind]}`, content: <HistoryNarrative amount={entry.settlement.amount.toString()}>
+        {reference(entry.actorId, context)} {settlementVerbs[entry.kind]} from {reference(entry.settlement.senderId, context)} to {reference(entry.settlement.recipientId, context)}.
+    </HistoryNarrative> }),
+    group: (entry, context) => ({ operation: `Group state changed to ${entry.newState}`, content: <HistoryNarrative>
+        {reference(entry.actorId, context)} changed the financial group state {context.previousState ? `from ${stateLabels[context.previousState]} to` : 'to'} {stateLabels[entry.newState]}.
+    </HistoryNarrative> }),
 } satisfies RendererRegistry;
 
 // Keep the discriminator and its narrowed payload correlated; adding a subject requires a renderer and dispatch case.
