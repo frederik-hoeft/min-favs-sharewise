@@ -1,20 +1,22 @@
 'use client';
 import { Alert, Anchor, Group, Stack, Text } from '@mantine/core';
 import Link from 'next/link';
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
+import { useRouter } from 'next/navigation';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useFinanceApi } from '@/app/use-finance-api';
 import { FinancialRevision } from '@/core/finance/identifiers';
 import type { JournalView } from '@/core/finance/models';
-import type { FinanceProblem } from '@/core/finance/finance-problems';
-import type { Resource } from '@/lib/hooks/use-resource';
+import { classifyFinanceProblem, type FinanceProblem } from '@/core/finance/finance-problems';
+import { useResource, type Resource } from '@/lib/hooks/use-resource';
 import { financeRoutes, financeSection, financeSectionHref, groupViewHref, historyHref, parseEntityHistory } from '@/lib/navigation/group-routes';
 import { FinancialReadContextProvider, useFinancialReadContext } from './finance-context';
 import { FinanceSectionNavigation } from './FinanceSectionNavigation';
-import { FinanceFailure, WriteEligibilityNotice } from './FinanceResourceState';
+import { FinanceFailure, FinanceLoading, WriteEligibilityNotice } from './FinanceResourceState';
 import { useFinanceResource } from './use-finance-resource';
 import { FinancialTimestamp } from './FinancialTimestamp';
 import { focusJournalRevision } from './JournalTimeline';
 import { FinancialLifecycle } from './FinancialLifecycle';
+import styles from './finance.module.scss';
 
 const HistoricalJournalContext = createContext<Resource<JournalView, FinanceProblem> | null>(null);
 export function useHistoricalJournal() { return useContext(HistoricalJournalContext); }
@@ -31,17 +33,33 @@ export function FinancialWorkspace({ groupId, pathname, query, maxRevision, chil
     const selection = parseEntityHistory(new URLSearchParams(query));
     const validDetail = (pathname !== financeRoutes.detail || selection?.subject === 'expense') && (pathname !== financeRoutes.settlementDetail || selection?.subject === 'settlement');
     const section = financeSection(pathname);
-    const content = <><FinanceSectionNavigation groupId={groupId} pathname={pathname} />{maxRevision !== undefined && mutation
-        ? <Stack><WriteEligibilityNotice eligibility="historical" onRetry={() => {}} /><Anchor component={Link} href={financeSectionHref(section, groupId, maxRevision)}>Back to {section}</Anchor></Stack> : children}</>;
+    const content = maxRevision !== undefined && mutation
+        ? <Stack><WriteEligibilityNotice eligibility="historical" onRetry={() => {}} /><Anchor component={Link} href={financeSectionHref(section, groupId, maxRevision)}>Back to {section}</Anchor></Stack> : children;
+    const entering = maxRevision === undefined && pathname === financeRoutes.expenses && new URLSearchParams(query).get('entry') === '1';
     return <FinancialReadContextProvider.Provider value={readContext}>
-        {maxRevision === undefined ? <CurrentWorkspace key="current" route={`${pathname}?${query}`} showLifecycle={!mutation && validDetail}>{content}</CurrentWorkspace> : <HistoricalWorkspace key={token} pathname={pathname} query={query}>{content}</HistoricalWorkspace>}
+        {entering ? <GroupEntry /> : maxRevision === undefined ? <CurrentWorkspace key="current" route={`${pathname}?${query}`} pathname={pathname} showLifecycle={!mutation && validDetail}>{content}</CurrentWorkspace> : <HistoricalWorkspace key={token} pathname={pathname} query={query}>{content}</HistoricalWorkspace>}
     </FinancialReadContextProvider.Provider>;
 }
 
-function CurrentWorkspace({ route, showLifecycle, children }: { route: string; showLifecycle: boolean; children: ReactNode }) {
+/** Resolve the default only for explicit workspace entry, not tab links or deep links. */
+function GroupEntry() {
+    const { groupId } = useFinancialReadContext();
+    const api = useFinanceApi();
+    const { replace } = useRouter();
+    const load = useCallback((signal: AbortSignal) => api.listActors(groupId, signal), [api, groupId]);
+    // This is a navigation hint. The destination view owns admission and errors.
+    const resource = useResource(load, classifyFinanceProblem);
+    const state = resource.state;
+    const destination = state.status === 'loading' ? undefined : financeSectionHref(state.status === 'ready' && state.data.state === 'closed' ? 'balances' : state.status === 'ready' && state.data.state === 'archived' ? 'history' : 'expenses', groupId);
+    useEffect(() => { if (destination) replace(destination); }, [destination, replace]);
+    return <FinanceLoading label="Opening financial workspace…" />;
+}
+
+function CurrentWorkspace({ route, pathname, showLifecycle, children }: { route: string; pathname: string; showLifecycle: boolean; children: ReactNode }) {
     const [generation, setGeneration] = useState(0);
+    const { groupId } = useFinancialReadContext();
     return <Stack gap="md">
-        {showLifecycle && <FinancialLifecycle key={route} onReconcile={() => setGeneration(value => value + 1)} />}
+        {showLifecycle ? <FinancialLifecycle key={route} pathname={pathname} onReconcile={() => setGeneration(value => value + 1)} /> : <FinanceSectionNavigation groupId={groupId} pathname={pathname} />}
         <Stack key={generation} gap="md">{children}</Stack>
     </Stack>;
 }
@@ -55,13 +73,13 @@ function HistoricalWorkspace({ pathname, query, children }: { pathname: string; 
     if (revision === undefined) throw new Error('Historical workspace requires an explicit bound');
     const currentQuery = new URLSearchParams(query);
     const alreadyFocusedJournal = pathname === financeRoutes.history && parseEntityHistory(currentQuery) === undefined && currentQuery.get('focusRevision') === revision.value;
-    currentQuery.delete('maxRevision'); currentQuery.delete('focusRevision');
+    currentQuery.delete('maxRevision'); currentQuery.delete('focusRevision'); currentQuery.delete('entry');
     const current = `${pathname}?${currentQuery.toString()}`;
     if (journal.state.status === 'failed' && journal.state.problem.kind === 'denied') return <FinanceFailure problem={journal.state.problem} onRetry={() => {}} />;
     const data = journal.state.status === 'ready' ? journal.state.data : undefined;
     const entry = data?.items.find(item => item.revision.value === revision.value);
     return <HistoricalJournalContext.Provider value={journal}><Stack gap="md">
-        <Alert variant="light" title="Viewing historical data" role="status"><Stack gap="xs">
+        <Alert variant="light" title="Viewing historical data" role="status" className={styles.historicalNotice}><Stack gap="xs">
             <Group gap="xs" wrap="wrap"><Text size="sm">Revision {revision.toDecimalString()} · Read-only</Text>{data && <Text size="sm">· {data.state === 'open' ? 'Open' : data.state === 'closed' ? 'Closed' : 'Archived'}</Text>}</Group>
             {revision.value === '0000000000000000' ? <Text size="sm">Initial financial state</Text> : entry ? <FinancialTimestamp value={entry.createdAt} /> : <Text size="sm" c="dimmed">{journal.state.status === 'loading' ? 'Loading revision date…' : 'Revision date unavailable.'}</Text>}
             <Group gap="sm" wrap="wrap"><Anchor component={Link} href={current} size="sm">Back to current</Anchor><Anchor component={Link} href={historyHref(context.groupId, revision, undefined, revision)} size="sm" onClick={event => {
@@ -70,6 +88,7 @@ function HistoricalWorkspace({ pathname, query, children }: { pathname: string; 
                 {journal.state.status === 'failed' && <Anchor component="button" type="button" size="sm" onClick={() => void journal.reload()}>Retry revision information</Anchor>}
             </Group>
         </Stack></Alert>
+        <FinanceSectionNavigation groupId={context.groupId} pathname={pathname} />
         {children}
     </Stack></HistoricalJournalContext.Provider>;
 }

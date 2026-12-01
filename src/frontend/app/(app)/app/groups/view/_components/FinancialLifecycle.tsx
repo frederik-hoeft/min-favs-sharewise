@@ -1,5 +1,5 @@
 'use client';
-import { ActionIcon, Alert, Anchor, Badge, Button, Group, Menu, Stack, Text } from '@mantine/core';
+import { Alert, Anchor, Button, Group, Menu, Stack, Text, VisuallyHidden } from '@mantine/core';
 import { DotsThreeIcon } from '@phosphor-icons/react';
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -14,6 +14,8 @@ import { useExclusiveOperation } from '@/lib/hooks/use-exclusive-operation';
 import { financeSectionHref } from '@/lib/navigation/group-routes';
 import { useGroupAdmissionRevalidation, useGroupDraftGuard, useGroupWorkspace } from '../../_components/group-workspace-context';
 import { useFinanceCaller, useFinancialReadContext } from './finance-context';
+import { FinanceSectionNavigation } from './FinanceSectionNavigation';
+import styles from './finance.module.scss';
 
 const labels = { open: 'Open', closed: 'Closed', archived: 'Archived' } as const;
 const actions = { open: 'Reopen financial group', closed: 'Close financial group', archived: 'Archive financial group' } as const;
@@ -37,7 +39,7 @@ function failureMessage(problem: FinanceProblem): string {
 }
 
 /** A current read-only header resource is independent of the active view's financial projection. */
-export function FinancialLifecycle({ onReconcile }: { onReconcile: () => void }) {
+export function FinancialLifecycle({ pathname, onReconcile }: { pathname: string; onReconcile: () => void }) {
     const context = useFinancialReadContext();
     const api = useFinanceApi();
     const caller = useFinanceCaller();
@@ -103,16 +105,18 @@ export function FinancialLifecycle({ onReconcile }: { onReconcile: () => void })
         });
     }
     return <Stack gap="xs">
-        <Group align="center" justify="space-between" wrap="wrap">
-            <Group gap="xs" ref={status} role="group" tabIndex={-1} aria-label="Financial lifecycle">
-                {data ? <><Badge variant="light" color={data.state === 'open' ? 'green' : 'gray'}>{labels[data.state]}</Badge><Text size="sm" c="dimmed">{explanations[data.state]}</Text></> : <Text size="sm" c="dimmed">{resource.state.status === 'loading' ? 'Loading financial lifecycle…' : 'Financial lifecycle unavailable.'}</Text>}
+        <FinanceSectionNavigation groupId={context.groupId} pathname={pathname} status={
+            <Group gap="xs" wrap="wrap" ref={status} role="group" tabIndex={-1} aria-label="Financial lifecycle">
+                {data ? <>
+                    {eligible ? <Menu position="bottom-end" shadow="md" width={220} disabled={busy || confirmation !== undefined}>
+                        <Menu.Target><Button ref={trigger} aria-label="Financial lifecycle actions" aria-description={`${labels[data.state]}. ${explanations[data.state]}`} title={explanations[data.state]} variant="default" radius="sm" size="compact-sm" data-state={data.state} className={styles.lifecycleControl} rightSection={<DotsThreeIcon size={20} weight="bold" aria-hidden />} disabled={busy || confirmation !== undefined}>{labels[data.state]}</Button></Menu.Target>
+                        <Menu.Dropdown><Menu.Label className={styles.wrap}>{explanations[data.state]}</Menu.Label>{availableTransitions(data.state).map(target => <Menu.Item key={target} color={target === 'archived' ? 'red' : undefined} onClick={() => prepare(target)}>{actions[target]}</Menu.Item>)}</Menu.Dropdown>
+                    </Menu> : <Text component="span" size="sm" fw={600} title={explanations[data.state]} data-state={data.state} className={styles.lifecycleControl}>{labels[data.state]}</Text>}
+                    <VisuallyHidden>{explanations[data.state]}</VisuallyHidden>
+                </> : <Text size="sm" c="dimmed">{resource.state.status === 'loading' ? 'Loading financial lifecycle…' : 'Financial lifecycle unavailable.'}</Text>}
                 {resource.state.status === 'failed' && <Button size="compact-xs" variant="subtle" onClick={reconcile}>Refresh lifecycle</Button>}
             </Group>
-            {eligible && data && <Menu position="bottom-end" shadow="md" disabled={busy || confirmation !== undefined}>
-                <Menu.Target><ActionIcon ref={trigger} aria-label="Financial lifecycle actions" variant="default" size="lg" disabled={busy || confirmation !== undefined}><DotsThreeIcon size={20} aria-hidden /></ActionIcon></Menu.Target>
-                <Menu.Dropdown>{availableTransitions(data.state).map(target => <Menu.Item key={target} color={target === 'archived' ? 'red' : undefined} onClick={() => prepare(target)}>{actions[target]}</Menu.Item>)}</Menu.Dropdown>
-            </Menu>}
-        </Group>
+        } />
         {feedback && <Alert role={feedback.success ? 'status' : 'alert'} variant="light"><Stack gap="xs"><Text size="sm">{feedback.text}</Text>{feedback.unsettled && <Anchor component={Link} href={financeSectionHref('balances', context.groupId)}>View balances</Anchor>}</Stack></Alert>}
         {confirmation && eligible && <ConfirmationDialog title={`${actions[confirmation.target]}?`} confirmLabel={actions[confirmation.target]} danger={confirmation.target === 'archived'} pending={busy} onConfirm={submit} onCancel={() => { restoreFocus.current = true; setConfirmation(undefined); }}>
             <Text>{effects[confirmation.target]}</Text>

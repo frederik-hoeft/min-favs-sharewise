@@ -7,11 +7,12 @@ import { useSearchParams } from 'next/navigation';
 import { useCallback, useMemo, useState } from 'react';
 import { useGroupAdmissionRevalidation } from '../../_components/group-workspace-context';
 import { useFinanceApi } from '@/app/use-finance-api';
-import type { SettlementDetail } from '@/core/finance/models';
+import type { ChangeMetadata, SettlementDetail } from '@/core/finance/models';
 import { isFinanceEligibilityProblem, type FinanceProblem } from '@/core/finance/finance-problems';
 import { SettlementActions } from './SettlementActions';
 import { financeSectionHref, historyHref, parseEntityHistory } from '@/lib/navigation/group-routes';
-import { FinanceIdentity, useFinanceIdentities } from './FinanceIdentity';
+import { CompactUserIdentity } from '@/components/participants/CompactUserIdentity';
+import { FinanceIdentity, useFinanceIdentities, type FinanceIdentities } from './FinanceIdentity';
 import { useFinanceCaller, useFinancialReadContext } from './finance-context';
 import { FinanceFailure, FinanceLoading, WriteEligibilityNotice } from './FinanceResourceState';
 import { useFinanceResource } from './use-finance-resource';
@@ -72,12 +73,19 @@ function DetailContent({ data, reload, onRemovalFailure, partyDenied }: { data: 
             <Title order={3} size="h2" className={styles.amount}>{settlement.amount.toString()}</Title>
             <Group align="flex-start" wrap="wrap"><Stack gap="xs" className={styles.identity}><Text c="dimmed" size="sm">Sender</Text><FinanceIdentity userId={settlement.senderId} identities={identities} status={status.get(settlement.senderId)} wrapName /></Stack><Stack gap="xs" className={styles.identity}><Text c="dimmed" size="sm">Recipient</Text><FinanceIdentity userId={settlement.recipientId} identities={identities} status={status.get(settlement.recipientId)} wrapName /></Stack></Group>
             <Divider />
-            {creation && <Group gap="xs" wrap="wrap"><Text size="sm" c="dimmed">Reported by</Text><FinanceIdentity userId={creation.actorId} identities={identities} status={status.get(creation.actorId)} /><FinancialTimestamp value={creation.createdAt} /></Group>}
-            <Group gap="xs" wrap="wrap"><Text size="sm" c="dimmed">Last modified by</Text><FinanceIdentity userId={settlement.change.actorId} identities={identities} status={status.get(settlement.change.actorId)} /><FinancialTimestamp value={settlement.change.createdAt} /></Group>
+            {creation && <ProvenanceRow label="Reported by" change={creation} identities={identities} former={status.get(creation.actorId) === 'inactive'} />}
+            <ProvenanceRow label="Last modified by" change={settlement.change} identities={identities} former={status.get(settlement.change.actorId) === 'inactive'} />
             <Text size="sm" c="dimmed">Settlement version: revision {settlement.change.revision.toDecimalString()}</Text>
         </Stack></Card>
         <Stack gap="sm"><Title order={3} size="h4">Settlement history</Title>
             {history.state.status === 'loading' ? <FinanceLoading label="Loading settlement history…" /> : history.state.status === 'failed' ? <FinanceFailure problem={history.state.problem} onRetry={() => void history.reload()} /> : <JournalTimeline data={history.state.data} entity />}
         </Stack>
     </Stack>;
+}
+
+function ProvenanceRow({ label, change, identities, former }: { label: string; change: ChangeMetadata; identities: FinanceIdentities; former: boolean }) {
+    return <Group justify="space-between" gap="xs" wrap="wrap">
+        <Group gap="xs" wrap="nowrap" miw={0} flex="1 1 16rem"><Text size="sm" c="dimmed" className={styles.provenanceLabel}>{label}</Text><CompactUserIdentity userId={change.actorId} profile={identities.values.get(change.actorId)} own={change.actorId === identities.callerId} status={former ? 'Former member' : undefined} /></Group>
+        <div className={styles.historyAmount}><FinancialTimestamp value={change.createdAt} /></div>
+    </Group>;
 }

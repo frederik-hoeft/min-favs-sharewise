@@ -17,6 +17,11 @@ export function groupViewHref(groupId: string, maxRevision?: FinancialRevision):
     return financialHref(groupRoutes.view, groupId, maxRevision);
 }
 
+/** Entry from a group directory resolves the lifecycle-specific default view. */
+export function groupEntryHref(groupId: string): string {
+    return financialHref(groupRoutes.view, groupId, undefined, { entry: '1' });
+}
+
 /** An explicitly invalid bound must never fall back to an unbounded financial read. */
 export function parseFinancialBound(query: Pick<URLSearchParams, "getAll">): FinancialRevision | undefined | null {
     const values = query.getAll('maxRevision');

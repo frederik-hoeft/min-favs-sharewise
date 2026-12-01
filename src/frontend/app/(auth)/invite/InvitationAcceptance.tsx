@@ -11,7 +11,7 @@ import { useGroupsApi } from "@/app/use-groups-api";
 import { useGroupResource } from "@/app/use-group-resource";
 import { classifyGroupProblem, isGroupId } from "@/core/groups";
 import { useExclusiveOperation } from "@/lib/hooks/use-exclusive-operation";
-import { groupRoutes, groupViewHref } from "@/lib/navigation/group-routes";
+import { groupRoutes, groupEntryHref } from "@/lib/navigation/group-routes";
 import styles from "../_components/AuthenticationForm.module.scss";
 
 export function InvitationAcceptance() {
@@ -115,7 +115,7 @@ function JoinGroup({ continuation, lifetime, revision }: { continuation: Invitat
       if (session.getAuthenticatedLifetime() !== lifetime || continuation.getSnapshot() !== revision || continuation.forSession(lifetime) !== token) return;
       if (outcome.status === "fulfilled" && isGroupId(outcome.value?.groupId) && (outcome.value.outcome === "joined" || outcome.value.outcome === "already_member")) {
         continuation.clear();
-        router.replace(groupViewHref(outcome.value.groupId));
+        router.replace(groupEntryHref(outcome.value.groupId));
         return;
       }
       const problem = outcome.status === "rejected" ? classifyGroupProblem(outcome.error) : { kind: "unavailable" };

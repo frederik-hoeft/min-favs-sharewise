@@ -1,7 +1,7 @@
 'use client';
 import { assertUniqueBy } from '@/lib/collections';
-import { Card, Group, Stack, Text, Timeline, Title } from '@mantine/core';
-import { ClockCounterClockwiseIcon, PencilSimpleIcon, PlusCircleIcon, TrashIcon } from '@phosphor-icons/react';
+import { ActionIcon, Card, Group, Menu, Stack, Text, Timeline, Title } from '@mantine/core';
+import { ArrowRightIcon, ClockCounterClockwiseIcon, DotsThreeIcon, PencilSimpleIcon, PlusCircleIcon, TrashIcon } from '@phosphor-icons/react';
 import type { ReactNode } from 'react';
 import type { EntityChangeKind, FinancialState, JournalEntry, JournalView } from '@/core/finance/models';
 import { useFinanceIdentities, type FinanceIdentities } from './FinanceIdentity';
@@ -17,17 +17,17 @@ const operationLabels = { create: 'created', update: 'corrected', delete: 'remov
 const operationIcons = { create: PlusCircleIcon, update: PencilSimpleIcon, delete: TrashIcon };
 function identity(id: string, context: PresentationContext) {
     const { identities } = context;
-    return <CompactUserIdentity userId={id} profile={identities.values.get(id)} secondaryId={identities.secondaryIds.get(id)} own={id === identities.callerId} />;
+    return <CompactUserIdentity userId={id} profile={identities.values.get(id)} own={id === identities.callerId} />;
 }
 const renderers = {
     expense: (entry, context) => ({ operation: `Expense ${operationLabels[entry.kind]}`, content: <Stack gap={4}>
-        <Group justify="space-between" wrap="wrap"><Text size="sm" className={styles.wrap}>{entry.expense.name}</Text><Text fw={600}>{entry.expense.total.toString()}</Text></Group>
+        <Group justify="space-between" wrap="wrap"><Text size="sm" className={styles.wrap}>{entry.expense.name}</Text><Text fw={600} className={styles.historyAmount}>{entry.expense.total.toString()}</Text></Group>
         <Group gap="xs"><Text size="xs" c="dimmed">Paid by</Text>{identity(entry.expense.payerId, context)}</Group>
     </Stack> }),
-    settlement: (entry, context) => ({ operation: `Settlement ${entry.kind === 'create' ? 'recorded' : operationLabels[entry.kind]}`, content: <Stack gap={4}>
-        <Group gap="xs" wrap="wrap"><Text size="xs" c="dimmed">Sender</Text>{identity(entry.settlement.senderId, context)}</Group>
-        <Group gap="xs" wrap="wrap"><Text size="xs" c="dimmed">Recipient</Text>{identity(entry.settlement.recipientId, context)}<Text fw={600}>{entry.settlement.amount.toString()}</Text></Group>
-    </Stack> }),
+    settlement: (entry, context) => ({ operation: `Settlement ${entry.kind === 'create' ? 'recorded' : operationLabels[entry.kind]}`, content: <Group justify="space-between" wrap="wrap" gap="xs">
+        <Group gap="xs" wrap="nowrap" miw={0} flex="1 1 16rem" role="group" aria-label="Sender to recipient">{identity(entry.settlement.senderId, context)}<ArrowRightIcon size={16} aria-hidden className={styles.transferArrow} />{identity(entry.settlement.recipientId, context)}</Group>
+        <Text fw={600} className={styles.historyAmount}>{entry.settlement.amount.toString()}</Text>
+    </Group> }),
     group: (entry, context) => ({ operation: `Group state changed to ${entry.newState}`, content: <Text size="sm">{context.previousState ? `${context.previousState} → ${entry.newState}` : entry.newState}</Text> }),
 } satisfies RendererRegistry;
 
@@ -67,13 +67,14 @@ export function FinancialTimeline({ data, actions, identify = false }: { data: J
                 const context = { identities, previousState: previousStates.get(entry.revision.toString()) };
                 const { operation, content } = present(entry, context);
                 const Icon = entry.subject === 'group' ? ClockCounterClockwiseIcon : operationIcons[entry.kind];
-                return <Timeline.Item key={entry.revision.toString()} role="listitem" bullet={<Icon size={16} aria-hidden />}><Card padding="md" id={identify ? `journal-revision-${entry.revision.value}` : undefined} tabIndex={identify ? -1 : undefined}>
+                return <Timeline.Item key={entry.revision.toString()} role="listitem" bullet={<Icon size={16} aria-hidden />}><Card padding="md" radius="lg" id={identify ? `journal-revision-${entry.revision.value}` : undefined} tabIndex={identify ? -1 : undefined}>
                     <Stack gap="xs" className={styles.historyEntry}>
-                        <Group justify="space-between" wrap="wrap" align="flex-start" gap="xs"><Text fw={650} className={styles.wrap}>{operation}</Text><Text size="xs" c="dimmed" className={styles.amount}>Revision {entry.revision.toDecimalString()}</Text></Group>
+                        <Group justify="space-between" wrap="nowrap" align="flex-start" gap="xs"><Text fw={650} className={styles.wrap}>{operation}</Text><Group gap={4} wrap="nowrap" className={styles.historyControls}><Text size="xs" c="dimmed" className={styles.amount}>Revision {entry.revision.toDecimalString()}</Text>
+                            {actions && <Menu position="bottom-end" width={220}><Menu.Target><ActionIcon variant="subtle" color="gray" size="sm" aria-label={`History actions for revision ${entry.revision.toDecimalString()}`}><DotsThreeIcon size={20} weight="bold" aria-hidden /></ActionIcon></Menu.Target><Menu.Dropdown>{actions(entry)}</Menu.Dropdown></Menu>}
+                        </Group></Group>
                         {content}
                         {entry.kind === 'delete' && <Text size="xs" c="dimmed">Removed from effective state at this revision.</Text>}
                         <Group justify="space-between" align="center" gap="xs" wrap="wrap">{identity(entry.actorId, context)}<FinancialTimestamp value={entry.createdAt} /></Group>
-                        {actions?.(entry)}
                     </Stack>
                 </Card></Timeline.Item>;
             })}

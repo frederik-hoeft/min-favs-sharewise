@@ -80,7 +80,7 @@ export function ExpenseForm({ title, submitLabel, initial, actors, payer, preced
     const metadataLocked = busy || step === 2;
     const primaryDisabled = busy || blocked || (step > 0 && !preview);
     return <Stack gap="md">
-        <Group justify="space-between" align="center" gap="sm"><Title order={2} size="h3">{title}</Title><Group gap="xs" wrap="nowrap" className={styles.formPayer}><Text c="dimmed" size="sm" className={styles.payerLabel}>Paid by</Text><FinanceIdentity userId={payer} identities={identities} /></Group></Group>
+        <Group justify="space-between" align="center" gap="sm"><Title order={2} size="h3">{title}</Title><Group gap="xs" wrap="nowrap" className={styles.formPayer}><Text c="dimmed" size="sm" className={styles.payerLabel}>Paid by</Text><FinanceIdentity userId={payer} identities={identities} distinguish /></Group></Group>
         {recovery}
         <form className={styles.expenseFormLayout} noValidate onSubmit={event => event.preventDefault()} aria-busy={busy}>
             <Stack gap="md">

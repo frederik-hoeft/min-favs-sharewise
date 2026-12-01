@@ -1,13 +1,51 @@
 @use "@/styles/breakpoints";
 
-.navigation {
+.navigationBar {
+  container-type: inline-size;
+  min-width: 0;
   border-bottom: 1px solid var(--sw-border);
-  padding-bottom: 0;
-
-  > * {
-    width: auto;
-  }
 }
+
+.navigationRow {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-sm);
+  min-width: 0;
+}
+
+.navigation {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.navigationStatus { flex: 0 0 auto; min-width: 0; max-width: 100%; }
+
+@container (max-width: 40rem) {
+  .navigationRow { flex-direction: column; align-items: stretch; gap: 0.25rem; }
+  .navigationStatus { order: -1; align-self: flex-start; }
+}
+
+.lifecycleControl {
+  display: inline-flex;
+  align-items: center;
+  background: var(--sw-surface-subtle);
+  border: 1px solid var(--sw-border);
+  border-radius: var(--mantine-radius-sm);
+  color: var(--sw-ink);
+  padding-inline: var(--mantine-spacing-sm);
+  min-height: 1.75rem;
+  white-space: nowrap;
+}
+.lifecycleControl[data-state='open'] { background: var(--sw-surface-accent); }
+.lifecycleControl[data-state='archived'] { color: var(--sw-muted); }
+button.lifecycleControl:hover:not(:disabled) { background: var(--sw-interactive-hover); color: var(--sw-ink); }
+.historicalNotice { border: 1px solid color-mix(in srgb, var(--sw-accent) 50%, var(--sw-border)); }
+.historyControls, .transferArrow, .provenanceLabel { flex-shrink: 0; }
+.historyAmount { margin-inline-start: auto; text-align: end; font-variant-numeric: tabular-nums; max-width: 100%; overflow-wrap: anywhere; }
 
 .wrap {
   min-width: 0;
@@ -214,7 +252,8 @@
   font-size: var(--mantine-font-size-sm);
   text-decoration: none;
   border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 .navigationLink:hover { background: var(--sw-interactive-hover); color: var(--sw-ink); }
 .navigationLink[aria-current='page'] { color: var(--sw-ink); border-bottom-color: var(--sw-accent); font-weight: 600; }

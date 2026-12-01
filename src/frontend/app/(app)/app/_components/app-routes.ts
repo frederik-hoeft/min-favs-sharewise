@@ -1,5 +1,5 @@
 import { groupRoutes, financeRoutes } from "@/lib/navigation/group-routes";
-export { groupRoutes, groupViewHref } from "@/lib/navigation/group-routes";
+export { groupRoutes, groupViewHref, groupEntryHref } from "@/lib/navigation/group-routes";
 
 const groupsRoute = { href: groupRoutes.list, label: "Groups" } as const;
 

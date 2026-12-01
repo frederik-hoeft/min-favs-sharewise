@@ -55,7 +55,7 @@ function LedgerContent({ data, reload }: { data: ExpenseList; reload: () => void
                         <Text fw={700} className={`${styles.amount} ${styles.ledgerAmount}`}>{item.total.toString()}</Text>
                         <div className={styles.ledgerMetadata}>
                             <Text component="span" size="xs" className={styles.ledgerPayerLabel}>Paid by</Text>
-                            <CompactUserIdentity userId={item.payerId} profile={identities.values.get(item.payerId)} secondaryId={identities.secondaryIds.get(item.payerId)} own={item.payerId === caller} status={status.get(item.payerId) === 'inactive' ? 'Left' : undefined} />
+                            <CompactUserIdentity userId={item.payerId} profile={identities.values.get(item.payerId)} own={item.payerId === caller} status={status.get(item.payerId) === 'inactive' ? 'Left' : undefined} />
                             <Text component="span" size="xs" c="dimmed"><span aria-hidden="true">· </span>{item.participantCount} {item.participantCount === 1 ? 'participant' : 'participants'}</Text>
                             <Text component="span" size="xs" c="dimmed">· Last modified</Text><FinancialTimestamp value={item.change.createdAt} />
                         </div>

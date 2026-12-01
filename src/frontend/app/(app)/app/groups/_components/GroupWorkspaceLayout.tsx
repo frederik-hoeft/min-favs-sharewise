@@ -174,12 +174,6 @@ function GroupWorkspaceOwner({ groupId, children }: { groupId: string; children:
           secondaryIds={secondaryIds}
           editing={view !== "overview"}
           busy={confirmation !== null || operation.pending !== null}
-          onEdit={() => {
-            if (view !== "overview" || confirmation || operation.isRunning() || !mayLeaveDraft()) return;
-            setNotice(null);
-            setFinancialNotice(null);
-            setView("edit");
-          }}
           onInvitations={() => {
             if (view !== "overview" || confirmation || operation.isRunning() || !mayLeaveDraft()) return;
             setNotice(null);
@@ -194,7 +188,14 @@ function GroupWorkspaceOwner({ groupId, children }: { groupId: string; children:
         />,
       }}>
         <Stack gap="xl">
-          <GroupWorkspaceHeader name={group.name} description={group.description} />
+          <GroupWorkspaceHeader name={group.name} description={group.description}
+            busy={confirmation !== null || operation.pending !== null}
+            onEdit={group.callerRole === "admin" && view === "overview" ? () => {
+              if (confirmation || operation.isRunning() || !mayLeaveDraft()) return;
+              setNotice(null);
+              setFinancialNotice(null);
+              setView("edit");
+            } : undefined} />
           {status}
           {view === "overview" && maxRevision === undefined && financialNotice?.href === route && <Alert variant="light" role="status">{financialNotice.message}</Alert>}
           {editing && group.callerRole === "admin" ? <GroupEditor
@@ -237,19 +238,17 @@ function GroupWorkspaceOwner({ groupId, children }: { groupId: string; children:
 }
 
 /** Integrates a shell-independent information panel with the shell's responsive disclosure. */
-function GroupWorkspaceAside({ workspace, profiles, secondaryIds, editing, busy, onEdit, onInvitations, onMemberAction }: {
+function GroupWorkspaceAside({ workspace, profiles, secondaryIds, editing, busy, onInvitations, onMemberAction }: {
   workspace: GroupWorkspace;
   profiles: ReturnType<typeof useUserProfiles>;
   secondaryIds: ReadonlyMap<string, string>;
   editing: boolean;
   busy: boolean;
-  onEdit: () => void;
   onInvitations: () => void;
   onMemberAction: (action: MembershipAction, restoreFocus: () => void) => void;
 }) {
   const { dismiss, restoreFocus } = useShellAsideControls();
   return <GroupInformationPanel workspace={workspace} profiles={profiles} secondaryIds={secondaryIds} editing={editing} busy={busy}
-    onEdit={() => { dismiss(); onEdit(); }}
     onInvitations={() => { dismiss(); onInvitations(); }}
     onMemberAction={(action, origin) => { dismiss(); onMemberAction(action, () => restoreFocus(origin)); }}
   />;

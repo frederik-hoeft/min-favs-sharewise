@@ -45,7 +45,7 @@ export function SettlementRecords({ data, searchable = false }: { data: Settleme
     assertUniqueBy(data.items, item => item.key, 'Settlement ledger');
     const query = search.trim().toLocaleLowerCase();
     const items = data.items.filter(item => [item.senderId, item.recipientId, item.change.actorId].some(id => userDisplayLabel(identities.values.get(id)).toLocaleLowerCase().includes(query)));
-    function identity(id: string) { return <CompactUserIdentity userId={id} profile={identities.values.get(id)} secondaryId={identities.secondaryIds.get(id)} own={id === caller} status={status.get(id) === 'inactive' ? 'Left' : undefined} />; }
+    function identity(id: string) { return <CompactUserIdentity userId={id} profile={identities.values.get(id)} own={id === caller} status={status.get(id) === 'inactive' ? 'Left' : undefined} />; }
     return <Stack gap="sm">
         {searchable && data.items.length > 0 && <TextInput aria-label="Search settlements" placeholder="Search by participant name" leftSection={<MagnifyingGlassIcon aria-hidden />} value={search} onChange={event => setSearch(event.currentTarget.value)} />}
         {data.items.length === 0 ? <Card padding="lg"><Title order={3} size="h4">No settlements yet</Title><Text c="dimmed" size="sm">Reported transfers will appear here.</Text></Card>

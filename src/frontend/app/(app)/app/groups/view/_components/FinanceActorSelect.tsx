@@ -20,5 +20,5 @@ export function FinanceActorSelect({ actors, identities, id, label, value, disab
             if (!disabled && (id === null || byId.has(id))) onChange(id);
             if (append) setSearch('');
         }} disabled={disabled} error={error} maxDropdownHeight={280} withCheckIcon={false} clearable={!append} allowDeselect={false}
-        renderOption={({ option }) => <FinanceIdentity userId={option.value} identities={identities} status={byId.get(option.value)?.status} wrapName />} />;
+        renderOption={({ option }) => <FinanceIdentity userId={option.value} identities={identities} status={byId.get(option.value)?.status} wrapName distinguish />} />;
 }

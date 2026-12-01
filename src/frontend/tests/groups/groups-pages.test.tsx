@@ -123,7 +123,7 @@ describe("GM-FT01 group list", () => {
     const list = await screen.findByRole("list", { name: "Your groups" });
     const items = within(list).getAllByRole("listitem");
     expect(items).toHaveLength(2);
-    expect(within(items[0]).getByRole("link", { name: "Flat share" })).toHaveAttribute("href", `/app/groups/view?id=${GROUP_ID}`);
+    expect(within(items[0]).getByRole("link", { name: "Flat share" })).toHaveAttribute("href", `/app/groups/view?id=${GROUP_ID}&entry=1`);
     expect(within(items[0]).getByText("3 members")).toBeInTheDocument();
     expect(within(items[0]).getByRole("link", { name: "Flat share" })).toHaveAccessibleDescription("3 members");
     expect(within(items[1]).getByText("1 member")).toBeInTheDocument();
@@ -228,7 +228,7 @@ describe("GM-FT02 group creation", () => {
     await user.type(screen.getByRole("textbox", { name: /Description/ }), "   ");
     await user.click(screen.getByRole("button", { name: "Create group" }));
 
-    await waitFor(() => expect(push).toHaveBeenCalledWith(`/app/groups/view?id=${GROUP_ID}`));
+    await waitFor(() => expect(push).toHaveBeenCalledWith(`/app/groups/view?id=${GROUP_ID}&entry=1`));
     expect(fake.requests).toEqual([{ method: "POST", path: LIST, body: { name: " Flat share ", description: null } }]);
   });
 
@@ -284,7 +284,7 @@ describe("GM-FT02 group creation", () => {
     expect(fake.requests).toHaveLength(1);
 
     await act(async () => response.resolve(json(201, details())));
-    await waitFor(() => expect(push).toHaveBeenCalledWith(`/app/groups/view?id=${GROUP_ID}`));
+    await waitFor(() => expect(push).toHaveBeenCalledWith(`/app/groups/view?id=${GROUP_ID}&entry=1`));
     expect(name).toHaveAttribute("readonly");
     submitTwiceBeforeRendering(formOf(name));
     await settlePendingWork();
@@ -670,7 +670,7 @@ describe("GM-FT05 membership administration", () => {
     ]);
   });
 
-  it("disambiguates identical names and colliding suffixes, then removes only the selected membership", async () => {
+  it("keeps member rows compact despite colliding suffixes and disambiguates the consequential confirmation", async () => {
     search = `id=${GROUP_ID}`;
     const firstId = "0193a5c4-7e1f-7c2a-9b3d-0000a8d291cf";
     const secondId = "8193a5c4-7e1f-7c2a-9b3d-0000a8d291cf";
@@ -684,7 +684,8 @@ describe("GM-FT05 membership administration", () => {
     const user = userEvent.setup();
     renderPage(<GroupViewPage />);
     await user.click(await screen.findByRole("button", { name: `Manage member \u2068Thomas Müller\u2069 (\u2066${secondary}\u2069)` }));
-    expect(screen.getByText("#0193a5c47e1f7c2a9b3d0000a8d291cf")).toBeVisible();
+    expect(screen.getAllByText("#a8d291cf")).toHaveLength(2);
+    expect(screen.queryByText("#0193a5c47e1f7c2a9b3d0000a8d291cf")).not.toBeInTheDocument();
     expect(fake.profileRequests).toEqual([{ method: "POST", path: "/api/iam/v1/profiles/lookup", body: { userIds: members.map(member => member.userId).sort() } }]);
     await user.click(screen.getByRole("menuitem", { name: "Remove member" }));
     const dialog = screen.getByRole("dialog", { name: "Remove member?" });

@@ -1,7 +1,7 @@
 "use client";
 
 import { ActionIcon, Badge, Button, Divider, Group, Menu, Stack, Text, Title, VisuallyHidden } from "@mantine/core";
-import { DotsThreeIcon, LinkSimpleIcon, PencilSimpleIcon, SignOutIcon } from "@phosphor-icons/react";
+import { DotsThreeIcon, LinkSimpleIcon, SignOutIcon } from "@phosphor-icons/react";
 import { useRef } from "react";
 import type { GroupWorkspace } from "@/core/groups";
 import { GroupAvatar } from "./GroupAvatar";
@@ -15,14 +15,13 @@ interface GroupInformationPanelProps {
   workspace: GroupWorkspace;
   profiles: { values: ReadonlyMap<string, ProfileResolution>; loading: boolean; unavailable: boolean; retry: () => void };
   secondaryIds: ReadonlyMap<string, string>;
-  onEdit: () => void;
   onInvitations: () => void;
   onMemberAction: (action: MembershipAction, origin: HTMLElement | null) => void;
   editing: boolean;
   busy: boolean;
 }
 
-export function GroupInformationPanel({ workspace, profiles, secondaryIds, onEdit, onInvitations, onMemberAction, editing, busy }: GroupInformationPanelProps) {
+export function GroupInformationPanel({ workspace, profiles, secondaryIds, onInvitations, onMemberAction, editing, busy }: GroupInformationPanelProps) {
   const { group, members, callerMembershipId } = workspace;
   const administratorCount = members.filter(member => member.role === "admin").length;
   const caller = members.find(member => member.id === callerMembershipId);
@@ -33,7 +32,6 @@ export function GroupInformationPanel({ workspace, profiles, secondaryIds, onEdi
       <Stack align="center" gap="sm">
         <GroupAvatar size="4rem" />
         <Title order={2} size="h3" ta="center" className={styles.wrap}>{group.name}</Title>
-        {group.callerRole === "admin" && !editing ? <Button variant="subtle" size="xs" disabled={busy} leftSection={<PencilSimpleIcon aria-hidden="true" />} onClick={onEdit}>Edit details</Button> : null}
       </Stack>
       <Divider />
       <Title order={2} size="h4">Members ({members.length})</Title>
@@ -51,7 +49,7 @@ export function GroupInformationPanel({ workspace, profiles, secondaryIds, onEdi
           return <li key={member.id}>
             <Group wrap="nowrap" gap="sm" align="center">
               <Stack gap={4} flex={1} miw={0}>
-                <UserIdentity userId={member.userId} profile={profile} secondaryId={secondaryId} own={own}
+                <UserIdentity userId={member.userId} profile={profile} secondaryId={shortUserId(member.userId)} own={own}
                   identifierAccessory={member.role === "admin"
                     ? <Badge size="xs" flex="0 0 auto" aria-label={own ? "Your role: Admin" : undefined}>Admin</Badge>
                     : <VisuallyHidden>{own ? "Your role: Member" : "Role: Member"}</VisuallyHidden>} />

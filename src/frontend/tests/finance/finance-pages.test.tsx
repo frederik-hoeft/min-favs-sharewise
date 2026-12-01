@@ -850,7 +850,8 @@ describe('P4.4 group balances and financial history', () => {
         expect(within(rows[1]).getByText('Lunch updated')).toBeVisible(); expect(within(rows[1]).getByText('Expense removed')).toBeVisible();
         expect(within(rows[2]).getByText('Lunch updated')).toBeVisible(); expect(within(rows[2]).getByText('Expense corrected')).toBeVisible();
         expect(within(rows[3]).getByText('Lunch')).toBeVisible(); expect(within(rows[3]).getByText('Expense created')).toBeVisible();
-        expect(within(journal).getAllByRole('link', { name: 'View group at this revision' })).toHaveLength(4); expect(within(journal).queryByRole('button')).not.toBeInTheDocument();
+        expect(within(journal).getAllByRole('button', { name: /History actions for revision/ })).toHaveLength(4);
+        expect(screen.queryByRole('menuitem', { name: 'View group at this revision' })).not.toBeInTheDocument();
         expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
         expect(within(screen.getByRole('navigation', { name: 'Group financial sections' })).getByRole('link', { name: 'History' })).toHaveAttribute('aria-current', 'page');
         expect((await axe.run(view.container, { rules: { 'color-contrast': { enabled: false } } })).violations).toEqual([]);
@@ -931,7 +932,10 @@ describe('P5 historical workspace', () => {
         historyRoute(); const view = render(page());
         const journal = await screen.findByRole('list', { name: 'Financial changes' });
         const created = within(journal).getAllByRole('listitem')[1];
-        const href = within(created).getByRole('link', { name: 'View group at this revision' }).getAttribute('href')!;
+        const user = userEvent.setup();
+        await user.click(within(created).getByRole('button', { name: 'History actions for revision 1' }));
+        const href = screen.getByRole('menuitem', { name: 'View group at this revision' }).getAttribute('href')!;
+        await user.keyboard('{Escape}');
         expect(href).toBe(`/app/groups/view/history?id=${GROUP}&focusRevision=0000000000000001${bound('1')}`);
         search = href.split('?')[1]; view.rerender(page());
         const focused = await screen.findByText('Revision 1');
@@ -1067,7 +1071,7 @@ describe('P5 financial lifecycle', () => {
         expect(dialog).toHaveTextContent('Observed remaining to settle: €0.00');
         await user.click(within(dialog).getByRole('button', { name: 'Archive financial group' }));
         expect(await screen.findByText('Financial group archived.')).toBeVisible();
-        expect(await screen.findByText('All financial records are read-only.')).toBeVisible();
+        expect(await screen.findByText('Archived', { exact: true })).toBeVisible();
         expect(screen.queryByRole('button', { name: 'Financial lifecycle actions' })).not.toBeInTheDocument();
         expect(fixture.requests.filter(r => r.url.endsWith('/transitions')).map(r => r.body)).toEqual([
             { newState: 'closed', expectedRevision: '0000000000000000' },
@@ -1077,12 +1081,12 @@ describe('P5 financial lifecycle', () => {
     });
     it.each(['inactive', null] as const)('does not offer lifecycle actions for actor %s', async status => {
         fixture.setActor(ALICE, status); render(page());
-        expect(await screen.findByText('Expenses and settlements can be changed.')).toBeVisible();
+        expect(await screen.findByText('Open', { exact: true })).toBeVisible();
         expect(screen.queryByRole('button', { name: 'Financial lifecycle actions' })).not.toBeInTheDocument();
     });
     it('does not offer lifecycle actions to a nonadministrator', async () => {
         groups = scriptedClient(true, true); groups.respond('GET', groupPath(), json(200, roster(GROUP, 'member')));
-        render(page()); expect(await screen.findByText('Expenses and settlements can be changed.')).toBeVisible();
+        render(page()); expect(await screen.findByText('Open', { exact: true })).toBeVisible();
         expect(screen.queryByRole('button', { name: 'Financial lifecycle actions' })).not.toBeInTheDocument();
     });
     it('does not offer lifecycle actions in historical mode at the explicit head', async () => {
@@ -1117,7 +1121,7 @@ describe('P5 financial lifecycle', () => {
         fixture.loseNextMutationResponse = true; render(page()); const user = userEvent.setup(); const dialog = await confirmTransition(user, 'Close financial group');
         await user.click(within(dialog).getByRole('button', { name: 'Close financial group' }));
         expect(await screen.findByText(/transition outcome is unknown/)).toBeVisible();
-        expect(await screen.findByText('Expenses are read-only. Settlements remain available.')).toBeVisible();
+        expect(await screen.findByText('Closed', { exact: true })).toBeVisible();
         expect(fixture.requests.filter(r => r.url.endsWith('/transitions'))).toHaveLength(1);
     });
     it('treats a malformed successful acknowledgment as uncertain and never replays', async () => {
@@ -1126,7 +1130,7 @@ describe('P5 financial lifecycle', () => {
         interceptFinance = (url, init) => url.endsWith('/transitions') && init?.method === 'POST' ? post() : undefined;
         await user.click(within(dialog).getByRole('button', { name: 'Close financial group' }));
         expect(await screen.findByText(/transition outcome is unknown/)).toBeVisible();
-        expect(await screen.findByText('Expenses and settlements can be changed.')).toBeVisible();
+        expect(await screen.findByText('Open', { exact: true })).toBeVisible();
         expect(post).toHaveBeenCalledOnce();
     });
     it('suppresses transition controls after a terminal authorization rejection', async () => {
@@ -1264,5 +1268,44 @@ describe('P5.4 Settlement boundaries and recovery', () => {
         fixture.setState('archived'); settlementRoute('/new'); view.rerender(page());
         expect(await screen.findByText('This financial group is archived and read-only.')).toBeVisible();
         expect(screen.queryByRole('textbox', { name: 'Amount (€)' })).not.toBeInTheDocument();
+    });
+});
+
+
+describe('P5.4 acceptance navigation refinements', () => {
+    it.each([
+        ['open', '/app/groups/view'], ['closed', '/app/groups/view/balances'], ['archived', '/app/groups/view/history'],
+    ] as const)('opens a %s group at its default section without overriding explicit tabs', async (state, destination) => {
+        fixture.setState(state); search += '&entry=1'; const view = render(page());
+        await waitFor(() => expect(replace).toHaveBeenCalledWith(`${destination}?id=${GROUP}`));
+        expect(fixture.requests.filter(r => r.url.endsWith('/expenses'))).toHaveLength(0);
+        // Explicit selection of Expenses must not redirect even for a Closed/Archived group.
+        replace.mockClear(); search = `id=${GROUP}`; view.rerender(page());
+        const nav = await screen.findByRole('navigation', { name: 'Group financial sections' });
+        expect(within(nav).getAllByRole('link').map(link => link.textContent)).toEqual(['Expenses', 'Balances', 'Settlements', 'History']);
+        expect(within(nav).getByRole('link', { name: 'Expenses' })).toHaveAttribute('aria-current', 'page');
+        await screen.findByRole('heading', { name: 'No expenses yet' });
+        expect(replace).not.toHaveBeenCalled();
+    });
+    it('falls back to the explicit Expense route if lifecycle discovery fails', async () => {
+        search += '&entry=1'; interceptFinance = url => url.endsWith('/actors') ? Promise.resolve(problem(503, 'unavailable')) : undefined;
+        render(page()); await waitFor(() => expect(replace).toHaveBeenCalledWith(`/app/groups/view?id=${GROUP}`));
+        expect(fixture.requests.filter(r => r.url.endsWith('/expenses'))).toHaveLength(0);
+    });
+    it('selects live detail or removed-entity history using the latest change within the journal bound', async () => {
+        const expense = await seed(); const settlement = await seedTransfer();
+        await api.removeSettlement(GROUP, settlement.key, settlement.revision);
+        historyRoute(); const view = render(page()); const user = userEvent.setup();
+        await user.click(await screen.findByRole('button', { name: 'History actions for revision 2' }));
+        expect(screen.getByRole('menuitem', { name: 'Show settlement history' })).toHaveAttribute('href', `/app/groups/view/history?id=${GROUP}&settlementKey=${settlement.key}`);
+        expect(screen.queryByRole('menuitem', { name: 'View settlement details' })).not.toBeInTheDocument();
+        await user.keyboard('{Escape}');
+        await user.click(screen.getByRole('button', { name: 'History actions for revision 1' }));
+        expect(screen.getByRole('menuitem', { name: 'View expense details' })).toHaveAttribute('href', `/app/groups/view/expenses/detail?id=${GROUP}&expenseKey=${expense.key}`);
+        await user.keyboard('{Escape}');
+        search += '&maxRevision=0000000000000002'; view.rerender(page());
+        await user.click(await screen.findByRole('button', { name: 'History actions for revision 2' }));
+        expect(screen.getByRole('menuitem', { name: 'View settlement details' })).toHaveAttribute('href', `/app/groups/view/settlements/detail?id=${GROUP}&settlementKey=${settlement.key}&maxRevision=0000000000000002`);
+        expect(screen.queryByRole('menuitem', { name: 'Show settlement history' })).not.toBeInTheDocument();
     });
 });

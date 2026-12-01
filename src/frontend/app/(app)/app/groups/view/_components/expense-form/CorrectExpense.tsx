@@ -145,7 +145,7 @@ function VersionComparison({ original, latest }: { original: ExpenseDetail; late
         <Text fw={600}>{i === 0 ? 'Originally loaded' : 'Current committed'} · revision {data.expense.change.revision.toDecimalString()}</Text>
         <Text className={styles.wrap}>{data.expense.name}</Text>
         {data.expense.description && <Text size="sm" className={styles.description}>{data.expense.description}</Text>}
-        <Group justify="space-between"><FinanceIdentity userId={data.expense.payerId} identities={identities} /><Text fw={600} className={styles.amount}>{data.expense.total.toString()}</Text></Group>
+        <Group justify="space-between"><FinanceIdentity userId={data.expense.payerId} identities={identities} distinguish /><Text fw={600} className={styles.amount}>{data.expense.total.toString()}</Text></Group>
         <Text size="sm">{data.expense.splitStrategy === 'equal' ? 'Equal split' : 'Fixed amounts'}</Text>
         <FinanceAllocationList label="Committed allocations" allocations={data.expense.allocations} actors={data.actors} identities={identities} />
     </Stack></Card>)}</Stack>;
