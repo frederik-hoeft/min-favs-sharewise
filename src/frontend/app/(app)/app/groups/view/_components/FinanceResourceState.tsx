@@ -22,8 +22,9 @@ export function FinanceFailure({ problem, onRetry }: { problem: FinanceProblem; 
 }
 
 export function WriteEligibilityNotice({ eligibility, onRetry }: { eligibility: WriteEligibility; onRetry: () => void }) {
-    if (eligibility === 'eligible') return null;
-    const message = { historical: 'Historical financial state is read-only.', not_open: 'Expenses are read-only in this financial group.', archived: 'This financial group is archived and read-only.',
+    // The shared historical workspace banner already explains the read-only policy.
+    if (eligibility === 'eligible' || eligibility === 'historical') return null;
+    const message = { not_open: 'Expenses are read-only in this financial group.', archived: 'This financial group is archived and read-only.',
         not_replicated: 'Your financial actor is not ready yet. You can view financial records, but cannot add or change them.',
         inactive: 'Your financial actor is inactive. Financial changes are unavailable.' }[eligibility];
     return <Alert variant="light" title="Read-only financial view"><Stack gap="xs" align="flex-start"><Text size="sm">{message}</Text>

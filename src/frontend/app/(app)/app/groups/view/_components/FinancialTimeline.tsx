@@ -25,7 +25,10 @@ const renderers = {
         <Group gap="xs"><Text size="xs" c="dimmed">Paid by</Text>{identity(entry.expense.payerId, context)}</Group>
     </Stack> }),
     settlement: (entry, context) => ({ operation: `Settlement ${entry.kind === 'create' ? 'recorded' : operationLabels[entry.kind]}`, content: <Group justify="space-between" wrap="wrap" gap="xs">
-        <Group gap="xs" wrap="nowrap" miw={0} flex="1 1 16rem" role="group" aria-label="Sender to recipient">{identity(entry.settlement.senderId, context)}<ArrowRightIcon size={16} aria-hidden className={styles.transferArrow} />{identity(entry.settlement.recipientId, context)}</Group>
+        <Group gap="xs" wrap="wrap" className={styles.historyTransfer} role="group" aria-label="Sender to recipient">
+            {identity(entry.settlement.senderId, context)}
+            <Group gap="xs" wrap="nowrap" className={styles.historyTransferDestination}><ArrowRightIcon size={16} aria-hidden className={styles.transferArrow} />{identity(entry.settlement.recipientId, context)}</Group>
+        </Group>
         <Text fw={600} className={styles.historyAmount}>{entry.settlement.amount.toString()}</Text>
     </Group> }),
     group: (entry, context) => ({ operation: `Group state changed to ${entry.newState}`, content: <Text size="sm">{context.previousState ? `${context.previousState} → ${entry.newState}` : entry.newState}</Text> }),
@@ -73,7 +76,6 @@ export function FinancialTimeline({ data, actions, identify = false }: { data: J
                             {actions && <Menu position="bottom-end" width={220}><Menu.Target><ActionIcon variant="subtle" color="gray" size="sm" aria-label={`History actions for revision ${entry.revision.toDecimalString()}`}><DotsThreeIcon size={20} weight="bold" aria-hidden /></ActionIcon></Menu.Target><Menu.Dropdown>{actions(entry)}</Menu.Dropdown></Menu>}
                         </Group></Group>
                         {content}
-                        {entry.kind === 'delete' && <Text size="xs" c="dimmed">Removed from effective state at this revision.</Text>}
                         <Group justify="space-between" align="center" gap="xs" wrap="wrap">{identity(entry.actorId, context)}<FinancialTimestamp value={entry.createdAt} /></Group>
                     </Stack>
                 </Card></Timeline.Item>;

@@ -19,7 +19,7 @@ export function AppNavigation({ onNavigate, rail = false, activeGroupId }: { onN
     <NavLink component={Link} href={groupRoutes.list} label="All groups" aria-label="All groups" leftSection={<UsersThreeIcon size="1.25rem" aria-hidden="true" />} active={overview} aria-current={overview ? "page" : undefined} onClick={onNavigate} classNames={classNames} />
     {state.status === "ready" && state.data.items.map(group => {
       const active = activeGroupId === group.id;
-      return <NavLink key={group.id} component={Link} href={groupEntryHref(group.id)} label={<Text size="sm" truncate>{group.name}</Text>} title={group.name} aria-label={group.name}
+      return <NavLink key={group.id} component={Link} href={groupEntryHref(group.id)} label={<Text size="sm" fw={active ? 650 : undefined} truncate>{group.name}</Text>} title={group.name} aria-label={group.name}
         leftSection={<Avatar name={group.name} size="sm" radius="md" aria-hidden="true" />} active={active} aria-current={active ? "location" : undefined} onClick={onNavigate} classNames={classNames} />;
     })}
     {state.status === "loading" && <Text size="xs" c="dimmed" className={rail ? styles.railMessage : undefined}>Loading groups…</Text>}

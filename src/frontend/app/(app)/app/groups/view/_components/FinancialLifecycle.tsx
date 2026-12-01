@@ -1,6 +1,6 @@
 'use client';
-import { Alert, Anchor, Button, Group, Menu, Stack, Text, VisuallyHidden } from '@mantine/core';
-import { DotsThreeIcon } from '@phosphor-icons/react';
+import { Alert, Anchor, Badge, Button, Group, Menu, Stack, Text, VisuallyHidden } from '@mantine/core';
+import { CaretDownIcon } from '@phosphor-icons/react';
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFinanceApi } from '@/app/use-finance-api';
@@ -109,9 +109,9 @@ export function FinancialLifecycle({ pathname, onReconcile }: { pathname: string
             <Group gap="xs" wrap="wrap" ref={status} role="group" tabIndex={-1} aria-label="Financial lifecycle">
                 {data ? <>
                     {eligible ? <Menu position="bottom-end" shadow="md" width={220} disabled={busy || confirmation !== undefined}>
-                        <Menu.Target><Button ref={trigger} aria-label="Financial lifecycle actions" aria-description={`${labels[data.state]}. ${explanations[data.state]}`} title={explanations[data.state]} variant="default" radius="sm" size="compact-sm" data-state={data.state} className={styles.lifecycleControl} rightSection={<DotsThreeIcon size={20} weight="bold" aria-hidden />} disabled={busy || confirmation !== undefined}>{labels[data.state]}</Button></Menu.Target>
+                        <Menu.Target><Button ref={trigger} aria-label="Financial lifecycle actions" aria-description={`${labels[data.state]}. ${explanations[data.state]}`} title={explanations[data.state]} variant="light" size="sm" rightSection={<CaretDownIcon size={14} weight="fill" aria-hidden />} disabled={busy || confirmation !== undefined}>{labels[data.state]}</Button></Menu.Target>
                         <Menu.Dropdown><Menu.Label className={styles.wrap}>{explanations[data.state]}</Menu.Label>{availableTransitions(data.state).map(target => <Menu.Item key={target} color={target === 'archived' ? 'red' : undefined} onClick={() => prepare(target)}>{actions[target]}</Menu.Item>)}</Menu.Dropdown>
-                    </Menu> : <Text component="span" size="sm" fw={600} title={explanations[data.state]} data-state={data.state} className={styles.lifecycleControl}>{labels[data.state]}</Text>}
+                    </Menu> : <Badge variant="light" color="gray" radius="xl" size="lg" tt="none" title={explanations[data.state]}>{labels[data.state]}</Badge>}
                     <VisuallyHidden>{explanations[data.state]}</VisuallyHidden>
                 </> : <Text size="sm" c="dimmed">{resource.state.status === 'loading' ? 'Loading financial lifecycle…' : 'Financial lifecycle unavailable.'}</Text>}
                 {resource.state.status === 'failed' && <Button size="compact-xs" variant="subtle" onClick={reconcile}>Refresh lifecycle</Button>}

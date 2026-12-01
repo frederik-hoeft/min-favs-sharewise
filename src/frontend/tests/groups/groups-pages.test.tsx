@@ -408,6 +408,7 @@ describe("GM-FT03 group details", () => {
     await screen.findByRole("heading", { name: "Flat share", level: 1 });
     const navigation = () => within(screen.getByRole("navigation", { name: "Workspace navigation" }));
     expect(navigation().getByRole("link", { name: "Flat share" })).toHaveAttribute("aria-current", "location");
+    expect(within(navigation().getByRole("link", { name: "Flat share" })).getByText("Flat share")).toHaveStyle("font-weight: 650");
     expect(navigation().getByRole("link", { name: "Ski trip" })).not.toHaveAttribute("aria-current");
     await userEvent.setup().click(screen.getByRole("button", { name: "Group information" }));
     expect(screen.queryByRole("complementary", { name: "Group information" })).not.toBeInTheDocument();

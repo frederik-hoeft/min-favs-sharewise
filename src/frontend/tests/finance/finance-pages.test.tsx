@@ -917,7 +917,7 @@ describe('P5 polymorphic financial history', () => {
         expect(within(rows[0]).getByText('closed → open')).toBeVisible();
         expect(within(rows[1]).getByText('Settlement removed')).toBeVisible();
         expect(within(rows[1]).getByText('€7.25')).toBeVisible();
-        expect(within(rows[1]).getByText('Removed from effective state at this revision.')).toBeVisible();
+        expect(within(rows[1]).queryByText('Removed from effective state at this revision.')).not.toBeInTheDocument();
         expect(within(rows[2]).getByText('open → closed')).toBeVisible();
         expect(within(rows[3]).getByText('Dinner')).toBeVisible();
         expect(within(rows[3]).getByText('€10.00')).toBeVisible();
@@ -950,6 +950,7 @@ describe('P5 historical workspace', () => {
         const rows = await screen.findByRole('list', { name: 'Expenses' });
         expect(within(rows).getByRole('link')).toHaveAttribute('href', `/app/groups/view/expenses/detail?id=${GROUP}&expenseKey=${first.key}${bound('1')}`);
         expect(screen.queryByRole('link', { name: 'Add expense' })).not.toBeInTheDocument();
+        expect(screen.queryByText('Read-only financial view')).not.toBeInTheDocument();
         detailRoute(first.key); search += bound('1'); view.rerender(page(true));
         expect(await screen.findByRole('heading', { name: 'Dinner' })).toBeVisible();
         expect(await screen.findByRole('list', { name: 'Financial changes' })).toBeVisible();
@@ -1208,9 +1209,11 @@ describe('P5.4 Settlement workspace', () => {
         const rows = await screen.findByRole('list', { name: 'Settlements' });
         expect(within(rows).getByRole('link')).toHaveAttribute('href', `/app/groups/view/settlements/detail?id=${GROUP}&settlementKey=${created.key}${"&maxRevision=0000000000000001"}`);
         expect(screen.queryByRole('link', { name: 'Record settlement' })).not.toBeInTheDocument();
+        expect(screen.queryByText('Read-only financial view')).not.toBeInTheDocument();
         settlementRoute('/edit', created.key); search += "&maxRevision=0000000000000001"; view.rerender(page());
         expect(screen.queryByRole('textbox', { name: 'Amount (€)' })).not.toBeInTheDocument();
-        expect(screen.getByText('Historical financial state is read-only.')).toBeVisible();
+        expect(screen.getByText('Viewing historical data')).toBeVisible();
+        expect(screen.queryByText('Read-only financial view')).not.toBeInTheDocument();
     });
     it('does not grant administrators a write privilege on somebody else’s transfer', async () => {
         fixture.callerId = BOB;

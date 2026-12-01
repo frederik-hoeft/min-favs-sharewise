@@ -11,12 +11,11 @@ import { useResource, type Resource } from '@/lib/hooks/use-resource';
 import { financeRoutes, financeSection, financeSectionHref, groupViewHref, historyHref, parseEntityHistory } from '@/lib/navigation/group-routes';
 import { FinancialReadContextProvider, useFinancialReadContext } from './finance-context';
 import { FinanceSectionNavigation } from './FinanceSectionNavigation';
-import { FinanceFailure, FinanceLoading, WriteEligibilityNotice } from './FinanceResourceState';
+import { FinanceFailure, FinanceLoading } from './FinanceResourceState';
 import { useFinanceResource } from './use-finance-resource';
 import { FinancialTimestamp } from './FinancialTimestamp';
 import { focusJournalRevision } from './JournalTimeline';
 import { FinancialLifecycle } from './FinancialLifecycle';
-import styles from './finance.module.scss';
 
 const HistoricalJournalContext = createContext<Resource<JournalView, FinanceProblem> | null>(null);
 export function useHistoricalJournal() { return useContext(HistoricalJournalContext); }
@@ -34,7 +33,7 @@ export function FinancialWorkspace({ groupId, pathname, query, maxRevision, chil
     const validDetail = (pathname !== financeRoutes.detail || selection?.subject === 'expense') && (pathname !== financeRoutes.settlementDetail || selection?.subject === 'settlement');
     const section = financeSection(pathname);
     const content = maxRevision !== undefined && mutation
-        ? <Stack><WriteEligibilityNotice eligibility="historical" onRetry={() => {}} /><Anchor component={Link} href={financeSectionHref(section, groupId, maxRevision)}>Back to {section}</Anchor></Stack> : children;
+        ? <Stack><Anchor component={Link} href={financeSectionHref(section, groupId, maxRevision)}>Back to {section}</Anchor></Stack> : children;
     const entering = maxRevision === undefined && pathname === financeRoutes.expenses && new URLSearchParams(query).get('entry') === '1';
     return <FinancialReadContextProvider.Provider value={readContext}>
         {entering ? <GroupEntry /> : maxRevision === undefined ? <CurrentWorkspace key="current" route={`${pathname}?${query}`} pathname={pathname} showLifecycle={!mutation && validDetail}>{content}</CurrentWorkspace> : <HistoricalWorkspace key={token} pathname={pathname} query={query}>{content}</HistoricalWorkspace>}
@@ -79,7 +78,7 @@ function HistoricalWorkspace({ pathname, query, children }: { pathname: string; 
     const data = journal.state.status === 'ready' ? journal.state.data : undefined;
     const entry = data?.items.find(item => item.revision.value === revision.value);
     return <HistoricalJournalContext.Provider value={journal}><Stack gap="md">
-        <Alert variant="light" title="Viewing historical data" role="status" className={styles.historicalNotice}><Stack gap="xs">
+        <Alert variant="light" title="Viewing historical data" role="status"><Stack gap="xs">
             <Group gap="xs" wrap="wrap"><Text size="sm">Revision {revision.toDecimalString()} · Read-only</Text>{data && <Text size="sm">· {data.state === 'open' ? 'Open' : data.state === 'closed' ? 'Closed' : 'Archived'}</Text>}</Group>
             {revision.value === '0000000000000000' ? <Text size="sm">Initial financial state</Text> : entry ? <FinancialTimestamp value={entry.createdAt} /> : <Text size="sm" c="dimmed">{journal.state.status === 'loading' ? 'Loading revision date…' : 'Revision date unavailable.'}</Text>}
             <Group gap="sm" wrap="wrap"><Anchor component={Link} href={current} size="sm">Back to current</Anchor><Anchor component={Link} href={historyHref(context.groupId, revision, undefined, revision)} size="sm" onClick={event => {
