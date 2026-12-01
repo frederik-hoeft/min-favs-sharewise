@@ -4,8 +4,8 @@ import { Money, parseInteger } from './money.ts';
 import { ExpenseAmount } from './expense-amount.ts';
 import { calculateSplit } from './splitting.ts';
 import { validateExpenseMetadata } from './metadata-validation.ts';
-import type { Allocation, ActorList, ActorRef, BalanceView, ExpenseDetail, ExpenseInput, ExpenseList, ExpenseMutationResult,
-    ChangeMetadata, EntityHistorySelection, Settlement, SettlementDetail, SettlementList, ExpenseSummary, FinancialReadContext, FinancialState, JournalEntry, JournalView, Snapshot, LifecycleInput } from './models/index.ts';
+import type { Allocation, ActorList, ActorRef, BalanceView, ExpenseDetail, ExpenseInput, ExpenseList, EntityMutationResult,
+    ChangeMetadata, EntityHistorySelection, Settlement, SettlementDetail, SettlementList, ExpenseSummary, FinancialReadContext, FinancialState, JournalEntry, JournalView, Snapshot, LifecycleInput, SettlementInput } from './models/index.ts';
 
 // Decode the wire representation and correlate the response; the provider owns business invariants.
 function requireThat(condition: unknown, message: string): asserts condition {
@@ -171,7 +171,7 @@ export function decodeHistory(value: unknown, context: FinancialReadContext, sel
         return { ...head, items };
     });
 }
-export function decodeMutation(value: unknown, groupId: string, key?: string, expected?: FinancialRevision): ExpenseMutationResult {
+export function decodeMutation(value: unknown, groupId: string, key?: string, expected?: FinancialRevision): EntityMutationResult {
     return decode(value, v => {
         const result = { groupId: uuid(v.groupId), key: uuid(v.key), revision: FinancialRevision.parse(v.revision, true) };
         requireThat(result.groupId === groupId && (key === undefined || key === result.key), 'Unexpected mutation identity');
@@ -196,4 +196,17 @@ export function decodeLifecycle(value: unknown, groupId: string, input: Lifecycl
         requireThat(result.state === input.newState, 'Unexpected lifecycle state');
         return result;
     });
+}
+
+export function encodeSettlementAmount(amount: Money): number {
+    if (amount.amountMinor <= BigInt(0) || !ExpenseAmount.tryFromMoney(amount)) {
+        throw new ApiError({ status: 400, code: 'validation_failed', title: 'Invalid settlement amount', detail: 'Expected a positive bounded EUR amount.' });
+    }
+    return Number(amount.amountMinor);
+}
+export function encodeSettlement(input: SettlementInput) {
+    if (!isCanonicalUuid(input.senderId) || !isCanonicalUuid(input.recipientId) || input.senderId === input.recipientId) {
+        throw new ApiError({ status: 400, code: 'validation_failed', title: 'Invalid settlement parties', detail: 'Expected two distinct canonical actor IDs.' });
+    }
+    return { senderId: input.senderId, recipientId: input.recipientId, amountMinor: encodeSettlementAmount(input.amount) };
 }

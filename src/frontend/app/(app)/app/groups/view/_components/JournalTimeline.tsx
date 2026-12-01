@@ -26,6 +26,7 @@ export function JournalTimeline({ data, entity = false }: { data: JournalView; e
     }, [data, entity, focus]);
     return <Stack gap="sm"><FinancialTimeline data={data} identify={!entity} actions={entry => <Group gap="sm" wrap="wrap">
         <Anchor component={Link} size="sm" href={historyHref(context.groupId, entry.revision, undefined, entry.revision)}>View group at this revision</Anchor>
+        {!entity && entry.subject === 'settlement' && <Anchor component={Link} size="sm" href={historyHref(context.groupId, context.maxRevision, { subject: 'settlement', key: entry.settlement.key })}>Show settlement history</Anchor>}
         {!entity && entry.subject === 'expense' && <Anchor component={Link} size="sm" href={historyHref(context.groupId, context.maxRevision, { subject: 'expense', key: entry.expense.key })}>Show expense history</Anchor>}
     </Group>} />
         {!entity && <Stack id={`journal-revision-${initial.value}`} tabIndex={-1} gap="xs"><Text fw={600}>Initial financial state · Revision 0</Text><Anchor component={Link} size="sm" href={historyHref(context.groupId, initial, undefined, initial)}>View group at initial revision</Anchor></Stack>}

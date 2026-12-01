@@ -7,7 +7,7 @@ import { FinancialRevision } from '@/core/finance/identifiers';
 import type { JournalView } from '@/core/finance/models';
 import type { FinanceProblem } from '@/core/finance/finance-problems';
 import type { Resource } from '@/lib/hooks/use-resource';
-import { financeRoutes, groupViewHref, historyHref, parseEntityHistory } from '@/lib/navigation/group-routes';
+import { financeRoutes, financeSection, financeSectionHref, groupViewHref, historyHref, parseEntityHistory } from '@/lib/navigation/group-routes';
 import { FinancialReadContextProvider, useFinancialReadContext } from './finance-context';
 import { FinanceSectionNavigation } from './FinanceSectionNavigation';
 import { FinanceFailure, WriteEligibilityNotice } from './FinanceResourceState';
@@ -27,10 +27,12 @@ export function FinancialWorkspace({ groupId, pathname, query, maxRevision, chil
     const readContext = useMemo(() => ({ groupId, maxRevision: token === undefined ? undefined : FinancialRevision.parse(token) }), [groupId, token]);
     if (maxRevision === null) return <Stack><FinanceFailure problem={{ kind: 'finance_invalid_revision' }} onRetry={() => {}} /><Anchor component={Link} href={groupViewHref(groupId)}>Back to current</Anchor></Stack>;
     if (pathname === financeRoutes.history && parseEntityHistory(new URLSearchParams(query)) === null) return <Stack><Alert role="alert" title="Invalid history selection">Select only one valid financial entity.</Alert><Anchor component={Link} href={historyHref(groupId, maxRevision)}>Back to financial history</Anchor></Stack>;
-    const mutation = pathname === financeRoutes.create || pathname === financeRoutes.edit;
-    const validDetail = pathname !== financeRoutes.detail || parseEntityHistory(new URLSearchParams(query))?.subject === 'expense';
+    const mutation = pathname === financeRoutes.create || pathname === financeRoutes.edit || pathname === financeRoutes.settlementCreate || pathname === financeRoutes.settlementEdit;
+    const selection = parseEntityHistory(new URLSearchParams(query));
+    const validDetail = (pathname !== financeRoutes.detail || selection?.subject === 'expense') && (pathname !== financeRoutes.settlementDetail || selection?.subject === 'settlement');
+    const section = financeSection(pathname);
     const content = <><FinanceSectionNavigation groupId={groupId} pathname={pathname} />{maxRevision !== undefined && mutation
-        ? <Stack><WriteEligibilityNotice eligibility="historical" onRetry={() => {}} /><Anchor component={Link} href={groupViewHref(groupId, maxRevision)}>Back to expenses</Anchor></Stack> : children}</>;
+        ? <Stack><WriteEligibilityNotice eligibility="historical" onRetry={() => {}} /><Anchor component={Link} href={financeSectionHref(section, groupId, maxRevision)}>Back to {section}</Anchor></Stack> : children}</>;
     return <FinancialReadContextProvider.Provider value={readContext}>
         {maxRevision === undefined ? <CurrentWorkspace key="current" route={`${pathname}?${query}`} showLifecycle={!mutation && validDetail}>{content}</CurrentWorkspace> : <HistoricalWorkspace key={token} pathname={pathname} query={query}>{content}</HistoricalWorkspace>}
     </FinancialReadContextProvider.Provider>;

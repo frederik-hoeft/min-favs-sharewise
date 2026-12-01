@@ -16,7 +16,7 @@ import { useFinanceResource } from '../use-finance-resource';
 import { ExpenseForm } from './ExpenseForm';
 import { FinanceAllocationList } from '../FinanceAllocationList';
 import { expenseDraft, serverDraftErrors, type DraftErrors, type ExpenseDraft } from './expense-draft';
-import { useExpenseWrite } from '../use-expense-write';
+import { useFinancialEntityWrite } from '../use-financial-entity-write';
 import styles from '../finance.module.scss';
 
 interface CorrectionSource { detail: ExpenseDetail; actors: ActorList }
@@ -79,7 +79,7 @@ function CorrectionOwner({ source }: { source: CorrectionSource }) {
     const [errors, setErrors] = useState<DraftErrors>();
     const [recovery, setRecovery] = useState<Recovery>();
     const [denied, setDenied] = useState(false);
-    const write = useExpenseWrite();
+    const write = useFinancialEntityWrite('expense');
     const load = useCorrectionLoader(source.detail.expense.key);
     const eligibility = useCorrectionEligibility(current);
     const payer = current.detail.expense.payerId;

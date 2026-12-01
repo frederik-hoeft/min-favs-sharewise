@@ -14,6 +14,10 @@ import ExpensesPage from '@/app/(app)/app/groups/view/page';
 import NewExpensePage from '@/app/(app)/app/groups/view/expenses/new/page';
 import DetailPage from '@/app/(app)/app/groups/view/expenses/detail/page';
 import EditExpensePage from '@/app/(app)/app/groups/view/expenses/edit/page';
+import SettlementPage from '@/app/(app)/app/groups/view/settlements/page';
+import SettlementDetailPage from '@/app/(app)/app/groups/view/settlements/detail/page';
+import NewSettlementPage from '@/app/(app)/app/groups/view/settlements/new/page';
+import EditSettlementPage from '@/app/(app)/app/groups/view/settlements/edit/page';
 import BalancesPage from '@/app/(app)/app/groups/view/balances/page';
 import HistoryPage from '@/app/(app)/app/groups/view/history/page';
 import { authenticationResponse, SESSION_TWO } from '../identity/support';
@@ -44,7 +48,7 @@ function roster(id = GROUP, callerRole: 'admin' | 'member' = 'admin') {
     return { ...value, members: value.members.map((member, i) => ({ ...member, userId: [ALICE, BOB, CHARLIE][i] })) };
 }
 function page(detail = false) {
-    return <TestProviders><IdentityProvider runtime={runtime}><RequireAuthentication><GroupDirectoryProvider><GroupViewLayout>{path.endsWith('/expenses/new') ? <NewExpensePage /> : path.endsWith('/expenses/edit') ? <EditExpensePage /> : path.endsWith('/balances') ? <BalancesPage /> : path.endsWith('/history') ? <HistoryPage /> : detail ? <DetailPage /> : <ExpensesPage />}</GroupViewLayout></GroupDirectoryProvider></RequireAuthentication></IdentityProvider></TestProviders>;
+    return <TestProviders><IdentityProvider runtime={runtime}><RequireAuthentication><GroupDirectoryProvider><GroupViewLayout>{path.endsWith('/settlements/new') ? <NewSettlementPage /> : path.endsWith('/settlements/edit') ? <EditSettlementPage /> : path.endsWith('/settlements/detail') ? <SettlementDetailPage /> : path.endsWith('/settlements') ? <SettlementPage /> : path.endsWith('/expenses/new') ? <NewExpensePage /> : path.endsWith('/expenses/edit') ? <EditExpensePage /> : path.endsWith('/balances') ? <BalancesPage /> : path.endsWith('/history') ? <HistoryPage /> : detail ? <DetailPage /> : <ExpensesPage />}</GroupViewLayout></GroupDirectoryProvider></RequireAuthentication></IdentityProvider></TestProviders>;
 }
 function detailRoute(key: string) { path = '/app/groups/view/expenses/detail'; search = `id=${GROUP}&expenseKey=${key}`; }
 async function seed(name = 'Dinner', description: string | null = 'Restaurant') {
@@ -56,7 +60,7 @@ beforeEach(() => {
     fixture = new FinanceFixture(); groups = scriptedClient(true, true); api = new FinanceApi(createApiClient([], fixture.fetch));
     groups.respond('GET', groupPath(), json(200, roster()));
     path = '/app/groups/view'; search = `id=${GROUP}`; hold = undefined; interceptFinance = undefined; push.mockReset(); replace.mockReset();
-    runtime = createIdentityRuntime({ fetchImpl: (input, init) => String(input).includes('/api/finance/') ? interceptFinance?.(String(input), init) ?? (String(input).endsWith('/actors') && !path.endsWith('/expenses/new') && !path.endsWith('/expenses/edit') ? undefined : hold?.then(response => response.clone())) ?? fixture.fetch(input, init) : groups.fetchImpl(input, init) });
+    runtime = createIdentityRuntime({ fetchImpl: (input, init) => String(input).includes('/api/finance/') ? interceptFinance?.(String(input), init) ?? (String(input).endsWith('/actors') && !path.endsWith('/new') && !path.endsWith('/edit') ? undefined : hold?.then(response => response.clone())) ?? fixture.fetch(input, init) : groups.fetchImpl(input, init) });
     runtime.session.accept(authenticationResponse('finance-access-token'));
     vi.spyOn(window, 'matchMedia').mockImplementation(query => ({ matches: query.includes('min-width'), media: query, onchange: null, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false }));
 });
@@ -1139,5 +1143,126 @@ describe('P5 financial lifecycle', () => {
         await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
         expect(fixture.requests.filter(r => r.url.endsWith('/transitions'))).toHaveLength(0);
         expect(await screen.findByRole('button', { name: 'Financial lifecycle actions' })).toHaveFocus();
+    });
+});
+
+function settlementRoute(suffix = '', key?: string) {
+    path = `/app/groups/view/settlements${suffix}`;
+    search = `id=${GROUP}${key ? `&settlementKey=${key}` : ''}`;
+}
+async function seedTransfer() { return api.createSettlement(GROUP, { senderId: BOB, recipientId: ALICE, amount: new Money(BigInt(500)) }); }
+
+describe('P5.4 Settlement workspace', () => {
+    it('records a transfer from a former member in a closed group and renders provenance and entity history', async () => {
+        fixture.setState('closed'); fixture.setActor(BOB, 'inactive');
+        settlementRoute('/new'); const view = render(page()); const user = userEvent.setup();
+        await user.click(await screen.findByRole('radio', { name: 'I received money' }));
+        await user.click(screen.getByRole('combobox', { name: 'Sender' }));
+        await user.click(await screen.findByRole('option', { name: /#00000002/ }));
+        await user.type(screen.getByRole('textbox', { name: 'Amount (€)' }), '5.00');
+        await user.click(screen.getByRole('button', { name: 'Record settlement' }));
+        await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+        expect(mutations()[0].body).toEqual({ senderId: BOB, recipientId: ALICE, amountMinor: 500 });
+        const key = (await api.listSettlements({ groupId: GROUP })).items[0].key;
+        settlementRoute('/detail', key); view.rerender(page());
+        expect(await screen.findByRole('heading', { name: '€5.00' })).toBeVisible();
+        expect(await screen.findByText('Reported by')).toBeVisible();
+        expect(screen.getByText('Settlement recorded.')).toBeVisible();
+        expect(screen.getByText('Settlement recorded', { exact: true })).toBeVisible();
+        expect(screen.getByRole('button', { name: 'Settlement actions' })).toBeVisible();
+    });
+    it('corrects only the amount and requires explicit reconciliation after a concurrent correction', async () => {
+        const created = await seedTransfer(); settlementRoute('/edit', created.key); render(page()); const user = userEvent.setup();
+        const input = await screen.findByRole('textbox', { name: 'Amount (€)' });
+        expect(screen.queryByRole('combobox', { name: 'Sender' })).not.toBeInTheDocument();
+        await user.clear(input); await user.type(input, '7.00');
+        await api.correctSettlement(GROUP, created.key, { amount: new Money(BigInt(600)), expectedRevision: created.revision });
+        await user.click(screen.getByRole('button', { name: 'Save correction' }));
+        expect(await screen.findByText('Settlement version conflict')).toBeVisible();
+        await user.click(screen.getByRole('button', { name: 'Refresh current financial state' }));
+        await user.click(await screen.findByRole('button', { name: 'Rebase my draft' }));
+        expect(input).toHaveValue('7.00');
+        await user.click(screen.getByRole('button', { name: 'Save correction' }));
+        await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+        expect(mutations().at(-1)?.body).toEqual({ amountMinor: 700, expectedRevision: '0000000000000002' });
+    });
+    it('removes a transfer with confirmation and retains its standalone history', async () => {
+        const created = await seedTransfer(); settlementRoute('/detail', created.key); const view = render(page()); const user = userEvent.setup();
+        await user.click(await screen.findByRole('button', { name: 'Settlement actions' }));
+        await user.click(screen.getByRole('menuitem', { name: 'Remove settlement' }));
+        await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove settlement' }));
+        await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+        expect(mutations().at(-1)?.method).toBe('DELETE');
+        settlementRoute(); view.rerender(page());
+        expect(await screen.findByRole('heading', { name: 'No settlements yet' })).toBeVisible();
+        historyRoute(); search += `&settlementKey=${created.key}`; view.rerender(page());
+        expect(await screen.findByText('Settlement removed', { exact: true })).toBeVisible();
+        expect(screen.getByText('Settlement recorded', { exact: true })).toBeVisible();
+    });
+    it('preserves bounded ledger links and prevents direct historical mutation forms', async () => {
+        const created = await seedTransfer(); settlementRoute(); search += "&maxRevision=0000000000000001"; const view = render(page());
+        const rows = await screen.findByRole('list', { name: 'Settlements' });
+        expect(within(rows).getByRole('link')).toHaveAttribute('href', `/app/groups/view/settlements/detail?id=${GROUP}&settlementKey=${created.key}${"&maxRevision=0000000000000001"}`);
+        expect(screen.queryByRole('link', { name: 'Record settlement' })).not.toBeInTheDocument();
+        settlementRoute('/edit', created.key); search += "&maxRevision=0000000000000001"; view.rerender(page());
+        expect(screen.queryByRole('textbox', { name: 'Amount (€)' })).not.toBeInTheDocument();
+        expect(screen.getByText('Historical financial state is read-only.')).toBeVisible();
+    });
+    it('does not grant administrators a write privilege on somebody else’s transfer', async () => {
+        fixture.callerId = BOB;
+        const created = await api.createSettlement(GROUP, { senderId: BOB, recipientId: CHARLIE, amount: new Money(BigInt(1)) });
+        fixture.callerId = ALICE;
+        settlementRoute('/detail', created.key); const view = render(page());
+        expect(await screen.findByRole('heading', { name: '€0.01' })).toBeVisible();
+        expect(screen.queryByRole('button', { name: 'Settlement actions' })).not.toBeInTheDocument();
+        settlementRoute('/edit', created.key); view.rerender(page());
+        expect(await screen.findByText('Only a party to the transfer can correct this settlement.')).toBeVisible();
+        expect(screen.queryByRole('textbox', { name: 'Amount (€)' })).not.toBeInTheDocument();
+    });
+});
+
+describe('P5.4 Settlement boundaries and recovery', () => {
+    it('filters effective settlement rows by resolved names and exposes balance navigation', async () => {
+        await seedTransfer(); await api.createSettlement(GROUP, { senderId: ALICE, recipientId: CHARLIE, amount: new Money(BigInt(700)) });
+        settlementRoute(); const view = render(page()); const user = userEvent.setup();
+        const ledger = await screen.findByRole('list', { name: 'Settlements' });
+        await waitFor(() => expect(within(ledger).getByRole('link', { name: /Member 00000002/ })).toBeVisible());
+        await user.type(screen.getByRole('textbox', { name: 'Search settlements' }), 'mEMBER 00000002');
+        expect(within(ledger).getAllByRole('link')).toHaveLength(1);
+        expect(within(ledger).getByRole('link')).toHaveTextContent('€5.00');
+        balanceRoute(); view.rerender(page());
+        expect(await screen.findByRole('link', { name: 'View settlements' })).toHaveAttribute('href', `/app/groups/view/settlements?id=${GROUP}`);
+        expect(screen.getByRole('link', { name: 'Record settlement' })).toHaveAttribute('href', `/app/groups/view/settlements/new?id=${GROUP}`);
+    });
+    it('does not resubmit a lost creation acknowledgment until the current ledger is explicitly reviewed', async () => {
+        settlementRoute('/new'); render(page()); const user = userEvent.setup();
+        const amount = await screen.findByRole('textbox', { name: 'Amount (€)' });
+        await user.type(amount, '9.00');
+        const picker = screen.getByRole('combobox', { name: 'Recipient' });
+        await user.click(picker); await user.click(await screen.findByRole('option', { name: /#00000002/ }));
+        await user.click(picker); await user.keyboard('{Enter}{Escape}');
+        expect(mutations()).toHaveLength(0);
+        fixture.loseNextMutationResponse = true;
+        await user.click(screen.getByRole('button', { name: 'Record settlement' }));
+        expect(await screen.findByText('Settlement outcome unknown')).toBeVisible();
+        expect(screen.getByRole('button', { name: 'Record settlement' })).toBeDisabled();
+        await user.click(screen.getByRole('button', { name: 'Refresh current financial state' }));
+        expect(await screen.findByRole('list', { name: 'Settlements' })).toHaveTextContent('€9.00');
+        expect(mutations()).toHaveLength(1);
+        await user.click(screen.getByRole('button', { name: 'I reviewed the ledger' }));
+        expect(amount).toHaveValue('9.00');
+        expect(screen.getByRole('button', { name: 'Record settlement' })).toBeEnabled();
+        expect(mutations()).toHaveLength(1);
+    });
+    it('keeps the form unavailable in an archived group and validates a positive bounded amount before writing', async () => {
+        settlementRoute('/new'); const view = render(page()); const user = userEvent.setup();
+        await user.click(await screen.findByRole('button', { name: 'Record settlement' }));
+        expect(screen.getByText(/Enter a positive amount up to/)).toBeVisible();
+        expect(mutations()).toHaveLength(0);
+        settlementRoute(); view.rerender(page());
+        await screen.findByRole('heading', { name: 'No settlements yet' });
+        fixture.setState('archived'); settlementRoute('/new'); view.rerender(page());
+        expect(await screen.findByText('This financial group is archived and read-only.')).toBeVisible();
+        expect(screen.queryByRole('textbox', { name: 'Amount (€)' })).not.toBeInTheDocument();
     });
 });

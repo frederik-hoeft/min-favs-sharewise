@@ -6,7 +6,7 @@ import { sumAllocations } from '@/core/finance/splitting';
 import { FinanceIdentity, type FinanceIdentities } from '../FinanceIdentity';
 import { FinanceAllocationList } from '../FinanceAllocationList';
 import { memberIdentityLabel, shortUserId } from '@/components/participants/user-presentation';
-import { parseAmount, SHARE_AMOUNT_ERROR } from './expense-draft';
+import { parseAmount, SHARE_AMOUNT_ERROR } from '../amount-input';
 import styles from '../finance.module.scss';
 
 interface ParticipantsProps { identities: FinanceIdentities; actors: readonly ActorRef[] }

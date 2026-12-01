@@ -12,6 +12,10 @@ const nestedRouteLabels: ReadonlyArray<{ href: string; label: string }> = [
   { href: financeRoutes.detail, label: "Expense details" },
   { href: financeRoutes.create, label: "New expense" },
   { href: financeRoutes.edit, label: "Correct expense" },
+  { href: financeRoutes.settlements, label: "Settlements" },
+  { href: financeRoutes.settlementDetail, label: "Settlement details" },
+  { href: financeRoutes.settlementCreate, label: "Record settlement" },
+  { href: financeRoutes.settlementEdit, label: "Correct settlement" },
   { href: financeRoutes.balances, label: "Balances" },
   { href: financeRoutes.history, label: "History" },
 ];

@@ -1,0 +1,83 @@
+'use client';
+import { writeEligibility } from '@/core/finance/financial-capabilities';
+import { Alert, Anchor, Card, Divider, Group, Stack, Text, Title } from '@mantine/core';
+import { ArrowLeftIcon } from '@phosphor-icons/react';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
+import { useCallback, useMemo, useState } from 'react';
+import { useGroupAdmissionRevalidation } from '../../_components/group-workspace-context';
+import { useFinanceApi } from '@/app/use-finance-api';
+import type { SettlementDetail } from '@/core/finance/models';
+import { isFinanceEligibilityProblem, type FinanceProblem } from '@/core/finance/finance-problems';
+import { SettlementActions } from './SettlementActions';
+import { financeSectionHref, historyHref, parseEntityHistory } from '@/lib/navigation/group-routes';
+import { FinanceIdentity, useFinanceIdentities } from './FinanceIdentity';
+import { useFinanceCaller, useFinancialReadContext } from './finance-context';
+import { FinanceFailure, FinanceLoading, WriteEligibilityNotice } from './FinanceResourceState';
+import { useFinanceResource } from './use-finance-resource';
+import styles from './finance.module.scss';
+import { FinancialTimestamp } from './FinancialTimestamp';
+import { JournalTimeline } from './JournalTimeline';
+
+export function SettlementDetails() {
+    const selection = parseEntityHistory(useSearchParams());
+    const key = selection?.subject === 'settlement' ? selection.key : undefined;
+    const context = useFinancialReadContext();
+    return <Stack gap="md">
+        <Anchor component={Link} href={financeSectionHref('settlements', context.groupId, context.maxRevision)} size="sm"><Group gap="xs" wrap="nowrap"><ArrowLeftIcon aria-hidden />Back to settlements</Group></Anchor>
+        {key ? <DetailResource key={key} settlementKey={key} /> : <FinanceFailure problem={{ kind: 'finance_settlement_not_found' }} onRetry={() => {}} />}
+    </Stack>;
+}
+function DetailResource({ settlementKey }: { settlementKey: string }) {
+    const context = useFinancialReadContext();
+    const api = useFinanceApi();
+    const load = useCallback((signal: AbortSignal) => api.getSettlement(context, settlementKey, signal), [api, context, settlementKey]);
+    const resource = useFinanceResource(load);
+    const revalidate = useGroupAdmissionRevalidation();
+    const [denied, setDenied] = useState(false);
+    const [removalNotice, setRemovalNotice] = useState<string>();
+    const [partyDenied, setPartyDenied] = useState(false);
+    function removalFailure(problem: FinanceProblem) {
+        if (problem.kind === 'denied') { setDenied(true); revalidate(); return; }
+        if (problem.kind === 'finance_settlement_party_required') setPartyDenied(true);
+        setRemovalNotice(problem.kind === 'finance_settlement_version_conflict' ? 'The settlement changed. Review its current version and confirm removal again if appropriate.'
+            : problem.kind === 'finance_settlement_not_found' ? 'The settlement is no longer available.'
+            : problem.kind === 'finance_settlement_party_required' ? 'Only a party to the transfer can remove this settlement.'
+            : isFinanceEligibilityProblem(problem) ? 'Financial eligibility changed. Current state has been requested.'
+            : 'The removal outcome is unknown. Current state has been requested; review it before confirming another removal.');
+        void resource.reload();
+    }
+    if (denied) return <FinanceFailure problem={{ kind: 'denied' }} onRetry={() => {}} />;
+    if (resource.state.status === 'loading') return <FinanceLoading label="Loading settlement…" />;
+    if (resource.state.status === 'failed') return <Stack>{resource.state.problem.kind !== 'denied' && removalNotice && <Alert role="alert">{removalNotice}</Alert>}<FinanceFailure problem={resource.state.problem} onRetry={() => void resource.reload()} />{resource.state.problem.kind === 'finance_settlement_not_found' && <Anchor component={Link} href={historyHref(context.groupId, context.maxRevision, { subject: 'settlement', key: settlementKey })}>View settlement history</Anchor>}</Stack>;
+    return <Stack gap="sm">{removalNotice && <Alert role="alert">{removalNotice}</Alert>}<DetailContent data={resource.state.data} reload={() => void resource.reload()} onRemovalFailure={removalFailure} partyDenied={partyDenied} /></Stack>;
+}
+function DetailContent({ data, reload, onRemovalFailure, partyDenied }: { data: SettlementDetail; reload: () => void; onRemovalFailure: (problem: FinanceProblem) => void; partyDenied: boolean }) {
+    const { settlement, actors } = data;
+    const context = useFinancialReadContext();
+    const caller = useFinanceCaller();
+    const identities = useFinanceIdentities(actors.map(actor => actor.userId), caller);
+    const status = new Map(actors.map(actor => [actor.userId, actor.status]));
+    const eligibility = writeEligibility(context, data.state, actors, caller, 'settlement');
+    const api = useFinanceApi();
+    const historyContext = useMemo(() => ({ groupId: data.groupId, maxRevision: data.revision }), [data.groupId, data.revision]);
+    const loadHistory = useCallback((signal: AbortSignal) => api.getSettlementHistory(historyContext, settlement.key, signal), [api, historyContext, settlement.key]);
+    const history = useFinanceResource(loadHistory);
+    if (history.state.status === 'failed' && history.state.problem.kind === 'denied') return <FinanceFailure problem={history.state.problem} onRetry={() => {}} />;
+    const creation = history.state.status === 'ready' ? history.state.data.items.find(entry => entry.kind === 'create') : undefined;
+    return <Stack gap="md">
+        <WriteEligibilityNotice eligibility={eligibility} onRetry={reload} />
+        <Card padding="lg"><Stack gap="md">
+            <Group justify="space-between" align="flex-start"><Title order={2}>Settlement</Title>{!partyDenied && eligibility === 'eligible' && (caller === settlement.senderId || caller === settlement.recipientId) && <SettlementActions data={data} onFailure={onRemovalFailure} />}</Group>
+            <Title order={3} size="h2" className={styles.amount}>{settlement.amount.toString()}</Title>
+            <Group align="flex-start" wrap="wrap"><Stack gap="xs" className={styles.identity}><Text c="dimmed" size="sm">Sender</Text><FinanceIdentity userId={settlement.senderId} identities={identities} status={status.get(settlement.senderId)} wrapName /></Stack><Stack gap="xs" className={styles.identity}><Text c="dimmed" size="sm">Recipient</Text><FinanceIdentity userId={settlement.recipientId} identities={identities} status={status.get(settlement.recipientId)} wrapName /></Stack></Group>
+            <Divider />
+            {creation && <Group gap="xs" wrap="wrap"><Text size="sm" c="dimmed">Reported by</Text><FinanceIdentity userId={creation.actorId} identities={identities} status={status.get(creation.actorId)} /><FinancialTimestamp value={creation.createdAt} /></Group>}
+            <Group gap="xs" wrap="wrap"><Text size="sm" c="dimmed">Last modified by</Text><FinanceIdentity userId={settlement.change.actorId} identities={identities} status={status.get(settlement.change.actorId)} /><FinancialTimestamp value={settlement.change.createdAt} /></Group>
+            <Text size="sm" c="dimmed">Settlement version: revision {settlement.change.revision.toDecimalString()}</Text>
+        </Stack></Card>
+        <Stack gap="sm"><Title order={3} size="h4">Settlement history</Title>
+            {history.state.status === 'loading' ? <FinanceLoading label="Loading settlement history…" /> : history.state.status === 'failed' ? <FinanceFailure problem={history.state.problem} onRetry={() => void history.reload()} /> : <JournalTimeline data={history.state.data} entity />}
+        </Stack>
+    </Stack>;
+}

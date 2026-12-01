@@ -1,4 +1,5 @@
 'use client';
+import { parseAmount } from '../amount-input';
 import { Alert, Button, Card, Group, Select, Stack, Stepper, Text, Textarea, TextInput, Title } from '@mantine/core';
 import { useEffect, useState, type ReactNode } from 'react';
 import type { ActorRef, ExpenseDetail, ExpenseInput } from '@/core/finance/models';
@@ -11,7 +12,7 @@ import { useGroupWorkspace, useGroupDraftGuard } from '../../../_components/grou
 import { EqualSplitEditor, FixedSplitEditor, SplitTotals } from './SplitEditors';
 import { ParticipantPicker } from './ParticipantPicker';
 import { FinanceAllocationList } from '../FinanceAllocationList';
-import { changeParticipants, eligibleParticipants, errorStep, parseAmount, previewDraft, validateDraft, type DraftErrors, type ExpenseDraft } from './expense-draft';
+import { changeParticipants, eligibleParticipants, errorStep, previewDraft, validateDraft, type DraftErrors, type ExpenseDraft } from './expense-draft';
 import styles from '../finance.module.scss';
 
 export interface ExpenseFormProps {

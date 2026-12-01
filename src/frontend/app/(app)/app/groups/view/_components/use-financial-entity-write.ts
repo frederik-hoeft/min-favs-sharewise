@@ -1,13 +1,13 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import type { ExpenseMutationResult } from '@/core/finance/models';
-import { expenseDetailHref, groupViewHref } from '@/lib/navigation/group-routes';
+import type { EntityMutationResult } from '@/core/finance/models';
+import { expenseDetailHref, groupViewHref, settlementDetailHref, financeSectionHref } from '@/lib/navigation/group-routes';
 import { useExclusiveOperation, type OperationOutcome } from '@/lib/hooks/use-exclusive-operation';
 import { usePublishFinancialSuccess } from '../../_components/group-workspace-context';
 
 /** A write remains exclusive through its committed acknowledgment and route transition. */
-export function useExpenseWrite() {
+export function useFinancialEntityWrite(subject: 'expense' | 'settlement') {
     const router = useRouter();
     const publish = usePublishFinancialSuccess();
     const completed = useRef(false);
@@ -26,11 +26,14 @@ export function useExpenseWrite() {
             settle(outcome);
         });
     }
-    function commit(result: ExpenseMutationResult, kind: 'created' | 'corrected' | 'removed') {
+    function commit(result: EntityMutationResult, kind: 'created' | 'corrected' | 'removed') {
         completed.current = true;
         setNavigating(true);
-        const href = kind === 'removed' ? groupViewHref(result.groupId) : expenseDetailHref(result.groupId, result.key);
-        publish({ href, message: `Expense ${kind}.` });
+        const href = subject === 'expense'
+            ? kind === 'removed' ? groupViewHref(result.groupId) : expenseDetailHref(result.groupId, result.key)
+            : kind === 'removed' ? financeSectionHref('settlements', result.groupId) : settlementDetailHref(result.groupId, result.key);
+        const message = subject === 'expense' ? `Expense ${kind}.` : `Settlement ${kind === 'created' ? 'recorded' : kind}.`;
+        publish({ href, message });
         router.replace(href);
     }
     return { completed, navigating, operation, startRecoveryRead, commit };

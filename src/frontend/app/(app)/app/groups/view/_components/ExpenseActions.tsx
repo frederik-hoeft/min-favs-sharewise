@@ -9,12 +9,12 @@ import type { ExpenseDetail } from '@/core/finance/models';
 import { ConfirmationDialog } from '@/components/feedback/ConfirmationDialog';
 import { expenseEditHref } from '@/lib/navigation/group-routes';
 import { useGroupDraftGuard } from '../../_components/group-workspace-context';
-import { useExpenseWrite } from './use-expense-write';
+import { useFinancialEntityWrite } from './use-financial-entity-write';
 import styles from './finance.module.scss';
 
 export function ExpenseActions({ data, onFailure }: { data: ExpenseDetail; onFailure: (problem: FinanceProblem) => void }) {
     const api = useFinanceApi();
-    const write = useExpenseWrite();
+    const write = useFinancialEntityWrite('expense');
     const [confirming, setConfirming] = useState(false);
     const trigger = useRef<HTMLButtonElement>(null);
     const restoreFocus = useRef(false);

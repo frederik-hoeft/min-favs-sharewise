@@ -13,7 +13,7 @@ import { useFinanceCaller, useFinancialReadContext } from '../finance-context';
 import { FinanceFailure, FinanceLoading, WriteEligibilityNotice } from '../FinanceResourceState';
 import { useFinanceResource } from '../use-finance-resource';
 import { ExpenseForm } from './ExpenseForm';
-import { useExpenseWrite } from '../use-expense-write';
+import { useFinancialEntityWrite } from '../use-financial-entity-write';
 import { newDraft, serverDraftErrors, type DraftErrors, type ExpenseDraft } from './expense-draft';
 import styles from '../finance.module.scss';
 
@@ -42,7 +42,7 @@ function CreateExpenseOwner({ initialActors, payer }: { initialActors: ActorList
     const [errors, setErrors] = useState<DraftErrors>();
     const [recovery, setRecovery] = useState<Recovery>();
     const [denied, setDenied] = useState(false);
-    const write = useExpenseWrite();
+    const write = useFinancialEntityWrite('expense');
     const { completed, navigating, operation } = write;
     const eligibility = writeEligibility(context, actors.state, actors.items, payer);
     function terminalDenial() { setDenied(true); setRecovery(undefined); revalidate(); }

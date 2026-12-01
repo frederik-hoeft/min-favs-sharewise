@@ -38,11 +38,16 @@ export const financeRoutes = {
     detail: `${groupRoutes.view}/expenses/detail`,
     create: `${groupRoutes.view}/expenses/new`,
     edit: `${groupRoutes.view}/expenses/edit`,
+    settlements: `${groupRoutes.view}/settlements`,
+    settlementDetail: `${groupRoutes.view}/settlements/detail`,
+    settlementCreate: `${groupRoutes.view}/settlements/new`,
+    settlementEdit: `${groupRoutes.view}/settlements/edit`,
     balances: `${groupRoutes.view}/balances`,
     history: `${groupRoutes.view}/history`,
 } as const;
-export type FinanceSection = 'expenses' | 'balances' | 'history';
+export type FinanceSection = 'expenses' | 'settlements' | 'balances' | 'history';
 export function financeSection(path: string): FinanceSection {
+    if (path === financeRoutes.settlements || path.startsWith(`${financeRoutes.settlements}/`)) return 'settlements';
     if (path === financeRoutes.balances) return 'balances';
     if (path === financeRoutes.history) return 'history';
     return 'expenses';
@@ -65,4 +70,14 @@ export function historyHref(groupId: string, maxRevision?: FinancialRevision, se
     if (selection) extra[selection.subject === 'expense' ? 'expenseKey' : 'settlementKey'] = selection.key;
     if (focus !== undefined) extra.focusRevision = focus.value;
     return financialHref(financeRoutes.history, groupId, maxRevision, extra);
+}
+
+export function settlementDetailHref(groupId: string, settlementKey: string, maxRevision?: FinancialRevision): string {
+    return financialHref(financeRoutes.settlementDetail, groupId, maxRevision, { settlementKey });
+}
+export function settlementCreateHref(groupId: string): string {
+    return financialHref(financeRoutes.settlementCreate, groupId);
+}
+export function settlementEditHref(groupId: string, settlementKey: string): string {
+    return financialHref(financeRoutes.settlementEdit, groupId, undefined, { settlementKey });
 }

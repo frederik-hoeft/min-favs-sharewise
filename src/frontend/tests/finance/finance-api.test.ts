@@ -421,3 +421,53 @@ describe('P5 lifecycle command contract', () => {
         expect(mismatched).toMatchObject({ kind: 'unavailable' });
     });
 });
+
+describe('P5.4 Settlement commands and projection', () => {
+    it('uses shared group revisions, immutable parties, former counterparties and exact historic balances', async () => {
+        const { fixture, api } = fixtureApi();
+        await api.createExpense(GROUP, { ...equal, participantIds: [BOB], split: { strategy: 'equal' } });
+        fixture.setActor(BOB, 'inactive');
+        const created = await api.createSettlement(GROUP, { senderId: BOB, recipientId: ALICE, amount: new Money(BigInt(500)) });
+        expect(created.revision.value).toBe(rev('2').value);
+        expect(fixture.requests.at(-1)).toMatchObject({ method: 'POST', url: `${base}/settlements`, body: { senderId: BOB, recipientId: ALICE, amountMinor: 500 } });
+        fixture.setState('closed');
+        const corrected = await api.correctSettlement(GROUP, created.key, { amount: new Money(BigInt(1000)), expectedRevision: created.revision });
+        expect(corrected.revision.value).toBe(rev('4').value);
+        expect(fixture.requests.at(-1)?.body).toEqual({ amountMinor: 1000, expectedRevision: rev('2').value });
+        expect((await api.getBalances(at('2'))).remaining.amountMinor).toBe(BigInt(500));
+        const balance = await api.getBalances(context);
+        expect(balance.remaining.amountMinor).toBe(BigInt(0));
+        expect(balance.totalExpenses.amountMinor).toBe(BigInt(1000));
+        expect(balance.items.find(item => item.userId === BOB)).toMatchObject({ status: 'inactive', balance: { amountMinor: BigInt(0) } });
+        await expect(api.correctSettlement(GROUP, created.key, { amount: new Money(BigInt(1)), expectedRevision: created.revision })).rejects.toMatchObject({ code: 'finance_settlement_version_conflict' });
+        await api.removeSettlement(GROUP, created.key, corrected.revision);
+        expect((await api.listSettlements(context)).items).toHaveLength(0);
+        expect((await api.getSettlement(at('4'), created.key)).settlement).toMatchObject({ senderId: BOB, recipientId: ALICE, amount: { amountMinor: BigInt(1000) } });
+        expect((await api.getSettlementHistory(context, created.key)).items.map(item => item.kind)).toEqual(['delete', 'update', 'create']);
+        await expect(api.getSettlement(context, created.key)).rejects.toMatchObject({ code: 'finance_settlement_not_found' });
+        expect((await api.getBalances(context)).remaining.amountMinor).toBe(BigInt(1000));
+    });
+    it('checks caller participation and lifecycle without treating zero balances as an input constraint', async () => {
+        const { fixture, api } = fixtureApi();
+        await expect(api.createSettlement(GROUP, { senderId: BOB, recipientId: CHARLIE, amount: new Money(BigInt(10)) })).rejects.toMatchObject({ code: 'finance_settlement_party_required' });
+        const created = await api.createSettlement(GROUP, { senderId: ALICE, recipientId: BOB, amount: new Money(BigInt(10)) });
+        fixture.callerId = CHARLIE;
+        await expect(api.removeSettlement(GROUP, created.key, created.revision)).rejects.toMatchObject({ code: 'finance_settlement_party_required' });
+        fixture.callerId = ALICE;
+        await expect(api.transition(GROUP, { newState: 'archived', expectedRevision: created.revision })).rejects.toMatchObject({ code: 'finance_group_unsettled' });
+        const removed = await api.removeSettlement(GROUP, created.key, created.revision);
+        await api.transition(GROUP, { newState: 'archived', expectedRevision: removed.revision });
+        await expect(api.createSettlement(GROUP, { senderId: ALICE, recipientId: BOB, amount: new Money(BigInt(10)) })).rejects.toMatchObject({ code: 'finance_group_archived' });
+    });
+    it('rejects invalid command values before transport and mismatched acknowledgments after transport', async () => {
+        const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(response({ groupId: GROUP, key: BOB, revision: rev('2').value }));
+        const api = new FinanceApi(createApiClient([], fetchImpl));
+        for (const amount of [BigInt(0), BigInt(-1), MAX_EXPENSE_MINOR + BigInt(1)]) {
+            await expect(api.createSettlement(GROUP, { senderId: ALICE, recipientId: BOB, amount: new Money(amount) })).rejects.toMatchObject({ code: 'validation_failed' });
+        }
+        await expect(api.createSettlement(GROUP, { senderId: ALICE, recipientId: ALICE, amount: new Money(BigInt(1)) })).rejects.toMatchObject({ code: 'validation_failed' });
+        expect(fetchImpl).not.toHaveBeenCalled();
+        await expect(api.correctSettlement(GROUP, KEY, { amount: new Money(BigInt(1)), expectedRevision: rev('1') })).rejects.toMatchObject({ code: 'invalid_response' });
+        expect(fetchImpl).toHaveBeenCalledOnce();
+    });
+});
