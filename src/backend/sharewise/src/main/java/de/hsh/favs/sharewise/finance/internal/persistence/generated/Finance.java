@@ -75,7 +75,9 @@ public class Finance extends SchemaImpl {
     public final List<Domain<?>> getDomains() {
         return Arrays.asList(
             Domains.BIGNATURAL0,
-            Domains.BIGNATURAL1
+            Domains.BIGNATURAL1,
+            Domains.PAYMENT_MINOR0,
+            Domains.PAYMENT_MINOR1
         );
     }
 

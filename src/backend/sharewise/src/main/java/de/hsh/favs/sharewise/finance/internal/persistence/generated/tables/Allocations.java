@@ -83,7 +83,7 @@ public class Allocations extends TableImpl<AllocationsRecord> {
     /**
      * The column <code>finance.allocations.amount_minor</code>.
      */
-    public final TableField<AllocationsRecord, Long> AMOUNT_MINOR = createField(DSL.name("amount_minor"), Domains.BIGNATURAL0.getDataType().nullable(false), this, "");
+    public final TableField<AllocationsRecord, Long> AMOUNT_MINOR = createField(DSL.name("amount_minor"), Domains.PAYMENT_MINOR0.getDataType().nullable(false), this, "");
 
     private Allocations(Name alias, Table<AllocationsRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);

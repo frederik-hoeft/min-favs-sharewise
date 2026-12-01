@@ -1,6 +1,6 @@
 # P4.2 - Expense mutation operations and HTTP API: implementation plan
 
-**Status:** Approved by the maintainer (2026-11-30). Implementation has not started; it begins with Phase A on the maintainer's instruction. Phases A to D may proceed, and work stops at the [P4.1b gate](#gate---p41b-available). Follows the approved [specification](specification.md). Checkboxes denote verified and human-approved work, not merely written code. The [AI development workflow](../../../development/ai-development-workflow.md) applies in its default human-gated form; no autonomous execution is authorized.
+**Status:** Approved by the maintainer (2026-11-30). Phase A is complete and approved; see the [phase records](#phase-records). Phase B has not started. Phases A to D may proceed, and work stops at the [P4.1b gate](#gate---p41b-available). Follows the approved [specification](specification.md). Checkboxes denote verified and human-approved work, not merely written code. The [AI development workflow](../../../development/ai-development-workflow.md) applies in its default human-gated form; no autonomous execution is authorized.
 
 ## Approach
 
@@ -56,11 +56,11 @@ Phases B to D add code that production does not call yet. It stays package-priva
 
 **Covers:** EXM-M01 to M05; EXM-T01, T02.
 
-- [ ] Add `db/migration/finance/V<timestamp>__finance_payment_domains.sql`, versioned after every migration on `main` (currently `V202611281610`). It creates both domains with named checks, sets the type privileges, and changes the two columns. It contains no data statement.
-- [ ] Regenerate the Finance jOOQ metadata with the `finance` execution of the `jooq-codegen` profile, as described in the [development guide](../../../development.md#database). Use a disposable database: the migration may be renumbered before the merge, and a renumbered version must not remain in a shared development database.
-- [ ] Adapt `FinanceExpenseSchemaE2E`: the two column domains and the amount boundaries. Keep the runtime privilege, journal and referential cases and the upgrade test pinned to `P41A_VERSION`.
-- [ ] Add the upgrade tests: in-range rows including the maximum survive unchanged; a row with 2147483648 makes the migration fail and leaves the previous version with the data intact.
-- [ ] Run `FinanceExpenseSchemaE2E`, `FinanceSchemaE2E` and the new test; repeat the generation and confirm that it produces no further diff.
+- [x] Add `db/migration/finance/V<timestamp>__finance_payment_domains.sql`, versioned after every migration on `main` (currently `V202611281610`). It creates both domains with named checks, sets the type privileges, and changes the two columns. It contains no data statement.
+- [x] Regenerate the Finance jOOQ metadata with the `finance` execution of the `jooq-codegen` profile, as described in the [development guide](../../../development.md#database). Use a disposable database: the migration may be renumbered before the merge, and a renumbered version must not remain in a shared development database.
+- [x] Adapt `FinanceExpenseSchemaE2E`: the two column domains and the amount boundaries. Keep the runtime privilege, journal and referential cases and the upgrade test pinned to `P41A_VERSION`.
+- [x] Add the upgrade tests: in-range rows including the maximum survive unchanged; a row with 2147483648 makes the migration fail and leaves the previous version with the data intact.
+- [x] Run `FinanceExpenseSchemaE2E`, `FinanceSchemaE2E` and the new test; repeat the generation and confirm that it produces no further diff.
 
 **Suggested commit:** `P4.2-A: Bound expense and allocation amounts`
 
@@ -254,3 +254,30 @@ If P4.1b's port interface is merged before its adapter, Phase E may start with U
 ## Phase records
 
 Each phase adds its baseline, results, exact commands and outcomes, self-review findings with their resolution, and outstanding checks here.
+
+### Phase A - Constituent bounds migration
+
+**Status:** Implemented and approved at Gate A by the maintainer (2026-12-01). **Baseline:** `2db4fc3`; after `git fetch`, the branch contains all of `origin/main`.
+
+**Result**
+
+- `V202612010910__finance_payment_domains.sql` creates the domains, sets their privileges and changes the two columns. It contains no data statement.
+- The regenerated Finance metadata differs only in the two new domains and the domain of the two columns; the Java type remains `Long`.
+- `FinanceExpenseSchemaE2E` asserts the domains, their checks, ownership and privileges, the retained `bigint` storage, and the boundaries 0, 1, 2147483647 and 2147483648. The upgrade tests are three further methods in the same class, because they reuse its seeds: preservation up to the maximum, a total above the bound, and a share above the bound. The test pinned to `P41A_VERSION` is unchanged in substance; only its Flyway configuration moved to a shared helper.
+
+| Check, run in `src/backend/sharewise` | Outcome |
+| --- | --- |
+| `./mvnw -Pjooq-codegen … org.flywaydb:flyway-maven-plugin:migrate org.jooq:jooq-codegen-maven:generate@finance` against a disposable database, then again after deleting the tracked Finance metadata | Success; the second run is byte-identical. Both databases are dropped. |
+| `./mvnw -B -ntp -Pe2e-tests -Dit.test=FinanceExpenseSchemaE2E,FinanceSchemaE2E verify` | 19 tests, no failures |
+| `./mvnw -B -ntp -Pe2e-tests -Dit.test=GroupMigrationE2E,BaselineMigrationE2E verify` (other tests that migrate to the latest version) | 7 tests, no failures |
+
+**Self-review**
+
+- PostgreSQL reports the checks as `(VALUE)::bigint <= 2147483647`, because the base type is itself a domain. The check is equivalent, and assertions and generated metadata use this spelling.
+- The first test run failed on the assertion about the storage type: `information_schema` resolves only one domain level. The assertion uses `pg_basetype` instead; the migration did not change.
+- The storage assertion names its two tables, so that P5.1a can use the domains for settlements without changing it.
+- The upgrade for an excessive share fails in the last statement and therefore also proves the rollback of the earlier ones. Both failure tests show that the upgrade succeeds after a manual correction (U1).
+- The column change rewrites both tables under an exclusive lock. No application code writes them yet, so this has no practical effect.
+- A failed upgrade logs a Flyway `ERROR`; the two failure tests produce this output deliberately.
+
+**Outstanding:** the full Unit, Integration and E2E suites (Phase I, maintainer), a pipeline result for the baseline and for this phase, the generation of the other contexts (CI freshness job), and the two notifications in [Baseline and prerequisites](#baseline-and-prerequisites). The migration version is checked again at the gate and in Phase K.

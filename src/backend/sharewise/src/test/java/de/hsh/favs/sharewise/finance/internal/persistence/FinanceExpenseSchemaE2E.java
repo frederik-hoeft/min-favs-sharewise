@@ -1,6 +1,7 @@
 package de.hsh.favs.sharewise.finance.internal.persistence;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -13,14 +14,16 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.FlywayException;
 import org.flywaydb.core.api.MigrationVersion;
 import org.flywaydb.core.api.configuration.FluentConfiguration;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
- * P4.1a: physical contract of {@code finance.expenses}, {@code finance.allocations} and
- * {@code finance.change_records} (EXP-T01–T09, EXP-T11), independent of generated jOOQ metadata.
+ * Physical contract of {@code finance.expenses}, {@code finance.allocations} and
+ * {@code finance.change_records} (P4.1a: EXP-T01–T09, EXP-T11) including the bounded payment domains
+ * (P4.2: EXM-T01, EXM-T02), independent of generated jOOQ metadata.
  * Cross-row invariants belong to the P4.1b write operation and are deliberately not enforced here.
  */
 @Tag("e2e")
@@ -45,7 +48,9 @@ class FinanceExpenseSchemaE2E {
      */
     private static final String LAST_VERSION_BEFORE_P41A = "202611281110";
     private static final String P41A_VERSION = "202611281610";
-    private static final String MAX = "9223372036854775807";
+    private static final String PAYMENT_DOMAINS_VERSION = "202612010910";
+    private static final String MAX_AMOUNT = "2147483647";
+    private static final String ABOVE_MAX_AMOUNT = "2147483648";
 
     @Test
     void migratedSchemaDefinesColumnsKeysChecksEnumsAndOwnership() throws SQLException {
@@ -57,7 +62,7 @@ class FinanceExpenseSchemaE2E {
                 "allocations.expense_key:pg_catalog.uuid:NO:false:-",
                 "allocations.expense_revision:finance.bignatural1:NO:false:-",
                 "allocations.participant_id:pg_catalog.uuid:NO:false:-",
-                "allocations.amount_minor:finance.bignatural0:NO:false:-",
+                "allocations.amount_minor:finance.payment_minor0:NO:false:-",
                 "change_records.group_id:pg_catalog.uuid:NO:false:-",
                 "change_records.revision:finance.bignatural1:NO:false:-",
                 "change_records.subject:finance.change_subject:NO:false:-",
@@ -72,7 +77,7 @@ class FinanceExpenseSchemaE2E {
                 "expenses.payer_id:pg_catalog.uuid:NO:false:-",
                 "expenses.name:pg_catalog.varchar:NO:false:128",
                 "expenses.description:pg_catalog.varchar:YES:false:1024",
-                "expenses.total_amount_minor:finance.bignatural1:NO:false:-",
+                "expenses.total_amount_minor:finance.payment_minor1:NO:false:-",
                 "expenses.split_strategy:finance.split_strategy:NO:false:-",
                 "expenses.deleted:pg_catalog.bool:NO:true:-"
             ), strings(app, """
@@ -88,6 +93,24 @@ class FinanceExpenseSchemaE2E {
                 + " WHERE table_schema = 'finance' AND table_name = 'expenses' AND column_name = 'deleted'"));
             assertEquals(List.of("now()"), strings(app, "SELECT column_default FROM information_schema.columns"
                 + " WHERE table_schema = 'finance' AND table_name = 'change_records' AND column_name = 'created_at'"));
+
+            assertEquals(List.of(
+                "payment_minor0:finance.bignatural0:finance_payment_minor0_max:CHECK (((VALUE)::bigint <= 2147483647)):true",
+                "payment_minor1:finance.bignatural1:finance_payment_minor1_max:CHECK (((VALUE)::bigint <= 2147483647)):true"
+            ), strings(migrator, """
+                SELECT t.typname || ':' || format_type(t.typbasetype, NULL) || ':' || c.conname || ':'
+                    || pg_get_constraintdef(c.oid) || ':' || c.convalidated::text
+                FROM pg_type t JOIN pg_constraint c ON c.contypid = t.oid
+                WHERE t.typnamespace = 'finance'::regnamespace AND t.typname IN ('payment_minor0', 'payment_minor1')
+                ORDER BY t.typname
+                """));
+            // The domains bound the values without narrowing their stored representation.
+            assertEquals(List.of("amount_minor:bigint", "total_amount_minor:bigint"), strings(migrator, """
+                SELECT attname || ':' || pg_basetype(atttypid)::text FROM pg_attribute
+                WHERE attrelid IN ('finance.expenses'::regclass, 'finance.allocations'::regclass)
+                    AND attname IN ('total_amount_minor', 'amount_minor')
+                ORDER BY attname
+                """));
 
             assertEquals(List.of("equal", "fixed"), enumLabels(app, "finance.split_strategy"));
             assertEquals(List.of("expense", "group"), enumLabels(app, "finance.change_subject"));
@@ -148,7 +171,7 @@ class FinanceExpenseSchemaE2E {
             assertEquals(List.of("sharewise_migrator", "sharewise_migrator", "sharewise_migrator"), strings(migrator,
                 "SELECT tableowner FROM pg_tables WHERE schemaname = 'finance'"
                     + " AND tablename IN ('expenses', 'allocations', 'change_records') ORDER BY tablename"));
-            for (String type : List.of("split_strategy", "change_subject", "change_kind")) {
+            for (String type : List.of("split_strategy", "change_subject", "change_kind", "payment_minor0", "payment_minor1")) {
                 assertEquals("sharewise_migrator", scalar(migrator,
                     "SELECT pg_get_userbyid(typowner) FROM pg_type WHERE oid = 'finance." + type + "'::regtype"));
                 assertEquals("true", scalar(app, "SELECT has_type_privilege('finance." + type + "', 'USAGE')::text"));
@@ -157,7 +180,8 @@ class FinanceExpenseSchemaE2E {
                 SELECT count(*) FROM pg_type t
                 CROSS JOIN LATERAL aclexplode(coalesce(t.typacl, acldefault('T', t.typowner))) a
                 WHERE t.typnamespace = 'finance'::regnamespace
-                    AND t.typname IN ('split_strategy', 'change_subject', 'change_kind')
+                    AND t.typname IN ('split_strategy', 'change_subject', 'change_kind', 'payment_minor0',
+                        'payment_minor1')
                     AND a.grantee = 0 AND a.privilege_type = 'USAGE'
                 """));
         }
@@ -189,8 +213,8 @@ class FinanceExpenseSchemaE2E {
             // A group entry has no expense reference; MATCH SIMPLE skips the expense FK.
             execute(app, journal(GROUP, "4", "group", "update", SHARED_USER, "NULL", "'closed'"));
             // Revisions are group-local: revision 1 again in another group.
-            execute(app, expense(OTHER_GROUP, OTHER_KEY, "1", OUTSIDER, "'Taxi'", "NULL", MAX, "'equal'", "false"));
-            execute(app, allocation(OTHER_GROUP, OTHER_KEY, "1", OUTSIDER, MAX));
+            execute(app, expense(OTHER_GROUP, OTHER_KEY, "1", OUTSIDER, "'Taxi'", "NULL", MAX_AMOUNT, "'equal'", "false"));
+            execute(app, allocation(OTHER_GROUP, OTHER_KEY, "1", OUTSIDER, MAX_AMOUNT));
             execute(app, journal(OTHER_GROUP, "1", "expense", "create", OUTSIDER, OTHER_KEY, "NULL"));
 
             assertEquals(List.of("1:Dinner:100:equal:false", "2:Dinner and drinks:100:fixed:false",
@@ -263,7 +287,9 @@ class FinanceExpenseSchemaE2E {
 
             assertSqlState(app, "23514", expenseTotal(revisions.next(), "0"));
             assertSqlState(app, "23514", expenseTotal(revisions.next(), "-1"));
-            execute(app, expenseTotal(revisions.next(), MAX));
+            execute(app, expenseTotal(revisions.next(), "1"));
+            execute(app, expenseTotal(revisions.next(), MAX_AMOUNT));
+            assertSqlState(app, "23514", expenseTotal(revisions.next(), ABOVE_MAX_AMOUNT));
             assertSqlState(app, "23514", expense(GROUP, KEY, "0", SHARED_USER, "'Zero'", "NULL", "1", "'equal'", "false"));
             assertSqlState(app, "22P02", expense(GROUP, KEY, revisions.next(), SHARED_USER, "'Percent'", "NULL", "1",
                 "'percentage'", "false"));
@@ -275,8 +301,12 @@ class FinanceExpenseSchemaE2E {
             String allocated = revisions.next();
             execute(app, expense(GROUP, KEY, allocated, SHARED_USER, "'Shares'", "NULL", "1", "'fixed'", "false"));
             assertSqlState(app, "23514", allocation(GROUP, KEY, allocated, SHARED_USER, "-1"));
+            assertSqlState(app, "23514", allocation(GROUP, KEY, allocated, SHARED_USER, ABOVE_MAX_AMOUNT));
             execute(app, allocation(GROUP, KEY, allocated, SHARED_USER, "0"));
-            execute(app, allocation(GROUP, KEY, allocated, MEMBER, MAX));
+            execute(app, allocation(GROUP, KEY, allocated, MEMBER, MAX_AMOUNT));
+            String smallestShare = revisions.next();
+            execute(app, expense(GROUP, KEY, smallestShare, SHARED_USER, "'Share'", "NULL", "1", "'fixed'", "false"));
+            execute(app, allocation(GROUP, KEY, smallestShare, MEMBER, "1"));
             assertSqlState(app, "23502", allocation(GROUP, KEY, allocated, OUTSIDER, "NULL"));
             assertSqlState(app, "23514", journal(GROUP, "0", "group", "update", SHARED_USER, "NULL", "'open'"));
             assertSqlState(app, "23502", journal(GROUP, "NULL", "group", "update", SHARED_USER, "NULL", "'open'"));
@@ -395,6 +425,9 @@ class FinanceExpenseSchemaE2E {
             assertSqlState(app, "42501", "UPDATE finance.allocations SET amount_minor = 0");
             assertSqlState(app, "42501", "UPDATE finance.change_records SET kind = 'update'");
             assertSqlState(app, "42501", "CREATE TABLE finance.forbidden (id uuid)");
+            for (String domain : List.of("payment_minor0", "payment_minor1")) {
+                assertSqlState(app, "42501", "ALTER DOMAIN finance." + domain + " DROP CONSTRAINT finance_" + domain + "_max");
+            }
             // P3 tables keep their privileges.
             for (String table : List.of("groups", "actors")) {
                 for (String privilege : List.of("SELECT", "INSERT", "UPDATE", "DELETE")) {
@@ -425,10 +458,7 @@ class FinanceExpenseSchemaE2E {
     @Test
     void migrationUpgradesThePreviousSchemaWithoutChangingExistingData() throws SQLException {
         try (PostgresTestDatabase database = PostgresTestDatabase.createBootstrapped()) {
-            FluentConfiguration configuration = Flyway.configure()
-                .dataSource(database.jdbcUrl(), PostgresTestDatabase.MIGRATOR_USER,
-                    database.connectionSettings().migratorPassword())
-                .locations("classpath:db/migration").defaultSchema("flyway").schemas("flyway").outOfOrder(false);
+            FluentConfiguration configuration = flyway(database);
             Flyway baseline = configuration.target(LAST_VERSION_BEFORE_P41A).load();
             baseline.migrate();
             assertEquals(MigrationVersion.fromVersion(LAST_VERSION_BEFORE_P41A), baseline.info().current().getVersion());
@@ -457,6 +487,117 @@ class FinanceExpenseSchemaE2E {
                     """));
             }
         }
+    }
+
+    @Test
+    void paymentDomainUpgradePreservesAmountsUpToTheBound() throws SQLException {
+        try (PostgresTestDatabase database = PostgresTestDatabase.createBootstrapped()) {
+            migrateToP41a(database);
+            try (Connection app = database.connectAsApplication(); Connection migrator = database.connectAsMigrator()) {
+                seedGroups(migrator);
+                seedExpense(app, KEY, "1", "1", "0", "1");
+                seedExpense(app, OTHER_KEY, "2", MAX_AMOUNT, MAX_AMOUNT, "0");
+                List<String> before = history(app);
+
+                Flyway upgraded = flyway(database).target(PAYMENT_DOMAINS_VERSION).load();
+                assertEquals(1, upgraded.migrate().migrationsExecuted,
+                    "Re-check PAYMENT_DOMAINS_VERSION if another migration was merged before the payment domains");
+                assertEquals(MigrationVersion.fromVersion(PAYMENT_DOMAINS_VERSION), upgraded.info().current().getVersion());
+                upgraded.validate();
+
+                assertEquals(List.of("payment_minor0", "payment_minor1"), amountDomains(app));
+                assertEquals(before, history(app));
+                assertSqlState(app, "23514", expense(GROUP, KEY, "3", SHARED_USER, "'Above'", "NULL", ABOVE_MAX_AMOUNT,
+                    "'fixed'", "false"));
+            }
+        }
+    }
+
+    @Test
+    void paymentDomainUpgradeRejectsATotalAboveTheBoundWithoutChangingIt() throws SQLException {
+        assertUpgradeRejected(ABOVE_MAX_AMOUNT, "1", "finance_payment_minor1_max",
+            "UPDATE finance.expenses SET total_amount_minor = " + MAX_AMOUNT);
+    }
+
+    /** The share fails in the last statement, so this also proves that the earlier ones are rolled back. */
+    @Test
+    void paymentDomainUpgradeRejectsAShareAboveTheBoundWithoutChangingIt() throws SQLException {
+        assertUpgradeRejected("1", ABOVE_MAX_AMOUNT, "finance_payment_minor0_max",
+            "UPDATE finance.allocations SET amount_minor = " + MAX_AMOUNT);
+    }
+
+    private static void assertUpgradeRejected(String total, String share, String violatedCheck, String correction)
+            throws SQLException {
+        try (PostgresTestDatabase database = PostgresTestDatabase.createBootstrapped()) {
+            migrateToP41a(database);
+            try (Connection app = database.connectAsApplication(); Connection migrator = database.connectAsMigrator()) {
+                seedGroups(migrator);
+                seedExpense(app, KEY, "1", total, share, "0");
+                List<String> before = history(app);
+
+                Flyway upgraded = flyway(database).target(PAYMENT_DOMAINS_VERSION).load();
+                FlywayException failure = assertThrows(FlywayException.class, upgraded::migrate);
+                SQLException cause = assertInstanceOf(SQLException.class, rootCause(failure));
+                assertEquals("23514", cause.getSQLState());
+                assertTrue(String.valueOf(cause.getMessage()).contains(violatedCheck), cause::getMessage);
+
+                assertEquals(MigrationVersion.fromVersion(P41A_VERSION), upgraded.info().current().getVersion());
+                assertEquals("0", scalar(migrator, "SELECT count(*) FROM flyway.flyway_schema_history WHERE NOT success"));
+                assertEquals(List.of("bignatural0", "bignatural1"), amountDomains(app));
+                assertEquals("0", scalar(migrator, "SELECT count(*) FROM pg_type WHERE typnamespace = 'finance'::regnamespace"
+                    + " AND typname IN ('payment_minor0', 'payment_minor1')"));
+                assertEquals(before, history(app));
+
+                // Nothing blocks a later attempt once the row has been corrected manually.
+                execute(migrator, correction);
+                assertEquals(1, upgraded.migrate().migrationsExecuted);
+                assertEquals(List.of("payment_minor0", "payment_minor1"), amountDomains(app));
+            }
+        }
+    }
+
+    private static FluentConfiguration flyway(PostgresTestDatabase database) {
+        return Flyway.configure()
+            .dataSource(database.jdbcUrl(), PostgresTestDatabase.MIGRATOR_USER,
+                database.connectionSettings().migratorPassword())
+            .locations("classpath:db/migration").defaultSchema("flyway").schemas("flyway").outOfOrder(false);
+    }
+
+    private static void migrateToP41a(PostgresTestDatabase database) {
+        Flyway baseline = flyway(database).target(P41A_VERSION).load();
+        baseline.migrate();
+        assertEquals(MigrationVersion.fromVersion(P41A_VERSION), baseline.info().current().getVersion());
+    }
+
+    /** One complete fixed-split version with both actors of {@link #GROUP}, written by the runtime role. */
+    private static void seedExpense(Connection app, String key, String revision, String total, String payerShare,
+            String memberShare) throws SQLException {
+        execute(app, expense(GROUP, key, revision, SHARED_USER, "'Seed'", "'kept'", total, "'fixed'", "false"));
+        execute(app, allocation(GROUP, key, revision, SHARED_USER, payerShare));
+        execute(app, allocation(GROUP, key, revision, MEMBER, memberShare));
+        execute(app, journal(GROUP, revision, "expense", "create", SHARED_USER, key, "NULL"));
+    }
+
+    /** Every column of every history row, so that any changed value becomes visible. */
+    private static List<String> history(Connection app) throws SQLException {
+        List<String> rows = new ArrayList<>(strings(app, "SELECT e::text FROM finance.expenses e ORDER BY revision"));
+        rows.addAll(strings(app, "SELECT a::text FROM finance.allocations a ORDER BY expense_revision, participant_id"));
+        rows.addAll(strings(app, "SELECT c::text FROM finance.change_records c ORDER BY revision"));
+        return rows;
+    }
+
+    /** Domains of the share and the total column. */
+    private static List<String> amountDomains(Connection app) throws SQLException {
+        return strings(app, "SELECT domain_name FROM information_schema.columns WHERE table_schema = 'finance'"
+            + " AND column_name IN ('amount_minor', 'total_amount_minor') ORDER BY column_name");
+    }
+
+    private static Throwable rootCause(Throwable failure) {
+        Throwable cause = failure;
+        while (cause.getCause() != null) {
+            cause = cause.getCause();
+        }
+        return cause;
     }
 
     /**
