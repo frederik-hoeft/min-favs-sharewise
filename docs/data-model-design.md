@@ -114,7 +114,7 @@ A standalone auto-increment ID doesn't establish business commit ordering. Histo
 | 5 | Expense B removed (v5 tombstone) | A v3, S v4 |
 | 6 | Group closed | A v3, S v4; expenses frozen |
 
-A point-in-time view at group revision 4 shows A v3, B v2, settlement S v4, and the balances derived from that snapshot. History is a **group-internal audit aid**, not evidence that an external payment was genuine. Authorized Group members may inspect the entire retained financial history, including pre-join revisions; retained actor identity alone does not confer access. The [P4 read contract](internal/integration/phase-4-foundation.md#read-and-accounting-contracts) distinguishes effective financial state from exact journal version references.
+A point-in-time view at group revision 4 shows A v3, B v2, settlement S v4, and the balances derived from that snapshot. History is a **group-internal audit aid**, not evidence that an external payment was genuine. Authorized Group members may inspect the entire retained financial history, including pre-join revisions; retained actor identity alone does not confer access. The [P4 read contract](internal/integration/phase-4-foundation.md#read-and-accounting-contracts) distinguishes effective financial state from exact journal version references. The P5 target [read contract](internal/integration/phase-5-foundation.md#rest-and-frontend-handoffs) exposes the exact ChangeRecord metadata with each selected entity version and compact subject-specific journal payloads, including tombstones. A logical entity's history is a restricted journal projection, independent of whether that entity remains live. No additional persistence entity or timestamp is introduced.
 
 ### Attachments and historical scope
 

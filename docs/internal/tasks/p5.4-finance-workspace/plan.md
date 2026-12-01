@@ -1,0 +1,107 @@
+# P5.4 implementation plan
+
+**Status:** Proposed sequence for human approval after the [specification](specification.md). Default human-gated workflow; no autonomous execution authorization. The P5.4 preparation and feature increments are separate merge units. Every checkbox remains open until the corresponding review/acceptance gate is satisfied.
+
+## Baseline and execution protocol
+
+The supplied archive identifies upstream snapshot `6a3ea458c021453d2d7274fd1bf473800dfa8725` (ZIP comment). The earlier offline baseline validation in this task verified both dependency archives and manifest checksums, restored the supplied executable modes, and passed 623 backend Unit tests and 646 frontend tests (36 files), lint, application/test typechecks, production/static builds and static-export verification. The supplied toolchains were Temurin 25.0.5.1+2, Maven 3.10.0, Node 24.22.3 and npm 11.19.1. The previous workspace was temporary; reproduce from the exact source archive and accepted patches rather than assume it survives. Those results are historical baseline evidence, not fresh checks of later increments. PostgreSQL, actual ingress, deployment smoke and browser acceptance were not established by that run.
+
+- [ ] Approve the specification, then this plan, and review the P5.0 amendment with P4.3a/P5.1c and fixture owners. Publish approved artifacts to the authoritative task branch before dependent implementation, as required by the [workflow](../../../development/ai-development-workflow.md).
+- [ ] Before executable work, reconstruct the approved source tree and isolated environment using the [offline handoff guide](../../../development.md#portable-offline-dependency-handoff); verify archive/toolchain/dependency descriptor checksums, strict offline restoration and unchanged baseline checks. Record actual source/tree, versions, commands, results and environment limitations. Do not silently substitute system dependencies.
+
+For each increment, read the root and frontend `AGENTS.md`, applicable [engineering-quality](../../../../.agents/skills/engineering-quality/SKILL.md) and [documentation](../../../../.agents/skills/documentation/SKILL.md) skills and relevant installed Next.js documentation. Work on one task branch from the current approved baseline. Review affected call paths and the full diff using the [review checklist](../../../../.agents/skills/engineering-quality/references/review-checklist.md). Run targeted tests during development; before closing an executable frontend phase run `npm run lint`, `npm run typecheck`, `npm run test:typecheck`, `npm test`, `npm run build`, `npm run build:static`, and `npm run test:static-export` from `src/frontend`. Use the supplied npm cache and `npm ci --offline --include=optional --no-audit --no-fund`. Run backend Unit baseline/regression from `src/backend/sharewise` with supplied Maven (`mvn -B -ntp -o -Dmaven.repo.local="$MAVEN_REPO" -Punit-tests -DtestParallelism=16 clean verify`); confirm actual CI settings. These are not database tests. Use actual provider Integration/E2E profiles and deployed checks at integration. For every patch run `git diff --check`, review relative links and contract consistency, and verify clean replay against its immediate predecessor. Record commit/tree, patch SHA-256, commands, check outcomes, findings/disposition, and unresolved limitations in phase evidence. Publish incremental patches and stop for human review; no phase is authorized just because it builds.
+
+## Merge unit A – Planning and preparation
+
+### A0 – Shared contract amendment and task planning
+
+**Requirements:** S-01–03, AR-01/02. **Prerequisite:** architecture discussion agreed.
+
+- [ ] Review this specification and plan, P5.0 follow-up, P4/P5 foundation and domain/backlog amendments. Confirm `ChangeMetadata` and nested entity revision, subject-specific compact journal shapes, specialized history endpoints and not-found semantics. Agree ownership: P5.1c implements the revised Expense/Settlement reads and journal migration with P4.3a, P5.2 balance wire unchanged, P5.3 lifecycle unchanged. Coordinate compatible deployment of breaking read shapes and shared literal DTO/error fixtures before dependent provider/consumer work. P4 contract remains valid for preparation; no implementation or schema change in this planning patch.
+- [ ] Verify documentation diff, links, compatibility and consistency across shared handoffs. Human approves specification then plan and contract amendment; record approval in Git before A1.
+
+### A1 – Remove cross-request mutation acknowledgment state
+
+**Requirements:** PRE-01, T01. **Prerequisite:** A0 approval and reproducible baseline.
+
+- [ ] Trace existing mutation and resource call paths (including Expense create/edit/remove, Balances, History, draft guards and navigation). Remove retained acknowledgment context, watermark predicates, acknowledgment-related recovery routes/redirects and dead helpers/tests. Keep adapter request/response correlation and transient success feedback independent of subsequent projections.
+- [ ] Reconcile post-command paths using authoritative view reload or navigation to acknowledged logical identity; retain normal not-found, conflict, actor-lag and uncertain-outcome behavior, no optimistic balance or auto-replay. Ensure late completions cannot affect replaced group/session/view; no hidden replacement watermark.
+- [ ] Update existing tests to assert authoritative reload and correlation without cross-request validation. Cover malformed acknowledgment, stale/removed entity, late responses, exclusive submission and group/session lifecycle. Run full frontend regression and static-export checks; inspect complete diff. No new features or revised P5 DTOs.
+
+**Gate A1:** Human reviews behavior-preserving refactoring and regression evidence before A2.
+
+### A2 – Group workspace header and member presentation
+
+**Requirements:** PRE-02/03, T02. **Prerequisite:** A1 review.
+
+- [ ] Inspect existing Group layout, application shell/header, aside/Drawer, description and identity components. Move contextual group info toggle and single description to workspace header; retain desktop aside and mobile Drawer, accessible toggle and focus behavior, layout breakpoints and current navigation. Implement conditional text expansion with correct truncation/resizing and group/session reset; avoid duplicated description and application-level group controls.
+- [ ] Remove non-admin MEMBER pills, align compact ADMIN pill with secondary identifier in member list. Preserve roles and member actions; avoid unrelated global identity presentation changes.
+- [ ] Add responsive component tests, permission/navigation regressions and group/Finance independent-error checks; inspect real hydrated browser for desktop/intermediate/mobile, long names/descriptions, theme modes and keyboard/focus. Record manual coverage and limitations.
+- [ ] Reconcile `docs/architecture/frontend.md`, `docs/development/frontend.md` and design guidance with actual preparation behavior; P4 task artifacts remain historical evidence with explicit supersession where necessary. Full regression and review.
+
+**Gate A merge:** A1/A2 complete and human-approved, independent review resolved, P5.0 follow-up approved, disposable Compose smoke against integrated revision or explicit human-approved documented exception (WIP providers may require mock-backed alternative), and human acceptance of responsive layout and unchanged Expense workflows. Mark only preparation and contract follow-up complete. Publish complete review patch; user authorizes merge into authoritative baseline. Record the merged commit and obtain exact updated source. Do not begin B before this gate, even if fixture tests pass.
+
+## Merge unit B – P5.4 functionality
+
+### B1 – Revised Finance read contracts and modular timeline
+
+**Requirements:** AR-01–03, HIS-01, T03/T05. **Prerequisite:** merged A; approved P5 provider/consumer fixtures and exact error contracts.
+
+- [ ] Define shared `ChangeMetadata`, updated Expense/Settlement models, specialized history calls, strict discriminated codecs and typed response correlation; migrate all consumers of entity revision to `change.revision`, leave command/ack/Snapshot tokens unchanged. Use exact types, shared identity resolution including authors, timestamp localization, same authenticated transport. Adopt one P5 read shape; update fixtures together, not a production fallback. Add Expense ledger/detail modification metadata.
+- [ ] Introduce typed subject renderer registry and presentation-only timeline with shared shell/actions, reusable by route-owned resources. Implement exact compact Expense, Settlement and lifecycle payload presentation; derive previous lifecycle state from ordered group history. No dynamic registration, unchecked dispatch or per-entry requests. Expose navigation actions only when their target routes are implemented; enable Settlement detail/form actions in B4. Keep general subject-filter UI deferred.
+- [ ] Add shared literal REST examples/tests for all history shapes and provenance, group/key/bound correlation, malformed cases and exact values. Coordinate actual fixtures with P4.3a/P5.1c; provider conformance remains open until live checks. Preserve P4 user-facing behavior except agreed metadata/history rendering changes. Full regression.
+
+**Gate B1:** Human reviews contract migration and shared presentation; no need to wait for live backend to review fixtures.
+
+### B2 – Historical workspace and Expense-specific history
+
+**Requirements:** NAV-01–04, HIS-01/02, AR-03, T04/T05. **Prerequisite:** B1.
+
+- [ ] Extend existing static route helpers/`FinancialReadContext` with URL-owned optional bound; propagate across current financial read routes and breadcrumbs. Validate keys/bounds and explicit-head mode; guard direct historical mutation routes and all financial command dispatch. Preserve current membership, authorization and draft handling. Update static-export checks.
+- [ ] Make journal actions the only revision selection UI. Provide initial-state entry, shared historical notice and Back to current/Show in history navigation with focus. Resolve exact group revision timestamp through bounded general journal, reuse matching data, scope and cancel metadata requests. Do not infer date from entity or retain a head watermark.
+- [ ] Load Expense-specific history through specialized endpoint at detail's resolved group revision; reuse timeline with independent resource state. Provide standalone entity history through `/history` with logical key, including removed entity and typed before-creation not-found. Test deep links, malformed/future bounds, browser navigation, revision zero, metadata failures, race/supersession, correction/removal and earlier/current state; no mutations in historical mode. Full regression and responsive review.
+
+**Gate B2:** Human reviews shared navigation and history functionality before lifecycle or Settlement UI.
+
+### B3 – Financial lifecycle
+
+**Requirements:** LIFE-01/02, NAV-04, T06. **Prerequisite:** B2 and approved P5.3 contracts/fixtures.
+
+- [ ] Centralize presentation capability policy for current active actor and administrator, explicit historical mode and lifecycle. Add shared header indicator/menu, close/reopen confirmations, permanent archive confirmation and contextual recovery. Load current authoritative head/state for commands; correlate exact successor including zero. Keep Open and Closed Settlement writes allowed, Expense writes Open-only, Archive all financial writes forbidden. Group management unaffected.
+- [ ] Cover role/actor/lifecycle matrix, stale head, unsettled balances including former actors, authority failure, malformed success, uncertain outcome, refresh and no automatic replay. Use server authority and exact balance projection. Full regression and browser review.
+
+**Gate B3:** Human reviews lifecycle functionality and failure UX.
+
+### B4 – Settlement vertical
+
+**Requirements:** SET-01–04, HIS-02, T07. **Prerequisite:** B2/B3 and approved P5.1b/c fixtures.
+
+- [ ] Implement ledger using existing Expense row/layout primitives, actor display-name search, amount and provenance; add Settlement detail, overflow actions, original reporter/creation timestamp from specialized history aligned to detail snapshot. Expose standalone history of removed records and history-driven historical view via the shared timeline. No duplicate event presentation or accounting engine.
+- [ ] Implement static routes and navigation for list/detail/create/edit; single-page direction-based form with existing autocomplete, all retained distinct counterparties, former-actor presentation, exact bounded amount and immutable parties on correction. Reuse typed transport, capability policy, draft/conflict/uncertainty handling and removal confirmation. Add contextual Balances navigation without pairwise obligation claims.
+- [ ] Test all flows with injected fetch, search, eligibility, direct links, historical guards, no replay, unchanged balances presentation and exact money/revisions. Verify responsive table layout and forms, long/colliding names, accessible interactions and themes. Full frontend checks and self-review.
+
+**Gate B4:** Human reviews Settlement functionality; no optional balance-assisted input or general History subject tabs in this merge scope.
+
+### B5 – Documentation and mock-backed acceptance
+
+**Requirements:** S-02/03, T01–07. **Prerequisite:** B1–B4 reviewed.
+
+- [ ] Reconcile implemented frontend architecture/developer guidance, navigation/design descriptions and task references; retain distinction between provider target and implemented behavior. Audit all changed contracts/links and full diff. Run complete frontend suite and builds; confirm production tree contains no mock bypass or credentials.
+- [ ] Create disposable testing branch from exact feature revision. Apply/rebase the supplied `sharewise-3b1f5d2` temporary mock patch there only, extend revision-aware REST fixtures for P5 and verify realistic histories, former actors, balances, lifecycle, stale/uncertain operations. Never apply or merge mock branch to feature or baseline. Use a separate worktree where practical; publish testing patch independently if required. Test real browser manually at desktop/intermediate/mobile and keyboard/themes. Record results with exact tested revision and mock patch identity. Mock-backed acceptance is not provider acceptance.
+- [ ] Independent full-diff review and human acceptance of mock-backed frontend; resolve findings, rerun affected tests. If the feature increment is merged before live integration, explicitly document smoke exception if applicable and keep P5.4d open; human alone authorizes merge. No production mock fallback.
+
+### B6 – P5.4d integrated acceptance
+
+**Requirements:** T08, P5 shared integration scenarios. **Prerequisite:** compatible P4/P5 providers, migrated schema/jOOQ, complete Settlement-aware balances, P4.4c harness and reviewed frontend.
+
+- [ ] Coordinate real provider Unit/Integration/E2E and committed PostgreSQL checks for provenance and exact immutable journal joins, specialized histories, authorization, transactions, locks, stale revisions, no resurrection, exact aggregate/zero-sum and archived state. Verify fresh reads after successful mutations reflect commit or later across relevant projections. Verify shared DTO/error fixture conformance, no mixed incompatible deployment.
+- [ ] Run `cd deploy && ./scripts/test-compose.sh` against the integrated revision; extend representative changed workflows as needed. Human multi-account acceptance: create/correct/remove expenses, historical zero/intermediate/current, record/correct/remove transfers including departed counterparties, close/reopen, settle to zero, archive and historical reconstruction, denial and conflict paths through actual ingress. Record environment, commands, revision, results and limitations. Any unavailable smoke requires explicit human exception; mock-only acceptance does not complete P5.4d.
+- [ ] Independent review of final integrated diff/evidence, address findings, reconcile docs and mark accepted backlog entries only after human acceptance. Final merge authorization is human-owned.
+
+## Deferred follow-ups
+
+Balance-assisted counterparty filtering/prefill may use existing `/actors` and `/balances` only: suggest opposite net positions and editable minimum magnitude, allow all valid counterparties/amounts, and degrade to ordinary input if balance retrieval fails. No authoritative matching or new API. General History subject filtering may derive a subset from the loaded journal without re-fetching; retain full context for lifecycle transition labels. These require separate scope/approval and are not dependencies of A or B.
+
+## Evidence record
+
+Record each checkpoint here or in linked task-local evidence: predecessor/result revision/tree, patch digest, tests/commands and exits, self-review findings/dispositions, manual/independent-review results, gate decision and outstanding provider/environment gaps. Planning approval, baseline validation, executable verification and human acceptance are distinct records. No implementation phase has started with this planning draft.
