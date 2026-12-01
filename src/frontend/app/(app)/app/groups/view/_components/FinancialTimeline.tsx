@@ -48,7 +48,7 @@ function actorIds(entry: JournalEntry): string[] {
 }
 
 /** Presentation-only journal; callers own the route-scoped resource and navigation actions. */
-export function FinancialTimeline({ data, actions }: { data: JournalView; actions?: (entry: JournalEntry) => ReactNode }) {
+export function FinancialTimeline({ data, actions, identify = false }: { data: JournalView; actions?: (entry: JournalEntry) => ReactNode; identify?: boolean }) {
     const caller = useFinanceCaller();
     const identities = useFinanceIdentities([...new Set(data.items.flatMap(actorIds))], caller);
     assertUniqueBy(data.items, item => item.revision.toString(), 'Financial history');
@@ -67,7 +67,7 @@ export function FinancialTimeline({ data, actions }: { data: JournalView; action
                 const context = { identities, previousState: previousStates.get(entry.revision.toString()) };
                 const { operation, content } = present(entry, context);
                 const Icon = entry.subject === 'group' ? ClockCounterClockwiseIcon : operationIcons[entry.kind];
-                return <Timeline.Item key={entry.revision.toString()} role="listitem" bullet={<Icon size={16} aria-hidden />}><Card padding="md">
+                return <Timeline.Item key={entry.revision.toString()} role="listitem" bullet={<Icon size={16} aria-hidden />}><Card padding="md" id={identify ? `journal-revision-${entry.revision.value}` : undefined} tabIndex={identify ? -1 : undefined}>
                     <Stack gap="xs" className={styles.historyEntry}>
                         <Group justify="space-between" wrap="wrap" align="flex-start" gap="xs"><Text fw={650} className={styles.wrap}>{operation}</Text><Text size="xs" c="dimmed" className={styles.amount}>Revision {entry.revision.toDecimalString()}</Text></Group>
                         {content}

@@ -4,10 +4,9 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useState } from 'react';
 import { useFinanceApi } from '@/app/use-finance-api';
-import { isCanonicalUuid } from '@/core/finance/identifiers';
 import { classifyFinanceProblem, isFinanceEligibilityProblem } from '@/core/finance/finance-problems';
 import type { ActorList, ExpenseDetail, ExpenseInput } from '@/core/finance/models';
-import { expenseDetailHref, groupViewHref } from '@/lib/navigation/group-routes';
+import { expenseDetailHref, groupViewHref, parseEntityHistory } from '@/lib/navigation/group-routes';
 import { useGroupAdmissionRevalidation } from '../../../_components/group-workspace-context';
 import { useFinanceCaller, useFinancialReadContext } from '../finance-context';
 import { FinanceFailure, FinanceLoading, WriteEligibilityNotice, writeEligibility } from '../FinanceResourceState';
@@ -36,8 +35,9 @@ function useCorrectionEligibility(source: CorrectionSource) {
     return writeEligibility(context, source.detail.state === 'open' ? source.actors.state : source.detail.state, source.actors.items, caller);
 }
 export function CorrectExpense() {
-    const key = useSearchParams().get('expenseKey');
-    return isCanonicalUuid(key) ? <CorrectionResource key={key} expenseKey={key} /> : <FinanceFailure problem={{ kind: 'finance_expense_not_found' }} onRetry={() => {}} />;
+    const selection = parseEntityHistory(useSearchParams());
+    const key = selection?.subject === 'expense' ? selection.key : undefined;
+    return key ? <CorrectionResource key={key} expenseKey={key} /> : <FinanceFailure problem={{ kind: 'finance_expense_not_found' }} onRetry={() => {}} />;
 }
 function CorrectionResource({ expenseKey }: { expenseKey: string }) {
     const context = useFinancialReadContext();

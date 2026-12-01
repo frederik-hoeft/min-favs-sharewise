@@ -1,12 +1,14 @@
 'use client';
-import { useMemo } from 'react';
+import { createContext, useContext } from 'react';
 import { useGroupWorkspace } from '../../_components/group-workspace-context';
 import type { FinancialReadContext } from '@/core/finance/models';
 
-/** Current financial read coordinate; a future historical view can supply a bound here. */
+/** The shared workspace parses the URL before admitting financial child views. */
+export const FinancialReadContextProvider = createContext<FinancialReadContext | null>(null);
 export function useFinancialReadContext(): FinancialReadContext {
-    const { group } = useGroupWorkspace();
-    return useMemo(() => ({ groupId: group.id.toLowerCase() }), [group.id]);
+    const context = useContext(FinancialReadContextProvider);
+    if (!context) throw new Error('Financial workspace is missing');
+    return context;
 }
 
 export function useFinanceCaller(): string | undefined {

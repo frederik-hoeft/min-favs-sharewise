@@ -28,6 +28,8 @@ const routes = [
   { path: "/app/groups/view/expenses/edit", text: "<title>Correct expense | ShareWise</title>" },
   { path: "/app/groups/view/balances", text: "<title>Balances | ShareWise</title>" },
   { path: "/app/groups/view/history", text: "<title>History | ShareWise</title>" },
+  { path: "/app/groups/view/history?id=10000000-0000-4000-8000-000000000001&maxRevision=0000000000000000&focusRevision=0000000000000000", text: "<title>History | ShareWise</title>" },
+  { path: "/app/groups/view/balances?id=10000000-0000-4000-8000-000000000001&maxRevision=0000000000000001", text: "<title>Balances | ShareWise</title>" },
   { path: "/app/groups/view/expenses/detail", text: "<title>Expense details | ShareWise</title>" },
 ];
 

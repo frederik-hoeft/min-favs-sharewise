@@ -1,31 +1,32 @@
 'use client';
 import { Alert, Anchor, Card, Divider, Group, Stack, Text, Title } from '@mantine/core';
-import { ArrowLeftIcon, ClockCounterClockwiseIcon } from '@phosphor-icons/react';
+import { ArrowLeftIcon } from '@phosphor-icons/react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useGroupAdmissionRevalidation } from '../../_components/group-workspace-context';
 import { useFinanceApi } from '@/app/use-finance-api';
-import { isCanonicalUuid } from '@/core/finance/identifiers';
 import type { ExpenseDetail } from '@/core/finance/models';
 import { sumAllocations } from '@/core/finance/splitting';
 import { isFinanceEligibilityProblem, type FinanceProblem } from '@/core/finance/finance-problems';
 import { ExpenseActions } from './ExpenseActions';
 import { FinanceAllocationList } from './FinanceAllocationList';
-import { groupViewHref } from '@/lib/navigation/group-routes';
+import { groupViewHref, historyHref, parseEntityHistory } from '@/lib/navigation/group-routes';
 import { FinanceIdentity, useFinanceIdentities } from './FinanceIdentity';
 import { useFinanceCaller, useFinancialReadContext } from './finance-context';
 import { FinanceFailure, FinanceLoading, WriteEligibilityNotice, writeEligibility } from './FinanceResourceState';
 import { useFinanceResource } from './use-finance-resource';
 import styles from './finance.module.scss';
 import { FinancialTimestamp } from './FinancialTimestamp';
+import { JournalTimeline } from './JournalTimeline';
 
 export function ExpenseDetails() {
-    const key = useSearchParams().get('expenseKey');
+    const selection = parseEntityHistory(useSearchParams());
+    const key = selection?.subject === 'expense' ? selection.key : undefined;
     const context = useFinancialReadContext();
     return <Stack gap="md">
-        <Anchor component={Link} href={groupViewHref(context.groupId)} size="sm"><Group gap="xs" wrap="nowrap"><ArrowLeftIcon aria-hidden />Back to expenses</Group></Anchor>
-        {isCanonicalUuid(key) ? <DetailResource key={key} expenseKey={key} /> : <FinanceFailure problem={{ kind: 'finance_expense_not_found' }} onRetry={() => {}} />}
+        <Anchor component={Link} href={groupViewHref(context.groupId, context.maxRevision)} size="sm"><Group gap="xs" wrap="nowrap"><ArrowLeftIcon aria-hidden />Back to expenses</Group></Anchor>
+        {key ? <DetailResource key={key} expenseKey={key} /> : <FinanceFailure problem={{ kind: 'finance_expense_not_found' }} onRetry={() => {}} />}
     </Stack>;
 }
 function DetailResource({ expenseKey }: { expenseKey: string }) {
@@ -49,7 +50,7 @@ function DetailResource({ expenseKey }: { expenseKey: string }) {
     }
     if (denied) return <FinanceFailure problem={{ kind: 'denied' }} onRetry={() => {}} />;
     if (resource.state.status === 'loading') return <FinanceLoading label="Loading expense…" />;
-    if (resource.state.status === 'failed') return <Stack>{resource.state.problem.kind !== 'denied' && removalNotice && <Alert role="alert">{removalNotice}</Alert>}<FinanceFailure problem={resource.state.problem} onRetry={() => void resource.reload()} /></Stack>;
+    if (resource.state.status === 'failed') return <Stack>{resource.state.problem.kind !== 'denied' && removalNotice && <Alert role="alert">{removalNotice}</Alert>}<FinanceFailure problem={resource.state.problem} onRetry={() => void resource.reload()} />{resource.state.problem.kind === 'finance_expense_not_found' && <Anchor component={Link} href={historyHref(context.groupId, context.maxRevision, { subject: 'expense', key: expenseKey })}>View expense history</Anchor>}</Stack>;
     return <Stack gap="sm">{removalNotice && <Alert role="alert">{removalNotice}</Alert>}<DetailContent data={resource.state.data} reload={() => void resource.reload()} onRemovalFailure={removalFailure} payerDenied={payerDenied} /></Stack>;
 }
 function DetailContent({ data, reload, onRemovalFailure, payerDenied }: { data: ExpenseDetail; reload: () => void; onRemovalFailure: (problem: FinanceProblem) => void; payerDenied: boolean }) {
@@ -60,6 +61,11 @@ function DetailContent({ data, reload, onRemovalFailure, payerDenied }: { data: 
     const status = new Map(actors.map(actor => [actor.userId, actor.status]));
     const eligibility = writeEligibility(context, data.state, actors, caller);
     const allocated = sumAllocations(expense.allocations, expense.total.currency);
+    const api = useFinanceApi();
+    const historyContext = useMemo(() => ({ groupId: data.groupId, maxRevision: data.revision }), [data.groupId, data.revision]);
+    const loadHistory = useCallback((signal: AbortSignal) => api.getExpenseHistory(historyContext, expense.key, signal), [api, historyContext, expense.key]);
+    const history = useFinanceResource(loadHistory);
+    if (history.state.status === 'failed' && history.state.problem.kind === 'denied') return <FinanceFailure problem={history.state.problem} onRetry={() => {}} />;
     return <Stack gap="md">
         <WriteEligibilityNotice eligibility={eligibility} onRetry={reload} />
         <Card padding="lg"><Stack gap="md">
@@ -78,8 +84,8 @@ function DetailContent({ data, reload, onRemovalFailure, payerDenied }: { data: 
             <Group gap="xs" wrap="wrap"><Text size="sm" c="dimmed">Last modified by</Text><FinanceIdentity userId={expense.change.actorId} identities={identities} status={status.get(expense.change.actorId)} /><FinancialTimestamp value={expense.change.createdAt} /></Group>
             <Text size="sm" c="dimmed">Expense version: revision {expense.change.revision.toDecimalString()}</Text>
         </Stack></Card>
-        <Card padding="md"><Group wrap="nowrap" align="flex-start"><ClockCounterClockwiseIcon size={24} aria-hidden /><Stack gap={2}>
-            <Text fw={600}>Expense history</Text><Text size="sm" c="dimmed">Expense-specific history will be available in a later update.</Text>
-        </Stack></Group></Card>
+        <Stack gap="sm"><Title order={3} size="h4">Expense history</Title>
+            {history.state.status === 'loading' ? <FinanceLoading label="Loading expense history…" /> : history.state.status === 'failed' ? <FinanceFailure problem={history.state.problem} onRetry={() => void history.reload()} /> : <JournalTimeline data={history.state.data} entity />}
+        </Stack>
     </Stack>;
 }

@@ -49,7 +49,7 @@ function LedgerContent({ data, reload }: { data: ExpenseList; reload: () => void
             : <Paper withBorder radius="md" className={`${listStyles.results} ${styles.ledger}`}>
                 <div className={`${listStyles.header} ${styles.ledgerHeader}`} aria-hidden="true"><span>Expense</span><span className={styles.ledgerAmount}>Amount</span></div>
                 <ul role="list" aria-label="Expenses" className={listStyles.list}>
-                    {items.map(item => <li key={item.key}><Link href={expenseDetailHref(context.groupId, item.key)} className={`${listStyles.row} ${styles.ledgerRow}`}>
+                    {items.map(item => <li key={item.key}><Link href={expenseDetailHref(context.groupId, item.key, context.maxRevision)} className={`${listStyles.row} ${styles.ledgerRow}`}>
                         <Text fw={600} className={`${styles.wrap} ${styles.ledgerName}`}>{item.name}</Text>
                         <Text fw={700} className={`${styles.amount} ${styles.ledgerAmount}`}>{item.total.toString()}</Text>
                         <div className={styles.ledgerMetadata}>

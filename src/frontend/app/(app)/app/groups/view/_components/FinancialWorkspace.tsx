@@ -1,0 +1,63 @@
+'use client';
+import { Alert, Anchor, Group, Stack, Text } from '@mantine/core';
+import Link from 'next/link';
+import { createContext, useCallback, useContext, useMemo, type ReactNode } from 'react';
+import { useFinanceApi } from '@/app/use-finance-api';
+import { FinancialRevision } from '@/core/finance/identifiers';
+import type { JournalView } from '@/core/finance/models';
+import type { FinanceProblem } from '@/core/finance/finance-problems';
+import type { Resource } from '@/lib/hooks/use-resource';
+import { financeRoutes, groupViewHref, historyHref, parseEntityHistory } from '@/lib/navigation/group-routes';
+import { FinancialReadContextProvider, useFinancialReadContext } from './finance-context';
+import { FinanceSectionNavigation } from './FinanceSectionNavigation';
+import { FinanceFailure, WriteEligibilityNotice } from './FinanceResourceState';
+import { useFinanceResource } from './use-finance-resource';
+import { FinancialTimestamp } from './FinancialTimestamp';
+import { focusJournalRevision } from './JournalTimeline';
+
+const HistoricalJournalContext = createContext<Resource<JournalView, FinanceProblem> | null>(null);
+export function useHistoricalJournal() { return useContext(HistoricalJournalContext); }
+
+export function FinancialWorkspace({ groupId, pathname, query, maxRevision, children }: {
+    groupId: string; pathname: string; query: string; maxRevision: FinancialRevision | undefined | null; children: ReactNode;
+}) {
+    // Memoize the parsed coordinate by canonical token, not unrelated focus/query changes.
+    const token = maxRevision?.value;
+    const readContext = useMemo(() => ({ groupId, maxRevision: token === undefined ? undefined : FinancialRevision.parse(token) }), [groupId, token]);
+    if (maxRevision === null) return <Stack><FinanceFailure problem={{ kind: 'finance_invalid_revision' }} onRetry={() => {}} /><Anchor component={Link} href={groupViewHref(groupId)}>Back to current</Anchor></Stack>;
+    if (pathname === financeRoutes.history && parseEntityHistory(new URLSearchParams(query)) === null) return <Stack><Alert role="alert" title="Invalid history selection">Select only one valid financial entity.</Alert><Anchor component={Link} href={historyHref(groupId, maxRevision)}>Back to financial history</Anchor></Stack>;
+    const mutation = pathname === financeRoutes.create || pathname === financeRoutes.edit;
+    const content = <><FinanceSectionNavigation groupId={groupId} pathname={pathname} />{maxRevision !== undefined && mutation
+        ? <Stack><WriteEligibilityNotice eligibility="historical" onRetry={() => {}} /><Anchor component={Link} href={groupViewHref(groupId, maxRevision)}>Back to expenses</Anchor></Stack> : children}</>;
+    return <FinancialReadContextProvider.Provider value={readContext}>
+        {maxRevision === undefined ? <Stack key="current" gap="md">{content}</Stack> : <HistoricalWorkspace key={token} pathname={pathname} query={query}>{content}</HistoricalWorkspace>}
+    </FinancialReadContextProvider.Provider>;
+}
+
+function HistoricalWorkspace({ pathname, query, children }: { pathname: string; query: string; children: ReactNode }) {
+    const context = useFinancialReadContext();
+    const api = useFinanceApi();
+    const load = useCallback((signal: AbortSignal) => api.getHistory(context, signal), [api, context]);
+    const journal = useFinanceResource(load);
+    const revision = context.maxRevision;
+    if (revision === undefined) throw new Error('Historical workspace requires an explicit bound');
+    const currentQuery = new URLSearchParams(query);
+    const alreadyFocusedJournal = pathname === financeRoutes.history && parseEntityHistory(currentQuery) === undefined && currentQuery.get('focusRevision') === revision.value;
+    currentQuery.delete('maxRevision'); currentQuery.delete('focusRevision');
+    const current = `${pathname}?${currentQuery.toString()}`;
+    if (journal.state.status === 'failed' && journal.state.problem.kind === 'denied') return <FinanceFailure problem={journal.state.problem} onRetry={() => {}} />;
+    const data = journal.state.status === 'ready' ? journal.state.data : undefined;
+    const entry = data?.items.find(item => item.revision.value === revision.value);
+    return <HistoricalJournalContext.Provider value={journal}><Stack gap="md">
+        <Alert variant="light" title="Viewing historical data" role="status"><Stack gap="xs">
+            <Group gap="xs" wrap="wrap"><Text size="sm">Revision {revision.toDecimalString()} · Read-only</Text>{data && <Text size="sm">· {data.state === 'open' ? 'Open' : data.state === 'closed' ? 'Closed' : 'Archived'}</Text>}</Group>
+            {revision.value === '0000000000000000' ? <Text size="sm">Initial financial state</Text> : entry ? <FinancialTimestamp value={entry.createdAt} /> : <Text size="sm" c="dimmed">{journal.state.status === 'loading' ? 'Loading revision date…' : 'Revision date unavailable.'}</Text>}
+            <Group gap="sm" wrap="wrap"><Anchor component={Link} href={current} size="sm">Back to current</Anchor><Anchor component={Link} href={historyHref(context.groupId, revision, undefined, revision)} size="sm" onClick={event => {
+                if (alreadyFocusedJournal && event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && focusJournalRevision(revision.value)) event.preventDefault();
+            }}>Show in history</Anchor>
+                {journal.state.status === 'failed' && <Anchor component="button" type="button" size="sm" onClick={() => void journal.reload()}>Retry revision information</Anchor>}
+            </Group>
+        </Stack></Alert>
+        {children}
+    </Stack></HistoricalJournalContext.Provider>;
+}

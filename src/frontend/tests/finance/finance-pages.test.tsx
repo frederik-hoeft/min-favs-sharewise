@@ -817,7 +817,7 @@ describe('P4.4 group balances and financial history', () => {
         expect(within(list).getByText('-' + amount)).toBeVisible();
         expect([...list.querySelectorAll<HTMLElement>('[aria-hidden="true"] [style*="width:"]')].map(el => el.style.width)).toEqual(['100%', '100%']);
     });
-    it('uses the same fixture for create, correct, remove, balances and journal without exposing historical navigation', async () => {
+    it('uses the same fixture for create, correct, remove, balances and journal with history-driven historical navigation', async () => {
         creationRoute(); const view = render(page()); const user = await fillCreation();
         await user.click(screen.getByRole('button', { name: 'Next' })); await user.click(screen.getByRole('button', { name: 'Create expense' }));
         await waitFor(() => expect(replace).toHaveBeenCalledOnce());
@@ -846,7 +846,7 @@ describe('P4.4 group balances and financial history', () => {
         expect(within(rows[1]).getByText('Lunch updated')).toBeVisible(); expect(within(rows[1]).getByText('Expense removed')).toBeVisible();
         expect(within(rows[2]).getByText('Lunch updated')).toBeVisible(); expect(within(rows[2]).getByText('Expense corrected')).toBeVisible();
         expect(within(rows[3]).getByText('Lunch')).toBeVisible(); expect(within(rows[3]).getByText('Expense created')).toBeVisible();
-        expect(within(journal).queryByRole('link')).not.toBeInTheDocument(); expect(within(journal).queryByRole('button')).not.toBeInTheDocument();
+        expect(within(journal).getAllByRole('link', { name: 'View group at this revision' })).toHaveLength(4); expect(within(journal).queryByRole('button')).not.toBeInTheDocument();
         expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
         expect(within(screen.getByRole('navigation', { name: 'Group financial sections' })).getByRole('link', { name: 'History' })).toHaveAttribute('aria-current', 'page');
         expect((await axe.run(view.container, { rules: { 'color-contrast': { enabled: false } } })).violations).toEqual([]);
@@ -917,4 +917,126 @@ describe('P5 polymorphic financial history', () => {
         expect(within(rows[3]).getByText('Dinner')).toBeVisible();
         expect(within(rows[3]).getByText('€10.00')).toBeVisible();
     });
+});
+
+describe('P5 historical workspace', () => {
+    const bound = (revision: string) => `&maxRevision=${revision.padStart(16, '0')}`;
+    it('uses the journal as revision selector and preserves the bound across section and detail links', async () => {
+        const first = await seed();
+        await externalCorrection(first.key, 'Corrected dinner');
+        historyRoute(); const view = render(page());
+        const journal = await screen.findByRole('list', { name: 'Financial changes' });
+        const created = within(journal).getAllByRole('listitem')[1];
+        const href = within(created).getByRole('link', { name: 'View group at this revision' }).getAttribute('href')!;
+        expect(href).toBe(`/app/groups/view/history?id=${GROUP}&focusRevision=0000000000000001${bound('1')}`);
+        search = href.split('?')[1]; view.rerender(page());
+        const focused = await screen.findByText('Revision 1');
+        expect(focused.closest('[tabindex="-1"]')).toHaveFocus();
+        expect(screen.getByText('Viewing historical data')).toBeVisible();
+        expect(screen.queryByText('Corrected dinner')).not.toBeInTheDocument();
+        const historyCalls = fixture.requests.filter(r => r.url.endsWith(`/history?maxRevision=0000000000000001`));
+        expect(historyCalls).toHaveLength(1);
+        const nav = within(screen.getByRole('navigation', { name: 'Group financial sections' }));
+        expect(nav.getByRole('link', { name: 'Balances' })).toHaveAttribute('href', `/app/groups/view/balances?id=${GROUP}${bound('1')}`);
+        path = '/app/groups/view'; search = `id=${GROUP}${bound('1')}`; view.rerender(page());
+        const rows = await screen.findByRole('list', { name: 'Expenses' });
+        expect(within(rows).getByRole('link')).toHaveAttribute('href', `/app/groups/view/expenses/detail?id=${GROUP}&expenseKey=${first.key}${bound('1')}`);
+        expect(screen.queryByRole('link', { name: 'Add expense' })).not.toBeInTheDocument();
+        detailRoute(first.key); search += bound('1'); view.rerender(page(true));
+        expect(await screen.findByRole('heading', { name: 'Dinner' })).toBeVisible();
+        expect(await screen.findByRole('list', { name: 'Financial changes' })).toBeVisible();
+        expect(screen.queryByRole('button', { name: 'Expense actions' })).not.toBeInTheDocument();
+        expect(screen.getByRole('link', { name: 'Back to expenses' })).toHaveAttribute('href', `/app/groups/view?id=${GROUP}${bound('1')}`);
+        expect(screen.getByRole('link', { name: 'Back to current' })).toHaveAttribute('href', `/app/groups/view/expenses/detail?id=${GROUP}&expenseKey=${first.key}`);
+        detailRoute(first.key); view.rerender(page(true));
+        expect(await screen.findByRole('heading', { name: 'Corrected dinner' })).toBeVisible();
+        expect(screen.queryByText('Viewing historical data')).not.toBeInTheDocument();
+    });
+    it('keeps entity history aligned with a detail snapshot and exposes removed identities independently', async () => {
+        const first = await seed(); await seed('Museum');
+        const detail = await fixture.fetch(`http://localhost/api/finance/v1/groups/${GROUP}/expenses/${first.key}?maxRevision=0000000000000002`);
+        await externalCorrection(first.key, 'Corrected dinner');
+        interceptFinance = url => url.endsWith(`/expenses/${first.key}`) ? Promise.resolve(detail) : undefined;
+        detailRoute(first.key); const view = render(page(true));
+        expect(await screen.findByRole('heading', { name: 'Dinner' })).toBeVisible();
+        const list = await screen.findByRole('list', { name: 'Financial changes' });
+        expect(within(list).getAllByRole('listitem')).toHaveLength(1);
+        expect(fixture.requests.some(r => r.url.endsWith(`/expenses/${first.key}/history?maxRevision=0000000000000002`))).toBe(true);
+        interceptFinance = undefined;
+        const latest = await api.getExpense({ groupId: GROUP }, first.key);
+        await api.removeExpense(GROUP, first.key, latest.expense.change.revision);
+        historyRoute(); search += `&expenseKey=${first.key}`; view.rerender(page());
+        const removedHistory = await screen.findByRole('list', { name: 'Financial changes' });
+        expect(within(removedHistory).getByText('Expense removed')).toBeVisible();
+        expect(within(removedHistory).getAllByRole('listitem')).toHaveLength(3);
+        expect(within(removedHistory).queryByText('Museum')).not.toBeInTheDocument();
+        search += bound('0'); view.rerender(page());
+        expect(await screen.findByRole('heading', { name: 'Expense not found' })).toBeVisible();
+    });
+    it.each(['', '1', 'FFFFFFFFFFFFFFFF', '8000000000000000', '0000000000000000&maxRevision=0000000000000000'])('rejects malformed or repeated bounds without a financial read (%s)', async value => {
+        search += `&maxRevision=${value}`; render(page());
+        expect(await screen.findByRole('heading', { name: 'Invalid financial revision' })).toBeVisible();
+        expect(fixture.requests).toHaveLength(0);
+    });
+    it('treats explicit head and revision zero as historical, including direct command routes', async () => {
+        const first = await seed();
+        creationRoute(); search += bound('1'); const view = render(page());
+        expect(await screen.findByText('Viewing historical data')).toBeVisible();
+        expect(screen.queryByRole('textbox', { name: /^Name/ })).not.toBeInTheDocument();
+        expect(fixture.requests.filter(r => r.url.includes('/actors'))).toHaveLength(0);
+        editRoute(first.key); search += bound('1'); view.rerender(page());
+        expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
+        historyRoute(); search += bound('0') + '&focusRevision=0000000000000000'; view.rerender(page());
+        const initial = await screen.findByText('Initial financial state · Revision 0');
+        expect(initial.parentElement).toHaveFocus();
+        expect(screen.queryByText('Revision date unavailable.')).not.toBeInTheDocument();
+        expect(fixture.requests.filter(r => r.method !== 'GET')).toHaveLength(1); // only the seeded expense
+    });
+    it('does not expose current state for a future revision and leaves the bound visible', async () => {
+        search += bound('2'); render(page());
+        expect(await screen.findByRole('heading', { name: 'Invalid financial revision' })).toBeVisible();
+        expect(screen.getByText('Viewing historical data')).toBeVisible();
+        expect(screen.queryByRole('link', { name: 'Add expense' })).not.toBeInTheDocument();
+        expect(fixture.requests.every(r => r.url.includes('maxRevision=0000000000000002'))).toBe(true);
+    });
+    it('clears protected detail if the associated history read is denied', async () => {
+        const first = await seed();
+        groups.respond('GET', groupPath(), json(200, roster()));
+        interceptFinance = url => url.includes('/history') ? Promise.resolve(problem(404, 'group_not_found')) : undefined;
+        detailRoute(first.key); render(page(true));
+        expect(await screen.findByRole('heading', { name: 'Financial access unavailable' })).toBeVisible();
+        expect(screen.queryByRole('heading', { name: 'Dinner' })).not.toBeInTheDocument();
+        expect(screen.getByRole('complementary', { name: 'Group information' })).toBeVisible();
+    });
+});
+
+it('rejects conflicting history selectors and duplicate detail identities before dispatch', async () => {
+    historyRoute(); search += `&expenseKey=${ALICE}&settlementKey=${BOB}&maxRevision=0000000000000000`;
+    const view = render(page()); expect(await screen.findByText('Invalid history selection')).toBeVisible();
+    expect(fixture.requests).toHaveLength(0);
+    detailRoute(ALICE); search += `&expenseKey=${BOB}`; view.rerender(page(true));
+    expect(await screen.findByRole('heading', { name: 'Expense not found' })).toBeVisible();
+    expect(fixture.requests).toHaveLength(0);
+});
+
+it('suppresses an earlier bounded response and shares metadata across a same-bound history focus change', async () => {
+    const first = await seed(); await externalCorrection(first.key, 'Corrected dinner');
+    const initial = await fixture.fetch(`http://localhost/api/finance/v1/groups/${GROUP}/expenses?maxRevision=0000000000000001`);
+    const pending = deferred<Response>();
+    interceptFinance = url => url.endsWith('/expenses?maxRevision=0000000000000001') ? pending.promise : undefined;
+    search += '&maxRevision=0000000000000001'; const view = render(page());
+    expect(await screen.findByText('Viewing historical data')).toBeVisible();
+    search = `id=${GROUP}&maxRevision=0000000000000002`; view.rerender(page());
+    expect(await screen.findByText('Corrected dinner')).toBeVisible();
+    await act(async () => pending.resolve(initial));
+    expect(screen.getByText('Corrected dinner')).toBeVisible();
+    expect(screen.queryByText('Dinner')).not.toBeInTheDocument();
+    historyRoute(); search += '&maxRevision=0000000000000002'; view.rerender(page());
+    const list = await screen.findByRole('list', { name: 'Financial changes' });
+    const calls = fixture.requests.filter(r => r.url.endsWith('/history?maxRevision=0000000000000002')).length;
+    search += '&focusRevision=0000000000000002'; view.rerender(page());
+    expect(within(list).getByText('Revision 2').closest('[tabindex="-1"]')).toHaveFocus();
+    await userEvent.setup().click(screen.getByRole('link', { name: 'Show in history' }));
+    expect(within(list).getByText('Revision 2').closest('[tabindex="-1"]')).toHaveFocus();
+    expect(fixture.requests.filter(r => r.url.endsWith('/history?maxRevision=0000000000000002'))).toHaveLength(calls);
 });
