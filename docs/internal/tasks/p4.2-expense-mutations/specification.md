@@ -127,7 +127,7 @@ The domains follow the newer [P5 monetary contract](../../integration/phase-5-fo
 | EXM-I05 | **Participants:** a nonempty list of distinct UUIDs. The payer may but need not participate. Fixed shares must sum exactly to the total. Shares are computed and checked by `SplitCalculator`; there is no second implementation. |
 | EXM-I06 | **Identifiers:** group IDs, expense keys and participant IDs use the canonical lowercase hyphenated spelling; other spellings are rejected rather than normalized. |
 | EXM-I07 | **Expected revision:** correction (body) and removal (query parameter) require a canonical 16-digit token greater than zero. |
-| EXM-I08 | Validation reports every detectable field error in one response, using the property and index names of the request (for example `allocations[1].amountMinor`). Indices refer to the order in the request. |
+| EXM-I08 | Validation reports every detectable field error in one response, up to the first 100, using the property and index names of the request (for example `allocations[1].amountMinor`). Indices refer to the order in the request. Errors of single properties precede errors of list elements, so the limit omits only further list elements; it does not limit the number of participants (Q4). *(Limit added by the maintainer at Gate B, 2026-12-01: without it, a 1 MiB request could produce a 65 MB error list.)* |
 
 ### Operations
 

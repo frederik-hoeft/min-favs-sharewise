@@ -2,9 +2,10 @@ package de.hsh.favs.sharewise.finance.internal.accounting;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import de.hsh.favs.sharewise.finance.internal.accounting.SplitVectors.Share;
+import de.hsh.favs.sharewise.finance.internal.accounting.SplitVectors.Vector;
 import de.hsh.favs.sharewise.shared.result.Result;
 import java.math.BigInteger;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -12,24 +13,11 @@ import java.util.UUID;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.TestFactory;
-import tools.jackson.databind.json.JsonMapper;
 
-/** Uses the same mathematical corpus as TypeScript; these are not REST DTOs. */
 class SharedSplitVectorsTests {
-    private record Corpus(int version, List<Vector> cases) {}
-    private record Vector(String name, String totalAmountMinor, List<String> participantIds, String strategy,
-                          List<Share> allocations, List<Share> expected, String error) {}
-    private record Share(String participantId, String amountMinor) {}
-
     @TestFactory
     Stream<DynamicTest> sharedCases() {
-        String basedir = System.getProperty("basedir");
-        assertNotNull(basedir, "Maven test module directory required");
-        Path file = Path.of(basedir, "../../tests/resources/finance/split-vectors.json").normalize();
-        Corpus corpus = JsonMapper.builder().build().readValue(file.toFile(), Corpus.class);
-        assertEquals(2, corpus.version());
-        assertTrue(corpus.cases().size() >= 34);
-        return corpus.cases().stream().map(vector -> DynamicTest.dynamicTest(vector.name(), () -> verify(vector)));
+        return SplitVectors.load().stream().map(vector -> DynamicTest.dynamicTest(vector.name(), () -> verify(vector)));
     }
 
     private static void verify(Vector vector) {

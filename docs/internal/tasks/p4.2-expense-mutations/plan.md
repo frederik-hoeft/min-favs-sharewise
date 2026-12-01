@@ -1,6 +1,6 @@
 # P4.2 - Expense mutation operations and HTTP API: implementation plan
 
-**Status:** Approved by the maintainer (2026-11-30). Phase A is complete and approved; see the [phase records](#phase-records). Phase B has not started. Phases A to D may proceed, and work stops at the [P4.1b gate](#gate---p41b-available). Follows the approved [specification](specification.md). Checkboxes denote verified and human-approved work, not merely written code. The [AI development workflow](../../../development/ai-development-workflow.md) applies in its default human-gated form; no autonomous execution is authorized.
+**Status:** Approved by the maintainer (2026-11-30). Phases A and B are complete and approved; see the [phase records](#phase-records). Phase C has not started and begins on the maintainer's instruction. Phases A to D may proceed, and work stops at the [P4.1b gate](#gate---p41b-available). Follows the approved [specification](specification.md). Checkboxes denote verified and human-approved work, not merely written code. The [AI development workflow](../../../development/ai-development-workflow.md) applies in its default human-gated form; no autonomous execution is authorized.
 
 ## Approach
 
@@ -70,12 +70,12 @@ Phases B to D add code that production does not call yet. It stays package-priva
 
 **Covers:** EXM-I01 to I05, I08, O06; EXM-T03, T04, and the share rule behind T08.
 
-- [ ] Add `ExpenseName` and `ExpenseDescription`, modeled on the Group values: `UnicodeTextValidator` on the raw text, then `strip()`, limits of 128 and 1024 code points. They are Finance-owned; nothing is shared with Groups beyond the validator.
-- [ ] Add the input conversion as a `DomainObjectFactory` from raw, transport-neutral input to a validated expense input. It collects every field error in one `ValidationErrors`, with request property names and indices.
-- [ ] Use `SplitCalculator` for all share results. Detect index-specific errors (invalid participant ID, duplicate, share out of range) before calling it, so the calculator's remaining issues map to one field each. Check that detection and calculator cannot disagree.
-- [ ] Add the share rule: copy the stored shares if strategy, total and split input are equivalent, otherwise calculate. It takes plain values and no persistence type.
-- [ ] Unit tests, including the shared split corpus and an equal split whose stored remainder distribution differs from the algorithm.
-- [ ] Add `shared::validation` to Finance's `allowedDependencies` and run `ApplicationModuleStructureTests`.
+- [x] Add `ExpenseName` and `ExpenseDescription`, modeled on the Group values: `UnicodeTextValidator` on the raw text, then `strip()`, limits of 128 and 1024 code points. They are Finance-owned; nothing is shared with Groups beyond the validator.
+- [x] Add the input conversion as a `DomainObjectFactory` from raw, transport-neutral input to a validated expense input. It collects every field error in one `ValidationErrors`, with request property names and indices.
+- [x] Use `SplitCalculator` for all share results. Detect index-specific errors (invalid participant ID, duplicate, share out of range) before calling it, so the calculator's remaining issues map to one field each. Check that detection and calculator cannot disagree.
+- [x] Add the share rule: copy the stored shares if strategy, total and split input are equivalent, otherwise calculate. It takes plain values and no persistence type.
+- [x] Unit tests, including the shared split corpus and an equal split whose stored remainder distribution differs from the algorithm.
+- [x] Add `shared::validation` to Finance's `allowedDependencies` and run `ApplicationModuleStructureTests`.
 
 **Suggested commit:** `P4.2-B: Validate expense input and determine shares`
 
@@ -250,6 +250,7 @@ If P4.1b's port interface is merged before its adapter, Phase E may start with U
 | --- | --- | --- |
 | PQ1 | Is Phase A merged early as its own merge request? | No. P4.2 stays on one branch. P4.3 does not need it earlier, because it follows P4.2 (Q7). |
 | PQ2 | Do Phases B to D start before P4.1b is available? | Yes, after Phase A. The gate after Phase D is binding; nothing beyond it starts early except under the exception stated there. |
+| B1 | Is the number of reported field errors limited? | Yes, to the first 100 (2026-12-01, Gate B); see [EXM-I08](specification.md#input). |
 
 ## Phase records
 
@@ -281,3 +282,52 @@ Each phase adds its baseline, results, exact commands and outcomes, self-review 
 - A failed upgrade logs a Flyway `ERROR`; the two failure tests produce this output deliberately.
 
 **Outstanding:** the full Unit, Integration and E2E suites (Phase I, maintainer), a pipeline result for the baseline and for this phase, the generation of the other contexts (CI freshness job), and the two notifications in [Baseline and prerequisites](#baseline-and-prerequisites). The migration version is checked again at the gate and in Phase K.
+
+### Phase B - Expense input and share rules
+
+**Status:** Implemented and approved at Gate B by the maintainer (2026-12-01). **Baseline:** `bbf0171`; after `git fetch`, the branch contains all of `origin/main`.
+
+**Result**
+
+- `ExpenseName` and `ExpenseDescription` validate the raw text and store the stripped one. Their violation type is Finance-owned; only `UnicodeTextValidator` is shared with Groups.
+- `ExpenseTermsFactory` converts the transport-neutral `ExpenseInput` into `ExpenseTerms` (name, description and split) or reports all field errors. Participant IDs arrive as text and amounts as `BigInteger`, as Phase D needs them. The canonical UUID parser is already part of this phase, because the index-specific errors need it; Phase D reuses it for the path.
+- `FieldErrors` collects the errors of one request and limits how many are reported (B1).
+- `ExpenseSplit` is a complete split with its invariants. `retaining(preceding)` is the share rule: it returns the preceding split if the request is equivalent, otherwise the calculated one.
+- All types are package-private, and nothing is registered or called by production code. Finance declares `shared::validation`, and `ApplicationModuleStructureTests` expects it.
+- The shared corpus is read by one test helper, `SplitVectors`, used by `SharedSplitVectorsTests` and the new factory tests.
+
+| Field | Codes |
+| --- | --- |
+| `name` | `required`, `too_long`, `control_character`, `unsupported_character` |
+| `description` | `too_long`, `control_character`, `unsupported_character` |
+| `totalAmountMinor` | `required`, `out_of_range` |
+| `splitStrategy` | `required`, `invalid` |
+| `participantIds` | `required`, `not_allowed` |
+| `participantIds[i]` | `required`, `invalid`, `duplicate` |
+| `allocations` | `required`, `not_allowed`, `sum_mismatch` |
+| `allocations[i]` | `required` (a `null` element) |
+| `allocations[i].participantId` | `required`, `invalid`, `duplicate` |
+| `allocations[i].amountMinor` | `required`, `out_of_range` |
+
+| Check, run in `src/backend/sharewise` | Outcome |
+| --- | --- |
+| `./mvnw -B -ntp -Punit-tests -Dtest='ExpenseTextTests,ExpenseSplitTests,ExpenseTermsFactoryTests,SharedSplitVectorsTests,SplitCalculatorTests,ApplicationModuleStructureTests' test` | 159 tests, no failures |
+| Three temporary mutations: never copy stored shares, ignore a list of the other strategy, validate the trimmed name | Each makes tests fail; reverted |
+
+**Self-review**
+
+- The first run failed in `ApplicationModuleStructureTests`, which pins Finance's dependencies. The pin now contains the approved addition.
+- A test compares the factory with `SplitCalculator` for all combinations of six totals and up to two shares with boundary amounts, for both strategies: both accept exactly the same splits. If they ever disagreed, the factory would throw instead of reporting a wrong field.
+- The sum of fixed shares is checked only if the total and all shares are individually valid, because it has no meaning otherwise. It is checked even if the name or description is invalid.
+- With an unknown strategy, malformed elements of the given lists are still reported, but not which list is missing or superfluous.
+- Ten vectors of the corpus have no counterpart in a request (noninteger amounts; participants that differ from the fixed shares). They are excluded by name, and a renamed vector fails the test.
+- A test run in the working directory failed because the editor's Java extension shares `target` with Maven and had overwritten test classes. The same tests pass in a copy of the staged files made with `git checkout-index`, which later gates use.
+- Canonical UUID parsing exists privately in several other modules. Consolidating it would touch their credential parsing and is left out.
+
+**Decided at Gate B**
+
+- **B1 (2026-12-01):** The response reports at most the first 100 errors. Without a limit, 349525 elements `{}` (1 MiB) yielded 65 MB of error data in 160 ms. `FieldErrors` keeps no more than 100 while validating, and EXM-I08 is extended accordingly. Phase F reports an invalid `expectedRevision` within the same limit and before the list elements.
+
+**For the P4.1b gate:** P4.1b may define its own split strategy type, in which case only one remains. `ExpenseName` and `ExpenseDescription` also validate in their constructors. If stored versions are read through them, a later change of the Unicode policy could make an old version unreadable and block its removal; reading stored texts must not depend on that policy.
+
+**Outstanding:** the full Unit, Integration and E2E suites (Phase I, maintainer) and the pipeline result for this phase.
