@@ -355,7 +355,10 @@ class GroupHttpE2E {
                     server.send("POST", GROUPS, ALICE, "[]"),
                     server.send("GET", GROUPS + "/not-a-uuid", ALICE, null),
                     server.send("PUT", GROUPS + "/not-a-uuid", ALICE, "{\"name\": \"Trip\", \"expectedVersion\": 0}"),
-                    server.send("PUT", GROUPS + "/" + group, ALICE, "{\"name\": \"Trip\", \"expectedVersion\": \"x\"}"))) {
+                    server.send("PUT", GROUPS + "/" + group, ALICE, "{\"name\": \"Trip\", \"expectedVersion\": \"x\"}"),
+                    server.send("PUT", GROUPS + "/" + group, ALICE, "{\"name\": \"Trip\", \"expectedVersion\": \" \"}"),
+                    server.send("PUT", GROUPS + "/" + group, ALICE,
+                        "{\"name\": \"Trip\", \"expectedVersion\": 0, \"expectedVersion\": 1}"))) {
                 assertEquals(400, malformed.statusCode(), malformed.body());
                 assertEquals("malformed_request", JsonPath.read(malformed.body(), "$.code"));
             }
