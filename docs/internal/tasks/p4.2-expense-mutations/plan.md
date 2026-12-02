@@ -1,6 +1,6 @@
 # P4.2 - Expense mutation operations and HTTP API: implementation plan
 
-**Status:** Approved by the maintainer (2026-11-30). Phases A to D are complete and approved; see the [phase records](#phase-records). The [P4.1b gate](#gate---p41b-available) was passed against the complete but unmerged P4.1b branch on the maintainer's instruction, and Phase E is complete and approved (2026-12-02). Follows the approved [specification](specification.md). Checkboxes denote verified and human-approved work, not merely written code. The [AI development workflow](../../../development/ai-development-workflow.md) applies in its default human-gated form; no autonomous execution is authorized.
+**Status:** Approved by the maintainer (2026-11-30). Phases A to D are complete and approved; see the [phase records](#phase-records). The [P4.1b gate](#gate---p41b-available) was passed against the complete but unmerged P4.1b branch on the maintainer's instruction, Phases E and F are complete and approved (2026-12-02). Follows the approved [specification](specification.md). Checkboxes denote verified and human-approved work, not merely written code. The [AI development workflow](../../../development/ai-development-workflow.md) applies in its default human-gated form; no autonomous execution is authorized.
 
 ## Approach
 
@@ -143,10 +143,10 @@ The maintainer replaced the first condition on 2026-12-02: P4.1b is complete but
 
 **Covers:** EXM-O04 to O09, and A05, O01, O02, O10 for both operations; EXM-T07 to T12 and the remaining parts of T13 and T14.
 
-- [ ] Add the correction service: latest version, not found, payer, expected revision, participants, shares by the Phase B rule, append with `update`.
-- [ ] Add the removal service: same checks without participant eligibility, complete copy marked as deleted, append with `delete`.
-- [ ] Unit tests for precedence, including a removed expense with a stale revision and a non-payer with a stale revision.
-- [ ] Integration tests for payer and revision rules and copied shares; E2E tests for correction sequences, former participants across several versions, and removal. All seed expenses directly and do not use the creation service.
+- [x] Add the correction service: latest version, not found, payer, expected revision, participants, shares by the Phase B rule, append with `update`.
+- [x] Add the removal service: same checks without participant eligibility, complete copy marked as deleted, append with `delete`.
+- [x] Unit tests for precedence, including a removed expense with a stale revision and a non-payer with a stale revision.
+- [x] Integration tests for payer and revision rules and copied shares; E2E tests for correction sequences, former participants across several versions, and removal. All seed expenses directly and do not use the creation service.
 
 **Suggested commit:** `P4.2-F: Correct and remove expenses`
 
@@ -171,6 +171,7 @@ The maintainer replaced the first condition on 2026-12-02: P4.1b is complete but
 **Covers:** Concurrency and consistency; EXM-T15 to T19.
 
 - [ ] Concurrency E2E with observed lock waits (`PostgresLockWaits`) instead of sleeps: same-expense corrections, correction against removal, two expenses of one group, two groups, and creation against membership removal in both orders through the real projection service.
+- [ ] E2E through the real projection service ([F2](#decisions)): the payer of an expense is removed, a correction is rejected as inactive, the payer is added again, and the same correction succeeds.
 - [ ] Failure E2E: test-only triggers, created by the migration role in the disposable database, fail the insert into each of the three tables; a further case fails directly after `advanceRevision`. Each case checks the complete committed state and that the next success uses the same revision. No production test hook is added.
 - [ ] Commit failure E2E at the service boundary with `CommitFailures`, which affects only the thread that arms it: no success result and exactly one attempt. A deferred constraint trigger in the disposable database fails a real commit behind the HTTP route: generic `500` without internal detail.
 - [ ] Run the new classes with several workers to expose fixture races.
@@ -258,6 +259,8 @@ The maintainer replaced the first condition on 2026-12-02: P4.1b is complete but
 | GD3 | Are repeated properties of one JSON object accepted? | No (2026-12-01): the shared JSON configuration rejects them for all endpoints, and EXM-I03 is amended. |
 | E1 | May the Phase E state-dependent rejection tests be E2E instead of Integration tests? | Yes for EXM-T06, T13 and T22 only (2026-12-02, Gate E). Other tests keep their specified level. |
 | E2 | May service-level tests admit callers through test evidence? | Yes (2026-12-02, Gate E). Phase G tests the real attestation protocol over HTTP. |
+| F1 | Does the shared Integration harness seed state before a service's segment and bind test callers? | Yes (2026-12-02, Gate F): `IntegrationTestScope.seed` and the test identity and evidence configurations stay in the shared context. |
+| F2 | Is EXM-T11's rejoin also tested as a committed sequence through the projection service? | Yes (2026-12-02, Gate F), as an additional E2E case in Phase H. |
 
 ## Phase records
 
@@ -478,3 +481,43 @@ Beyond WRT-01 to WRT-05, `newExpenseKey` provides D6, bounded allocation inserts
 - **E2 (2026-12-02):** Service-level tests admit callers through `GroupEvidenceTestFixture`.
 
 **Outstanding:** the full Unit, Integration and E2E suites (Phase I, maintainer), the pipeline result, and the creation parts of EXM-T13 and T14 at route level (Phase G).
+
+### Phase F - Correct and remove
+
+**Status:** Implemented and approved at Gate F by the maintainer (2026-12-02), including the [decisions F1 and F2](#decisions). **Baseline:** `0a71899`.
+
+**Result**
+
+- `ExpenseMutationProtocol.editableVersion` holds rows 7 to 9 of the failure table once for both operations: the latest version must exist and be live, the caller must have paid it, and the expected revision must equal its revision. A removed expense is not found whatever the expected revision, and the payer is checked before the revision.
+- `ExpenseCorrectionService`: participants of the latest version may stay in any state, every other participant must be active, and `ExpenseSplit.retaining` keeps the stored shares of an equivalent split. Key and payer come from the latest version; the change is an `update`.
+- `ExpenseRemovalService` appends `tombstoneAt` of the latest version as a `delete` change, without a participant check.
+- `ExpenseTermsFactory.correctionFrom` reports an invalid expected revision first, as the first property of the request, within the limit of B1.
+- Integration harness: `IntegrationTestScope.seed` writes setup state through the rollback transaction before the service opens its segment and fails afterwards. The shared Integration context imports the test identity and evidence configurations, so service tests bind callers like the E2E tests; unbound operations stay anonymous. `FinanceTestFixture` seeds roots, actors and expenses on such a connection as well.
+- `ExpenseTestValues` holds the input, version and result helpers of the expense tests; the creation tests use it too.
+
+| Check, run in a copy of the staged files | Outcome |
+| --- | --- |
+| `./mvnw -B -ntp -Punit-tests -Dtest='Expense*Tests,ParticipantEligibilityTests,RecordingFinanceStoresTests,FinanceProjectionServiceTests,ApplicationModuleStructureTests,TestSelectionConventionsTests' test` | 185 tests, no failures |
+| `./mvnw -B -ntp -Pintegration-tests verify` (all Integration tests, because the shared context changed) | 123 tests, no failures |
+| `./mvnw -B -ntp -Pe2e-tests -Dit.test='ExpenseCorrectionAndRemovalE2E,ExpenseCreationE2E,FinanceProjectionServiceE2E,GroupEventListenerE2E,FinanceProjectionConcurrencyE2E' verify` | 34 tests, no failures |
+| Five temporary mutations: removed version treated as live, revision compared before payer, former participants ignored, stored shares never copied, revision compared with the group head | Each makes a test fail |
+
+| Test | Level and class |
+| --- | --- |
+| EXM-T07, T09, T10; T13 for both operations (E1) | E2E, `ExpenseCorrectionAndRemovalE2E` |
+| EXM-T08, T11, T12 | Integration, `ExpenseCorrectionAndRemovalIT` |
+| EXM-T14 for both operations; rules behind T08 to T12 | Unit, `ExpenseCorrectionAndRemovalServiceTests` |
+
+**Self-review**
+
+- An Integration test permits one segment, so each correction in EXM-T08, T11 and T12 is its own test operation with its own seeded group. "After the payer rejoins" is a seeded active payer with a later membership revision. The committed sequence through the real projection service follows in Phase H (F2).
+- In an Integration test, a rejected segment is not physically rolled back before the inspection. The rejection tests therefore show directly that nothing is written before the last check.
+- `IntegrationTestScope.seed` writes with the application role through the harness's connection, outside any logical segment. The harness test `RollbackTransactionsIT` covers visibility in the segment, rejection once it started and the rollback.
+- Share lists read back from PostgreSQL are compared as sets where random IDs decide the canonical order.
+
+**Decided at Gate F**
+
+- **F1 (2026-12-02):** The Integration seeding facility and the test identity and evidence stay in the shared Integration context.
+- **F2 (2026-12-02):** Phase H adds a committed removal and rejoin of the payer through the real projection service.
+
+**Outstanding:** the full Unit, Integration and E2E suites (Phase I, maintainer), the pipeline result, and the route-level parts of EXM-T13 and T14 (Phase G).

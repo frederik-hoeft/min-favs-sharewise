@@ -1,11 +1,9 @@
 package de.hsh.favs.sharewise.finance.internal.expense;
 
-import de.hsh.favs.sharewise.finance.internal.accounting.Allocation;
 import de.hsh.favs.sharewise.finance.internal.history.ChangeKind;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseChange;
 import de.hsh.favs.sharewise.finance.internal.history.FinancialHistoryStore;
 import de.hsh.favs.sharewise.shared.result.Result;
-import java.util.HashSet;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -35,7 +33,7 @@ public class ExpenseCreationService {
         Objects.requireNonNull(command, "command");
         return protocol.mutate(command.groupId(), () -> terms.createFrom(command.input()), (group, accepted) -> {
             Optional<ExpenseFailure> ineligible =
-                    protocol.ineligibleParticipants(group, participants(accepted), Set.of());
+                    protocol.ineligibleParticipants(group, accepted.split().participants(), Set.of());
             if (ineligible.isPresent()) {
                 return Result.err(ineligible.get());
             }
@@ -43,13 +41,5 @@ public class ExpenseCreationService {
             return Result.ok(revision -> new ExpenseChange(
                     accepted.versionAt(group.root().id(), key, revision, group.caller()), ChangeKind.CREATE));
         });
-    }
-
-    private static Set<UUID> participants(ExpenseTerms accepted) {
-        Set<UUID> participants = new HashSet<>();
-        for (Allocation share : accepted.split().shares()) {
-            participants.add(share.participantId());
-        }
-        return participants;
     }
 }

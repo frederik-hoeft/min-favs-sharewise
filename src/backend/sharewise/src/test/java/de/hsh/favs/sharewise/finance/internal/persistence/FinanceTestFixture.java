@@ -67,26 +67,36 @@ public final class FinanceTestFixture {
     public static void seedRoot(IntegrationTestContext fixture, UUID id, FinancialGroupState state, long revision)
             throws SQLException {
         Objects.requireNonNull(fixture, "fixture");
-        IntegrationTestContext.seedCommitted(fixture.database(), connection -> db(connection).insertInto(GROUPS)
+        IntegrationTestContext.seedCommitted(fixture.database(), connection -> seedRoot(connection, id, state, revision));
+    }
+
+    /** Seeds a root on the given connection, for example the one of an Integration test's rollback transaction. */
+    public static void seedRoot(Connection connection, UUID id, FinancialGroupState state, long revision) {
+        db(connection).insertInto(GROUPS)
                 .set(GROUPS.ID, Objects.requireNonNull(id, "id"))
                 .set(GROUPS.STATE, toDatabase(state))
                 .set(GROUPS.CURRENT_REVISION, revision)
                 .set(GROUPS.CREATED_AT, SEEDED_AT)
-                .execute());
+                .execute();
     }
 
     /** Seeds an actor of an existing root with {@link #SEEDED_AT} as creation and update time. */
     public static void seedActor(IntegrationTestContext fixture, FinancialActor actor) throws SQLException {
         Objects.requireNonNull(fixture, "fixture");
+        IntegrationTestContext.seedCommitted(fixture.database(), connection -> seedActor(connection, actor));
+    }
+
+    /** Seeds an actor on the given connection; see {@link #seedActor(IntegrationTestContext, FinancialActor)}. */
+    public static void seedActor(Connection connection, FinancialActor actor) {
         Objects.requireNonNull(actor, "actor");
-        IntegrationTestContext.seedCommitted(fixture.database(), connection -> db(connection).insertInto(ACTORS)
+        db(connection).insertInto(ACTORS)
                 .set(ACTORS.GROUP_ID, actor.groupId())
                 .set(ACTORS.USER_ID, actor.userId())
                 .set(ACTORS.DELETED, actor.state() == MembershipState.REMOVED)
                 .set(ACTORS.UPSTREAM_REVISION, actor.upstreamRevision())
                 .set(ACTORS.CREATED_AT, SEEDED_AT)
                 .set(ACTORS.UPDATED_AT, SEEDED_AT)
-                .execute());
+                .execute();
     }
 
     /** Seeds the given number of active actors of an existing root in one statement and returns their user IDs. */
@@ -110,39 +120,42 @@ public final class FinanceTestFixture {
     public static void seedExpense(IntegrationTestContext fixture, ExpenseVersion version, ChangeKind kind)
             throws SQLException {
         Objects.requireNonNull(fixture, "fixture");
+        IntegrationTestContext.seedCommitted(fixture.database(), connection -> seedExpense(connection, version, kind));
+    }
+
+    /** Seeds an expense version on the given connection; see {@link #seedExpense(IntegrationTestContext, ExpenseVersion, ChangeKind)}. */
+    public static void seedExpense(Connection connection, ExpenseVersion version, ChangeKind kind) {
         ExpenseChange change = new ExpenseChange(version, kind);
         long revision = version.revision().value();
-        IntegrationTestContext.seedCommitted(fixture.database(), connection -> {
-            DSLContext db = db(connection);
-            db.insertInto(EXPENSES)
-                    .set(EXPENSES.GROUP_ID, version.groupId())
-                    .set(EXPENSES.KEY, version.key())
-                    .set(EXPENSES.REVISION, revision)
-                    .set(EXPENSES.PAYER_ID, version.payerId())
-                    .set(EXPENSES.NAME, version.name())
-                    .set(EXPENSES.DESCRIPTION, version.description())
-                    .set(EXPENSES.TOTAL_AMOUNT_MINOR, (long) version.total().value())
-                    .set(EXPENSES.SPLIT_STRATEGY, toDatabase(version.splitStrategy()))
-                    .set(EXPENSES.DELETED, version.deleted())
-                    .execute();
-            InsertValuesStep5<AllocationsRecord, UUID, UUID, Long, UUID, Long> shares = db.insertInto(ALLOCATIONS,
-                    ALLOCATIONS.GROUP_ID, ALLOCATIONS.EXPENSE_KEY, ALLOCATIONS.EXPENSE_REVISION,
-                    ALLOCATIONS.PARTICIPANT_ID, ALLOCATIONS.AMOUNT_MINOR);
-            for (Allocation share : version.shares()) {
-                shares = shares.values(version.groupId(), version.key(), revision, share.participantId(),
-                        (long) share.amount().value());
-            }
-            shares.execute();
-            db.insertInto(CHANGE_RECORDS)
-                    .set(CHANGE_RECORDS.GROUP_ID, version.groupId())
-                    .set(CHANGE_RECORDS.REVISION, revision)
-                    .set(CHANGE_RECORDS.SUBJECT, ChangeSubject.expense)
-                    .set(CHANGE_RECORDS.KIND, toDatabase(change.kind()))
-                    .set(CHANGE_RECORDS.ACTOR_ID, version.payerId())
-                    .set(CHANGE_RECORDS.EXPENSE_KEY, version.key())
-                    .set(CHANGE_RECORDS.CREATED_AT, SEEDED_AT)
-                    .execute();
-        });
+        DSLContext db = db(connection);
+        db.insertInto(EXPENSES)
+                .set(EXPENSES.GROUP_ID, version.groupId())
+                .set(EXPENSES.KEY, version.key())
+                .set(EXPENSES.REVISION, revision)
+                .set(EXPENSES.PAYER_ID, version.payerId())
+                .set(EXPENSES.NAME, version.name())
+                .set(EXPENSES.DESCRIPTION, version.description())
+                .set(EXPENSES.TOTAL_AMOUNT_MINOR, (long) version.total().value())
+                .set(EXPENSES.SPLIT_STRATEGY, toDatabase(version.splitStrategy()))
+                .set(EXPENSES.DELETED, version.deleted())
+                .execute();
+        InsertValuesStep5<AllocationsRecord, UUID, UUID, Long, UUID, Long> shares = db.insertInto(ALLOCATIONS,
+                ALLOCATIONS.GROUP_ID, ALLOCATIONS.EXPENSE_KEY, ALLOCATIONS.EXPENSE_REVISION,
+                ALLOCATIONS.PARTICIPANT_ID, ALLOCATIONS.AMOUNT_MINOR);
+        for (Allocation share : version.shares()) {
+            shares = shares.values(version.groupId(), version.key(), revision, share.participantId(),
+                    (long) share.amount().value());
+        }
+        shares.execute();
+        db.insertInto(CHANGE_RECORDS)
+                .set(CHANGE_RECORDS.GROUP_ID, version.groupId())
+                .set(CHANGE_RECORDS.REVISION, revision)
+                .set(CHANGE_RECORDS.SUBJECT, ChangeSubject.expense)
+                .set(CHANGE_RECORDS.KIND, toDatabase(change.kind()))
+                .set(CHANGE_RECORDS.ACTOR_ID, version.payerId())
+                .set(CHANGE_RECORDS.EXPENSE_KEY, version.key())
+                .set(CHANGE_RECORDS.CREATED_AT, SEEDED_AT)
+                .execute();
     }
 
     /** The group's committed expense versions with their shares, ordered by key and revision. */

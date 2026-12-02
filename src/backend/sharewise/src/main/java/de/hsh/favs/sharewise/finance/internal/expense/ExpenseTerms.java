@@ -15,6 +15,11 @@ record ExpenseTerms(ExpenseName name, Optional<ExpenseDescription> description, 
         Objects.requireNonNull(split, "split");
     }
 
+    /** The same name and description with another split. */
+    ExpenseTerms withSplit(ExpenseSplit replacement) {
+        return new ExpenseTerms(name, description, replacement);
+    }
+
     /** The live version that stores these terms at the given coordinates. */
     ExpenseVersion versionAt(UUID groupId, UUID key, FinancialRevision revision, UUID payerId) {
         return new ExpenseVersion(groupId, key, revision, payerId, name.value(),

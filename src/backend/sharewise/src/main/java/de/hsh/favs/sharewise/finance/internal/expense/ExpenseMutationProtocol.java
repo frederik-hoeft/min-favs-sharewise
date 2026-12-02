@@ -100,6 +100,29 @@ class ExpenseMutationProtocol {
         };
     }
 
+    /**
+     * The latest version of an expense that the caller may correct or remove: it exists in the group
+     * and is not removed, the caller paid it, and it is the version the caller expected. A removed
+     * expense is not found whatever the expected revision, and a caller who did not pay it learns
+     * nothing about its versions.
+     */
+    Result<ExpenseVersion, ExpenseFailure> editableVersion(LockedGroup group, UUID key,
+            FinancialRevision expectedRevision) {
+        Objects.requireNonNull(group, "group");
+        Objects.requireNonNull(expectedRevision, "expectedRevision");
+        Optional<ExpenseVersion> latest = history.latestExpenseVersion(group.root().id(), key);
+        if (latest.isEmpty() || latest.get().deleted()) {
+            return Result.err(new ExpenseFailure.ExpenseNotFound());
+        }
+        if (!latest.get().payerId().equals(group.caller())) {
+            return Result.err(new ExpenseFailure.PayerRequired());
+        }
+        if (!latest.get().revision().equals(expectedRevision)) {
+            return Result.err(new ExpenseFailure.VersionConflict());
+        }
+        return Result.ok(latest.get());
+    }
+
     private Result<LockedGroup, ExpenseFailure> lockOpenGroup(UUID groupId, UUID caller) {
         return switch (groups.lockExisting(groupId).requireReady()) {
             case Result.Err<FinancialGroup, FinancialGroupFailure> ignored ->

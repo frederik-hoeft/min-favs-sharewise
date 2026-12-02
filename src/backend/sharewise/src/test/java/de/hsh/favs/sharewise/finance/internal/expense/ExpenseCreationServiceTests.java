@@ -1,11 +1,14 @@
 package de.hsh.favs.sharewise.finance.internal.expense;
 
+import static de.hsh.favs.sharewise.finance.internal.expense.ExpenseTestValues.failure;
+import static de.hsh.favs.sharewise.finance.internal.expense.ExpenseTestValues.integer;
+import static de.hsh.favs.sharewise.finance.internal.expense.ExpenseTestValues.share;
+import static de.hsh.favs.sharewise.finance.internal.expense.ExpenseTestValues.success;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-import de.hsh.favs.sharewise.finance.internal.accounting.Allocation;
 import de.hsh.favs.sharewise.finance.internal.accounting.ExpenseAmount;
 import de.hsh.favs.sharewise.finance.internal.actor.FinancialActor;
 import de.hsh.favs.sharewise.finance.internal.actor.MembershipState;
@@ -20,7 +23,6 @@ import de.hsh.favs.sharewise.groups.GroupAuthorizationFailure;
 import de.hsh.favs.sharewise.groups.GroupRole;
 import de.hsh.favs.sharewise.identity.UnauthenticatedCallerException;
 import de.hsh.favs.sharewise.shared.result.Result;
-import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -236,31 +238,11 @@ class ExpenseCreationServiceTests {
         stores.seedRoot(new FinancialGroup(GROUP, state, HEAD));
     }
 
-    private static CommittedExpense success(Result<CommittedExpense, ExpenseFailure> result) {
-        return result.fold(committed -> committed, failure -> {
-            throw new AssertionError("Unexpected failure: " + failure);
-        });
-    }
-
-    private static ExpenseFailure failure(Result<CommittedExpense, ExpenseFailure> result) {
-        return result.fold(committed -> {
-            throw new AssertionError("Unexpected success: " + committed);
-        }, failure -> failure);
-    }
-
     private static ExpenseInput equal(UUID... participants) {
         List<String> ids = new ArrayList<>();
         for (UUID participant : participants) {
             ids.add(participant.toString());
         }
         return new ExpenseInput("Lunch", null, integer(1200), "equal", ids, null);
-    }
-
-    private static Allocation share(UUID participant, int amount) {
-        return new Allocation(participant, new ExpenseAmount(amount));
-    }
-
-    private static BigInteger integer(long value) {
-        return BigInteger.valueOf(value);
     }
 }

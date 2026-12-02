@@ -5,6 +5,7 @@ import de.hsh.favs.sharewise.finance.internal.accounting.ExpenseAmount;
 import de.hsh.favs.sharewise.finance.internal.accounting.Money;
 import de.hsh.favs.sharewise.finance.internal.accounting.SplitConfiguration;
 import de.hsh.favs.sharewise.finance.internal.accounting.SplitIssue;
+import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
 import de.hsh.favs.sharewise.shared.result.Result;
 import de.hsh.favs.sharewise.shared.validation.DomainObjectFactory;
 import de.hsh.favs.sharewise.shared.validation.ValidationError;
@@ -38,6 +39,37 @@ final class ExpenseTermsFactory implements DomainObjectFactory<ExpenseTerms, Exp
     @Override
     public Result<ExpenseTerms, ValidationErrors> createFrom(ExpenseInput input) {
         FieldErrors errors = new FieldErrors();
+        Optional<ExpenseTerms> terms = terms(input, errors);
+        return errors.count() == 0 ? Result.ok(terms.orElseThrow()) : Result.err(errors.toValidationErrors());
+    }
+
+    /**
+     * Validates a correction. The expected revision is the request's first property, so its error is
+     * reported first and counts toward the same limit.
+     */
+    Result<Correction, ValidationErrors> correctionFrom(Result<FinancialRevision, ValidationError> expectedRevision,
+            ExpenseInput input) {
+        FieldErrors errors = new FieldErrors();
+        Optional<FinancialRevision> revision = switch (expectedRevision) {
+            case Result.Ok<FinancialRevision, ValidationError>(FinancialRevision valid) -> Optional.of(valid);
+            case Result.Err<FinancialRevision, ValidationError>(ValidationError error) -> {
+                errors.add(error);
+                yield Optional.empty();
+            }
+        };
+        Optional<ExpenseTerms> terms = terms(input, errors);
+        return errors.count() == 0
+            ? Result.ok(new Correction(revision.orElseThrow(), terms.orElseThrow()))
+            : Result.err(errors.toValidationErrors());
+    }
+
+    /** Validated correction input: the version the caller edited and the complete new content. */
+    record Correction(FinancialRevision expectedRevision, ExpenseTerms terms) {
+    }
+
+    /** The validated terms, or empty after adding at least one error. */
+    private static Optional<ExpenseTerms> terms(ExpenseInput input, FieldErrors errors) {
+        int before = errors.count();
         Optional<ExpenseName> name = name(input.name(), errors);
         Optional<Optional<ExpenseDescription>> description = description(input.description(), errors);
         Optional<ExpenseAmount> total = total(input.totalAmountMinor(), errors);
@@ -45,10 +77,10 @@ final class ExpenseTermsFactory implements DomainObjectFactory<ExpenseTerms, Exp
         Optional<ExpenseSplit> split = total.isPresent() && requested.isPresent()
             ? calculate(total.get(), requested.get(), errors)
             : Optional.empty();
-        if (errors.count() == 0) {
-            return Result.ok(new ExpenseTerms(name.orElseThrow(), description.orElseThrow(), split.orElseThrow()));
+        if (errors.count() > before) {
+            return Optional.empty();
         }
-        return Result.err(errors.toValidationErrors());
+        return Optional.of(new ExpenseTerms(name.orElseThrow(), description.orElseThrow(), split.orElseThrow()));
     }
 
     private static Optional<ExpenseName> name(String raw, FieldErrors errors) {

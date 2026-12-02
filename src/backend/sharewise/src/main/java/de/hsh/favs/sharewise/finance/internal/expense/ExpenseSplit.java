@@ -8,10 +8,12 @@ import de.hsh.favs.sharewise.finance.internal.accounting.SplitConfiguration;
 import de.hsh.favs.sharewise.finance.internal.accounting.SplitIssue;
 import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
 import de.hsh.favs.sharewise.shared.result.Result;
+import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -44,6 +46,15 @@ record ExpenseSplit(SplitStrategy strategy, ExpenseAmount total, List<Allocation
         };
         return SplitCalculator.calculateSplit(total.toMoney(), participants, configuration)
             .map(shares -> new ExpenseSplit(strategy, total, shares));
+    }
+
+    /** The split that a stored version holds. */
+    static ExpenseSplit storedIn(ExpenseVersion version) {
+        return new ExpenseSplit(version.splitStrategy(), version.total(), version.shares());
+    }
+
+    Set<UUID> participants() {
+        return Set.copyOf(amounts(shares).keySet());
     }
 
     /**

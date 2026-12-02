@@ -11,8 +11,11 @@ import de.hsh.favs.sharewise.finance.internal.accounting.Money;
 import de.hsh.favs.sharewise.finance.internal.accounting.SplitCalculator;
 import de.hsh.favs.sharewise.finance.internal.accounting.SplitConfiguration;
 import de.hsh.favs.sharewise.finance.internal.accounting.SplitVectors;
+import de.hsh.favs.sharewise.finance.internal.expense.ExpenseTermsFactory.Correction;
+import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
 import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
 import de.hsh.favs.sharewise.shared.result.Result;
+import de.hsh.favs.sharewise.shared.validation.ValidationError;
 import de.hsh.favs.sharewise.shared.validation.ValidationErrors;
 import java.math.BigInteger;
 import java.util.ArrayList;
@@ -258,6 +261,26 @@ class ExpenseTermsFactoryTests {
             "participantIds:not_allowed", "allocations[0].participantId:required", "allocations[0].amountMinor:required"),
             limited.subList(0, 6));
         assertEquals("allocations[47].amountMinor:required", limited.getLast());
+    }
+
+    @Test
+    void aCorrectionReportsAnInvalidExpectedRevisionFirstAndWithinTheLimit() {
+        ValidationError revision = new ValidationError("expectedRevision", "required", "Enter the expected revision.");
+        Result<Correction, ValidationErrors> rejected = factory.correctionFrom(Result.err(revision),
+            new ExpenseInput("Lunch", null, integer(1), "equal", Collections.nCopies(150, "x"), null));
+        List<String> reported = rejected.fold(
+            correction -> { throw new AssertionError("Unexpectedly accepted: " + correction); },
+            errors -> errors.errors().stream().map(error -> error.field() + ":" + error.code()).toList());
+        assertEquals(100, reported.size());
+        assertEquals("expectedRevision:required", reported.getFirst());
+        assertEquals("participantIds[98]:invalid", reported.getLast());
+
+        FinancialRevision expected = new FinancialRevision(3);
+        Correction accepted = factory.correctionFrom(Result.ok(expected), equal(1, A))
+            .fold(correction -> correction, errors -> { throw new AssertionError(errors); });
+        assertEquals(new Correction(expected, terms(factory.createFrom(equal(1, A)))), accepted);
+        assertEquals(List.of("name:required"), errors(factory.correctionFrom(Result.ok(expected),
+            new ExpenseInput(null, null, integer(1), "equal", List.of(A), null)).map(Correction::terms)));
     }
 
     /** The limit applies to errors, not to participants: a large valid list, or an error behind it, is unaffected. */

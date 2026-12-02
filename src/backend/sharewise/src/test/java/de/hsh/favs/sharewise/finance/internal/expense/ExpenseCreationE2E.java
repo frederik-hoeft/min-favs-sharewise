@@ -1,5 +1,9 @@
 package de.hsh.favs.sharewise.finance.internal.expense;
 
+import static de.hsh.favs.sharewise.finance.internal.expense.ExpenseTestValues.failure;
+import static de.hsh.favs.sharewise.finance.internal.expense.ExpenseTestValues.integer;
+import static de.hsh.favs.sharewise.finance.internal.expense.ExpenseTestValues.share;
+import static de.hsh.favs.sharewise.finance.internal.expense.ExpenseTestValues.success;
 import static de.hsh.favs.sharewise.testsupport.groups.GroupEvidenceTestFixture.withEvidence;
 import static de.hsh.favs.sharewise.testsupport.groups.GroupEvidenceTestFixture.withMembership;
 import static de.hsh.favs.sharewise.testsupport.identity.IdentityTestFixture.withUser;
@@ -30,7 +34,6 @@ import de.hsh.favs.sharewise.testsupport.groups.GroupEvidenceTestFixture;
 import de.hsh.favs.sharewise.testsupport.identity.IdentityTestConfiguration;
 import de.hsh.favs.sharewise.testsupport.integration.IntegrationTestContext;
 import de.hsh.favs.sharewise.testsupport.postgres.ProductionEntityScanConfiguration;
-import java.math.BigInteger;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -224,18 +227,6 @@ class ExpenseCreationE2E extends E2ETestBase {
         assertNull(entry.getNewState(), "an expense entry carries no group state");
     }
 
-    private static CommittedExpense success(Result<CommittedExpense, ExpenseFailure> result) {
-        return result.fold(committed -> committed, failure -> {
-            throw new AssertionError("Unexpected failure: " + failure);
-        });
-    }
-
-    private static ExpenseFailure failure(Result<CommittedExpense, ExpenseFailure> result) {
-        return result.fold(committed -> {
-            throw new AssertionError("Unexpected success: " + committed);
-        }, failure -> failure);
-    }
-
     private static ExpenseInput equal(UUID... participants) {
         return equal(List.of(participants));
     }
@@ -246,13 +237,5 @@ class ExpenseCreationE2E extends E2ETestBase {
             ids.add(participant.toString());
         }
         return new ExpenseInput("Lunch", null, integer(ExpenseAmount.MAX_VALUE), "equal", ids, null);
-    }
-
-    private static Allocation share(UUID participant, int amount) {
-        return new Allocation(participant, new ExpenseAmount(amount));
-    }
-
-    private static BigInteger integer(long value) {
-        return BigInteger.valueOf(value);
     }
 }
