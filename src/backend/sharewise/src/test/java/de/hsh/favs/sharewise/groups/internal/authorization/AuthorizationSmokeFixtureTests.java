@@ -11,6 +11,7 @@ import de.hsh.favs.sharewise.shared.infra.health.ReadinessIndicator;
 import de.hsh.favs.sharewise.shared.infra.web.AttestationTransport;
 import de.hsh.favs.sharewise.shared.test.ComponentTest;
 import de.hsh.favs.sharewise.testsupport.configuration.DatabaseFreeContext;
+import de.hsh.favs.sharewise.testsupport.groups.GroupAttestationTestKeys;
 import de.hsh.favs.sharewise.testsupport.identity.TestAccessTokens;
 import java.util.UUID;
 import javax.sql.DataSource;
@@ -42,7 +43,7 @@ class AuthorizationSmokeFixtureTests {
 
     @DynamicPropertySource
     static void trust(DynamicPropertyRegistry registry) {
-        GroupAuthorizationHttpTests.signingSettings().forEach((key, value) -> registry.add(key, () -> value));
+        GroupAttestationTestKeys.settings().forEach((key, value) -> registry.add(key, () -> value));
         registry.add("sharewise.iam.auth.issuer", TestAccessTokens.PROFILE::issuer);
     }
 

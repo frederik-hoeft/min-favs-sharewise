@@ -1,6 +1,6 @@
 # P4.2 - Expense mutation operations and HTTP API: implementation plan
 
-**Status:** Approved by the maintainer (2026-11-30). Phases A to D are complete and approved; see the [phase records](#phase-records). The [P4.1b gate](#gate---p41b-available) was passed against the complete but unmerged P4.1b branch on the maintainer's instruction, Phases E and F are complete and approved (2026-12-02). Follows the approved [specification](specification.md). Checkboxes denote verified and human-approved work, not merely written code. The [AI development workflow](../../../development/ai-development-workflow.md) applies in its default human-gated form; no autonomous execution is authorized.
+**Status:** Approved by the maintainer (2026-11-30). Phases A to D are complete and approved; see the [phase records](#phase-records). The [P4.1b gate](#gate---p41b-available) was passed against the complete but unmerged P4.1b branch on the maintainer's instruction, Phases E to G are complete and approved (2026-12-02). Follows the approved [specification](specification.md). Checkboxes denote verified and human-approved work, not merely written code. The [AI development workflow](../../../development/ai-development-workflow.md) applies in its default human-gated form; no autonomous execution is authorized.
 
 ## Approach
 
@@ -156,11 +156,11 @@ The maintainer replaced the first condition on 2026-12-02: P4.1b is complete but
 
 **Covers:** EXM-A01 to A04, the HTTP contract; EXM-T20, T21, T23.
 
-- [ ] Add the controller with the three routes. It decodes, dispatches one operation through `OperationIngressDispatcher` and maps the result; the routes require the verified IAM bearer through `@ApiAccess`.
-- [ ] HTTP E2E with real credentials and a Group-issued attestation: each missing or mismatched credential, the challenge with acquisition and replay, and the proof that a challenged request had no effect. Reuse the fixtures of `GroupAuthorizationHttpTests` and `GroupAttestationE2E`.
-- [ ] HTTP tests for success bodies, `Location`, cache headers, each domain code, and the adversarial inputs at route level.
-- [ ] Assert that responses before admission are identical for existing, missing and provisioning groups.
-- [ ] Run the module structure tests.
+- [x] Add the controller with the three routes. It decodes, dispatches one operation through `OperationIngressDispatcher` and maps the result; the routes require the verified IAM bearer through `@ApiAccess`.
+- [x] HTTP E2E with real credentials and a Group-issued attestation: each missing or mismatched credential, the challenge with acquisition and replay, and the proof that a challenged request had no effect. Reuse the fixtures of `GroupAuthorizationHttpTests` and `GroupAttestationE2E`.
+- [x] HTTP tests for success bodies, `Location`, cache headers, each domain code, and the adversarial inputs at route level.
+- [x] Assert that responses before admission are identical for existing, missing and provisioning groups.
+- [x] Run the module structure tests.
 
 **Suggested commit:** `P4.2-G: Expose expense mutations over HTTP`
 
@@ -261,6 +261,8 @@ The maintainer replaced the first condition on 2026-12-02: P4.1b is complete but
 | E2 | May service-level tests admit callers through test evidence? | Yes (2026-12-02, Gate E). Phase G tests the real attestation protocol over HTTP. |
 | F1 | Does the shared Integration harness seed state before a service's segment and bind test callers? | Yes (2026-12-02, Gate F): `IntegrationTestScope.seed` and the test identity and evidence configurations stay in the shared context. |
 | F2 | Is EXM-T11's rejoin also tested as a committed sequence through the projection service? | Yes (2026-12-02, Gate F), as an additional E2E case in Phase H. |
+| G1 | Are a body on `DELETE` and unknown query parameters rejected? | No (2026-12-02, Gate G): they are ignored, as on the Group routes. |
+| G2 | Must every response of the routes send exactly `Cache-Control: no-store`? | No (2026-12-02, Gate G): any non-cacheable header suffices; problem responses keep the security chain's defaults. |
 
 ## Phase records
 
@@ -521,3 +523,40 @@ Beyond WRT-01 to WRT-05, `newExpenseKey` provides D6, bounded allocation inserts
 - **F2 (2026-12-02):** Phase H adds a committed removal and rejoin of the payer through the real projection service.
 
 **Outstanding:** the full Unit, Integration and E2E suites (Phase I, maintainer), the pipeline result, and the route-level parts of EXM-T13 and T14 (Phase G).
+
+### Phase G - Routes
+
+**Status:** Implemented and approved at Gate G by the maintainer (2026-12-02), including the [decisions G1 and G2](#decisions). **Baseline:** `b600b27`.
+
+**Result**
+
+- `ExpenseController` registers the three routes under `/api/finance/v1/groups/{groupId}/expenses` with `@ApiAccess`. Each handler rejects noncanonical path identifiers through `ExpenseCommands`, dispatches exactly one operation through `OperationIngressDispatcher` and maps the result with `ExpenseMutationResult` and `ExpenseProblems`. Membership, validation and every state decision stay in the operations, so the order of the failure table holds at route level.
+- Creation answers `201` with `Location: /api/finance/v1/groups/{groupId}/expenses/{key}`; correction and removal answer `200` without `Location`. Successes set `Cache-Control: no-store`; problem responses are non-cacheable through the attestation protocol writer or the API security chain's default headers.
+- Removal reads the raw values of `expectedRevision`. A list-typed parameter would split one value at commas, so `R,` would be accepted as `R`; a temporary mutation to that binding made a test fail.
+- `GroupAttestationTestKeys` in the shared test support holds the Group signing key and the settings that enable the production issuer and consumer. The Group authorization tests use it instead of their own copy, and the Finance HTTP E2E acquires real attestations with it.
+
+| Check, run in a copy of the staged files | Outcome |
+| --- | --- |
+| `./mvnw -B -ntp -Punit-tests -Dtest='Expense*Tests,GroupAuthorizationHttpTests,AuthorizationSmokeFixtureTests,ApplicationModuleStructureTests,ModuleVerificationFixtureTests,TestSelectionConventionsTests' test` | 198 tests, no failures |
+| `./mvnw -B -ntp -Pe2e-tests -Dit.test='ExpenseHttpE2E,GroupAttestationE2E' verify` | 5 tests, no failures |
+| Two temporary mutations: `expectedRevision` bound as a list; group readiness checked in its own segment before membership | Each makes a test fail; the second only the non-disclosure test |
+
+| Test | Level and class |
+| --- | --- |
+| EXM-T20; EXM-A01 to A03 with real credentials; T21 with the frontend payloads and Tomcat's query parsing | E2E, `ExpenseHttpE2E` |
+| EXM-T21 at route level; EXM-A04; the route-level parts of T13 and T14 | Unit (component), `ExpenseControllerTests` |
+| EXM-T23 | Unit, `ApplicationModuleStructureTests` and `ModuleVerificationFixtureTests` |
+
+**Self-review**
+
+- `ExpenseControllerTests` runs the production servlet stack, security chain and bearer ingress, with recording stores in place of the PostgreSQL adapters and test evidence ([E2](#decisions)). Its stores are private to its own application context, and its methods run sequentially.
+- `ExpenseHttpE2E` commits Group membership and Finance state directly, so no asynchronous projection can race with the requests. The attestation clock is replaced by a non-default-candidate `AdjustableClock`, so only issuance and verification of attestations see the advanced time.
+- Non-disclosure is compared on status, `Content-Type`, `Cache-Control`, `WWW-Authenticate` and the body with the path's group ID neutralized, for an open, a provisioning, a rootless and a missing group, each for a member and an outsider without evidence.
+- No production code outside `finance.internal.api` changed; the module structure tests pass without a new dependency.
+
+**Decided at Gate G**
+
+- **G1 (2026-12-02):** A body on `DELETE` and unknown query parameters are ignored, not rejected, as on the Group routes.
+- **G2 (2026-12-02):** Successes send `Cache-Control: no-store`; problem responses keep the challenge's `no-store` or the security chain's default headers.
+
+**Outstanding:** the full Unit, Integration and E2E suites (Phase I, maintainer) and the pipeline result.
