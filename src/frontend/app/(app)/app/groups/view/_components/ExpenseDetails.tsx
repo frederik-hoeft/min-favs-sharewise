@@ -82,8 +82,8 @@ function DetailContent({ data, reload, onRemovalFailure, payerDenied }: { data: 
             <Title order={3} size="h4">Allocations</Title>
             <FinanceAllocationList label="Allocations" allocations={expense.allocations} actors={actors} identities={identities} /><Divider />
             <Group justify="space-between" wrap="wrap"><Text fw={600}>Total allocated</Text><Text fw={700} className={styles.amount}>{allocated.toString()}</Text></Group>
-            <Group gap="xs" wrap="wrap"><Text size="sm" c="dimmed">Last modified by</Text><FinanceIdentity userId={expense.change.actorId} identities={identities} status={status.get(expense.change.actorId)} /><FinancialTimestamp value={expense.change.createdAt} /></Group>
-            <Text size="sm" c="dimmed">Expense version: revision {expense.change.revision.toDecimalString()}</Text>
+            <Group gap="xs" wrap="wrap"><Text size="sm" c="dimmed">Last modified by</Text><FinanceIdentity userId={expense.change.actorId} identities={identities} status={status.get(expense.change.actorId)} /></Group>
+            <Group justify="space-between" wrap="wrap"><Text size="sm" c="dimmed">Expense version: revision {expense.change.revision.toDecimalString()}</Text><FinancialTimestamp value={expense.change.createdAt} /></Group>
         </Stack></Card>
         <Stack gap="sm"><Title order={3} size="h4">Expense history</Title>
             {history.state.status === 'loading' ? <FinanceLoading label="Loading expense history…" /> : history.state.status === 'failed' ? <FinanceFailure problem={history.state.problem} onRetry={() => void history.reload()} /> : <JournalTimeline data={history.state.data} entity />}

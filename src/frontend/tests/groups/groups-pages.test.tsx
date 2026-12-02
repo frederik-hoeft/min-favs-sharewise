@@ -691,7 +691,7 @@ describe("GM-FT05 membership administration", () => {
     await user.click(screen.getByRole("menuitem", { name: "Remove member" }));
     const dialog = screen.getByRole("dialog", { name: "Remove member?" });
     expect(within(dialog).getByText("Thomas Müller")).toBeVisible();
-    expect(within(dialog).getByText(secondary)).toBeVisible();
+    expect(within(dialog).getByText("#a8d291cf").parentElement).toHaveAttribute("title", selected.userId);
     await user.click(within(dialog).getByRole("button", { name: "Remove member" }));
     await screen.findByText("Membership updated.");
     expect(fake.requests.filter(request => request.method === "DELETE")).toEqual([{ method: "DELETE", path: `${GROUP}/members/${selected.id}`, body: undefined }]);

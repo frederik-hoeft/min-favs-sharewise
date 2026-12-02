@@ -22,7 +22,7 @@ export function EqualSplitEditor({ allocations, total, ...participants }: Partic
 export function FixedSplitEditor({ ids, values, total, identities, actors, errors, disabled, onChange }: ParticipantsProps & { ids: readonly string[]; values: Readonly<Record<string, string>>; total: Money; errors?: Readonly<Record<string, string>>; disabled: boolean; onChange: (id: string, value: string) => void }) {
     const allocated = ids.reduce((sum, id) => sum.add(parseAmount(values[id] ?? '') ?? new Money(BigInt(0))), new Money(BigInt(0)));
     return <Stack gap="sm"><Text size="sm" c="dimmed">Enter an exact amount for each participant, including zero where appropriate. Unset or invalid amounts must be corrected.</Text>
-        {ids.map(id => <Group key={id} wrap="wrap" align="center" gap="xs"><div className={styles.identity}><FinanceIdentity userId={id} identities={identities} status={actors.find(a => a.userId === id)?.status} wrapName distinguish /></div>
+        {ids.map(id => <Group key={id} wrap="wrap" align="center" gap="xs"><div className={styles.identity}><FinanceIdentity userId={id} identities={identities} status={actors.find(a => a.userId === id)?.status} wrapName /></div>
             <TextInput id={`expense-share-${id}`} aria-label={`Share for ${memberIdentityLabel(identities.values.get(id), identities.secondaryIds.get(id) ?? shortUserId(id))}`} inputMode="decimal" rightSection={total.currency.symbol} rightSectionPointerEvents="none" className={styles.shareInput} value={values[id] ?? ''} error={errors?.[id] ?? (values[id] && !parseAmount(values[id]) ? SHARE_AMOUNT_ERROR : undefined)} disabled={disabled} onChange={e => onChange(id, e.currentTarget.value)} /></Group>)}
         <SplitTotals total={total} allocated={allocated} /></Stack>;
 }

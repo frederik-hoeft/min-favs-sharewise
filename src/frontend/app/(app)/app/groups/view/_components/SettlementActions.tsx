@@ -1,5 +1,5 @@
 'use client';
-import { ActionIcon, Group, Menu, Text } from '@mantine/core';
+import { ActionIcon, Menu, Text } from '@mantine/core';
 import { DotsThreeIcon, PencilSimpleIcon, TrashIcon } from '@phosphor-icons/react';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
@@ -31,12 +31,12 @@ export function SettlementActions({ data, onFailure }: { data: SettlementDetail;
             onFailure(classifyFinanceProblem(outcome.error));
         });
     }
-    return <><Group gap="xs" wrap="nowrap">
+    return <>
         <Menu position="bottom-end" shadow="md" disabled={busy || confirming}>
-            <Menu.Target><ActionIcon ref={trigger} aria-label="Settlement actions" variant="default" size="lg" disabled={busy || confirming}><DotsThreeIcon size={20} aria-hidden /></ActionIcon></Menu.Target>
+            <Menu.Target><ActionIcon ref={trigger} aria-label="Settlement actions" variant="subtle" size="lg" disabled={busy || confirming}><DotsThreeIcon size={20} aria-hidden /></ActionIcon></Menu.Target>
             <Menu.Dropdown><Menu.Item component={Link} href={settlementEditHref(data.groupId, data.settlement.key)} leftSection={<PencilSimpleIcon aria-hidden />}>Correct amount</Menu.Item><Menu.Item color="red" leftSection={<TrashIcon aria-hidden />} onClick={() => setConfirming(true)}>Remove settlement</Menu.Item></Menu.Dropdown>
         </Menu>
-    </Group>{confirming && <ConfirmationDialog title="Remove settlement?" confirmLabel="Remove settlement" danger pending={busy} onConfirm={remove} onCancel={() => { restoreFocus.current = true; setConfirming(false); }}>
+    {confirming && <ConfirmationDialog title="Remove settlement?" confirmLabel="Remove settlement" danger pending={busy} onConfirm={remove} onCancel={() => { restoreFocus.current = true; setConfirming(false); }}>
         <Text className={styles.wrap}>Remove this transfer ({data.settlement.amount.toString()}, revision {data.settlement.change.revision.toDecimalString()}) from the current ledger?</Text>
         <Text size="sm">The settlement will no longer be available in the current ledger. Its financial history is retained.</Text>
     </ConfirmationDialog>}</>;

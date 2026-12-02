@@ -1,5 +1,5 @@
 'use client';
-import { ActionIcon, Button, Group, Menu, Text } from '@mantine/core';
+import { ActionIcon, Menu, Text } from '@mantine/core';
 import { DotsThreeIcon, PencilSimpleIcon, TrashIcon } from '@phosphor-icons/react';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
@@ -31,13 +31,12 @@ export function ExpenseActions({ data, onFailure }: { data: ExpenseDetail; onFai
             onFailure(classifyFinanceProblem(outcome.error));
         });
     }
-    return <><Group gap="xs" wrap="nowrap">
-        <Button component={Link} href={expenseEditHref(data.groupId, data.expense.key)} variant="default" leftSection={<PencilSimpleIcon aria-hidden />} disabled={busy || confirming}>Edit</Button>
+    return <>
         <Menu position="bottom-end" shadow="md" disabled={busy || confirming}>
-            <Menu.Target><ActionIcon ref={trigger} aria-label="Expense actions" variant="default" size="lg" disabled={busy || confirming}><DotsThreeIcon size={20} aria-hidden /></ActionIcon></Menu.Target>
-            <Menu.Dropdown><Menu.Item color="red" leftSection={<TrashIcon aria-hidden />} onClick={() => setConfirming(true)}>Remove expense</Menu.Item></Menu.Dropdown>
+            <Menu.Target><ActionIcon ref={trigger} aria-label="Expense actions" variant="subtle" size="lg" disabled={busy || confirming}><DotsThreeIcon size={20} aria-hidden /></ActionIcon></Menu.Target>
+            <Menu.Dropdown><Menu.Item component={Link} href={expenseEditHref(data.groupId, data.expense.key)} leftSection={<PencilSimpleIcon aria-hidden />}>Edit expense</Menu.Item><Menu.Item color="red" leftSection={<TrashIcon aria-hidden />} onClick={() => setConfirming(true)}>Remove expense</Menu.Item></Menu.Dropdown>
         </Menu>
-    </Group>{confirming && <ConfirmationDialog title="Remove expense?" confirmLabel="Remove expense" danger pending={busy} onConfirm={remove} onCancel={() => { restoreFocus.current = true; setConfirming(false); }}>
+    {confirming && <ConfirmationDialog title="Remove expense?" confirmLabel="Remove expense" danger pending={busy} onConfirm={remove} onCancel={() => { restoreFocus.current = true; setConfirming(false); }}>
         <Text className={styles.wrap}>Remove <Text span fw={600}>{data.expense.name}</Text> ({data.expense.total.toString()}, revision {data.expense.change.revision.toDecimalString()}) from the current ledger?</Text>
         <Text size="sm">The expense will no longer be available in the current ledger. Its financial history is retained.</Text>
     </ConfirmationDialog>}</>;

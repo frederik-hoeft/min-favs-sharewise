@@ -89,7 +89,7 @@ export function ExpenseForm({ title, submitLabel, initial, actors, payer, preced
                     <Stack gap="md">
                         <div className={styles.expenseFields}>
                             <TextInput id="expense-name" label="Name" required value={draft.name} readOnly={metadataLocked} error={errors.name} autoComplete="off" onChange={e => update({ ...draft, name: e.currentTarget.value })} />
-                            <TextInput id="expense-total" label={`Total amount (${EUR.code})`} placeholder="0.00" aria-description="Use digits and a decimal point, without grouping." inputMode="decimal" rightSection={EUR.symbol} rightSectionPointerEvents="none" required value={draft.total} readOnly={busy || step !== 0} error={errors.total} onChange={e => update({ ...draft, total: e.currentTarget.value })} />
+                            <TextInput id="expense-total" label={`Total amount (${EUR.code})`} placeholder="0.00" aria-description="Use digits, a decimal point and optional comma thousands separators." inputMode="decimal" rightSection={EUR.symbol} rightSectionPointerEvents="none" required value={draft.total} readOnly={busy || step !== 0} error={errors.total} onChange={e => update({ ...draft, total: e.currentTarget.value })} />
                         </div>
                         <Textarea id="expense-description" label="Note" description={`Optional. ${codePointCount(stripJavaWhitespace(draft.description))} of ${EXPENSE_DESCRIPTION_MAX_CODE_POINTS} characters.`} autosize minRows={2} maxRows={12} classNames={{ input: styles.expenseNoteInput }} value={draft.description} readOnly={metadataLocked} error={errors.description} onChange={e => update({ ...draft, description: e.currentTarget.value })} />
                     </Stack>

@@ -59,7 +59,7 @@ function BalanceContent({ data }: { data: BalanceView }) {
             <Stack component="section" aria-label="Remaining to settle" gap={2}><Text c="dimmed" size="sm">Remaining to settle</Text><Text fw={700} size="xl" className={styles.amount}>{data.remaining.toString()}</Text></Stack>
         </SimpleGrid><Divider my="md" /><Group justify="flex-end" wrap="wrap">
             <Button component={Link} href={financeSectionHref('settlements', context.groupId, context.maxRevision)} variant="default">View settlements</Button>
-            {writeEligibility(context, data.state, data.items, caller, 'settlement') === 'eligible' && <Button component={Link} href={settlementCreateHref(context.groupId)}>Record settlement</Button>}
+            {writeEligibility(context, data.state, data.items, caller, 'settlement') === 'eligible' && <Button component={Link} href={settlementCreateHref(context.groupId)}>Add settlement</Button>}
         </Group></Card>
         <Stack gap="md">
             <Title order={3} size="h4" mt="md">Group balances</Title>

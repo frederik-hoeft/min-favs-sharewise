@@ -126,6 +126,13 @@ describe('P4.4 expense read routes', () => {
         expect(within(list).getAllByRole('link')).toHaveLength(1);
         expect(fixture.requests).toHaveLength(requests);
     });
+    it('offers expense editing through its transparent overflow menu', async () => {
+        const result = await seed(); detailRoute(result.key); render(page(true));
+        const menu = await screen.findByRole('button', { name: 'Expense actions' });
+        expect(menu).toHaveAttribute('data-variant', 'subtle');
+        await userEvent.setup().click(menu);
+        expect(screen.getByRole('menuitem', { name: 'Edit expense' })).toHaveAttribute('href', `/app/groups/view/expenses/edit?id=${GROUP}&expenseKey=${result.key}`);
+    });
     it('renders stored zero allocation and retained former actor on a deep link', async () => {
         const result = await seed(); fixture.setActor(BOB, 'inactive'); detailRoute(result.key);
         render(page(true));
@@ -353,9 +360,9 @@ describe('P4.4 expense creation wizard', () => {
 
 describe('P4.4 creation boundaries', () => {
     it('submits the maximum bounded expense, retaining explicit zero', async () => {
-        creationRoute(); render(page()); const user = await fillCreation('21474836.47'); await chooseFixed(user);
+        creationRoute(); render(page()); const user = await fillCreation('21,474,836.47'); await chooseFixed(user);
         const [first, second, third] = screen.getAllByRole('textbox', { name: /Share for/ });
-        await user.type(first, '21474836.47'); await user.type(second, '0'); await user.type(third, '0');
+        await user.type(first, '21,474,836.47'); await user.type(second, '0'); await user.type(third, '0');
         await user.click(screen.getByRole('button', { name: 'Next' }));
         const allocationList = screen.getByRole('list', { name: 'Allocation preview' });
         expect(within(allocationList).getByText('€21,474,836.47')).toBeVisible();
@@ -370,7 +377,7 @@ describe('P4.4 creation boundaries', () => {
         creationRoute(); render(page()); const user = await fillCreation('21474836.48');
         expect(screen.getByText(/Enter a positive amount up to/)).toBeVisible();
         const total = screen.getByRole('textbox', { name: /Total amount/ });
-        await user.clear(total); await user.type(total, '21474836.47');
+        await user.clear(total); await user.type(total, '21,474,836.47');
         await user.click(screen.getByRole('button', { name: 'Next' })); await chooseFixed(user);
         const [first, second, third] = screen.getAllByRole('textbox', { name: /Share for/ });
         await user.type(first, '21474836.48'); await user.type(second, '0'); await user.type(third, '0');
@@ -455,7 +462,7 @@ describe('P4.4 expense correction', () => {
         expect(screen.getByText(/Enter a positive amount up to/)).toBeVisible();
         const before = mutations().length;
         expect(before).toBe(1);
-        await user.clear(total); await user.type(total, '21474836.47');
+        await user.clear(total); await user.type(total, '21,474,836.47');
         await user.click(screen.getByRole('button', { name: 'Next' }));
         await user.click(screen.getByRole('combobox', { name: 'Split strategy' }));
         await user.click(await screen.findByRole('option', { name: 'Equal split' }));
@@ -1178,13 +1185,13 @@ describe('P5.4 Settlement workspace', () => {
         await user.click(await screen.findByRole('radio', { name: 'I received money' }));
         await user.click(screen.getByRole('combobox', { name: 'Sender' }));
         await user.click(await screen.findByRole('option', { name: /#00000002/ }));
-        await user.type(screen.getByRole('textbox', { name: 'Amount (€)' }), '5.00');
+        await user.type(screen.getByRole('textbox', { name: 'Amount (€)' }), '1,005.00');
         await user.click(screen.getByRole('button', { name: 'Record settlement' }));
         await waitFor(() => expect(replace).toHaveBeenCalledOnce());
-        expect(mutations()[0].body).toEqual({ senderId: BOB, recipientId: ALICE, amountMinor: 500 });
+        expect(mutations()[0].body).toEqual({ senderId: BOB, recipientId: ALICE, amountMinor: 100500 });
         const key = (await api.listSettlements({ groupId: GROUP })).items[0].key;
         settlementRoute('/detail', key); view.rerender(page());
-        expect(await screen.findByRole('heading', { name: '€5.00' })).toBeVisible();
+        expect(await screen.findByRole('heading', { name: '€1,005.00' })).toBeVisible();
         expect(await screen.findByText('Reported by')).toBeVisible();
         expect(screen.getByText('Settlement recorded.')).toBeVisible();
         expect(screen.getByText('Settlement recorded', { exact: true })).toBeVisible();
@@ -1222,7 +1229,7 @@ describe('P5.4 Settlement workspace', () => {
         const created = await seedTransfer(); settlementRoute(); search += "&maxRevision=0000000000000001"; const view = render(page());
         const rows = await screen.findByRole('list', { name: 'Settlements' });
         expect(within(rows).getByRole('link')).toHaveAttribute('href', `/app/groups/view/settlements/detail?id=${GROUP}&settlementKey=${created.key}${"&maxRevision=0000000000000001"}`);
-        expect(screen.queryByRole('link', { name: 'Record settlement' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('link', { name: 'Add settlement' })).not.toBeInTheDocument();
         expect(screen.queryByText('Read-only financial view')).not.toBeInTheDocument();
         settlementRoute('/edit', created.key); search += "&maxRevision=0000000000000001"; view.rerender(page());
         expect(screen.queryByRole('textbox', { name: 'Amount (€)' })).not.toBeInTheDocument();
@@ -1253,7 +1260,7 @@ describe('P5.4 Settlement boundaries and recovery', () => {
         expect(within(ledger).getByRole('link')).toHaveTextContent('€5.00');
         balanceRoute(); view.rerender(page());
         expect(await screen.findByRole('link', { name: 'View settlements' })).toHaveAttribute('href', `/app/groups/view/settlements?id=${GROUP}`);
-        expect(screen.getByRole('link', { name: 'Record settlement' })).toHaveAttribute('href', `/app/groups/view/settlements/new?id=${GROUP}`);
+        expect(screen.getByRole('link', { name: 'Add settlement' })).toHaveAttribute('href', `/app/groups/view/settlements/new?id=${GROUP}`);
     });
     it('does not resubmit a lost creation acknowledgment until the current ledger is explicitly reviewed', async () => {
         settlementRoute('/new'); render(page()); const user = userEvent.setup();

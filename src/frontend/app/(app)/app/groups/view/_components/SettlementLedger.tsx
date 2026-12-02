@@ -2,7 +2,7 @@
 import { Button, Card, Group, Paper, Stack, Text, TextInput, Title, VisuallyHidden } from '@mantine/core';
 import { ArrowRightIcon, CaretRightIcon, MagnifyingGlassIcon, PlusIcon } from '@phosphor-icons/react';
 import Link from 'next/link';
-import { useCallback, useState } from 'react';
+import { useCallback, useState, type ReactNode } from 'react';
 import { useFinanceApi } from '@/app/use-finance-api';
 import { assertUniqueBy } from '@/lib/collections';
 import { writeEligibility } from '@/core/finance/financial-capabilities';
@@ -31,12 +31,11 @@ function SettlementLedgerContent({ data, reload }: { data: SettlementList; reloa
     const context = useFinancialReadContext();
     const eligibility = writeEligibility(context, data.state, data.actors, caller, 'settlement');
     return <Stack gap="md"><VisuallyHidden component="h2">Settlements</VisuallyHidden><WriteEligibilityNotice eligibility={eligibility} onRetry={reload} />
-        {eligibility === 'eligible' && <Group justify="flex-end"><Button component={Link} href={settlementCreateHref(context.groupId)} leftSection={<PlusIcon aria-hidden />}>Record settlement</Button></Group>}
-        <SettlementRecords data={data} searchable />
+        <SettlementRecords data={data} searchable action={eligibility === 'eligible' ? <Button component={Link} href={settlementCreateHref(context.groupId)} leftSection={<PlusIcon aria-hidden />}>Add settlement</Button> : undefined} />
     </Stack>;
 }
 /** Also used to inspect the authoritative ledger after an uncertain creation. */
-export function SettlementRecords({ data, searchable = false }: { data: SettlementList; searchable?: boolean }) {
+export function SettlementRecords({ data, searchable = false, action }: { data: SettlementList; searchable?: boolean; action?: ReactNode }) {
     const context = useFinancialReadContext();
     const caller = useFinanceCaller();
     const identities = useFinanceIdentities(data.actors.map(actor => actor.userId), caller);
@@ -46,8 +45,8 @@ export function SettlementRecords({ data, searchable = false }: { data: Settleme
     const query = search.trim().toLocaleLowerCase();
     const items = data.items.filter(item => [item.senderId, item.recipientId, item.change.actorId].some(id => userDisplayLabel(identities.values.get(id)).toLocaleLowerCase().includes(query)));
     function identity(id: string) { return <CompactUserIdentity userId={id} profile={identities.values.get(id)} own={id === caller} status={status.get(id) === 'inactive' ? 'Left' : undefined} />; }
-    return <Stack gap="sm">
-        {searchable && data.items.length > 0 && <TextInput aria-label="Search settlements" placeholder="Search by participant name" leftSection={<MagnifyingGlassIcon aria-hidden />} value={search} onChange={event => setSearch(event.currentTarget.value)} />}
+    return <Stack gap="md">
+        {((searchable && data.items.length > 0) || action) && <Group align="center" wrap="wrap" justify="flex-end">{searchable && data.items.length > 0 && <TextInput flex="1 1 14rem" aria-label="Search settlements" placeholder="Search by participant name" leftSection={<MagnifyingGlassIcon aria-hidden />} value={search} onChange={event => setSearch(event.currentTarget.value)} />}{action}</Group>}
         {data.items.length === 0 ? <Card padding="lg"><Title order={3} size="h4">No settlements yet</Title><Text c="dimmed" size="sm">Reported transfers will appear here.</Text></Card>
             : items.length === 0 ? <Text role="status" c="dimmed">No settlements match your search.</Text>
             : <Paper withBorder radius="md" className={`${listStyles.results} ${styles.ledger}`}><div aria-hidden="true" className={`${listStyles.header} ${styles.ledgerHeader}`}><span>Transfer</span><span className={styles.ledgerAmount}>Amount</span></div>
