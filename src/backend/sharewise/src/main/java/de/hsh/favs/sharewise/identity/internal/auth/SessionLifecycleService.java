@@ -7,6 +7,7 @@ import de.hsh.favs.sharewise.identity.internal.auth.session.SessionLifecycleStor
 import de.hsh.favs.sharewise.identity.internal.auth.session.SessionPolicy;
 import de.hsh.favs.sharewise.identity.internal.auth.token.AccessTokenIssuer;
 import de.hsh.favs.sharewise.identity.internal.auth.token.IssuedAccessToken;
+import de.hsh.favs.sharewise.shared.infra.identifiers.UuidV7Generator;
 import de.hsh.favs.sharewise.shared.infra.security.ApplicationToken;
 import de.hsh.favs.sharewise.shared.infra.security.ApplicationTokenGenerator;
 import de.hsh.favs.sharewise.shared.infra.security.ApplicationTokenParser;
@@ -33,6 +34,7 @@ public final class SessionLifecycleService {
     private final Transactions transactions;
     private final SessionLifecycleStore sessions;
     private final RefreshTokenStore refreshTokens;
+    private final UuidV7Generator identifiers;
     private final ApplicationTokenGenerator credentials;
     private final ApplicationTokenParser tokenParser;
     private final SessionPolicy policy;
@@ -44,7 +46,8 @@ public final class SessionLifecycleService {
      *
      * @param transactions executes each lifecycle decision in a single transaction segment
      * @param sessions persistence operations serialized by the owning session row
-     * @param refreshTokens allocates and stores replacement refresh generations
+     * @param refreshTokens stores replacement refresh generations
+     * @param identifiers generates non-secret UUIDv7 selectors
      * @param credentials generates high-entropy refresh bearer credentials
      * @param tokenParser parses untrusted opaque refresh tokens
      * @param policy bounds idle, absolute, and access-token lifetimes
@@ -52,11 +55,13 @@ public final class SessionLifecycleService {
      * @param clock authoritative server-side time source
      */
     public SessionLifecycleService(Transactions transactions, SessionLifecycleStore sessions,
-            RefreshTokenStore refreshTokens, ApplicationTokenGenerator credentials, ApplicationTokenParser tokenParser,
+            RefreshTokenStore refreshTokens, UuidV7Generator identifiers, ApplicationTokenGenerator credentials,
+            ApplicationTokenParser tokenParser,
             SessionPolicy policy, AccessTokenIssuer accessTokens, Clock clock) {
         this.transactions = Objects.requireNonNull(transactions, "transactions");
         this.sessions = Objects.requireNonNull(sessions, "sessions");
         this.refreshTokens = Objects.requireNonNull(refreshTokens, "refreshTokens");
+        this.identifiers = Objects.requireNonNull(identifiers, "identifiers");
         this.credentials = Objects.requireNonNull(credentials, "credentials");
         this.tokenParser = Objects.requireNonNull(tokenParser, "tokenParser");
         this.policy = Objects.requireNonNull(policy, "policy");
@@ -110,7 +115,7 @@ public final class SessionLifecycleService {
             // All three writes and signing execute in one segment; errors roll back everything.
             sessions.consume(match.token().id(), now);
             sessions.extendIdle(session.id(), nextDeadlines.idleExpiresAt());
-            UUID successorId = refreshTokens.newTokenId();
+            UUID successorId = identifiers.generate();
             ApplicationTokenGenerator.GeneratedToken successor = credentials.generate(successorId);
             refreshTokens.insert(new RefreshTokenRecord(successorId, session.id(),
                     successor.verifierHash(), now, null));

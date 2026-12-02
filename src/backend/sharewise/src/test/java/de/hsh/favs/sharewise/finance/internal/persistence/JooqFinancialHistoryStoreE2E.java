@@ -1,5 +1,6 @@
 package de.hsh.favs.sharewise.finance.internal.persistence;
 
+import de.hsh.favs.sharewise.shared.infra.identifiers.UuidV7Generator;
 import static de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Allocations.ALLOCATIONS;
 import static de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.ChangeRecords.CHANGE_RECORDS;
 import static de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Expenses.EXPENSES;
@@ -33,6 +34,7 @@ import de.hsh.favs.sharewise.testsupport.postgres.JooqStatementCapture.Captured;
 import de.hsh.favs.sharewise.testsupport.postgres.ProductionEntityScanConfiguration;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -51,6 +53,8 @@ import org.springframework.dao.DataIntegrityViolationException;
  */
 @Tag("e2e")
 class JooqFinancialHistoryStoreE2E extends E2ETestBase {
+
+    private static final UuidV7Generator IDENTIFIERS = new UuidV7Generator(Clock.systemUTC());
 
     /** One committed group's history and head, compared as a whole. */
     private record Committed(long revision, int versions, int allocations, int journalEntries) {
@@ -215,7 +219,7 @@ class JooqFinancialHistoryStoreE2E extends E2ETestBase {
     /** Lock, allocate and append a new two-share expense; returns its key. */
     private static UUID appendCreate(Stores stores, Seeded group) {
         FinancialGroup advanced = advance(stores, group);
-        UUID key = stores.history().newExpenseKey();
+        UUID key = IDENTIFIERS.generate();
         stores.history().append(advanced, group.payer(),
                 new ExpenseChange(version(group, advanced, key), ChangeKind.CREATE));
         return key;

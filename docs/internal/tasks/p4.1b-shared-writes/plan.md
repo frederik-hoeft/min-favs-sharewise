@@ -9,7 +9,7 @@
 - [ ] Task branch `task/p4.1b-shared-writes` updated from the current `main` before merge.
 - [ ] Validation: `./mvnw clean verify` in the dev container against PostgreSQL 18 and a green GitLab pipeline.
 
-The task adds no migration and no generated source. It is delivered in two reviewable steps.
+The task adds no migration and no generated source. The original A/B implementation is followed by two task-owner-approved review-fix patches C1 and C2. The supplied PR #50 head is `0a2ea36e597d7c97f3e41fde204c4c97922e7904`. Review both patches and run real PostgreSQL verification, CI and relevant deployment smoke before merge; no acceptance or merge is implied.
 
 ```mermaid
 flowchart LR
@@ -21,7 +21,7 @@ flowchart LR
 **Scope:** HIS-V01–V07, HIS-P01–P08, HIS-T01–T13.
 
 - [ ] Package `finance.internal.history`: `SplitStrategy`, `ChangeKind`, `ExpenseVersion` over P3.3's `Allocation` (invariants, canonical share order, `tombstoneAt`), sealed `FinancialChange` with `ExpenseChange`, and the port `FinancialHistoryStore`.
-- [ ] Adapter `finance.internal.persistence.JooqFinancialHistoryStore` (`@Repository @Scope("operation")`, `JooqAccess`): `newExpenseKey` via `uuidv7()`, `latestExpenseVersion` as two plain reads, `append` as snapshot check, one read of root revision and key lifecycle, version insert, allocation inserts of at most 4096 rows, journal insert. No transaction control, no revision update.
+- [ ] Adapter `finance.internal.persistence.JooqFinancialHistoryStore` (`@Repository @Scope("operation")`, `JooqAccess`): application-generated keys (C1 supersedes the original `newExpenseKey` contract), `latestExpenseVersion` as two plain reads, `append` as snapshot check, one read of root revision and key lifecycle, version insert, allocation inserts of at most 4096 rows, journal insert. No transaction control, no revision update.
 - [ ] `ExpenseVersionTests` (Unit), `JooqFinancialHistoryStoreIT` (rollback-only segment), `JooqFinancialHistoryStoreE2E` (real commits on a disposable database, committed state observed on independent connections, statement capture).
 - [ ] Run `./mvnw clean verify` and `git diff --check`.
 
@@ -36,11 +36,25 @@ flowchart LR
 
 **Suggested commit:** `P4.1b-B: Document shared Finance history persistence`
 
+## Phase C1 - Shared UUIDv7 generation
+
+Replace UUID-only queries for Expense logical keys and IAM refresh selectors with a shared application generator. Preserve invitation wall-clock material, database insert defaults, independent bearer secrets, history lifecycle checks and transaction ownership. Verify RFC layout, boundaries, concurrency, DI and IAM workflows. Update P4.2's D6 handoff without editing its WIP branch.
+
+**Suggested commit:** `P4.1b-C1: Eliminate standalone UUIDv7 allocation queries`
+
+**Agent checkpoint:** Supplied archive reconstructed to exact PR #50 tree `b1b9f6317b808c1ae15f39941ab35f831f23694c`; Maven cache, JDK/Maven archives and Maven descriptors matched the supplied manifests. Baseline `mvn -B -ntp -o -Punit-tests clean verify` passed 630 tests; C1 passed 635, including UUID bit layout, invalid timestamps, clock rollback, concurrent same-millisecond generation, singleton wiring and module structure. Test compilation includes the PostgreSQL fixtures. Self-review: use the existing adjustable test clock; do not publish another unqualified Clock bean; remove the now-obsolete persistence-level UUID test and replace it with shared infrastructure coverage. Only the invitation UUID/wall-clock query remains among explicit production UUIDv7 projections. Finance has no production generator consumer yet; P4.2 adds its explicit named-interface dependency with its creation service. PostgreSQL Integration/E2E, smoke, independent re-review and downstream handoff acceptance remain open (no PostgreSQL server or container runtime available here).
+
+## Phase C2 - Latest-version multiset projection
+
+Use generated inverse composite-FK navigation and a typed nested allocation projection. Preserve complete latest versions including tombstones, test exact group/key/revision correlation and capture the one-statement read. Reconcile statement budgets and persistence documentation.
+
+**Suggested commit:** `P4.1b-C2: Project expense versions using jOOQ multisets`
+
 ## Coordination
 
 | Topic | Agreement |
 | --- | --- |
-| P4.2 gate | P4.2 updates from `main` after this merge, replaces its own `SplitStrategy` with `finance.internal.history.SplitStrategy`, and builds its services on `FinancialHistoryStore`. Its correction and removal read `latestExpenseVersion` after `lockExisting` and append after `advanceRevision`; removal uses `tombstoneAt`. |
+| P4.2 gate | P4.2 updates from `main` after this merge, injects `UuidV7Generator` (declare `shared::identifiers`) instead of requesting a key from `FinancialHistoryStore`, reconciles D6 and statement budgets, replaces its own `SplitStrategy` with `finance.internal.history.SplitStrategy`, and builds its services on `FinancialHistoryStore`. Its correction and removal read `latestExpenseVersion` after `lockExisting` and append after `advanceRevision`; removal uses `tombstoneAt`. |
 | P4.2a bounds migration | This task adds no migration. Its tests use amounts of at most `2147483647`, so they stay valid after P4.2's `payment_minor` domains. |
 | Test fixtures | P4.1b keeps its committed-state helpers local to its E2E test; P4.2 extends `FinanceTestFixture` without conflicts. |
 | Statement budgets | `append` adds one read before its inserts; `latestExpenseVersion` uses two reads. P4.2's capture tests count them. |

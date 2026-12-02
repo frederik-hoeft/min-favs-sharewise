@@ -19,6 +19,7 @@ import de.hsh.favs.sharewise.identity.internal.auth.session.SessionPolicy;
 import de.hsh.favs.sharewise.identity.internal.auth.session.SessionStore;
 import de.hsh.favs.sharewise.identity.internal.auth.token.AccessTokenIssuer;
 import de.hsh.favs.sharewise.identity.internal.auth.token.IssuedAccessToken;
+import de.hsh.favs.sharewise.shared.infra.identifiers.UuidV7Generator;
 import de.hsh.favs.sharewise.shared.infra.security.ApplicationTokenGenerator;
 import de.hsh.favs.sharewise.shared.infra.transactions.TransactionDecision;
 import de.hsh.favs.sharewise.shared.infra.transactions.TransactionOutcome;
@@ -256,7 +257,7 @@ class IamAuthenticationIT extends IntegrationTestBase {
 
     private static InitialAuthentication initialAuthentication(IntegrationTestScope scope, AccessTokenIssuer issuer) {
         return new InitialAuthentication(scope.resolve(SessionStore.class),
-                scope.resolve(RefreshTokenStore.class), new ApplicationTokenGenerator(),
+                scope.resolve(RefreshTokenStore.class), new UuidV7Generator(CLOCK), new ApplicationTokenGenerator(),
                 SessionPolicy.initial(), issuer);
     }
 

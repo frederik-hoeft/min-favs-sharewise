@@ -56,11 +56,6 @@ class JooqFinancialHistoryStore implements FinancialHistoryStore {
     }
 
     @Override
-    public UUID newExpenseKey() {
-        return database.dsl().select(DSL.function("uuidv7", UUID.class)).fetchSingle().value1();
-    }
-
-    @Override
     public Optional<ExpenseVersion> latestExpenseVersion(UUID groupId, UUID key) {
         Objects.requireNonNull(groupId, "groupId");
         Objects.requireNonNull(key, "key");
