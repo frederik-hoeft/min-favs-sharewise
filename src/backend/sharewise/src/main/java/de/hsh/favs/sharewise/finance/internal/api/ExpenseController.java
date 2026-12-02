@@ -28,6 +28,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.util.UriComponentsBuilder;
 
 /**
  * Creation, correction and removal of expenses.
@@ -87,9 +88,10 @@ final class ExpenseController {
             .body(ExpenseMutationResult.of(expense)), ExpenseProblems::response);
     }
 
-    /** The expense resource that P4.3a makes readable. */
+    /** The expense resource that P4.3a makes readable, derived from this controller's route. */
     private static URI location(CommittedExpense expense) {
-        return URI.create("/api/finance/v1/groups/" + expense.groupId() + "/expenses/" + expense.key());
+        return UriComponentsBuilder.fromPath(EXPENSES).pathSegment("{expenseKey}")
+            .buildAndExpand(expense.groupId(), expense.key()).toUri();
     }
 
     private static <T> T valid(Result<T, ValidationErrors> command) {
