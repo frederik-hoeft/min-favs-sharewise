@@ -25,6 +25,17 @@ class ExpenseVersionTests {
     private static final UUID FOURTH = UUID.fromString("00000000-0000-7000-8000-00000000000d");
 
     @Test
+    void canonicalSharesUseUnsignedUuidOrderAcrossSignedBoundaries() {
+        UUID low = new UUID(0, 0);
+        UUID high = new UUID(Long.MIN_VALUE, 0);
+        UUID lowHalfHigh = new UUID(0, Long.MIN_VALUE);
+        List<Allocation> expected = List.of(share(low, 3), share(lowHalfHigh, 2), share(high, 5));
+        ExpenseVersion value = version(10, false, List.of(share(high, 5), share(lowHalfHigh, 2), share(low, 3)));
+        assertEquals(expected, value.shares());
+        assertEquals(expected, value.tombstoneAt(new FinancialRevision(2)).shares());
+    }
+
+    @Test
     void keepsSharesInCanonicalParticipantOrderAndImmutable() {
         List<Allocation> input = new ArrayList<>(List.of(share(THIRD, 0), share(FIRST, 7), share(SECOND, 3)));
         ExpenseVersion version = version(10, false, input);

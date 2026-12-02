@@ -116,7 +116,7 @@ class ApplicationModuleStructureTests {
     void financePublishesNoApiAndConsumesOnlyGroupEventsAndItsSharedContracts() {
         ApplicationModule finance = modules.getModuleByName("finance")
                 .orElseThrow(() -> new AssertionError("module 'finance' must exist"));
-        assertEquals(List.of("groups::events", "shared::di", "shared::jooq", "shared::result", "shared::transactions"),
+        assertEquals(List.of("groups::events", "shared::di", "shared::identifiers", "shared::jooq", "shared::result", "shared::transactions"),
                 ApplicationModuleInformation.of(finance.getBasePackage()).getDeclaredDependencies(),
                 "finance may consume only Group integration events (P3.2b) and its declared shared contracts");
         assertEquals(List.of(), ModulePublications.publishedTypesDirectlyIn(modules,

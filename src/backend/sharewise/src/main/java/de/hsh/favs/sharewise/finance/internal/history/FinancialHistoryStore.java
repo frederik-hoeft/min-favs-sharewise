@@ -11,8 +11,9 @@ import java.util.UUID;
  * segment and never advances a financial revision; the caller locks the root, decides business
  * admission, allocates exactly one revision with
  * {@link de.hsh.favs.sharewise.finance.internal.group.FinancialGroupStore#advanceRevision} and
- * owns the transaction outcome. Rolling the segment back leaves no version, allocation, journal
- * entry or revision increment.
+ * owns the transaction outcome. Confirmed rollback leaves no version, allocation, journal
+ * entry or revision increment from the attempt. A failed commit may have an uncertain outcome;
+ * an exception alone does not establish rollback or permit revision reuse.
  *
  * <p>Failures propagate through Spring's repository exception translation: the adapter's
  * {@code IllegalArgumentException} or {@code IllegalStateException} reaches callers as
@@ -38,8 +39,9 @@ public interface FinancialHistoryStore {
      * Append one change at the revision just allocated for it, together with its single journal entry
      * recorded for {@code actorId}. {@code advanced} must be the snapshot returned by
      * {@code advanceRevision} in this segment; the change's group and revision must match it, and the
-     * stored root must still be at that revision, so history is never written at a coordinate the
-     * root has not allocated. The store does not verify the lock itself.
+     * stored root must still be at that revision. This checks coordinate consistency, not snapshot
+     * provenance: the caller owns the root lock and exactly-once allocation in this segment.
+     * The journal primary key rejects an occupied group revision across all subjects.
      *
      * <p>For an {@link ExpenseChange}, one call persists the complete version, all its shares and
      * the journal entry, or fails. The store also enforces the key lifecycle under the caller's root

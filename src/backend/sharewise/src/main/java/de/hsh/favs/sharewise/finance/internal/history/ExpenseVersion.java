@@ -3,6 +3,7 @@ package de.hsh.favs.sharewise.finance.internal.history;
 import de.hsh.favs.sharewise.finance.internal.accounting.Allocation;
 import de.hsh.favs.sharewise.finance.internal.accounting.ExpenseAmount;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
+import de.hsh.favs.sharewise.shared.infra.identifiers.UuidComparators;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -16,8 +17,8 @@ import java.util.UUID;
  * <p>The constructor enforces the cross-row invariants the schema leaves to the shared write
  * capability: at least one share, distinct participants and shares summing to a positive total.
  * A violation is a programming or data-contract error and throws {@code IllegalArgumentException}.
- * Shares are kept in a canonical order by participant ID, so a version read back equals the one
- * appended. Name and description are stored texts: they are not validated against the input
+ * Shares are kept in canonical lowercase UUID lexical order by participant ID, so a version
+ * read back equals the one appended. Name and description are stored texts: they are not validated against the input
  * policy here, so a later policy change can never make an old version unreadable. The
  * description is {@code null} when absent.
  */
@@ -25,7 +26,8 @@ public record ExpenseVersion(UUID groupId, UUID key, FinancialRevision revision,
         String description, ExpenseAmount total, SplitStrategy splitStrategy, boolean deleted,
         List<Allocation> shares) {
 
-    private static final Comparator<Allocation> BY_PARTICIPANT = Comparator.comparing(Allocation::participantId);
+    private static final Comparator<Allocation> BY_PARTICIPANT =
+            Comparator.comparing(Allocation::participantId, UuidComparators.CANONICAL);
 
     public ExpenseVersion {
         Objects.requireNonNull(groupId, "groupId");

@@ -5,7 +5,7 @@
  * and publishes no Java API.
  */
 @ApplicationModule(allowedDependencies = {
-    "groups::events", "shared::di", "shared::jooq", "shared::result", "shared::transactions"})
+    "groups::events", "shared::di", "shared::identifiers", "shared::jooq", "shared::result", "shared::transactions"})
 package de.hsh.favs.sharewise.finance;
 
 import org.springframework.modulith.ApplicationModule;

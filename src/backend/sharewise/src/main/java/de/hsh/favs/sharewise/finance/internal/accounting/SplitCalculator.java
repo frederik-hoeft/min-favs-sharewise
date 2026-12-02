@@ -1,9 +1,9 @@
 package de.hsh.favs.sharewise.finance.internal.accounting;
 
+import de.hsh.favs.sharewise.shared.infra.identifiers.UuidComparators;
 import de.hsh.favs.sharewise.shared.result.Result;
 import java.math.BigInteger;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -26,7 +26,7 @@ public final class SplitCalculator {
         if (unique.isEmpty() || unique.size() != participants.size() || unique.contains(null)) {
             return Result.err(SplitIssue.INVALID_PARTICIPANTS);
         }
-        List<UUID> sorted = unique.stream().sorted(Comparator.comparing(UUID::toString)).toList();
+        List<UUID> sorted = unique.stream().sorted(UuidComparators.CANONICAL).toList();
         return switch (configuration) {
             case SplitConfiguration.Equal ignored -> Result.ok(equal(total, sorted));
             case SplitConfiguration.Fixed fixed -> fixed(total, sorted, unique, fixed.allocations());
