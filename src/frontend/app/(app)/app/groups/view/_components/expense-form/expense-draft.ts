@@ -1,6 +1,5 @@
 import { assertUniqueBy } from '@/lib/collections';
-import { EUR, Money } from '@/core/finance/money';
-import { ExpenseAmount, MAX_EXPENSE_MINOR } from '@/core/finance/expense-amount';
+import { parseAmount, TOTAL_AMOUNT_ERROR, SHARE_AMOUNT_ERROR } from '../amount-input';
 import { calculateSplit } from '@/core/finance/splitting';
 import type { Allocation, AllocationCandidate, SplitConfiguration, ActorRef, ExpenseInput, ExpenseDetail } from '@/core/finance/models';
 import { validateExpenseMetadata } from '@/core/finance/metadata-validation';
@@ -31,12 +30,6 @@ export function eligibleParticipants(actors: readonly ActorRef[], preceding?: Ex
     const retained = new Set(preceding?.expense.allocations.map(a => a.participantId));
     return actors.filter(a => a.status === 'active' || retained.has(a.userId));
 }
-export function parseAmount(text: string, positive = false): Money | null {
-    try { const money = EUR.parse(text); return (!positive || money.amountMinor > BigInt(0)) && ExpenseAmount.tryFromMoney(money) ? money : null; } catch { return null; }
-}
-const MAX_EXPENSE_LABEL = new Money(MAX_EXPENSE_MINOR).toString();
-export const TOTAL_AMOUNT_ERROR = `Enter a positive amount up to ${MAX_EXPENSE_LABEL} with at most two decimal places.`;
-export const SHARE_AMOUNT_ERROR = `Enter a nonnegative amount up to ${MAX_EXPENSE_LABEL} with at most two decimal places.`;
 
 export type DraftErrors = Partial<Record<'name' | 'description' | 'total' | 'participants' | 'strategy' | 'split' | 'form', string>> & { shares?: Readonly<Record<string, string>> };
 export function validateDraft(draft: ExpenseDraft, eligible: readonly ActorRef[], through: 0 | 1 | 2): DraftErrors {

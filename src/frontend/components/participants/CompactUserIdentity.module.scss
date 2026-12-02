@@ -7,30 +7,24 @@
   vertical-align: middle;
 }
 
-.name {
-  display: inline-flex;
-  min-width: 0;
-  gap: 0.125rem;
-}
-
-.own {
-  flex-shrink: 0;
-  white-space: nowrap;
-}
-
-.name > bdi, .identifier, .detail {
+.detail {
   min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  color: var(--sw-muted);
+}
+
+.collision {
+  flex-wrap: wrap;
 }
 
 .identifier {
-  flex-shrink: 0;
-  max-width: 65%;
-  font-variant-numeric: tabular-nums;
-}
-
-.detail {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
   color: var(--sw-muted);
+  font-variant-numeric: tabular-nums;
 }

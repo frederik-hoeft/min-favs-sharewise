@@ -73,7 +73,7 @@ describe("Application route shell", () => {
     const { fetchImpl } = renderApp(<GroupsOverview />);
     const navigation = screen.getByRole("navigation", { name: "Workspace navigation" });
     const list = await screen.findByRole("list", { name: "Your groups" });
-    expect(within(navigation).getByRole("link", { name: "Flat share" })).toHaveAttribute("href", `/app/groups/view?id=${GROUP_ID}`);
+    expect(within(navigation).getByRole("link", { name: "Flat share" })).toHaveAttribute("href", `/app/groups/view?id=${GROUP_ID}&entry=1`);
     expect(within(list).getByRole("link", { name: "Flat share" })).toBeInTheDocument();
     await userEvent.setup().type(screen.getByRole("textbox", { name: "Search groups" }), "nonexistent");
     expect(screen.getByText("No groups match your search.")).toBeInTheDocument();

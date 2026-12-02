@@ -16,7 +16,7 @@ export interface UserIdentityProps {
   wrapName?: boolean;
 }
 
-/** Use the same contextual secondary ID in a list and the corresponding confirmation. */
+/** Short visible IDs by default; consequential contexts supply a collision-resolved identifier. */
 export function UserIdentity({ userId, profile, secondaryId = shortUserId(userId), own = false, showSecondaryId = true, nameAccessory, identifierAccessory, wrapName = false }: UserIdentityProps) {
   const name = profile?.status === 'resolved' || profile?.status === 'unavailable' ? profile.displayName : undefined;
   const identifier = <Text size="xs" c="dimmed" className={styles.identifier} title={userId}><bdi dir="ltr">{secondaryId}</bdi></Text>;

@@ -137,8 +137,8 @@ class JooqFinancialHistoryStore implements FinancialHistoryStore {
     }
 
     /**
-     * One read under the caller's root lock: the root must still be at the advanced revision (so history
-     * is never written at a coordinate the root does not have), and the key must follow its lifecycle:
+     * One read under the caller's root lock: the root must still be at the supplied revision (coordinate
+     * consistency, not proof of allocation in this segment), and the key must follow its lifecycle:
      * create a new key, or follow its latest live version.
      */
     private static void requireLifecycle(DSLContext db, ExpenseVersion version, ChangeKind kind) {

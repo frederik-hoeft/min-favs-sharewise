@@ -5,7 +5,7 @@ import { CaretRightIcon, MagnifyingGlassIcon, PlusIcon, UsersThreeIcon } from "@
 import Link from "next/link";
 import { useState } from "react";
 import type { GroupSummary } from "@/core/groups";
-import { groupRoutes, groupViewHref } from "../../_components/app-routes";
+import { groupRoutes, groupEntryHref } from "../../_components/app-routes";
 import { memberCountLabel } from "./group-format";
 import { GroupLoadingState, GroupProblemState } from "./GroupProblemState";
 import { GroupAvatar } from "./GroupAvatar";
@@ -62,7 +62,7 @@ function GroupResults({ groups }: { groups: ReadonlyArray<GroupSummary> }) {
       <div className={styles.header} aria-hidden="true"><span>Group name</span><span>Members</span></div>
       <ul className={styles.list} aria-label="Your groups">
         {matches.map((group) => <li key={group.id}>
-          <Link className={styles.row} href={groupViewHref(group.id)} aria-label={group.name} aria-describedby={`group-count-${group.id}`}>
+          <Link className={styles.row} href={groupEntryHref(group.id)} aria-label={group.name} aria-describedby={`group-count-${group.id}`}>
             <GroupAvatar />
             <Text fw={600} truncate title={group.name}>{group.name}</Text>
             <Text id={`group-count-${group.id}`} size="sm" c="dimmed" className={styles.count}>{memberCountLabel(group.memberCount)}</Text>

@@ -1,53 +1,38 @@
 'use client';
-import { assertUniqueBy } from '@/lib/collections';
-import { Card, Group, Stack, Text, Timeline, Title, VisuallyHidden } from '@mantine/core';
-import { ClockCounterClockwiseIcon, PencilSimpleIcon, PlusCircleIcon, TrashIcon } from '@phosphor-icons/react';
+import { Anchor, Stack, VisuallyHidden } from '@mantine/core';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { useCallback } from 'react';
 import { useFinanceApi } from '@/app/use-finance-api';
-import type { JournalEntry, JournalView } from '@/core/finance/models';
-import { useFinanceIdentities } from './FinanceIdentity';
-import { CompactUserIdentity } from '@/components/participants/CompactUserIdentity';
-import { useFinanceCaller, useFinancialReadContext } from './finance-context';
+import { useFinancialReadContext } from './finance-context';
 import { FinanceFailure, FinanceLoading } from './FinanceResourceState';
 import { useFinanceResource } from './use-finance-resource';
-import styles from './finance.module.scss';
+import { JournalTimeline } from './JournalTimeline';
+import { useHistoricalJournal } from './FinancialWorkspace';
+import { historyHref, parseEntityHistory } from '@/lib/navigation/group-routes';
+import type { EntityHistorySelection, JournalView } from '@/core/finance/models';
+import type { Resource } from '@/lib/hooks/use-resource';
+import type { FinanceProblem } from '@/core/finance/finance-problems';
 
-const timestampFormat = new Intl.DateTimeFormat('en-US', { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
-function entryPresentation(entry: JournalEntry) {
-    if (entry.subject === 'group') return { title: 'Financial group', operation: `Group state changed to ${entry.newState}`, Icon: ClockCounterClockwiseIcon };
-    switch (entry.kind) {
-        case 'create': return { title: entry.expenseName, operation: 'Expense created', Icon: PlusCircleIcon };
-        case 'update': return { title: entry.expenseName, operation: 'Expense corrected', Icon: PencilSimpleIcon };
-        case 'delete': return { title: entry.expenseName, operation: 'Expense removed', Icon: TrashIcon };
-    }
-}
 export function FinancialHistory() {
+    const query = useSearchParams();
+    const selection = parseEntityHistory(query);
+    const shared = useHistoricalJournal();
+    const context = useFinancialReadContext();
+    return <Stack gap="md"><VisuallyHidden component="h2">History</VisuallyHidden>
+        {selection === null ? <FinanceFailure problem={{ kind: 'finance_invalid_revision' }} onRetry={() => {}} /> : selection ? <>
+            <Anchor component={Link} size="sm" href={historyHref(context.groupId, context.maxRevision)}>Back to financial history</Anchor>
+            <HistoryResource selection={selection} />
+        </> : shared ? <HistoryContent resource={shared} /> : <HistoryResource />}
+    </Stack>;
+}
+function HistoryResource({ selection }: { selection?: EntityHistorySelection }) {
     const context = useFinancialReadContext();
     const api = useFinanceApi();
-    const load = useCallback((signal: AbortSignal) => api.getHistory(context, signal), [api, context]);
-    const resource = useFinanceResource(load);
-    return <Stack gap="md"><VisuallyHidden component="h2">History</VisuallyHidden>
-        {resource.state.status === 'loading' ? <FinanceLoading label="Loading financial history…" /> : resource.state.status === 'failed' ? <FinanceFailure problem={resource.state.problem} onRetry={() => void resource.reload()} /> : <HistoryContent data={resource.state.data} />}
-    </Stack>;
+    const subject = selection?.subject, key = selection?.key;
+    const load = useCallback((signal: AbortSignal) => subject === 'expense' && key ? api.getExpenseHistory(context, key, signal) : subject === 'settlement' && key ? api.getSettlementHistory(context, key, signal) : api.getHistory(context, signal), [api, context, subject, key]);
+    return <HistoryContent resource={useFinanceResource(load)} entity={selection !== undefined} />;
 }
-function HistoryContent({ data }: { data: JournalView }) {
-    const caller = useFinanceCaller();
-    const identities = useFinanceIdentities(data.items.map(item => item.actorId), caller);
-    assertUniqueBy(data.items, item => item.revision.toString(), 'Financial history');
-    return <Stack gap="md">
-        <Text size="sm" c="dimmed">Committed financial changes · Financial revision {data.revision.toDecimalString()}</Text>
-        {data.items.length === 0 ? <Card padding="lg"><Title order={3} size="h4">No financial changes yet</Title><Text c="dimmed" size="sm">Committed financial changes will appear here.</Text></Card> : <Timeline role="list" aria-label="Financial changes" bulletSize={32} lineWidth={2}>
-            {data.items.map(entry => {
-                const { title, operation, Icon } = entryPresentation(entry);
-                return <Timeline.Item key={entry.revision.toString()} role="listitem" bullet={<Icon size={16} aria-hidden />}><Card padding="md">
-                    <Stack gap="xs" className={styles.historyEntry}>
-                        <Group justify="space-between" wrap="wrap" align="flex-start" gap="xs"><Text fw={650} className={styles.wrap}>{operation}</Text><Text size="xs" c="dimmed" className={styles.amount}>Revision {entry.revision.toDecimalString()}</Text></Group>
-                        <Text size="sm" className={styles.wrap}>{title}</Text>
-                        <Group justify="space-between" align="center" gap="xs" wrap="wrap"><CompactUserIdentity userId={entry.actorId} profile={identities.values.get(entry.actorId)} secondaryId={identities.secondaryIds.get(entry.actorId)} own={entry.actorId === caller} /><Text component="time" dateTime={entry.createdAt} size="xs" c="dimmed">{timestampFormat.format(new Date(entry.createdAt))}</Text></Group>
-                    </Stack>
-                </Card></Timeline.Item>;
-            })}
-        </Timeline>}
-        {identities.unavailable && <Text c="dimmed" size="xs">Some names are unavailable. Financial history is unaffected.</Text>}
-    </Stack>;
+function HistoryContent({ resource, entity = false }: { resource: Resource<JournalView, FinanceProblem>; entity?: boolean }) {
+    return resource.state.status === 'loading' ? <FinanceLoading label="Loading financial history…" /> : resource.state.status === 'failed' ? <FinanceFailure problem={resource.state.problem} onRetry={() => void resource.reload()} /> : <JournalTimeline data={resource.state.data} entity={entity} />;
 }

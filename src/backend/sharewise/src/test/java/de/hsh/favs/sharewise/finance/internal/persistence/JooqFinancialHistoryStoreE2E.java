@@ -3,7 +3,9 @@ package de.hsh.favs.sharewise.finance.internal.persistence;
 import static de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Allocations.ALLOCATIONS;
 import static de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.ChangeRecords.CHANGE_RECORDS;
 import static de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Expenses.EXPENSES;
+import static de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Groups.GROUPS;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -20,8 +22,12 @@ import de.hsh.favs.sharewise.finance.internal.history.ExpenseChange;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
 import de.hsh.favs.sharewise.finance.internal.history.FinancialHistoryStore;
 import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
-import de.hsh.favs.sharewise.shared.infra.identifiers.UuidV7Generator;
+import de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.ChangeSubject;
+import de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.GroupState;
+import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.ChangeRecordsRecord;
+import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.GroupsRecord;
 import de.hsh.favs.sharewise.shared.infra.di.ServiceScopeFactory;
+import de.hsh.favs.sharewise.shared.infra.identifiers.UuidV7Generator;
 import de.hsh.favs.sharewise.shared.infra.persistence.jooq.JooqAccess;
 import de.hsh.favs.sharewise.shared.infra.transactions.TransactionOutcome;
 import de.hsh.favs.sharewise.shared.infra.transactions.Transactions;
@@ -45,6 +51,7 @@ import org.jooq.SQLDialect;
 import org.jooq.impl.DSL;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.postgresql.util.PSQLException;
 import org.springframework.dao.DataIntegrityViolationException;
 
 /**
@@ -170,6 +177,67 @@ class JooqFinancialHistoryStoreE2E extends E2ETestBase {
             inSegment(fixture, (stores, db) -> TransactionOutcome.commit(appendCreate(stores, group)));
             assertEquals(new Committed(1, 1, 2, 1), committed(fixture, group.id()));
         });
+    }
+
+    @Test
+    void occupiedLifecycleRevisionRejectsExpenseAppendAndRollsBackPartialWrites() {
+        runFinanceTest(fixture -> {
+            Seeded group = seed(fixture);
+            // Seed a valid close/reopen prefix using the existing schema, not a second production writer.
+            IntegrationTestContext.seedCommitted(fixture.database(), connection -> {
+                DSLContext db = DSL.using(connection, SQLDialect.POSTGRES);
+                db.insertInto(CHANGE_RECORDS)
+                        .set(CHANGE_RECORDS.GROUP_ID, group.id())
+                        .set(CHANGE_RECORDS.REVISION, 1L)
+                        .set(CHANGE_RECORDS.SUBJECT, ChangeSubject.group)
+                        .set(CHANGE_RECORDS.KIND, de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.ChangeKind.update)
+                        .set(CHANGE_RECORDS.ACTOR_ID, group.payer())
+                        .set(CHANGE_RECORDS.NEW_STATE, GroupState.closed)
+                        .execute();
+                db.insertInto(CHANGE_RECORDS)
+                        .set(CHANGE_RECORDS.GROUP_ID, group.id())
+                        .set(CHANGE_RECORDS.REVISION, 2L)
+                        .set(CHANGE_RECORDS.SUBJECT, ChangeSubject.group)
+                        .set(CHANGE_RECORDS.KIND, de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.ChangeKind.update)
+                        .set(CHANGE_RECORDS.ACTOR_ID, group.payer())
+                        .set(CHANGE_RECORDS.NEW_STATE, GroupState.open)
+                        .execute();
+                db.update(GROUPS).set(GROUPS.CURRENT_REVISION, 2L).where(GROUPS.ID.eq(group.id())).execute();
+            });
+            GroupsRecord originalRoot = FinanceTestFixture.rootRow(fixture, group.id()).orElseThrow();
+            List<ChangeRecordsRecord> originalJournal = journal(fixture, group.id());
+            assertEquals(new Committed(2, 0, 0, 2), committed(fixture, group.id()));
+            UUID attemptedKey = IDENTIFIERS.generate();
+            DataIntegrityViolationException failure = assertThrows(DataIntegrityViolationException.class,
+                    () -> inSegment(fixture, (stores, db) -> {
+                        // Deliberately skip allocation: a matching current snapshot is not proof of allocation.
+                        FinancialGroup occupied = stores.roots().lockExisting(group.id()).group().orElseThrow();
+                        stores.history().append(occupied, group.payer(),
+                                new ExpenseChange(version(group, occupied, attemptedKey), ChangeKind.CREATE));
+                        return TransactionOutcome.commit(null);
+                    }));
+            PSQLException sql = assertInstanceOf(PSQLException.class, failure.getMostSpecificCause());
+            assertEquals("23505", sql.getSQLState());
+            assertEquals("change_records_pkey", sql.getServerErrorMessage().getConstraint());
+            assertEquals(new Committed(2, 0, 0, 2), committed(fixture, group.id()));
+            assertEquals(originalRoot, FinanceTestFixture.rootRow(fixture, group.id()).orElseThrow());
+            assertEquals(originalJournal, journal(fixture, group.id()));
+
+            UUID key = inSegment(fixture, (stores, db) -> TransactionOutcome.commit(appendCreate(stores, group)));
+            assertEquals(new Committed(3, 1, 2, 3), committed(fixture, group.id()));
+            assertEquals(3L, committedRevisionOf(fixture, group.id(), key));
+            List<ChangeRecordsRecord> after = journal(fixture, group.id());
+            // A jOOQ Result equals only another Result, so compare plain lists of the records.
+            assertEquals(List.copyOf(originalJournal), after.subList(0, 2));
+            assertEquals(ChangeSubject.expense, after.getLast().getSubject());
+            assertEquals(key, after.getLast().getExpenseKey());
+            assertEquals(3L, after.getLast().getRevision());
+        });
+    }
+
+    private static List<ChangeRecordsRecord> journal(IntegrationTestContext fixture, UUID groupId) {
+        return read(fixture, db -> db.selectFrom(CHANGE_RECORDS).where(CHANGE_RECORDS.GROUP_ID.eq(groupId))
+                .orderBy(CHANGE_RECORDS.REVISION).fetch());
     }
 
     @Test

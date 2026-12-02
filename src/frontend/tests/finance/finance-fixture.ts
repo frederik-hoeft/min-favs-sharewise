@@ -13,16 +13,20 @@ export const CHARLIE = '20000000-0000-4000-8000-000000000003';
 
 interface Share { participantId: string; amountMinor: number }
 interface Version {
-    key: string; revision: string; payerId: string; name: string; description: string | null;
+    key: string; revision: string; change: { revision: string; actorId: string; createdAt: string }; payerId: string; name: string; description: string | null;
     totalAmountMinor: number; splitStrategy: 'equal' | 'fixed'; participantCount: number; allocations: Share[];
     deleted: boolean;
 }
+interface SettlementVersion {
+    key: string; revision: string; change: Version['change']; senderId: string; recipientId: string; amountMinor: number; deleted: boolean;
+}
 type Entry = { revision: string; actorId: string; createdAt: string } & (
-    { subject: 'expense'; kind: 'create' | 'update' | 'delete'; expenseKey: string; expenseName: string } |
+    { subject: 'expense'; kind: 'create' | 'update' | 'delete'; expense: { key: string; name: string; payerId: string; totalAmountMinor: number } } |
+    { subject: 'settlement'; kind: 'create' | 'update' | 'delete'; settlement: { key: string; senderId: string; recipientId: string; amountMinor: number } } |
     { subject: 'group'; kind: 'update'; newState: FinancialState });
 interface Group {
     ready: boolean; head: bigint; states: { revision: bigint; state: FinancialState }[];
-    actors: Map<string, ActorRef['status']>; versions: Version[]; history: Entry[];
+    actors: Map<string, ActorRef['status']>; versions: Version[]; settlements: SettlementVersion[]; history: Entry[];
 }
 function json(value: unknown, status = 200): Response {
     return new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
@@ -47,9 +51,9 @@ function amount(value: unknown): Money {
     if (typeof value !== 'number' || !Number.isSafeInteger(value)) return invalid();
     return new Money(BigInt(value));
 }
-function publicVersion(v: Version) {
-    const { deleted: _deleted, ...result } = v;
-    void _deleted;
+function publicVersion<T extends { deleted: boolean; revision: string }>(v: T) {
+    const { deleted: _deleted, revision: _revision, ...result } = v;
+    void _deleted; void _revision;
     return result;
 }
 function summary(v: Version) {
@@ -57,10 +61,27 @@ function summary(v: Version) {
     void _allocations;
     return result;
 }
-function effective(group: Group, bound: bigint): Version[] {
-    const latest = new Map<string, Version>();
-    for (const v of group.versions) if (BigInt(`0x${v.revision}`) <= bound) latest.set(v.key, v);
+function effectiveVersions<T extends { key: string; revision: string; deleted: boolean }>(versions: readonly T[], bound: bigint): T[] {
+    const latest = new Map<string, T>();
+    for (const v of versions) if (BigInt(`0x${v.revision}`) <= bound) latest.set(v.key, v);
     return [...latest.values()].filter(v => !v.deleted).sort((a, b) => BigInt(`0x${a.revision}`) > BigInt(`0x${b.revision}`) ? -1 : 1);
+}
+function effective(group: Group, bound: bigint) { return effectiveVersions(group.versions, bound); }
+function netPositions(group: Group, bound: bigint, callerId: string) {
+    const values = new Map<string, bigint>();
+    for (const [id, status] of group.actors) if (status === 'active' || id === callerId) values.set(id, BigInt(0));
+    let total = BigInt(0);
+    const add = (id: string, delta: bigint) => values.set(id, (values.get(id) ?? BigInt(0)) + delta);
+    for (const v of effective(group, bound)) {
+        total += BigInt(v.totalAmountMinor);
+        add(v.payerId, BigInt(v.totalAmountMinor));
+        for (const a of v.allocations) add(a.participantId, -BigInt(a.amountMinor));
+    }
+    for (const v of effectiveVersions(group.settlements, bound)) {
+        add(v.senderId, BigInt(v.amountMinor));
+        add(v.recipientId, -BigInt(v.amountMinor));
+    }
+    return { values, total };
 }
 function refs(group: Group, ids?: ReadonlySet<string>): ActorRef[] {
     return [...group.actors].filter(([id]) => !ids || ids.has(id)).map(([userId, status]) => ({ userId, status }));
@@ -76,6 +97,8 @@ export class FinanceFixture {
     private nextKey = 1;
     callerId = ALICE;
     denied = false;
+    administrator = true;
+    authorityUnavailable = false;
     loseNextMutationResponse = false;
     readonly requests: { method: string; url: string; body: unknown }[] = [];
 
@@ -83,14 +106,14 @@ export class FinanceFixture {
 
     addGroup(id: string): void {
         this.groups.set(id, { ready: true, head: BigInt(0), states: [{ revision: BigInt(0), state: 'open' }],
-            actors: new Map([[ALICE, 'active'], [BOB, 'active'], [CHARLIE, 'active']]), versions: [], history: [] });
+            actors: new Map([[ALICE, 'active'], [BOB, 'active'], [CHARLIE, 'active']]), versions: [], settlements: [], history: [] });
     }
     private group(id: string): Group { const group = this.groups.get(id); if (!group) throw new Error('Unknown fixture group'); return group; }
     setReady(ready: boolean, id = GROUP): void { this.group(id).ready = ready; }
     setActor(actorId: string, status: ActorRef['status'] | null, id = GROUP): void {
         const group = this.group(id);
         const actors = group.actors;
-        if (status === null && group.versions.some(v => v.payerId === actorId || v.allocations.some(a => a.participantId === actorId))) {
+        if (status === null && (group.versions.some(v => v.payerId === actorId || v.allocations.some(a => a.participantId === actorId)) || group.settlements.some(v => v.senderId === actorId || v.recipientId === actorId))) {
             throw new Error('Replicated actors referenced by history must be retained');
         }
         if (status === null) actors.delete(actorId); else actors.set(actorId, status);
@@ -128,9 +151,9 @@ export class FinanceFixture {
     };
 
     private dispatch(url: URL, method: string, body: unknown): Response {
-        const match = /^\/api\/finance\/v1\/groups\/([^/]+)\/(expenses|actors|balances|history)(?:\/([^/]+))?$/.exec(url.pathname);
+        const match = /^\/api\/finance\/v1\/groups\/([^/]+)\/(expenses|settlements|actors|balances|history|transitions)(?:\/([^/]+)(\/history)?)?$/.exec(url.pathname);
         if (!match || this.denied || !this.groups.has(match[1])) return reject(404, 'group_not_found');
-        const [, groupId, resource, key] = match;
+        const [, groupId, resource, key, entityHistory] = match;
         const group = this.group(groupId);
         if (!group.ready) return reject(409, 'finance_group_not_ready');
         if (method === 'GET') {
@@ -143,18 +166,13 @@ export class FinanceFixture {
             const head = snapshot(groupId, group, bound);
             const items = effective(group, bound);
             if (resource === 'actors') return json({ ...head, items: refs(group) });
-            if (resource === 'history') return json({ ...head, items: group.history.filter(e => BigInt(`0x${e.revision}`) <= bound).reverse() });
+            if (resource === 'history' || entityHistory) {
+                const entries = group.history.filter(e => BigInt(`0x${e.revision}`) <= bound && (!entityHistory || (resource === 'expenses' && e.subject === 'expense' && e.expense.key === key) || (resource === 'settlements' && e.subject === 'settlement' && e.settlement.key === key))).reverse();
+                if (entityHistory && entries.length === 0) return reject(404, resource === 'settlements' ? 'finance_settlement_not_found' : 'finance_expense_not_found');
+                return json({ ...head, items: entries });
+            }
             if (resource === 'balances') {
-                const values = new Map<string, bigint>();
-                for (const [id, status] of group.actors) if (status === 'active' || id === this.callerId) values.set(id, BigInt(0));
-                let total = BigInt(0);
-                const add = (id: string, delta: bigint) => values.set(id, (values.get(id) ?? BigInt(0)) + delta);
-                for (const v of items) {
-                    const amount = BigInt(v.totalAmountMinor);
-                    total += amount;
-                    add(v.payerId, amount);
-                    for (const a of v.allocations) add(a.participantId, -BigInt(a.amountMinor));
-                }
+                const { values, total } = netPositions(group, bound, this.callerId);
                 let remaining = BigInt(0);
                 const balances = [...values].map(([userId, value]) => {
                     if (value > BigInt(0)) remaining += value;
@@ -162,16 +180,76 @@ export class FinanceFixture {
                 });
                 return json({ ...head, totalExpenses: { amountMinor: total.toString() }, remaining: { amountMinor: remaining.toString() }, items: balances });
             }
+            if (resource === 'settlements') {
+                const items = effectiveVersions(group.settlements, bound);
+                const ids = new Set([this.callerId]);
+                const add = (v: SettlementVersion) => { ids.add(v.senderId); ids.add(v.recipientId); ids.add(v.change.actorId); };
+                if (key) {
+                    const v = items.find(v => v.key === key);
+                    if (!v) return reject(404, 'finance_settlement_not_found');
+                    add(v);
+                    return json({ ...head, settlement: publicVersion(v), actors: refs(group, ids) });
+                }
+                items.forEach(add);
+                return json({ ...head, items: items.map(publicVersion), actors: refs(group, ids) });
+            }
             const ids = new Set([this.callerId]);
             if (key) {
                 const v = items.find(v => v.key === key);
                 if (!v) return reject(404, 'finance_expense_not_found');
-                ids.add(v.payerId);
+                ids.add(v.payerId); ids.add(v.change.actorId);
                 for (const a of v.allocations) ids.add(a.participantId);
                 return json({ ...head, expense: publicVersion(v), actors: refs(group, ids) });
             }
-            for (const v of items) ids.add(v.payerId);
+            for (const v of items) { ids.add(v.payerId); ids.add(v.change.actorId); }
             return json({ ...head, items: items.map(summary), actors: refs(group, ids) });
+        }
+        if (resource === 'transitions' && method === 'POST' && !key) {
+            this.requireActive(group, this.callerId);
+            if (!this.administrator) return reject(403, 'admin_required');
+            const input = object(body);
+            const target = input.newState;
+            if (target !== 'open' && target !== 'closed' && target !== 'archived') return invalid();
+            if (target === 'archived' && this.authorityUnavailable) return reject(503, 'finance_authority_unavailable');
+            const current = group.states.at(-1)!.state;
+            if (current === 'archived') return reject(409, 'finance_group_archived');
+            if (revision(input.expectedRevision) !== group.head) return reject(409, 'finance_group_revision_conflict');
+            if (target === current) return reject(409, 'finance_invalid_transition');
+            if (target === 'archived') {
+                const { values: positions } = netPositions(group, group.head, this.callerId);
+                if ([...positions.values()].some(value => value !== BigInt(0))) return reject(409, 'finance_group_unsettled');
+            }
+            if (group.head === MAX_REVISION) return reject(500, 'finance_aggregate_out_of_range');
+            this.setState(target, groupId);
+            if (this.loseNextMutationResponse) { this.loseNextMutationResponse = false; throw new Error('Simulated lost committed response'); }
+            return json(snapshot(groupId, group, group.head));
+        }
+        if (resource === 'settlements' && ['POST', 'PUT', 'DELETE'].includes(method) && (method === 'POST' ? key === undefined : key !== undefined)) {
+            if (group.states.at(-1)?.state === 'archived') return reject(409, 'finance_group_archived');
+            this.requireActive(group, this.callerId);
+            const existing = key ? effectiveVersions(group.settlements, group.head).find(v => v.key === key) : undefined;
+            if (key && !existing) return reject(404, 'finance_settlement_not_found');
+            const input = method === 'DELETE' ? undefined : object(body);
+            if (existing && existing.senderId !== this.callerId && existing.recipientId !== this.callerId) return reject(403, 'finance_settlement_party_required');
+            if (existing && revision(method === 'DELETE' ? url.searchParams.get('expectedRevision') : input?.expectedRevision, true) !== BigInt(`0x${existing.revision}`)) return reject(409, 'finance_settlement_version_conflict');
+            if (method === 'PUT' && ('senderId' in input! || 'recipientId' in input!)) return invalid();
+            const senderId = existing?.senderId ?? uuid(input?.senderId);
+            const recipientId = existing?.recipientId ?? uuid(input?.recipientId);
+            if (senderId === recipientId) return invalid();
+            if (senderId !== this.callerId && recipientId !== this.callerId) return reject(403, 'finance_settlement_party_required');
+            if (!group.actors.has(senderId) || !group.actors.has(recipientId)) return reject(409, 'finance_actor_not_ready');
+            const payment = method === 'DELETE' ? new Money(BigInt(existing!.amountMinor)) : amount(input?.amountMinor);
+            if (payment.amountMinor <= BigInt(0) || !ExpenseAmount.tryFromMoney(payment)) return invalid();
+            const next = group.head + BigInt(1);
+            if (next > MAX_REVISION) return reject(500, 'finance_aggregate_out_of_range');
+            const newKey = key ?? `30000000-0000-4000-8000-${this.nextKey.toString(16).padStart(12, '0')}`;
+            const v: SettlementVersion = { key: newKey, revision: revisionToken(next), change: this.entry(next), senderId, recipientId, amountMinor: Number(payment.amountMinor), deleted: method === 'DELETE' };
+            if (method === 'POST') this.nextKey++;
+            group.settlements.push(v);
+            group.history.push({ ...this.entry(next), subject: 'settlement', kind: method === 'POST' ? 'create' : method === 'PUT' ? 'update' : 'delete', settlement: { key: v.key, senderId, recipientId, amountMinor: v.amountMinor } });
+            group.head = next;
+            if (this.loseNextMutationResponse) { this.loseNextMutationResponse = false; throw new Error('Simulated lost committed response'); }
+            return json({ groupId, key: v.key, revision: v.revision }, method === 'POST' ? 201 : 200);
         }
         if (resource !== 'expenses' || !['POST', 'PUT', 'DELETE'].includes(method) || (method === 'POST' ? key !== undefined : key === undefined)) return reject(404, 'http_error');
         if (group.states.at(-1)?.state !== 'open') return reject(409, 'finance_group_not_open');
@@ -187,12 +265,12 @@ export class FinanceFixture {
         if (next > MAX_REVISION) return reject(500, 'finance_aggregate_out_of_range');
         const newKey = key ?? `30000000-0000-4000-8000-${this.nextKey.toString(16).padStart(12, '0')}`;
         const v: Version = method === 'DELETE'
-            ? { ...existing!, revision: revisionToken(next), deleted: true }
+            ? { ...existing!, revision: revisionToken(next), change: this.entry(next), deleted: true }
             : this.buildVersion(group, newKey, next, input!, existing);
         // No state is changed before all checks finish.
         if (method === 'POST') this.nextKey++;
         group.versions.push(v);
-        group.history.push({ ...this.entry(next), subject: 'expense', kind: method === 'POST' ? 'create' : method === 'PUT' ? 'update' : 'delete', expenseKey: v.key, expenseName: v.name });
+        group.history.push({ ...this.entry(next), subject: 'expense', kind: method === 'POST' ? 'create' : method === 'PUT' ? 'update' : 'delete', expense: { key: v.key, name: v.name, payerId: v.payerId, totalAmountMinor: v.totalAmountMinor } });
         group.head = next;
         if (this.loseNextMutationResponse) { this.loseNextMutationResponse = false; throw new Error('Simulated lost committed response'); }
         return json({ groupId, key: v.key, revision: v.revision }, method === 'POST' ? 201 : 200);
@@ -226,7 +304,7 @@ export class FinanceFixture {
         const sameSplit = existing && existing.totalAmountMinor === Number(total.amountMinor) && existing.splitStrategy === configuration.strategy &&
             previous.size === ids.length && ids.every(id => previous.has(id)) && (configuration.strategy === 'equal' || result.allocations.every(a => previous.get(a.participantId) === Number(a.amount.amountMinor)));
         const allocations = sameSplit ? existing.allocations : result.allocations.map(a => ({ participantId: a.participantId, amountMinor: Number(a.amount.amountMinor) }));
-        return { key, revision: revisionToken(next), payerId: this.callerId, name: stripJavaWhitespace(input.name), description: input.description === null ? null : stripJavaWhitespace(input.description) || null,
+        return { key, revision: revisionToken(next), change: this.entry(next), payerId: this.callerId, name: stripJavaWhitespace(input.name), description: input.description === null ? null : stripJavaWhitespace(input.description) || null,
             totalAmountMinor: Number(total.amountMinor), splitStrategy: configuration.strategy, participantCount: ids.length, allocations, deleted: false };
     }
 }

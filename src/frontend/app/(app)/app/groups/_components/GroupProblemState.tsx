@@ -36,17 +36,17 @@ export function GroupProblemState({ problem, onRetry }: { problem: GroupProblem;
         <Title id="group-problem-title" order={2} size="h3">{title}</Title>
         <Text c="dimmed" maw="36rem">{text}</Text>
         {kind === "unavailable" && onRetry ? (
-          <Button variant="light" leftSection={<ArrowClockwiseIcon aria-hidden="true" />} onClick={onRetry}>
+          <Button variant="default" leftSection={<ArrowClockwiseIcon aria-hidden="true" />} onClick={onRetry}>
             Try again
           </Button>
         ) : null}
         {kind === "unauthenticated" ? (
-          <Button component={Link} href="/auth/login" variant="light" leftSection={<SignInIcon aria-hidden="true" />}>
+          <Button component={Link} href="/auth/login" variant="default" leftSection={<SignInIcon aria-hidden="true" />}>
             Sign in
           </Button>
         ) : null}
         {kind === "not_found" ? (
-          <Button component={Link} href={groupRoutes.list} variant="light" leftSection={<ArrowLeftIcon aria-hidden="true" />}>
+          <Button component={Link} href={groupRoutes.list} variant="default" leftSection={<ArrowLeftIcon aria-hidden="true" />}>
             Back to groups
           </Button>
         ) : null}

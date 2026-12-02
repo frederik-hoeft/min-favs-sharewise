@@ -22,10 +22,10 @@ export function useGroupAdmissionRevalidation(): () => void {
 
 /** Register the active Finance draft's guard for both shell links and Group aside actions. */
 export const GroupDraftGuardContext = createContext<((guard: () => boolean) => () => void) | null>(null);
-export function useGroupDraftGuard(dirty: boolean, busy: boolean): () => boolean {
+export function useGroupDraftGuard(dirty: boolean, busy: boolean, message = "Discard unsaved expense changes?"): () => boolean {
   const register = useContext(GroupDraftGuardContext);
   if (!register) throw new Error("GroupWorkspaceLayout is missing");
-  const confirmLeave = useCallback(() => !busy && (!dirty || window.confirm("Discard unsaved expense changes?")), [dirty, busy]);
+  const confirmLeave = useCallback(() => !busy && (!dirty || window.confirm(message)), [dirty, busy, message]);
   useEffect(() => register(confirmLeave), [register, confirmLeave]);
   useEffect(() => {
     if (!dirty && !busy) return;

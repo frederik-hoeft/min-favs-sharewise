@@ -10,6 +10,7 @@ import { createIdentityRuntime, type IdentityRuntime } from "@/core/identity";
 import GroupsPage from "@/app/(app)/app/(standard)/groups/page";
 import NewGroupPage from "@/app/(app)/app/(standard)/groups/new/page";
 import GroupViewLayout from "@/app/(app)/app/groups/view/layout";
+import { userAvatarColor } from "@/components/participants/user-presentation";
 import { useGroupWorkspace } from "@/app/(app)/app/groups/_components/group-workspace-context";
 // Group-specific tests exercise the layout independently of its Finance route consumer.
 function GroupViewPage() { return <GroupViewLayout><p>Group center view</p></GroupViewLayout>; }
@@ -24,7 +25,11 @@ const WORKSPACE = `${GROUP}/workspace`;
 
 let fake = scriptedClient(true, true);
 // Pages obtain their client from the workspace guard's session facade, as in production; its transport is scripted.
-let runtime: IdentityRuntime = createIdentityRuntime({ fetchImpl: fake.fetchImpl });
+// The shared financial header is independently loaded. Keep its WIP provider response
+// separate from the Group request ledger these tests assert against.
+const groupTestFetch: typeof fetch = (input, init) => String(input).includes('/api/finance/v1/')
+  ? Promise.resolve(problem(409, 'finance_group_not_ready')) : fake.fetchImpl(input, init);
+let runtime: IdentityRuntime = createIdentityRuntime({ fetchImpl: groupTestFetch });
 let search = "";
 const push = vi.fn();
 const replace = vi.fn();
@@ -38,7 +43,7 @@ vi.mock("next/navigation", async (importOriginal) => ({
 
 beforeEach(() => {
   fake = scriptedClient(true, true);
-  runtime = createIdentityRuntime({ fetchImpl: fake.fetchImpl });
+  runtime = createIdentityRuntime({ fetchImpl: groupTestFetch });
   runtime.session.accept(authenticationResponse("group-access-token"));
   search = "";
   push.mockReset();
@@ -119,7 +124,7 @@ describe("GM-FT01 group list", () => {
     const list = await screen.findByRole("list", { name: "Your groups" });
     const items = within(list).getAllByRole("listitem");
     expect(items).toHaveLength(2);
-    expect(within(items[0]).getByRole("link", { name: "Flat share" })).toHaveAttribute("href", `/app/groups/view?id=${GROUP_ID}`);
+    expect(within(items[0]).getByRole("link", { name: "Flat share" })).toHaveAttribute("href", `/app/groups/view?id=${GROUP_ID}&entry=1`);
     expect(within(items[0]).getByText("3 members")).toBeInTheDocument();
     expect(within(items[0]).getByRole("link", { name: "Flat share" })).toHaveAccessibleDescription("3 members");
     expect(within(items[1]).getByText("1 member")).toBeInTheDocument();
@@ -184,9 +189,14 @@ describe("GM-FT02 group creation", () => {
     await user.click(screen.getByRole("button", { name: "Create group" }));
     expectFieldError(name, "Enter a group name.");
 
-    await user.type(name, "\u{1F3D4}".repeat(65));
+    // Paste the boundary value as a whole; per-code-unit keyboard simulation is not needed here.
+    const oversizedName = "\u{1F3D4}".repeat(65);
+    await user.click(name);
+    await user.paste(oversizedName);
+    expect(name).toHaveValue(oversizedName);
     await user.click(description);
     await user.paste("a\tb");
+    expect(description).toHaveValue("a\tb");
     await user.click(screen.getByRole("button", { name: "Create group" }));
     expectFieldError(name, "Use at most 64 characters.");
     expectFieldError(description, "Line breaks are allowed; remove tabs and other control characters.");
@@ -200,14 +210,20 @@ describe("GM-FT02 group creation", () => {
     }));
     renderPage(<NewGroupPage />);
 
-    await user.type(screen.getByRole("textbox", { name: /Name/ }), "Flat share");
+    const name = screen.getByRole("textbox", { name: /Name/ });
+    const description = screen.getByRole("textbox", { name: /Description/ });
+    expect(name).toHaveValue("");
+    expect(description).toHaveValue("");
+    await user.type(name, "Flat share");
+    expect(name).toHaveValue("Flat share");
+    expect(description).toHaveValue("");
     await user.click(screen.getByRole("button", { name: "Create group" }));
     expect(await screen.findByText("Name is too long.")).toBeInTheDocument();
-    expectFieldError(screen.getByRole("textbox", { name: /Name/ }), "Name is too long.");
+    expect(fake.requests).toEqual([{ method: "POST", path: LIST, body: { name: "Flat share", description: null } }]);
+    expectFieldError(name, "Name is too long.");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(push).not.toHaveBeenCalled();
 
-    const name = screen.getByRole("textbox", { name: /Name/ });
     expect(name).not.toHaveAttribute("readonly");
     expect(screen.getByRole("button", { name: "Create group" })).toBeEnabled();
     expect(screen.getByRole("link", { name: "Cancel" })).not.toHaveAttribute("aria-disabled");
@@ -224,7 +240,7 @@ describe("GM-FT02 group creation", () => {
     await user.type(screen.getByRole("textbox", { name: /Description/ }), "   ");
     await user.click(screen.getByRole("button", { name: "Create group" }));
 
-    await waitFor(() => expect(push).toHaveBeenCalledWith(`/app/groups/view?id=${GROUP_ID}`));
+    await waitFor(() => expect(push).toHaveBeenCalledWith(`/app/groups/view?id=${GROUP_ID}&entry=1`));
     expect(fake.requests).toEqual([{ method: "POST", path: LIST, body: { name: " Flat share ", description: null } }]);
   });
 
@@ -280,7 +296,7 @@ describe("GM-FT02 group creation", () => {
     expect(fake.requests).toHaveLength(1);
 
     await act(async () => response.resolve(json(201, details())));
-    await waitFor(() => expect(push).toHaveBeenCalledWith(`/app/groups/view?id=${GROUP_ID}`));
+    await waitFor(() => expect(push).toHaveBeenCalledWith(`/app/groups/view?id=${GROUP_ID}&entry=1`));
     expect(name).toHaveAttribute("readonly");
     submitTwiceBeforeRendering(formOf(name));
     await settlePendingWork();
@@ -404,6 +420,7 @@ describe("GM-FT03 group details", () => {
     await screen.findByRole("heading", { name: "Flat share", level: 1 });
     const navigation = () => within(screen.getByRole("navigation", { name: "Workspace navigation" }));
     expect(navigation().getByRole("link", { name: "Flat share" })).toHaveAttribute("aria-current", "location");
+    expect(within(navigation().getByRole("link", { name: "Flat share" })).getByText("Flat share")).toHaveStyle("font-weight: 650");
     expect(navigation().getByRole("link", { name: "Ski trip" })).not.toHaveAttribute("aria-current");
     await userEvent.setup().click(screen.getByRole("button", { name: "Group information" }));
     expect(screen.queryByRole("complementary", { name: "Group information" })).not.toBeInTheDocument();
@@ -666,26 +683,32 @@ describe("GM-FT05 membership administration", () => {
     ]);
   });
 
-  it("disambiguates identical names and colliding suffixes, then removes only the selected membership", async () => {
+  it("visibly distinguishes equal-name, equal-color member targets with colliding suffixes", async () => {
     search = `id=${GROUP_ID}`;
-    const firstId = "0193a5c4-7e1f-7c2a-9b3d-0000a8d291cf";
-    const secondId = "8193a5c4-7e1f-7c2a-9b3d-0000a8d291cf";
+    const firstId = "0193a5ed-7e1f-7c2a-9b3d-0000a8d291cf";
+    const secondId = "0193a635-7e1f-7c2a-9b3d-0000a8d291cf";
+    expect(userAvatarColor(firstId)).toBe(userAvatarColor(secondId));
     const members = initial.members.map((member, index) => ({ ...member, userId: index === 1 ? firstId : index === 2 ? secondId : member.userId }));
     const roster = { ...initial, members };
     fake.respond("GET", WORKSPACE, json(200, roster), json(200, { ...roster, members: members.slice(0, 2) }));
     fake.respond("POST", "/api/iam/v1/profiles/lookup", json(200, { profiles: members.map(member => ({ userId: member.userId, displayName: "Thomas Müller" })) }));
     const selected = members[2];
-    const secondary = "#8193a5c47e1f7c2a9b3d0000a8d291cf";
+    const secondary = "#57e1f7c2a9b3d0000a8d291cf";
     fake.respond("DELETE", `${GROUP}/members/${selected.id}`, noContent());
     const user = userEvent.setup();
     renderPage(<GroupViewPage />);
     await user.click(await screen.findByRole("button", { name: `Manage member \u2068Thomas Müller\u2069 (\u2066${secondary}\u2069)` }));
-    expect(screen.getByText("#0193a5c47e1f7c2a9b3d0000a8d291cf")).toBeVisible();
+    expect(screen.queryByText("#a8d291cf")).not.toBeInTheDocument();
+    for (const id of ["#d7e1f7c2a9b3d0000a8d291cf", secondary]) {
+      const visible = within(screen.getByRole("list", { name: "Group members" })).getByText(id);
+      expect(visible).toBeVisible(); expect(visible.parentElement).not.toHaveClass("mantine-VisuallyHidden-root");
+    }
     expect(fake.profileRequests).toEqual([{ method: "POST", path: "/api/iam/v1/profiles/lookup", body: { userIds: members.map(member => member.userId).sort() } }]);
     await user.click(screen.getByRole("menuitem", { name: "Remove member" }));
     const dialog = screen.getByRole("dialog", { name: "Remove member?" });
     expect(within(dialog).getByText("Thomas Müller")).toBeVisible();
     expect(within(dialog).getByText(secondary)).toBeVisible();
+    expect(within(dialog).getByText(secondary).parentElement).toHaveAttribute("title", selected.userId);
     await user.click(within(dialog).getByRole("button", { name: "Remove member" }));
     await screen.findByText("Membership updated.");
     expect(fake.requests.filter(request => request.method === "DELETE")).toEqual([{ method: "DELETE", path: `${GROUP}/members/${selected.id}`, body: undefined }]);
