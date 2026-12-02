@@ -19,6 +19,7 @@ import de.hsh.favs.sharewise.identity.internal.auth.session.SessionPolicy;
 import de.hsh.favs.sharewise.identity.internal.auth.session.SessionStore;
 import de.hsh.favs.sharewise.identity.internal.auth.token.AccessTokenIssuer;
 import de.hsh.favs.sharewise.identity.internal.auth.token.IssuedAccessToken;
+import de.hsh.favs.sharewise.shared.infra.identifiers.UuidV7Generator;
 import de.hsh.favs.sharewise.shared.infra.security.ApplicationTokenGenerator;
 import de.hsh.favs.sharewise.shared.infra.transactions.TransactionDecision;
 import de.hsh.favs.sharewise.shared.infra.transactions.TransactionOutcome;
@@ -56,6 +57,8 @@ class AuthenticationWorkflowTests {
         assertEquals(authentication.sessionId(), rig.sessions.created.getFirst().id());
         assertEquals(authentication.sessionId(), rig.tokens.created.getFirst().sessionId());
         assertEquals(authentication.refreshCredential().selector(), rig.tokens.created.getFirst().id());
+        assertEquals(7, authentication.refreshCredential().selector().version());
+        assertEquals(NOW.toEpochMilli(), authentication.refreshCredential().selector().getMostSignificantBits() >>> 16);
         assertEquals(32, rig.tokens.created.getFirst().verifierHash().length);
         assertEquals(NOW.plusSeconds(300), authentication.accessToken().expiresAt());
         assertTrue(authentication.refreshCredential().value().startsWith(
@@ -216,9 +219,9 @@ class AuthenticationWorkflowTests {
         final FakeRefreshTokens tokens = new FakeRefreshTokens();
         final FakeEncoder encoder = new FakeEncoder();
         final FakeIssuer issuer = new FakeIssuer();
-        final InitialAuthentication initial = new InitialAuthentication(sessions, tokens,
-                new ApplicationTokenGenerator(), SessionPolicy.initial(), issuer);
         final Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
+        final InitialAuthentication initial = new InitialAuthentication(sessions, tokens,
+                new UuidV7Generator(clock), new ApplicationTokenGenerator(), SessionPolicy.initial(), issuer);
         final RecordingUserEvents events = new RecordingUserEvents();
         final RegistrationService register = new RegistrationService(transactions, accounts, encoder, initial,
                 events, clock);
@@ -382,7 +385,6 @@ class AuthenticationWorkflowTests {
     private static final class FakeRefreshTokens implements RefreshTokenStore {
         final List<RefreshTokenRecord> created = new ArrayList<>();
         boolean fail;
-        @Override public UUID newTokenId() { return UUID.randomUUID(); }
         @Override public void insert(RefreshTokenRecord record) {
             if (fail) {
                 throw new IllegalStateException("Simulated refresh persistence failure");

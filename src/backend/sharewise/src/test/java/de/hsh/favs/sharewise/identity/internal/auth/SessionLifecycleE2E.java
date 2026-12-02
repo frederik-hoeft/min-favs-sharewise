@@ -13,6 +13,7 @@ import de.hsh.favs.sharewise.identity.internal.auth.credential.PasswordPolicy;
 import de.hsh.favs.sharewise.identity.internal.auth.session.RefreshTokenStore;
 import de.hsh.favs.sharewise.identity.internal.auth.session.SessionLifecycleStore;
 import de.hsh.favs.sharewise.identity.internal.auth.session.SessionPolicy;
+import de.hsh.favs.sharewise.shared.infra.identifiers.UuidV7Generator;
 import de.hsh.favs.sharewise.shared.infra.security.ApplicationTokenGenerator;
 import de.hsh.favs.sharewise.shared.infra.security.ApplicationTokenParser;
 import de.hsh.favs.sharewise.shared.infra.di.OperationDispatcher;
@@ -441,7 +442,8 @@ class SessionLifecycleE2E extends E2ETestBase {
         SessionLifecycleService sessionLifecycleService(Transactions transactions, SessionLifecycleStore sessions,
                 RefreshTokenStore refreshTokens, ApplicationTokenGenerator credentials, ApplicationTokenParser tokenParser,
                 SessionPolicy policy, IamAuthenticationE2E.FakeIssuer issuer, Clock clock) {
-            return new SessionLifecycleService(transactions, sessions, refreshTokens, credentials, tokenParser,
+            return new SessionLifecycleService(transactions, sessions, refreshTokens, new UuidV7Generator(clock),
+                    credentials, tokenParser,
                     policy, issuer, clock);
         }
     }
