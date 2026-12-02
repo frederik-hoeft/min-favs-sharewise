@@ -740,6 +740,9 @@ it('renders an authoritative post-correction projection without an acknowledgmen
     expect(await screen.findByRole('heading', { name: 'Dinner' })).toBeVisible();
     expect(screen.getByText('Expense corrected.')).toBeVisible();
     expect(screen.getByText('Expense version: revision 1')).toBeVisible();
+    const provenance = screen.getByText('Last modified by').parentElement!;
+    expect(provenance.querySelector('[data-identity-reference]')).toBeVisible();
+    expect(provenance.querySelector('.mantine-Avatar-root')).toBeNull();
     expect(replace).toHaveBeenCalledOnce();
 });
 
@@ -1215,7 +1218,11 @@ describe('P5.4 Settlement workspace', () => {
         const key = (await api.listSettlements({ groupId: GROUP })).items[0].key;
         settlementRoute('/detail', key); view.rerender(page());
         expect(await screen.findByRole('heading', { name: '€1,005.00' })).toBeVisible();
-        expect(await screen.findByText('Reported by')).toBeVisible();
+        for (const label of ['Reported by', 'Last modified by']) {
+            const provenance = (await screen.findByText(label)).parentElement!;
+            expect(provenance.querySelector('[data-identity-reference]')).toBeVisible();
+            expect(provenance.querySelector('.mantine-Avatar-root')).toBeNull();
+        }
         expect(screen.getByText('Settlement recorded.')).toBeVisible();
         expect(screen.getByText('Settlement recorded', { exact: true })).toBeVisible();
         expect(screen.getByRole('button', { name: 'Settlement actions' })).toBeVisible();

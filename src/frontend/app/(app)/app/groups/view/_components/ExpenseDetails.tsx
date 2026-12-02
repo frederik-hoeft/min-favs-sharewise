@@ -13,7 +13,7 @@ import { isFinanceEligibilityProblem, type FinanceProblem } from '@/core/finance
 import { ExpenseActions } from './ExpenseActions';
 import { FinanceAllocationList } from './FinanceAllocationList';
 import { groupViewHref, historyHref, parseEntityHistory } from '@/lib/navigation/group-routes';
-import { FinanceIdentity, useFinanceIdentities } from './FinanceIdentity';
+import { FinanceIdentity, FinanceIdentityReference, useFinanceIdentities } from './FinanceIdentity';
 import { useFinanceCaller, useFinancialReadContext } from './finance-context';
 import { FinanceFailure, FinanceLoading, WriteEligibilityNotice } from './FinanceResourceState';
 import { useFinanceResource } from './use-finance-resource';
@@ -82,7 +82,7 @@ function DetailContent({ data, reload, onRemovalFailure, payerDenied }: { data: 
             <Title order={3} size="h4">Allocations</Title>
             <FinanceAllocationList label="Allocations" allocations={expense.allocations} actors={actors} identities={identities} /><Divider />
             <Group justify="space-between" wrap="wrap"><Text fw={600}>Total allocated</Text><Text fw={700} className={styles.amount}>{allocated.toString()}</Text></Group>
-            <Group gap="xs" wrap="wrap"><Text size="sm" c="dimmed">Last modified by</Text><FinanceIdentity userId={expense.change.actorId} identities={identities} status={status.get(expense.change.actorId)} /></Group>
+            <Text component="div" size="sm"><Text component="span" inherit c="dimmed">Last modified by</Text>{' '}<FinanceIdentityReference userId={expense.change.actorId} identities={identities} status={status.get(expense.change.actorId)} /></Text>
             <Group justify="space-between" wrap="wrap"><Text size="sm" c="dimmed">Expense version: revision {expense.change.revision.toDecimalString()}</Text><FinancialTimestamp value={expense.change.createdAt} /></Group>
         </Stack></Card>
         <Stack gap="sm"><Title order={3} size="h4">Expense history</Title>

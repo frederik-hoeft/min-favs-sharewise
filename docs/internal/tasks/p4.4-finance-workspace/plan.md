@@ -4,7 +4,7 @@
 
 **Status:** P4.4a/b are merged following independent review and human merge authorization. The historical checkpoints below record the original mock-backed UI acceptance and task-owner-reported green CI. Phase F/live acceptance remains deferred to P4.4c. P3.3 supplies the revised accounting and REST consumer implementation and the shared version-2 test resource.
 
-**Supersession note:** [P5.4 preparation](../p5.4-finance-workspace/specification.md#2-preparatory-refactoring) supersedes the retained acknowledgment checks described in the historical checkpoints below. The [current frontend architecture](../../../architecture/frontend.md#financial-workspace) owns operation-local correlation and authoritative resource reconciliation; the P4 wire contract is unchanged by preparation.
+**Supersession note:** [P5.4 preparation](../p5.4-finance-workspace/specification.md#2-preparatory-refactoring) supersedes the retained acknowledgment checks described in the historical checkpoints below. The [current frontend architecture](../../../architecture/frontend.md#financial-workspace) owns operation-local correlation and authoritative resource reconciliation; the P4 wire contract is unchanged by preparation. The subsequent [P5.4 feature increment](../p5.4-finance-workspace/plan.md) migrates the read contract and extends the workspace; the evidence below remains historical P4 evidence.
 
 ## Baseline, delegation and prerequisites
 

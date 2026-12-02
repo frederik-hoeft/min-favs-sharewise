@@ -29,7 +29,7 @@
   .navigationStatus { order: -1; align-self: flex-start; }
 }
 
-.historyControls, .provenanceLabel { flex-shrink: 0; }
+.historyControls { flex-shrink: 0; }
 .historyNarrative { min-width: 0; flex: 1 1 16rem; overflow-wrap: anywhere; }
 .historyAmount { margin-inline-start: auto; text-align: end; font-variant-numeric: tabular-nums; max-width: 100%; overflow-wrap: anywhere; }
 

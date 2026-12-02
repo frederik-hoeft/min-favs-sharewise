@@ -59,3 +59,7 @@ const groupId = params.get('id');
 - **Authority failure:** in a current admin view run `await preview.setAuthorityUnavailable(true)`, then attempt a lifecycle transition. Distinguish the authority failure from denial; run `await preview.setAuthorityUnavailable(false)` and refresh/review before retrying.
 
 The preview simulates one identity (Alice), not multi-account authentication or real PostgreSQL transactions. It is not a provider conformance oracle. Report the exact feature commit and preview patch digest, browser/version, viewport/theme, manual findings and disposition. Live admission, real projection consistency, concurrency and transaction checks, deployed smoke/E2E and actual multi-account acceptance belong to P5.4d/B6. If merging before live providers are ready, record an explicit human-approved smoke exception and keep P5.4d open.
+
+## Acceptance record
+
+On 2026-12-02 the task owner accepted Phase B, including narrative history and the compact identity experiment, after iterative mock-backed UI review. See the [B5.7 checkpoint in the plan](plan.md#b57--final-provenance-polish-and-post-acceptance-reconciliation-2026-12-02) for source identity, evidence limits and remaining merge gates. Recheck the final neutral-ink identity references and text-only detail provenance against the same isolated preview. This is not live provider acceptance or an authorization to merge.

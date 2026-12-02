@@ -4,9 +4,8 @@ import { ActionIcon, Card, Group, Menu, Stack, Text, Timeline, Title } from '@ma
 import { ClockCounterClockwiseIcon, DotsThreeIcon, PencilSimpleIcon, PlusCircleIcon, TrashIcon } from '@phosphor-icons/react';
 import type { ReactNode } from 'react';
 import type { EntityChangeKind, FinancialState, JournalEntry, JournalView } from '@/core/finance/models';
-import { useFinanceIdentities, type FinanceIdentities } from './FinanceIdentity';
+import { FinanceIdentityReference, useFinanceIdentities, type FinanceIdentities } from './FinanceIdentity';
 import { CompactUserIdentity } from '@/components/participants/CompactUserIdentity';
-import { UserIdentityReference } from '@/components/participants/UserIdentityReference';
 import { useFinanceCaller } from './finance-context';
 import { FinancialTimestamp } from './FinancialTimestamp';
 import styles from './finance.module.scss';
@@ -22,7 +21,7 @@ function identity(id: string, context: PresentationContext) {
 }
 function reference(id: string, context: PresentationContext) {
     const { identities } = context;
-    return <UserIdentityReference userId={id} profile={identities.values.get(id)} own={id === identities.callerId} />;
+    return <FinanceIdentityReference userId={id} identities={identities} />;
 }
 
 /** Keep prose naturally wrapping and amounts independently right-aligned. */

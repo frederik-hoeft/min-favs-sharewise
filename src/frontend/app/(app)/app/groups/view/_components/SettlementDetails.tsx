@@ -11,8 +11,7 @@ import type { ChangeMetadata, SettlementDetail } from '@/core/finance/models';
 import { isFinanceEligibilityProblem, type FinanceProblem } from '@/core/finance/finance-problems';
 import { SettlementActions } from './SettlementActions';
 import { financeSectionHref, historyHref, parseEntityHistory } from '@/lib/navigation/group-routes';
-import { CompactUserIdentity } from '@/components/participants/CompactUserIdentity';
-import { FinanceIdentity, useFinanceIdentities, type FinanceIdentities } from './FinanceIdentity';
+import { FinanceIdentity, FinanceIdentityReference, useFinanceIdentities, type FinanceIdentities } from './FinanceIdentity';
 import { useFinanceCaller, useFinancialReadContext } from './finance-context';
 import { FinanceFailure, FinanceLoading, WriteEligibilityNotice } from './FinanceResourceState';
 import { useFinanceResource } from './use-finance-resource';
@@ -85,7 +84,7 @@ function DetailContent({ data, reload, onRemovalFailure, partyDenied }: { data: 
 
 function ProvenanceRow({ label, change, identities, former }: { label: string; change: ChangeMetadata; identities: FinanceIdentities; former: boolean }) {
     return <Group justify="space-between" gap="xs" wrap="wrap">
-        <Group gap="xs" wrap="nowrap" miw={0} flex="1 1 16rem"><Text size="sm" c="dimmed" className={styles.provenanceLabel}>{label}</Text><CompactUserIdentity userId={change.actorId} profile={identities.values.get(change.actorId)} secondaryId={identities.secondaryIds.get(change.actorId)} own={change.actorId === identities.callerId} status={former ? 'Former member' : undefined} /></Group>
+        <Text component="div" size="sm" miw={0} flex="1 1 16rem"><Text component="span" inherit c="dimmed">{label}</Text>{' '}<FinanceIdentityReference userId={change.actorId} identities={identities} status={former ? 'inactive' : undefined} /></Text>
         <div className={styles.historyAmount}><FinancialTimestamp value={change.createdAt} /></div>
     </Group>;
 }

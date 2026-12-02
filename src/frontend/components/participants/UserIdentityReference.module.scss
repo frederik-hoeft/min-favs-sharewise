@@ -1,6 +1,6 @@
 .reference {
-  color: var(--sw-accent);
-  font-weight: 600;
+  color: var(--sw-ink);
+  font-weight: 650;
   text-decoration: none;
   text-underline-offset: 0.15em;
   overflow-wrap: anywhere;
@@ -31,7 +31,6 @@
   min-width: 0;
   max-width: 100%;
   font-size: var(--mantine-font-size-xs);
-  font-weight: 500;
   white-space: nowrap;
 }
 .compact > bdi {
