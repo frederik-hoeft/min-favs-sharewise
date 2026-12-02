@@ -4,6 +4,17 @@ This runbook covers the six manual scenarios of the [acceptance gate](specificat
 
 Every request goes through the HTTPS edge, exactly like the [Compose smoke](../../../../deploy/scripts/api-http-smoke.py): `curl` runs inside the backend container and is routed to the Nginx frontend. The commands therefore work the same way from the devcontainer and from the Docker host. They need `docker compose` and `jq` in the shell, and they work in Bash and zsh. Run them in one terminal session from `deploy/`, so the variables and helpers stay defined.
 
+## Run it as a script
+
+[acceptance.py](acceptance.py) runs the setup and all six scenarios in this order and checks every expectation stated below. It compares each response's status, problem code, body and relevant headers. After every scenario it compares the complete committed Finance state of the group with the expected one: root and head, actors, versions, shares and journal. It also runs the invariant queries of `finance_checks`. It prints `PASS` or `FAIL` per check and the Finance tables after every step, and it exits non-zero if any check fails. It needs Python 3.10 or later and Docker Compose, and it uses the same normal Compose project as the commands below:
+
+```bash
+cd deploy && docker compose up -d --build && cd ..
+python3 docs/internal/tasks/p4.2-expense-mutations/acceptance.py              # --no-tables for checks only
+```
+
+Every run uses fresh accounts and a fresh group, so runs are independent. The rest of this document explains each step and lets you repeat any of them by hand.
+
 ## Prepare the stack
 
 Build and start the normal local stack from the revision under acceptance (see the [deployment README](../../../../deploy/README.md) for first-time setup):
