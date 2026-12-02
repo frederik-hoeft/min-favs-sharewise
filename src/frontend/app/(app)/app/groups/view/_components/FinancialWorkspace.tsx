@@ -1,6 +1,7 @@
 'use client';
-import { Alert, Anchor, Group, Stack, Text } from '@mantine/core';
+import { Alert, Anchor, Button, Group, Stack, Text } from '@mantine/core';
 import Link from 'next/link';
+import { ArrowLeftIcon, ClockCounterClockwiseIcon } from '@phosphor-icons/react';
 import { useRouter } from 'next/navigation';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useFinanceApi } from '@/app/use-finance-api';
@@ -77,14 +78,18 @@ function HistoricalWorkspace({ pathname, query, children }: { pathname: string; 
     if (journal.state.status === 'failed' && journal.state.problem.kind === 'denied') return <FinanceFailure problem={journal.state.problem} onRetry={() => {}} />;
     const data = journal.state.status === 'ready' ? journal.state.data : undefined;
     const entry = data?.items.find(item => item.revision.value === revision.value);
+    const initial = revision.value === '0000000000000000';
+    const title = <Group component="span" justify="space-between" gap="xs" wrap="wrap">
+        <span>Viewing historical data</span>
+        {!initial && (entry ? <span style={{ fontWeight: 400 }}><FinancialTimestamp value={entry.createdAt} /></span> : <Text component="span" size="xs" c="dimmed" fw={400}>{journal.state.status === 'loading' ? 'Loading revision date…' : 'Revision date unavailable.'}</Text>)}
+    </Group>;
     return <HistoricalJournalContext.Provider value={journal}><Stack gap="md">
-        <Alert variant="light" title="Viewing historical data" role="status"><Stack gap="xs">
-            <Group gap="xs" wrap="wrap"><Text size="sm">Revision {revision.toDecimalString()} · Read-only</Text>{data && <Text size="sm">· {data.state === 'open' ? 'Open' : data.state === 'closed' ? 'Closed' : 'Archived'}</Text>}</Group>
-            {revision.value === '0000000000000000' ? <Text size="sm">Initial financial state</Text> : entry ? <FinancialTimestamp value={entry.createdAt} /> : <Text size="sm" c="dimmed">{journal.state.status === 'loading' ? 'Loading revision date…' : 'Revision date unavailable.'}</Text>}
-            <Group gap="sm" wrap="wrap"><Anchor component={Link} href={current} size="sm">Back to current</Anchor><Anchor component={Link} href={historyHref(context.groupId, revision, undefined, revision)} size="sm" onClick={event => {
+        <Alert variant="light" title={title} role="status" styles={{ label: { width: '100%', whiteSpace: 'normal' } }}><Stack gap="sm">
+            <Text size="sm">You are viewing {initial ? 'the initial financial state (revision 0)' : `the group’s financial state at revision ${revision.toDecimalString()}`}{data ? `, when the group was ${data.state}` : ''}. Financial records are read-only.</Text>
+            <Group justify="flex-end" gap="xs" wrap="wrap"><Button component={Link} href={current} variant="default" size="sm" leftSection={<ArrowLeftIcon aria-hidden />}>Back to current</Button><Button component={Link} href={historyHref(context.groupId, revision, undefined, revision)} variant="default" size="sm" leftSection={<ClockCounterClockwiseIcon aria-hidden />} onClick={event => {
                 if (alreadyFocusedJournal && event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && focusJournalRevision(revision.value)) event.preventDefault();
-            }}>Show in history</Anchor>
-                {journal.state.status === 'failed' && <Anchor component="button" type="button" size="sm" onClick={() => void journal.reload()}>Retry revision information</Anchor>}
+            }}>Show in history</Button>
+                {journal.state.status === 'failed' && <Button type="button" variant="default" size="sm" onClick={() => void journal.reload()}>Retry revision information</Button>}
             </Group>
         </Stack></Alert>
         <FinanceSectionNavigation groupId={context.groupId} pathname={pathname} />

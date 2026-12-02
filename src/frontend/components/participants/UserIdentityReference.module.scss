@@ -1,7 +1,7 @@
 .reference {
   color: var(--sw-accent);
   font-weight: 600;
-  text-decoration: underline dotted;
+  text-decoration: none;
   text-underline-offset: 0.15em;
   overflow-wrap: anywhere;
   cursor: help;
@@ -9,7 +9,7 @@
 
 .reference:hover,
 .reference:focus-visible {
-  text-decoration-style: solid;
+  text-decoration: underline;
 }
 
 .reference:focus-visible {

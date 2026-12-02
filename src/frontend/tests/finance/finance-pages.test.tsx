@@ -946,7 +946,13 @@ describe('P5 historical workspace', () => {
         search = href.split('?')[1]; view.rerender(page());
         const focused = await screen.findByText('Revision 1');
         expect(focused.closest('[tabindex="-1"]')).toHaveFocus();
-        expect(screen.getByText('Viewing historical data')).toBeVisible();
+        const banner = screen.getByText('Viewing historical data').closest<HTMLElement>('.mantine-Alert-root')!;
+        expect(banner.style.backgroundColor).toBe('var(--sw-notice-surface)');
+        expect(banner.querySelector('.mantine-Alert-label time')).toHaveAttribute('dateTime');
+        expect(within(banner).getByText(/financial state at revision 1, when the group was open.*read-only/i)).toBeVisible();
+        for (const name of ['Back to current', 'Show in history']) {
+            expect(within(banner).getByRole('link', { name })).toHaveAttribute('data-variant', 'default');
+        }
         expect(screen.queryByText('Corrected dinner')).not.toBeInTheDocument();
         const historyCalls = fixture.requests.filter(r => r.url.endsWith(`/history?maxRevision=0000000000000001`));
         expect(historyCalls).toHaveLength(1);
@@ -1002,8 +1008,10 @@ describe('P5 historical workspace', () => {
         editRoute(first.key); search += bound('1'); view.rerender(page());
         expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
         historyRoute(); search += bound('0') + '&focusRevision=0000000000000000'; view.rerender(page());
-        const initial = await screen.findByText('Initial financial state · Revision 0');
-        expect(initial.parentElement).toHaveFocus();
+        const initial = await screen.findByRole('link', { name: 'Initial financial state' });
+        expect(initial).toHaveFocus();
+        expect(initial).toHaveAttribute('href', `/app/groups/view/history?id=${GROUP}&focusRevision=0000000000000000${bound('0')}`);
+        expect(screen.queryByRole('link', { name: 'View group at initial revision' })).not.toBeInTheDocument();
         expect(screen.queryByText('Revision date unavailable.')).not.toBeInTheDocument();
         expect(fixture.requests.filter(r => r.method !== 'GET')).toHaveLength(1); // only the seeded expense
     });
@@ -1098,7 +1106,7 @@ describe('P5 financial lifecycle', () => {
     });
     it('does not offer lifecycle actions in historical mode at the explicit head', async () => {
         search += '&maxRevision=0000000000000000'; render(page());
-        expect(await screen.findByText('Initial financial state')).toBeVisible();
+        expect(await screen.findByText(/viewing the initial financial state \(revision 0\)/i)).toBeVisible();
         expect(screen.queryByRole('button', { name: 'Financial lifecycle actions' })).not.toBeInTheDocument();
         expect(fixture.requests.filter(r => r.url.endsWith('/actors'))).toHaveLength(0);
     });

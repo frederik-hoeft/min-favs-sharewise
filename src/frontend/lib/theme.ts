@@ -19,6 +19,11 @@ import {
 const variantColorResolver: VariantColorsResolver = (input) => {
   const resolved = defaultVariantColorsResolver(input);
   const neutral = input.color === input.theme.primaryColor || input.color === "gray";
+  // Neutral secondary buttons use Mantine default; dark default surfaces already
+  // match the tertiary hover, so use a distinct raised hover for this variant.
+  if (input.variant === "default") {
+    return { ...resolved, hover: "var(--sw-secondary-hover)" };
+  }
   if (input.variant === "light" && neutral) {
     return { ...resolved, background: "var(--sw-secondary-surface)", hover: "var(--sw-secondary-hover)", color: "var(--sw-ink)" };
   }

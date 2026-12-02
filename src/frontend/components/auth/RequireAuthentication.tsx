@@ -40,7 +40,7 @@ export function RequireAuthentication({ children }: Readonly<{ children: ReactNo
       <Alert title="Sign-in changed" color="gray" role="alert">
         <Stack gap="sm" align="flex-start">
           <Text size="sm">Another sign-in changed the browser session. Reload this page to use the current sign-in.</Text>
-          <Button component="a" href={pathname} variant="light">Reload page</Button>
+          <Button component="a" href={pathname} variant="default">Reload page</Button>
         </Stack>
       </Alert>
     );
@@ -51,7 +51,7 @@ export function RequireAuthentication({ children }: Readonly<{ children: ReactNo
       <Alert title="Unable to check sign-in" color="gray" role="alert">
         <Stack gap="sm" align="flex-start">
           <Text size="sm">The session check could not be completed. Check your connection and retry.</Text>
-          <Button variant="light" onClick={() => void auth.ensureAuthenticated().catch(() => {})}>Retry session check</Button>
+          <Button variant="default" onClick={() => void auth.ensureAuthenticated().catch(() => {})}>Retry session check</Button>
         </Stack>
       </Alert>
     );

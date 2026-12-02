@@ -17,7 +17,7 @@ export function FinanceFailure({ problem, onRetry }: { problem: FinanceProblem; 
         : { title: 'Financial information unavailable', text: 'ShareWise could not load this financial information. Try again.', retry: true };
     return <Card role="alert" padding="lg"><Stack align="flex-start" gap="sm">
         <Title order={3} size="h4">{content.title}</Title><Text c="dimmed">{content.text}</Text>
-        {content.retry && <Button variant="light" onClick={onRetry}>Try again</Button>}
+        {content.retry && <Button variant="default" onClick={onRetry}>Try again</Button>}
     </Stack></Card>;
 }
 

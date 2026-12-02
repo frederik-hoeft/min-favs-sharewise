@@ -131,7 +131,7 @@ function CorrectionOwner({ source }: { source: CorrectionSource }) {
             {latest ? <>
                 <VersionComparison original={current.detail} latest={latest.detail} />
                 <Group gap="xs"><Button type="button" variant="outline" disabled={busy} onClick={() => accept(latest, false)}>Rebase my draft</Button><Button type="button" variant="default" disabled={busy} onClick={() => accept(latest, true)}>Discard draft and load current</Button></Group>
-            </> : recovery.kind === 'missing' || recovery.kind === 'payer' ? <Anchor component={Link} href={groupViewHref(context.groupId)}>Return to expenses</Anchor> : <Button type="button" variant="light" loading={write.operation.pending === 'reload'} onClick={() => reload(recovery.kind)}>Load current expense</Button>}
+            </> : recovery.kind === 'missing' || recovery.kind === 'payer' ? <Anchor component={Link} href={groupViewHref(context.groupId)}>Return to expenses</Anchor> : <Button type="button" variant="default" loading={write.operation.pending === 'reload'} onClick={() => reload(recovery.kind)}>Load current expense</Button>}
         </Stack></Alert>}
     </Stack>;
     return <ExpenseForm key={formKey} title="Correct expense" submitLabel="Save changes" initial={initial} actors={current.actors.items} payer={payer} preceding={current.detail} reconcileEpoch={reconcileEpoch}

@@ -44,12 +44,15 @@ describe("Mantine application provider", () => {
 
   it("shares neutral secondary and tertiary interactions across text and icon controls", () => {
     render(<Providers>
-      <Button variant="light">Secondary</Button>
+      <Button variant="default">Secondary</Button>
       <Button variant="subtle" color="gray">Tertiary</Button>
       <ActionIcon variant="subtle" aria-label="Edit details">E</ActionIcon>
       <Button>Primary</Button>
     </Providers>);
-    expect(screen.getByRole("button", { name: "Secondary" }).style.getPropertyValue("--button-bg")).toBe("var(--sw-secondary-surface)");
+    const secondary = screen.getByRole("button", { name: "Secondary" });
+    expect(secondary.style.getPropertyValue("--button-bg")).toBe("var(--mantine-color-default)");
+    expect(secondary.style.getPropertyValue("--button-hover")).toBe("var(--sw-secondary-hover)");
+    expect(secondary.style.getPropertyValue("--button-bd")).toContain("var(--mantine-color-default-border)");
     expect(screen.getByRole("button", { name: "Tertiary" }).style.getPropertyValue("--button-hover")).toBe("var(--mantine-color-default-hover)");
     expect(screen.getByRole("button", { name: "Edit details" }).style.getPropertyValue("--ai-hover")).toBe("var(--mantine-color-default-hover)");
     expect(screen.getByRole("button", { name: "Primary" }).style.getPropertyValue("--button-hover")).toBe("var(--sw-primary-hover)");

@@ -1,5 +1,5 @@
 'use client';
-import { Anchor, Menu, Stack, Text } from '@mantine/core';
+import { Anchor, Divider, Group, Menu, Stack } from '@mantine/core';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useEffect } from 'react';
@@ -44,6 +44,10 @@ export function JournalTimeline({ data, entity = false }: { data: JournalView; e
         <Menu.Item component={Link} href={historyHref(context.groupId, entry.revision, undefined, entry.revision)}>View group at this revision</Menu.Item>
         {entityAction(entry)}
     </>} />
-        {!entity && <Stack id={`journal-revision-${initial.value}`} tabIndex={-1} gap="xs"><Text fw={600}>Initial financial state · Revision 0</Text><Anchor component={Link} size="sm" href={historyHref(context.groupId, initial, undefined, initial)}>View group at initial revision</Anchor></Stack>}
+        {!entity && <Group gap="sm" wrap="nowrap" py="xs">
+            <Divider flex={1} aria-hidden color="var(--sw-border)" />
+            <Anchor id={`journal-revision-${initial.value}`} component={Link} size="sm" c="dimmed" underline="hover" href={historyHref(context.groupId, initial, undefined, initial)} title="View group at initial revision">Initial financial state</Anchor>
+            <Divider flex={1} aria-hidden color="var(--sw-border)" />
+        </Group>}
     </Stack>;
 }

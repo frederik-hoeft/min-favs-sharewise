@@ -109,7 +109,7 @@ export function FinancialLifecycle({ pathname, onReconcile }: { pathname: string
             <Group gap="xs" wrap="wrap" ref={status} role="group" tabIndex={-1} aria-label="Financial lifecycle">
                 {data ? <>
                     {eligible ? <Menu position="bottom-end" shadow="md" width={220} disabled={busy || confirmation !== undefined}>
-                        <Menu.Target><Button ref={trigger} aria-label="Financial lifecycle actions" aria-description={`${labels[data.state]}. ${explanations[data.state]}`} title={explanations[data.state]} variant="light" size="sm" rightSection={<CaretDownIcon size={14} weight="fill" aria-hidden />} disabled={busy || confirmation !== undefined}>{labels[data.state]}</Button></Menu.Target>
+                        <Menu.Target><Button ref={trigger} aria-label="Financial lifecycle actions" aria-description={`${labels[data.state]}. ${explanations[data.state]}`} title={explanations[data.state]} variant="default" size="sm" rightSection={<CaretDownIcon size={14} weight="fill" aria-hidden />} disabled={busy || confirmation !== undefined}>{labels[data.state]}</Button></Menu.Target>
                         <Menu.Dropdown><Menu.Label className={styles.wrap}>{explanations[data.state]}</Menu.Label>{availableTransitions(data.state).map(target => <Menu.Item key={target} color={target === 'archived' ? 'red' : undefined} onClick={() => prepare(target)}>{actions[target]}</Menu.Item>)}</Menu.Dropdown>
                     </Menu> : <Badge variant="light" color="gray" radius="xl" size="lg" tt="none" title={explanations[data.state]}>{labels[data.state]}</Badge>}
                     <VisuallyHidden>{explanations[data.state]}</VisuallyHidden>

@@ -143,7 +143,7 @@ export function AccountProfileForm() {
       <Alert color="red" role="alert" title="Unable to load account">
         <Stack gap="sm" align="flex-start">
           <Text size="sm">{currentView.message}</Text>
-          <Button variant="light" onClick={() => setReloadCount((count) => count + 1)}>Retry loading</Button>
+          <Button variant="default" onClick={() => setReloadCount((count) => count + 1)}>Retry loading</Button>
         </Stack>
       </Alert>
     );
@@ -172,7 +172,7 @@ export function AccountProfileForm() {
             <Stack gap="sm" align="flex-start">
               <Text size="sm">{feedback.message}</Text>
               {feedback.reloadRequired && (
-                <Button variant="light" onClick={() => setReloadCount((count) => count + 1)}>Reload account</Button>
+                <Button variant="default" onClick={() => setReloadCount((count) => count + 1)}>Reload account</Button>
               )}
             </Stack>
           </Alert>

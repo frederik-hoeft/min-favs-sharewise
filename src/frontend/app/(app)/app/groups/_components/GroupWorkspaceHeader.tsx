@@ -1,7 +1,7 @@
 "use client";
 
 import { ActionIcon, Anchor, Group, Stack, Text, Title } from "@mantine/core";
-import { InfoIcon, PencilSimpleIcon } from "@phosphor-icons/react";
+import { UsersThreeIcon, PencilSimpleIcon } from "@phosphor-icons/react";
 import { useEffect, useId, useRef, useState } from "react";
 import { useShellAsideControls } from "../../_components/shell-aside-context";
 import styles from "./GroupWorkspaceHeader.module.scss";
@@ -19,7 +19,7 @@ export function GroupWorkspaceHeader({ name, description, onEdit, busy = false }
       <ActionIcon ref={registerTrigger} variant="subtle" size="lg" flex="0 0 auto"
         aria-label="Group information" title="Group information" aria-expanded={expanded}
         aria-controls={expanded ? panelId : undefined} aria-haspopup={modal ? "dialog" : undefined}
-        onClick={toggle}><InfoIcon size="1.25rem" aria-hidden="true" /></ActionIcon>
+        onClick={toggle}><UsersThreeIcon size="1.25rem" aria-hidden="true" /></ActionIcon>
       </Group>
     </Group>
     {description && <GroupDescription key={description} text={description} />}
