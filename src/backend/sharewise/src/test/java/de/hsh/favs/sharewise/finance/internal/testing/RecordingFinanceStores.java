@@ -52,7 +52,6 @@ public final class RecordingFinanceStores {
     private final Set<UUID> locked = new HashSet<>();
     private boolean active;
     private boolean rollbackOnly;
-    private long issuedKeys;
     private String failingCall;
     private RuntimeException failure;
 
@@ -201,13 +200,6 @@ public final class RecordingFinanceStores {
     };
 
     private final FinancialHistoryStore history = new FinancialHistoryStore() {
-        @Override
-        public UUID newExpenseKey() {
-            call("history.newExpenseKey");
-            issuedKeys++;
-            return UUID.fromString("00000000-0000-7000-8000-%012d".formatted(issuedKeys));
-        }
-
         @Override
         public Optional<ExpenseVersion> latestExpenseVersion(UUID groupId, UUID key) {
             call("history.latestExpenseVersion");

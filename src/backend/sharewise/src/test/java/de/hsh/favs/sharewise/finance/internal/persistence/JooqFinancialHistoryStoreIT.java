@@ -5,7 +5,6 @@ import static de.hsh.favs.sharewise.finance.internal.persistence.generated.table
 import static de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Expenses.EXPENSES;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -26,11 +25,13 @@ import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.ChangeSubject;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.ChangeRecordsRecord;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.ExpensesRecord;
+import de.hsh.favs.sharewise.shared.infra.identifiers.UuidV7Generator;
 import de.hsh.favs.sharewise.shared.infra.persistence.jooq.JooqAccess;
 import de.hsh.favs.sharewise.shared.infra.transactions.TransactionOutcome;
 import de.hsh.favs.sharewise.shared.infra.transactions.Transactions;
 import de.hsh.favs.sharewise.testsupport.integration.IntegrationTestBase;
 import de.hsh.favs.sharewise.testsupport.integration.IntegrationTestScope;
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -47,13 +48,15 @@ import org.springframework.dao.InvalidDataAccessApiUsageException;
 @Tag("integration")
 class JooqFinancialHistoryStoreIT extends IntegrationTestBase {
 
+    private static final UuidV7Generator IDENTIFIERS = new UuidV7Generator(Clock.systemUTC());
+
     @Test
     void appendsCompleteVersionWithSharesAndJournalEntryAndReadsItBack() {
         runServiceTest(FinancialHistoryStore.class, (history, scope) -> inSegment(scope, db -> {
             FinancialGroup root = openRoot(scope);
             UUID payer = actor(scope, root.id());
             UUID participant = actor(scope, root.id());
-            UUID key = history.newExpenseKey();
+            UUID key = IDENTIFIERS.generate();
             FinancialGroup advanced = advance(scope, root);
             ExpenseVersion version = new ExpenseVersion(root.id(), key, advanced.currentRevision(), payer, "Pizza",
                     null, new ExpenseAmount(ExpenseAmount.MAX_VALUE), SplitStrategy.FIXED, false,
@@ -91,8 +94,8 @@ class JooqFinancialHistoryStoreIT extends IntegrationTestBase {
             FinancialGroup otherRoot = openRoot(scope);
             UUID payer = actor(scope, root.id());
             UUID participant = actor(scope, root.id());
-            UUID first = history.newExpenseKey();
-            UUID second = history.newExpenseKey();
+            UUID first = IDENTIFIERS.generate();
+            UUID second = IDENTIFIERS.generate();
 
             FinancialGroup r1 = advance(scope, root);
             ExpenseVersion created = new ExpenseVersion(root.id(), first, r1.currentRevision(), payer, "Pizza", null,
@@ -132,13 +135,13 @@ class JooqFinancialHistoryStoreIT extends IntegrationTestBase {
         runServiceTest(FinancialHistoryStore.class, (history, scope) -> inSegment(scope, db -> {
             FinancialGroup root = openRoot(scope);
             UUID payer = actor(scope, root.id());
-            UUID key = history.newExpenseKey();
+            UUID key = IDENTIFIERS.generate();
             FinancialGroup r1 = advance(scope, root);
             ExpenseVersion created = live(r1, key, payer);
             history.append(r1, payer, new ExpenseChange(created, ChangeKind.CREATE));
 
             FinancialGroup r2 = advance(scope, r1);
-            UUID unknown = history.newExpenseKey();
+            UUID unknown = IDENTIFIERS.generate();
             assertLifecycleRejected(() -> history.append(r2, payer, new ExpenseChange(live(r2, key, payer),
                     ChangeKind.CREATE)));
             assertLifecycleRejected(() -> history.append(r2, payer, new ExpenseChange(live(r2, unknown, payer),
@@ -166,7 +169,7 @@ class JooqFinancialHistoryStoreIT extends IntegrationTestBase {
             FinancialGroup otherRoot = openRoot(scope);
             UUID payer = actor(scope, root.id());
             FinancialGroup advanced = advance(scope, root);
-            UUID key = history.newExpenseKey();
+            UUID key = IDENTIFIERS.generate();
             ExpenseChange change = new ExpenseChange(live(advanced, key, payer), ChangeKind.CREATE);
             FinancialGroup otherGroup = new FinancialGroup(otherRoot.id(), FinancialGroupState.OPEN,
                     advanced.currentRevision());
@@ -193,15 +196,15 @@ class JooqFinancialHistoryStoreIT extends IntegrationTestBase {
             UUID payer = actor(scope, root.id());
             // Skips advanceRevision: the root stays at revision 0 while the snapshot claims revision 1.
             FinancialGroup fabricated = new FinancialGroup(root.id(), root.state(), root.currentRevision().next());
-            ExpenseChange change = new ExpenseChange(live(fabricated, history.newExpenseKey(), payer), ChangeKind.CREATE);
+            ExpenseChange change = new ExpenseChange(live(fabricated, IDENTIFIERS.generate(), payer), ChangeKind.CREATE);
             assertTranslated(IllegalArgumentException.class, () -> history.append(fabricated, payer, change));
             assertHistorySize(db, root.id(), 0);
             FinancialGroup advanced = advance(scope, root);
             FinancialGroup ahead = new FinancialGroup(root.id(), root.state(), advanced.currentRevision().next());
-            ExpenseChange aheadChange = new ExpenseChange(live(ahead, history.newExpenseKey(), payer), ChangeKind.CREATE);
+            ExpenseChange aheadChange = new ExpenseChange(live(ahead, IDENTIFIERS.generate(), payer), ChangeKind.CREATE);
             assertTranslated(IllegalArgumentException.class, () -> history.append(ahead, payer, aheadChange));
             assertHistorySize(db, root.id(), 0);
-            history.append(advanced, payer, new ExpenseChange(live(advanced, history.newExpenseKey(), payer),
+            history.append(advanced, payer, new ExpenseChange(live(advanced, IDENTIFIERS.generate(), payer),
                     ChangeKind.CREATE));
             assertHistorySize(db, root.id(), 1);
         }));
@@ -222,23 +225,12 @@ class JooqFinancialHistoryStoreIT extends IntegrationTestBase {
                 shares.add(share(participant, 1));
             }
             FinancialGroup advanced = advance(scope, root);
-            UUID key = history.newExpenseKey();
+            UUID key = IDENTIFIERS.generate();
             ExpenseVersion version = new ExpenseVersion(root.id(), key, advanced.currentRevision(), participants.getFirst(),
                     "Festival", null, new ExpenseAmount(count), SplitStrategy.EQUAL, false, shares);
             history.append(advanced, participants.getFirst(), new ExpenseChange(version, ChangeKind.CREATE));
             assertEquals(count, db.fetchCount(ALLOCATIONS, ALLOCATIONS.GROUP_ID.eq(root.id())));
             assertEquals(Optional.of(version), history.latestExpenseVersion(root.id(), key));
-        }));
-    }
-
-    @Test
-    void generatesDistinctUuidVersionSevenKeys() {
-        runServiceTest(FinancialHistoryStore.class, (history, scope) -> inSegment(scope, db -> {
-            UUID first = history.newExpenseKey();
-            UUID second = history.newExpenseKey();
-            assertEquals(7, first.version());
-            assertEquals(7, second.version());
-            assertNotEquals(first, second);
         }));
     }
 
@@ -249,7 +241,7 @@ class JooqFinancialHistoryStoreIT extends IntegrationTestBase {
             UUID payer = actor(scope, root.id());
             FinancialGroup advanced = advance(scope, root);
             // The participant is no actor of this group; the failure aborts this segment, so it comes last.
-            ExpenseVersion version = new ExpenseVersion(root.id(), history.newExpenseKey(), advanced.currentRevision(),
+            ExpenseVersion version = new ExpenseVersion(root.id(), IDENTIFIERS.generate(), advanced.currentRevision(),
                     payer, "Pizza", null, new ExpenseAmount(1), SplitStrategy.EQUAL, false,
                     List.of(share(UUID.randomUUID(), 1)));
             assertThrows(DataIntegrityViolationException.class,
@@ -264,7 +256,6 @@ class JooqFinancialHistoryStoreIT extends IntegrationTestBase {
             UUID payer = UUID.randomUUID();
             FinancialGroup advanced = new FinancialGroup(group, FinancialGroupState.OPEN, new FinancialRevision(1));
             ExpenseChange change = new ExpenseChange(live(advanced, UUID.randomUUID(), payer), ChangeKind.CREATE);
-            assertNoActiveSegment(history::newExpenseKey);
             assertNoActiveSegment(() -> history.latestExpenseVersion(group, UUID.randomUUID()));
             assertNoActiveSegment(() -> history.append(advanced, payer, change));
         });

@@ -4,8 +4,6 @@ import static de.hsh.favs.sharewise.finance.internal.expense.ExpenseTestValues.e
 import static de.hsh.favs.sharewise.finance.internal.expense.ExpenseTestValues.share;
 import static de.hsh.favs.sharewise.finance.internal.expense.ExpenseTestValues.success;
 import static de.hsh.favs.sharewise.finance.internal.expense.ExpenseTestValues.version;
-import static de.hsh.favs.sharewise.testsupport.groups.GroupEvidenceTestFixture.withMembership;
-import static de.hsh.favs.sharewise.testsupport.identity.IdentityTestFixture.withUser;
 import static de.hsh.favs.sharewise.testsupport.postgres.PostgresLockWaits.WAIT;
 import static de.hsh.favs.sharewise.testsupport.postgres.PostgresLockWaits.await;
 import static de.hsh.favs.sharewise.testsupport.postgres.PostgresLockWaits.awaitLockWaiters;
@@ -24,7 +22,6 @@ import de.hsh.favs.sharewise.finance.internal.persistence.FinanceTestFixture.Com
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.ChangeRecordsRecord;
 import de.hsh.favs.sharewise.finance.internal.projection.MembershipOutcome;
 import de.hsh.favs.sharewise.finance.internal.projection.ProjectionDispatch;
-import de.hsh.favs.sharewise.shared.infra.di.OperationDispatcher;
 import de.hsh.favs.sharewise.shared.result.Result;
 import de.hsh.favs.sharewise.testsupport.e2e.E2ETestBase;
 import de.hsh.favs.sharewise.testsupport.execution.TestCallbacks;
@@ -252,26 +249,17 @@ class ExpenseConcurrencyE2E extends E2ETestBase {
 
     private static Result<CommittedExpense, ExpenseFailure> create(IntegrationTestContext fixture, Group group,
             ExpenseInput input) {
-        return withUser(group.payer, () -> withMembership(group.id, () -> dispatcher(fixture).dispatch(
-                ExpenseCreationService.class, service -> service.create(new CreateExpenseCommand(group.id, input)))));
+        return ExpenseDispatch.createAs(fixture, group.payer, group.id, input);
     }
 
     private static Result<CommittedExpense, ExpenseFailure> correct(IntegrationTestContext fixture, Group group,
             UUID key, long expected, ExpenseInput input) {
-        return withUser(group.payer, () -> withMembership(group.id, () -> dispatcher(fixture).dispatch(
-                ExpenseCorrectionService.class, service -> service.correct(new CorrectExpenseCommand(group.id, key,
-                        Result.ok(new FinancialRevision(expected)), input)))));
+        return ExpenseDispatch.correctAs(fixture, group.payer, group.id, key, expected, input);
     }
 
     private static Result<CommittedExpense, ExpenseFailure> remove(IntegrationTestContext fixture, Group group,
             UUID key, long expected) {
-        return withUser(group.payer, () -> withMembership(group.id, () -> dispatcher(fixture).dispatch(
-                ExpenseRemovalService.class, service -> service.remove(new RemoveExpenseCommand(group.id, key,
-                        Result.ok(new FinancialRevision(expected)))))));
-    }
-
-    private static OperationDispatcher dispatcher(IntegrationTestContext fixture) {
-        return fixture.context().getBean(OperationDispatcher.class);
+        return ExpenseDispatch.removeAs(fixture, group.payer, group.id, key, expected);
     }
 
     /** An open root, by default at revision {@value #SEEDED}, with an active payer. */

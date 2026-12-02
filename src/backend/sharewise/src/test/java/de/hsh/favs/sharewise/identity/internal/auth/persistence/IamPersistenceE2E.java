@@ -17,6 +17,7 @@ import de.hsh.favs.sharewise.identity.internal.auth.session.RefreshTokenRecord;
 import de.hsh.favs.sharewise.identity.internal.auth.session.RefreshTokenStore;
 import de.hsh.favs.sharewise.identity.internal.auth.session.SessionPolicy;
 import de.hsh.favs.sharewise.identity.internal.auth.session.SessionStore;
+import de.hsh.favs.sharewise.shared.infra.identifiers.UuidV7Generator;
 import de.hsh.favs.sharewise.shared.infra.di.OperationDispatcher;
 import de.hsh.favs.sharewise.shared.infra.transactions.TransactionOutcome;
 import de.hsh.favs.sharewise.shared.infra.transactions.Transactions;
@@ -27,7 +28,9 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.Clock;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -45,6 +48,7 @@ class IamPersistenceE2E extends E2ETestBase {
 
     private static final Instant NOW = Instant.parse("2026-11-20T12:00:00Z");
     private static final SessionPolicy SESSIONS = SessionPolicy.initial();
+    private static final UuidV7Generator IDENTIFIERS = new UuidV7Generator(Clock.fixed(NOW, ZoneOffset.UTC));
 
     @Test
     void flywayCreatesTheExpectedTablesDefaultsAndApplicationRolePrivileges() {
@@ -87,7 +91,7 @@ class IamPersistenceE2E extends E2ETestBase {
                 AccountSnapshot account = probe.accounts()
                         .insert(EmailAddress.parse("New@Example.com"), "encoded-password", DisplayName.from("Test user")).orElseThrow();
                 LoginSession session = probe.sessions().insert(account.userId(), SESSIONS.startAt(NOW));
-                UUID tokenId = probe.refresh().newTokenId();
+                UUID tokenId = IDENTIFIERS.generate();
                 probe.refresh().insert(token(tokenId, session.id(), NOW));
                 assertEquals(7, account.userId().version());
                 assertEquals(7, session.id().version());
@@ -206,7 +210,7 @@ class IamPersistenceE2E extends E2ETestBase {
                 AccountSnapshot account = probe.accounts()
                         .insert(EmailAddress.parse("rollback@example.org"), "hash", DisplayName.from("Test user")).orElseThrow();
                 LoginSession session = probe.sessions().insert(account.userId(), SESSIONS.startAt(NOW));
-                probe.refresh().insert(token(probe.refresh().newTokenId(), session.id(), NOW));
+                probe.refresh().insert(token(IDENTIFIERS.generate(), session.id(), NOW));
                 return TransactionOutcome.rollback(null);
             }));
             try (Connection app = fixture.connectAsApplication();
@@ -232,7 +236,7 @@ class IamPersistenceE2E extends E2ETestBase {
                                 .insert(EmailAddress.parse("failed@example.org"), "hash", DisplayName.from("Test user")).orElseThrow();
                         LoginSession session = probe.sessions().insert(account.userId(), SESSIONS.startAt(NOW));
                         // A valid-length verifier cannot refer to a nonexistent token family.
-                        probe.refresh().insert(token(probe.refresh().newTokenId(), UUID.randomUUID(), NOW));
+                        probe.refresh().insert(token(IDENTIFIERS.generate(), UUID.randomUUID(), NOW));
                         return TransactionOutcome.commit(session.id());
                     })));
             try (Connection app = fixture.connectAsApplication();

@@ -78,7 +78,7 @@ sequenceDiagram
 | Root and actor ports (P3) | Root lock, readiness, revision advancement and actor state. Extended by a set-based actor lookup. |
 | Write capability (P4.1b) | Latest-version read and atomic append inside the caller's segment, as required [below](#required-write-capability). |
 
-Finance consumes other modules only through published APIs. Its `allowedDependencies` grow by `groups` (authorization context), `identity` (caller identity) and the shared named interfaces `claims`, `validation` and `web`. Finance still publishes no Java API, reads no Group or IAM table, and makes no synchronous authority call inside a transaction.
+Finance consumes other modules only through published APIs. Its `allowedDependencies` grow by `groups` (authorization context), `identity` (caller identity) and the shared named interfaces `claims`, `identifiers`, `validation` and `web`. Finance still publishes no Java API, reads no Group or IAM table, and makes no synchronous authority call inside a transaction.
 
 ### Required write capability
 
@@ -239,7 +239,7 @@ These follow from the contracts but are not spelled out there. They are approved
 | D3 | A request containing both split lists is rejected. | Financial input must not be interpreted by guessing. |
 | D4 | Integers outside the range are field errors; non-integer tokens are malformed. | The first is a user-correctable value, the second a broken client. |
 | D5 | Noncanonical UUID spellings are rejected with `validation_failed`, also in the path. | The contract fixes one spelling, and Java's UUID parser accepts several others. |
-| D6 | Keys are UUIDv7 from PostgreSQL. | Same convention as Group Management; the key is generated once in the segment. |
+| D6 | Keys are UUIDv7 generated once by the application with the shared `UuidV7Generator` (`shared::identifiers`). | P4.1b (HIS-P01) replaced the database allocation, so no statement is spent on a key; the history store still rejects an existing key under the root lock. *(Changed in Phase I after P4.1b follow-up C1, 2026-12-02; previously "UUIDv7 from PostgreSQL".)* |
 
 ## Decisions and remaining unknowns
 

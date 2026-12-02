@@ -39,6 +39,14 @@ class ParticipantEligibilityTests {
     }
 
     @Test
+    void onlyParticipantsThePrecedingVersionDidNotHaveMustBeActive() {
+        assertEquals(Set.of(ACTIVE, UNKNOWN), ParticipantEligibility.mustBeActive(Set.of(ACTIVE, UNKNOWN), Set.of()));
+        assertEquals(Set.of(UNKNOWN), ParticipantEligibility.mustBeActive(Set.of(FORMER, UNKNOWN),
+            Set.of(FORMER, OTHER_FORMER)));
+        assertEquals(Set.of(), ParticipantEligibility.mustBeActive(Set.of(FORMER), Set.of(FORMER, ACTIVE)));
+    }
+
+    @Test
     void introducedParticipantsMustBeActive() {
         Set<UUID> preceding = Set.of(ACTIVE, FORMER);
         assertEquals(ParticipantEligibility.ELIGIBLE, correction(preceding, ACTIVE, FORMER, OTHER_ACTIVE));

@@ -112,7 +112,7 @@ class ExpenseControllerTests {
 
         assertEquals(201, response.getStatus(), response.getContentAsString());
         assertNonCacheable(response);
-        String key = "00000000-0000-7000-8000-000000000001";
+        String key = stores.changeRecords().getLast().key().toString();
         assertEquals(EXPENSES + "/" + key, response.getHeader(HttpHeaders.LOCATION));
         assertEquals(json.readTree("""
             {"groupId":"%s","key":"%s","revision":"0000000000000005"}""".formatted(GROUP, key)), body(response));

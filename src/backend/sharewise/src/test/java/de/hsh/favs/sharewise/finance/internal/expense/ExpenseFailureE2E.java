@@ -4,8 +4,6 @@ import static de.hsh.favs.sharewise.finance.internal.expense.ExpenseTestValues.e
 import static de.hsh.favs.sharewise.finance.internal.expense.ExpenseTestValues.share;
 import static de.hsh.favs.sharewise.finance.internal.expense.ExpenseTestValues.success;
 import static de.hsh.favs.sharewise.finance.internal.expense.ExpenseTestValues.version;
-import static de.hsh.favs.sharewise.testsupport.groups.GroupEvidenceTestFixture.withMembership;
-import static de.hsh.favs.sharewise.testsupport.identity.IdentityTestFixture.withUser;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -21,9 +19,7 @@ import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
 import de.hsh.favs.sharewise.finance.internal.persistence.FinanceFaultTriggers;
 import de.hsh.favs.sharewise.finance.internal.persistence.FinanceTestFixture;
 import de.hsh.favs.sharewise.finance.internal.persistence.FinanceTestFixture.CommittedState;
-import de.hsh.favs.sharewise.shared.infra.di.OperationDispatcher;
 import de.hsh.favs.sharewise.shared.result.Result;
-import de.hsh.favs.sharewise.shared.validation.ValidationError;
 import de.hsh.favs.sharewise.testsupport.e2e.E2ETestBase;
 import de.hsh.favs.sharewise.testsupport.execution.TestCallbacks;
 import de.hsh.favs.sharewise.testsupport.groups.GroupEvidenceTestConfiguration;
@@ -146,16 +142,11 @@ class ExpenseFailureE2E extends E2ETestBase {
         /** Runs the operation as the payer; every operation writes two shares. */
         Result<CommittedExpense, ExpenseFailure> run(Operation operation) {
             ExpenseInput input = equal(40, List.of(payer, participant));
-            Result<FinancialRevision, ValidationError> expected = Result.ok(new FinancialRevision(HEAD));
-            OperationDispatcher dispatcher = fixture.context().getBean(OperationDispatcher.class);
-            return withUser(payer, () -> withMembership(id, () -> switch (operation) {
-                case CREATE -> dispatcher.dispatch(ExpenseCreationService.class,
-                        service -> service.create(new CreateExpenseCommand(id, input)));
-                case CORRECT -> dispatcher.dispatch(ExpenseCorrectionService.class,
-                        service -> service.correct(new CorrectExpenseCommand(id, key, expected, input)));
-                case REMOVE -> dispatcher.dispatch(ExpenseRemovalService.class,
-                        service -> service.remove(new RemoveExpenseCommand(id, key, expected)));
-            }));
+            return switch (operation) {
+                case CREATE -> ExpenseDispatch.createAs(fixture, payer, id, input);
+                case CORRECT -> ExpenseDispatch.correctAs(fixture, payer, id, key, HEAD, input);
+                case REMOVE -> ExpenseDispatch.removeAs(fixture, payer, id, key, HEAD);
+            };
         }
     }
 }

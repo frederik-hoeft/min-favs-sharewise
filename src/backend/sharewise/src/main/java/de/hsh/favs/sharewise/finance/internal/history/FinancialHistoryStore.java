@@ -25,14 +25,12 @@ import java.util.UUID;
  */
 public interface FinancialHistoryStore {
 
-    /** A new expense key, generated once by PostgreSQL as UUIDv7 in the caller's segment. */
-    UUID newExpenseKey();
-
     /**
      * The version with the greatest revision for this group and key, with all its shares and its
      * deletion flag, or empty if the key has no version in this group. A deleted version is returned
      * as such, never replaced by an earlier live one. Call it after locking the root, so no other
-     * mutation of the group can append in between. Plain reads, no row locks.
+     * mutation of the group can append in between. One statement projects the version and its shares;
+     * the history store takes no row locks.
      */
     Optional<ExpenseVersion> latestExpenseVersion(UUID groupId, UUID key);
 

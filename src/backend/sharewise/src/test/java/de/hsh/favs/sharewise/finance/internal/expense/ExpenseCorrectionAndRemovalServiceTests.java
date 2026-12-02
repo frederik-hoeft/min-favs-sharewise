@@ -88,8 +88,9 @@ class ExpenseCorrectionAndRemovalServiceTests {
                 equal("Dinner", "Friday", 1000, List.of(C, B, A))));
 
         assertEquals(new CommittedExpense(GROUP, KEY, HEAD.next()), committed);
+        // Every participant stays, so no actor is read.
         assertEquals(List.of("begin", "groups.lockExisting", "actors.find", "history.latestExpenseVersion",
-                "actors.findStates", "groups.advanceRevision", "history.append", "COMMIT"), stores.journal());
+                "groups.advanceRevision", "history.append", "COMMIT"), stores.journal());
         assertEquals(new ExpenseVersion(GROUP, KEY, HEAD.next(), PAYER, "Dinner", "Friday", new ExpenseAmount(1000),
                 SplitStrategy.EQUAL, false, CURRENT.shares()), stores.versions().getLast());
         assertEquals(new RecordingFinanceStores.ChangeRecord(GROUP, HEAD.next(), ChangeKind.UPDATE, PAYER, KEY),

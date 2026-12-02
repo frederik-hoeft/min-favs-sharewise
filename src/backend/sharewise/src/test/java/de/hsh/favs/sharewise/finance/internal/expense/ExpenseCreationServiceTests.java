@@ -22,7 +22,11 @@ import de.hsh.favs.sharewise.finance.internal.testing.RecordingFinanceStores;
 import de.hsh.favs.sharewise.groups.GroupAuthorizationFailure;
 import de.hsh.favs.sharewise.groups.GroupRole;
 import de.hsh.favs.sharewise.identity.UnauthenticatedCallerException;
+import de.hsh.favs.sharewise.shared.infra.identifiers.UuidV7Generator;
 import de.hsh.favs.sharewise.shared.result.Result;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -49,6 +53,8 @@ class ExpenseCreationServiceTests {
     private static final UUID ELSEWHERE = UUID.fromString("20000000-0000-4000-8000-000000000005");
     private static final UUID UNKNOWN = UUID.fromString("20000000-0000-4000-8000-000000000006");
     private static final FinancialRevision HEAD = new FinancialRevision(4);
+    private static final Clock KEY_CLOCK = Clock.fixed(Instant.parse("2026-12-02T12:00:00Z"), ZoneOffset.UTC);
+    private static final UuidV7Generator KEYS = new UuidV7Generator(KEY_CLOCK);
     private static final List<String> CALLER_CHECKED =
             List.of("begin", "groups.lockExisting", "actors.find");
     private static final List<String> PARTICIPANTS_CHECKED =
@@ -74,10 +80,12 @@ class ExpenseCreationServiceTests {
 
         CommittedExpense committed = success(create(TestCaller.member(CALLER, GROUP), input));
 
-        UUID key = UUID.fromString("00000000-0000-7000-8000-000000000001");
+        UUID key = committed.key();
+        assertEquals(7, key.version());
+        assertEquals(KEY_CLOCK.millis(), key.getMostSignificantBits() >>> 16, "the key comes from the shared generator");
         assertEquals(new CommittedExpense(GROUP, key, HEAD.next()), committed);
         assertEquals(List.of("begin", "groups.lockExisting", "actors.find", "actors.findStates",
-                "history.newExpenseKey", "groups.advanceRevision", "history.append", "COMMIT"), stores.journal());
+                "groups.advanceRevision", "history.append", "COMMIT"), stores.journal());
         // The caller pays without participating; the calculator gives the remainder to the lowest ID, not the first.
         assertEquals(List.of(new ExpenseVersion(GROUP, key, HEAD.next(), CALLER, "Groceries", null,
                 new ExpenseAmount(1001), SplitStrategy.EQUAL, false,
@@ -191,7 +199,7 @@ class ExpenseCreationServiceTests {
                 () -> create(TestCaller.member(CALLER, GROUP), equal(ALICE))));
 
         assertEquals(List.of("begin", "groups.lockExisting", "actors.find", "actors.findStates",
-                "history.newExpenseKey", "groups.advanceRevision", "history.append", "failed"), stores.journal());
+                "groups.advanceRevision", "history.append", "failed"), stores.journal());
         assertUnchanged();
     }
 
@@ -203,7 +211,7 @@ class ExpenseCreationServiceTests {
                 stores.transactions(), stores.groups(), stores.actors(), stores.history());
 
         assertThrows(UnauthenticatedCallerException.class, () ->
-                new ExpenseCreationService(protocol, stores.history()).create(new CreateExpenseCommand(GROUP,
+                new ExpenseCreationService(protocol, KEYS).create(new CreateExpenseCommand(GROUP,
                         equal(ALICE))));
         assertEquals(List.of(), stores.journal());
     }
@@ -215,7 +223,7 @@ class ExpenseCreationServiceTests {
     private Result<CommittedExpense, ExpenseFailure> createIn(UUID group, TestCaller caller, ExpenseInput input) {
         ExpenseMutationProtocol protocol = new ExpenseMutationProtocol(caller.identity(), caller.authorization(),
                 stores.transactions(), stores.groups(), stores.actors(), stores.history());
-        return new ExpenseCreationService(protocol, stores.history()).create(new CreateExpenseCommand(group, input));
+        return new ExpenseCreationService(protocol, KEYS).create(new CreateExpenseCommand(group, input));
     }
 
     private void assertRejected(ExpenseFailure expected, List<String> checks, Result<CommittedExpense,

@@ -17,6 +17,7 @@ import de.hsh.favs.sharewise.finance.internal.history.FinancialChange;
 import de.hsh.favs.sharewise.finance.internal.history.FinancialHistoryStore;
 import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.ChangeSubject;
+import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Allocations.AllocationsPath;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.AllocationsRecord;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.ExpensesRecord;
 import de.hsh.favs.sharewise.shared.infra.persistence.jooq.JooqAccess;
@@ -56,34 +57,29 @@ class JooqFinancialHistoryStore implements FinancialHistoryStore {
     }
 
     @Override
-    public UUID newExpenseKey() {
-        return database.dsl().select(DSL.function("uuidv7", UUID.class)).fetchSingle().value1();
-    }
-
-    @Override
     public Optional<ExpenseVersion> latestExpenseVersion(UUID groupId, UUID key) {
         Objects.requireNonNull(groupId, "groupId");
         Objects.requireNonNull(key, "key");
         DSLContext db = database.dsl();
-        Optional<ExpensesRecord> latest = db.selectFrom(EXPENSES)
+        // Generated inverse FK correlates all three version coordinates (group, key, revision).
+        AllocationsPath allocations = EXPENSES.allocations();
+        Field<List<Allocation>> shares = DSL.multiset(DSL.select(allocations.PARTICIPANT_ID, allocations.AMOUNT_MINOR)
+                .from(allocations))
+                .convertFrom(rows -> rows.map(share ->
+                        new Allocation(share.value1(), ExpenseAmount.fromStored(share.value2()))));
+        return db.select(EXPENSES, shares)
+                .from(EXPENSES)
                 .where(EXPENSES.GROUP_ID.eq(groupId).and(EXPENSES.KEY.eq(key)))
                 .orderBy(EXPENSES.REVISION.desc())
                 .limit(1)
-                .fetchOptional();
-        if (latest.isEmpty()) {
-            return Optional.empty();
-        }
-        ExpensesRecord row = latest.get();
-        List<Allocation> shares = db.select(ALLOCATIONS.PARTICIPANT_ID, ALLOCATIONS.AMOUNT_MINOR)
-                .from(ALLOCATIONS)
-                .where(ALLOCATIONS.GROUP_ID.eq(groupId)
-                        .and(ALLOCATIONS.EXPENSE_KEY.eq(key))
-                        .and(ALLOCATIONS.EXPENSE_REVISION.eq(row.getRevision())))
-                .fetch(share -> new Allocation(share.value1(), ExpenseAmount.fromStored(share.value2())));
-        return Optional.of(new ExpenseVersion(row.getGroupId(), row.getKey(), new FinancialRevision(row.getRevision()),
+                .fetchOptional(row -> mapExpenseVersion(row.value1(), row.value2()));
+    }
+
+    private static ExpenseVersion mapExpenseVersion(ExpensesRecord row, List<Allocation> shares) {
+        return new ExpenseVersion(row.getGroupId(), row.getKey(), new FinancialRevision(row.getRevision()),
                 row.getPayerId(), row.getName(), row.getDescription(),
                 ExpenseAmount.fromStored(row.getTotalAmountMinor()), splitStrategy(row.getSplitStrategy()),
-                row.getDeleted(), shares));
+                row.getDeleted(), shares);
     }
 
     @Override

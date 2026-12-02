@@ -10,6 +10,7 @@ import de.hsh.favs.sharewise.identity.internal.auth.session.SessionPolicy;
 import de.hsh.favs.sharewise.identity.internal.auth.session.SessionLifecycleStore;
 import de.hsh.favs.sharewise.identity.internal.auth.session.SessionStore;
 import de.hsh.favs.sharewise.identity.internal.auth.token.AccessTokenIssuer;
+import de.hsh.favs.sharewise.shared.infra.identifiers.UuidV7Generator;
 import de.hsh.favs.sharewise.shared.infra.security.JwtPemKeyConfiguration;
 import de.hsh.favs.sharewise.identity.internal.auth.token.PrimaryAccessTokenIssuer;
 import de.hsh.favs.sharewise.shared.infra.security.ApplicationTokenGenerator;
@@ -106,16 +107,17 @@ class IamAuthenticationConfiguration {
     @Bean
     @Scope("operation")
     InitialAuthentication iamInitialAuthentication(SessionStore sessions, RefreshTokenStore refreshTokens,
-            ApplicationTokenGenerator secrets, SessionPolicy policy, AccessTokenIssuer accessTokens) {
-        return new InitialAuthentication(sessions, refreshTokens, secrets, policy, accessTokens);
+            UuidV7Generator identifiers, ApplicationTokenGenerator secrets, SessionPolicy policy, AccessTokenIssuer accessTokens) {
+        return new InitialAuthentication(sessions, refreshTokens, identifiers, secrets, policy, accessTokens);
     }
 
     @Bean
     @Scope("operation")
     SessionLifecycleService iamSessionLifecycleService(Transactions transactions, SessionLifecycleStore sessions,
-            RefreshTokenStore refreshTokens, ApplicationTokenGenerator credentials, ApplicationTokenParser tokenParser, SessionPolicy policy,
+            RefreshTokenStore refreshTokens, UuidV7Generator identifiers, ApplicationTokenGenerator credentials,
+            ApplicationTokenParser tokenParser, SessionPolicy policy,
             AccessTokenIssuer accessTokens, @Qualifier("iamClock") Clock clock) {
-        return new SessionLifecycleService(transactions, sessions, refreshTokens, credentials, tokenParser,
+        return new SessionLifecycleService(transactions, sessions, refreshTokens, identifiers, credentials, tokenParser,
                 policy, accessTokens, clock);
     }
 

@@ -1,6 +1,6 @@
 # P4.1b - Shared write persistence: specification
 
-**Status:** Draft for review. Preconditions are met: P4.1a (schema) and P3.4 (financial revisions) are merged. **Scope:** [P4.1b](../backlog.md#phase-4---expenses-history-and-balances-vertical-slice). **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md); see the [implementation plan](plan.md). **Consumers:** P4.2 expense mutations (its specification, section "Required write capability", WRT-01 to WRT-05, on branch `task/p4.2-expense-mutations`) and P5.1b/P5.3a.
+**Status:** Review follow-up C1/C2 approved in task-owner discussion; implementation and final acceptance remain gated. Preconditions are met: P4.1a (schema) and P3.4 (financial revisions) are merged. **Scope:** [P4.1b](../backlog.md#phase-4---expenses-history-and-balances-vertical-slice). **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md); see the [implementation plan](plan.md). **Consumers:** P4.2 expense mutations (its specification, section "Required write capability", WRT-01 to WRT-05, on branch `task/p4.2-expense-mutations`) and P5.1b/P5.3a.
 
 ## Architectural solution and scope
 
@@ -26,6 +26,8 @@ The mutation owns authorization, business validation, the order of checks and th
 
 **Placement.** Values and port live in the new package `finance.internal.history`; the adapter lives next to the other Finance adapters in `finance.internal.persistence`. P4.2's `finance.internal.expense` package keeps the input rules; its own `SplitStrategy` is replaced by this task's type at the P4.2 gate (P4.2 plan note).
 
+**Review follow-up:** C1 publishes a singleton `shared::identifiers` UUIDv7 generator with injected clock, no monotonicity promise and no new dependency. Replace the standalone Expense and refresh-token selector queries; preserve the necessary invitation UUID/database wall-clock projection and existing insert defaults. Selector timestamps never determine financial or session ordering/eligibility; opaque bearer secrets remain independently generated. C2 consolidates the latest-version projection with generated jOOQ FK navigation and MULTISET. No schema or generated metadata changes.
+
 **Out of scope:** expense operations, input validation, payer and expected-revision rules, participant eligibility and the HTTP API (P4.2); revision-aware queries (P4.3); Settlement and lifecycle subjects (P5.1b, P5.3a extend the sealed change type); new migrations or generated sources; the P4.2a bounds migration.
 
 ## Values
@@ -44,8 +46,8 @@ The mutation owns authorization, business validation, the order of checks and th
 
 | ID | Requirement |
 | --- | --- |
-| HIS-P01 | `UUID newExpenseKey()` returns a new UUIDv7 from PostgreSQL's `uuidv7()`, generated in the caller's segment (P4.2 D6). |
-| HIS-P02 | **WRT-01:** `Optional<ExpenseVersion> latestExpenseVersion(groupId, key)` returns the version with the greatest revision for this group and key, with all its shares and its deletion flag, or empty. A deleted version is returned as such. It reads in the caller's segment with plain statements of its own and takes no row locks; the caller calls it after the root lock. |
+| HIS-P01 | The application constructs new logical expense keys using the shared `UuidV7Generator` before append. No standalone database allocation query or transaction dependency. The existing logical-key lifecycle check remains mandatory under the root lock. This supersedes P4.2 D6 (database-generated keys); the downstream owner must reconcile D6 and statement budgets at integration. |
+| HIS-P02 | **WRT-01:** `Optional<ExpenseVersion> latestExpenseVersion(groupId, key)` returns the version with the greatest revision for this group and key, with all its shares and its deletion flag, or empty. A deleted version is returned as such. It reads in the caller's segment in one statement using a typed `MULTISET` projection and the generated inverse allocation FK path (group, key, revision), without taking row locks; the caller calls it after the root lock. |
 | HIS-P03 | **WRT-02:** `append(advanced, actorId, change)` persists, for an `ExpenseChange`, the version row, all allocation rows and exactly one journal entry (`subject = expense`, the change's kind, `actorId`, `expense_key`, `new_state` NULL) at the revision of `advanced`. There is no public operation that writes only one or two of the three. |
 | HIS-P04 | `append` requires that `advanced` is not provisioning, that the version's group and revision equal `advanced.id()` and `advanced.currentRevision()`, and that the stored root is at exactly that revision. Otherwise it throws `IllegalArgumentException` before anything is written. The stored revision is read in the same statement as the key lifecycle (HIS-P05), so a snapshot fabricated without `advanceRevision` is rejected. The store does not verify that the caller holds the lock. |
 | HIS-P05 | **Key lifecycle** (P4.1a cross-row invariant, enforced under the caller's root lock): `CREATE` requires that the key has no version in the group; `UPDATE` and `DELETE` require that its latest version is live and has a lower revision. A deleted key cannot be reused. A violation throws `IllegalStateException` before anything is written. |
@@ -66,10 +68,11 @@ A rejected precondition (HIS-P04, HIS-P05) writes nothing. A database failure af
 | HIS-T01 | Value invariants: canonical order and immutability, zero and maximal shares, unvalidated stored text, empty, duplicate, wrong sum, overflowing sum, zero total and zero revision, nulls, tombstone, journal kind against deletion flag. | As HIS-V01 to V07. | Unit |
 | HIS-T02 | Append and read back: all columns of the three rows, `null` description, maximal amount, zero share. | Version equals the read version; one journal entry per version. | Integration |
 | HIS-T03 | Create, second create, correction and deletion; latest for each key, unknown key and other group. | Greatest revision including tombstone; group-local; earlier versions unchanged; journal kinds in order. | Integration |
+| HIS-T03a | Latest-version SQL: same logical key and revision across groups, changed shares across versions, missing key and tombstone; capture query execution. | Exact composite-FK allocation projection; one statement for present and absent versions, no row lock. | E2E |
 | HIS-T04 | Lifecycle violations: create on existing key, update or delete of unknown key, update, delete and create after deletion. | `IllegalStateException` (translated), nothing written. | Integration |
 | HIS-T05 | Mismatched snapshot: unadvanced root, other group, other revision, provisioning; a fabricated snapshot without `advanceRevision` and one ahead of the root; null arguments. | `IllegalArgumentException` (translated) resp. `NullPointerException`, nothing written. | Integration |
 | HIS-T06 | 13108 shares in one version (volume smoke test). | All allocations written and read back. | Integration |
-| HIS-T07 | `newExpenseKey`. | Distinct UUIDv7 values. | Integration |
+| HIS-T07 | Shared application UUIDv7 generator: fixed/advancing clock, unsigned 48-bit boundary, RFC version and variant, concurrent same-millisecond generation, singleton wiring. IAM initial and successor selectors round-trip through the existing credential and persistence contracts. | Correct layout, no transaction requirement, independently generated random bits; existing commit/rollback and collision checks retained. | Unit + Integration/E2E |
 | HIS-T08 | Participant that is no actor. | `DataIntegrityViolationException`. | Integration |
 | HIS-T09 | Each method without active segment. | Fails with "No active logical transaction segment". | Integration |
 | HIS-T10 | Lock, advance and append, then observe from an independent connection before commit; capture the statements of `append`. | Nothing visible before the commit, everything after it; exactly the lifecycle read and three inserts, no update. | E2E |
@@ -86,5 +89,5 @@ P4.1b is accepted when the code matches this specification, `./mvnw clean verify
 | --- | --- | --- |
 | Q1 | Does the store enforce the key lifecycle, or does P4.2? | The store (HIS-P05): the P4.1a specification assigns it to the shared write operation, and P5 reuses it. P4.2 still checks it first to report typed outcomes; the store's check is a safety net, not a business result. |
 | Q2 | Does the store check the payer of a correction? | No. "Payer unchanged" is a business rule of P4.2's correction operation. |
-| Q4 | Must P4.2's statement budgets count the store's statements? | Yes: `append` runs one read (root revision and key lifecycle) and then the inserts; `latestExpenseVersion` runs two plain reads (version, shares). Both are consistent under the root lock. |
+| Q4 | Must P4.2's statement budgets count the store's statements? | Yes: `append` runs one read (root revision and key lifecycle) and then the inserts; `latestExpenseVersion` runs one nested projection (version and shares). Both are consistent under the root lock. |
 | Q3 | Group lifecycle journal entries? | Not in P4.1b. P5.3a adds a permitted subject together with its state transition, so no journal entry can exist without the matching root update. |

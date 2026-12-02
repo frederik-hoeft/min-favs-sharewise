@@ -14,6 +14,7 @@ import de.hsh.favs.sharewise.identity.internal.auth.session.SessionLifecycleStor
 import de.hsh.favs.sharewise.identity.internal.auth.session.SessionPolicy;
 import de.hsh.favs.sharewise.identity.internal.auth.token.AccessTokenIssuer;
 import de.hsh.favs.sharewise.identity.internal.auth.token.IssuedAccessToken;
+import de.hsh.favs.sharewise.shared.infra.identifiers.UuidV7Generator;
 import de.hsh.favs.sharewise.shared.infra.security.ApplicationTokenGenerator;
 import de.hsh.favs.sharewise.shared.infra.security.ApplicationTokenParser;
 import de.hsh.favs.sharewise.shared.infra.transactions.TransactionDecision;
@@ -53,6 +54,8 @@ class SessionLifecycleServiceTests {
         assertEquals(2, rig.store.tokens.size());
         assertEquals(1, rig.store.tokens.values().stream().filter(token -> token.consumedAt() == null).count());
         assertEquals(SESSION, rig.store.tokens.get(result.refreshCredential().selector()).sessionId());
+        assertEquals(7, result.refreshCredential().selector().version());
+        assertEquals(NOW.toEpochMilli(), result.refreshCredential().selector().getMostSignificantBits() >>> 16);
         assertEquals(result.refreshExpiresAt(), rig.store.session.deadlines().idleExpiresAt());
         assertEquals(rig.absolute, rig.store.session.deadlines().absoluteExpiresAt());
         assertEquals(1, rig.transactions.commits);
@@ -314,7 +317,7 @@ class SessionLifecycleServiceTests {
             store.tokens.put(original.selector(), new RefreshTokenRecord(original.selector(), SESSION,
                     original.verifierHash(), NOW.minusSeconds(60), null));
             absolute = deadlines.absoluteExpiresAt();
-            service = new SessionLifecycleService(transactions, store, store, generators, new ApplicationTokenParser(), policy, issuer, clock);
+            service = new SessionLifecycleService(transactions, store, store, new UuidV7Generator(clock), generators, new ApplicationTokenParser(), policy, issuer, clock);
         }
 
         void assertUnchanged() {
@@ -378,7 +381,6 @@ class SessionLifecycleServiceTests {
             // exercise cross-session revocation independently.
             requireLock();
         }
-        @Override public UUID newTokenId() { requireLock(); return UUID.randomUUID(); }
         @Override public void insert(RefreshTokenRecord record) {
             requireLock();
             if (failInsert || tokens.values().stream().anyMatch(token ->

@@ -5,7 +5,6 @@ import static de.hsh.favs.sharewise.finance.internal.expense.ExpenseTestValues.i
 import static de.hsh.favs.sharewise.finance.internal.expense.ExpenseTestValues.share;
 import static de.hsh.favs.sharewise.finance.internal.expense.ExpenseTestValues.success;
 import static de.hsh.favs.sharewise.testsupport.groups.GroupEvidenceTestFixture.withEvidence;
-import static de.hsh.favs.sharewise.testsupport.groups.GroupEvidenceTestFixture.withMembership;
 import static de.hsh.favs.sharewise.testsupport.identity.IdentityTestFixture.withUser;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -25,7 +24,6 @@ import de.hsh.favs.sharewise.finance.internal.persistence.FinanceTestFixture.Com
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.ChangeSubject;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.ChangeRecordsRecord;
 import de.hsh.favs.sharewise.groups.GroupAuthorizationFailure;
-import de.hsh.favs.sharewise.shared.infra.di.OperationDispatcher;
 import de.hsh.favs.sharewise.shared.result.Result;
 import de.hsh.favs.sharewise.testsupport.e2e.E2ETestBase;
 import de.hsh.favs.sharewise.testsupport.execution.TestCallbacks;
@@ -120,7 +118,8 @@ class ExpenseCreationE2E extends E2ETestBase {
             assertEquals(Result.err(new ExpenseFailure.ActorNotReady()), create(fixture, elsewhere, group, equal(alice)));
             assertEquals(Result.err(new ExpenseFailure.NotAdmitted(new GroupAuthorizationFailure.AttestationRequired(
                     GroupEvidenceTestFixture.requirement(group)))),
-                    withUser(payer, () -> withEvidence(Map.of(), () -> dispatch(fixture, group, equal(alice)))));
+                    withUser(payer, () -> withEvidence(Map.of(),
+                            () -> ExpenseDispatch.create(fixture, group, equal(alice)))));
             assertInstanceOf(ExpenseFailure.InvalidInput.class, failure(create(fixture, payer, group,
                     new ExpenseInput("", null, integer(1), "equal", List.of(alice.toString()), null))));
 
@@ -192,13 +191,7 @@ class ExpenseCreationE2E extends E2ETestBase {
 
     private static Result<CommittedExpense, ExpenseFailure> create(IntegrationTestContext fixture, UUID caller,
             UUID group, ExpenseInput input) {
-        return withUser(caller, () -> withMembership(group, () -> dispatch(fixture, group, input)));
-    }
-
-    private static Result<CommittedExpense, ExpenseFailure> dispatch(IntegrationTestContext fixture, UUID group,
-            ExpenseInput input) {
-        return fixture.context().getBean(OperationDispatcher.class).dispatch(ExpenseCreationService.class,
-                service -> service.create(new CreateExpenseCommand(group, input)));
+        return ExpenseDispatch.createAs(fixture, caller, group, input);
     }
 
     private static UUID openGroup(IntegrationTestContext fixture) throws SQLException {

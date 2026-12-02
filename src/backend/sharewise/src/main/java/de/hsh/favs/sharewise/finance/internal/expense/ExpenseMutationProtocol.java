@@ -87,13 +87,18 @@ class ExpenseMutationProtocol {
 
     /**
      * Whether the actors of the locked group permit the participants of a new version. Participants
-     * of the preceding version may stay in any state; every other one must be an active actor.
+     * of the preceding version may stay in any state; every other one must be an active actor. Only
+     * those are looked up, so a correction that keeps its participants reads no actor.
      */
     Optional<ExpenseFailure> ineligibleParticipants(LockedGroup group, Set<UUID> participants,
             Set<UUID> preceding) {
         Objects.requireNonNull(group, "group");
+        Set<UUID> required = ParticipantEligibility.mustBeActive(participants, preceding);
+        if (required.isEmpty()) {
+            return Optional.empty();
+        }
         return switch (ParticipantEligibility.of(participants, preceding,
-                actors.findStates(group.root().id(), participants))) {
+                actors.findStates(group.root().id(), required))) {
             case ELIGIBLE -> Optional.empty();
             case NOT_READY -> Optional.of(new ExpenseFailure.ActorNotReady());
             case INACTIVE -> Optional.of(new ExpenseFailure.ActorInactive());

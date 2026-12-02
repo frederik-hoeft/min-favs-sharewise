@@ -15,6 +15,7 @@ import de.hsh.favs.sharewise.identity.internal.auth.session.SessionPolicy;
 import de.hsh.favs.sharewise.identity.internal.auth.session.SessionStore;
 import de.hsh.favs.sharewise.identity.internal.auth.token.AccessTokenIssuer;
 import de.hsh.favs.sharewise.identity.internal.auth.token.IssuedAccessToken;
+import de.hsh.favs.sharewise.shared.infra.identifiers.UuidV7Generator;
 import de.hsh.favs.sharewise.shared.infra.security.ApplicationTokenGenerator;
 import de.hsh.favs.sharewise.shared.infra.di.OperationDispatcher;
 import de.hsh.favs.sharewise.shared.infra.transactions.Transactions;
@@ -252,7 +253,8 @@ class IamAuthenticationE2E extends E2ETestBase {
         @Bean @Scope("operation")
         InitialAuthentication initialAuthentication(SessionStore sessions, RefreshTokenStore tokens,
                 ApplicationTokenGenerator generator, SessionPolicy policy, FakeIssuer issuer) {
-            return new InitialAuthentication(sessions, tokens, generator, policy, issuer);
+            return new InitialAuthentication(sessions, tokens, new UuidV7Generator(Clock.fixed(NOW, ZoneOffset.UTC)),
+                    generator, policy, issuer);
         }
         @Bean UserEventPublisher userEventPublisher(ApplicationEventPublisher events) {
             return new SpringUserEventPublisher(events);

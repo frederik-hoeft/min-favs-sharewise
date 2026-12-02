@@ -5,8 +5,6 @@ import static de.hsh.favs.sharewise.finance.internal.expense.ExpenseTestValues.f
 import static de.hsh.favs.sharewise.finance.internal.expense.ExpenseTestValues.share;
 import static de.hsh.favs.sharewise.finance.internal.expense.ExpenseTestValues.success;
 import static de.hsh.favs.sharewise.finance.internal.expense.ExpenseTestValues.version;
-import static de.hsh.favs.sharewise.testsupport.groups.GroupEvidenceTestFixture.withMembership;
-import static de.hsh.favs.sharewise.testsupport.identity.IdentityTestFixture.withUser;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import de.hsh.favs.sharewise.finance.internal.accounting.Allocation;
@@ -23,7 +21,6 @@ import de.hsh.favs.sharewise.finance.internal.persistence.FinanceTestFixture.Com
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.ChangeRecordsRecord;
 import de.hsh.favs.sharewise.finance.internal.projection.MembershipOutcome;
 import de.hsh.favs.sharewise.finance.internal.projection.ProjectionDispatch;
-import de.hsh.favs.sharewise.shared.infra.di.OperationDispatcher;
 import de.hsh.favs.sharewise.shared.result.Result;
 import de.hsh.favs.sharewise.testsupport.e2e.E2ETestBase;
 import de.hsh.favs.sharewise.testsupport.execution.TestCallbacks;
@@ -196,20 +193,12 @@ class ExpenseCorrectionAndRemovalE2E extends E2ETestBase {
 
     private static Result<CommittedExpense, ExpenseFailure> correct(IntegrationTestContext fixture, Group group,
             UUID key, long expected, ExpenseInput input) {
-        return withUser(group.payer, () -> withMembership(group.id, () -> dispatcher(fixture).dispatch(
-                ExpenseCorrectionService.class, service -> service.correct(new CorrectExpenseCommand(group.id, key,
-                        Result.ok(new FinancialRevision(expected)), input)))));
+        return ExpenseDispatch.correctAs(fixture, group.payer, group.id, key, expected, input);
     }
 
     private static Result<CommittedExpense, ExpenseFailure> remove(IntegrationTestContext fixture, Group group,
             UUID key, long expected) {
-        return withUser(group.payer, () -> withMembership(group.id, () -> dispatcher(fixture).dispatch(
-                ExpenseRemovalService.class, service -> service.remove(new RemoveExpenseCommand(group.id, key,
-                        Result.ok(new FinancialRevision(expected)))))));
-    }
-
-    private static OperationDispatcher dispatcher(IntegrationTestContext fixture) {
-        return fixture.context().getBean(OperationDispatcher.class);
+        return ExpenseDispatch.removeAs(fixture, group.payer, group.id, key, expected);
     }
 
     private static void assertJournal(IntegrationTestContext fixture, Group group, List<String> kinds)

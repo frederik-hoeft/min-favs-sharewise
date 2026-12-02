@@ -2,7 +2,7 @@ package de.hsh.favs.sharewise.finance.internal.expense;
 
 import de.hsh.favs.sharewise.finance.internal.history.ChangeKind;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseChange;
-import de.hsh.favs.sharewise.finance.internal.history.FinancialHistoryStore;
+import de.hsh.favs.sharewise.shared.infra.identifiers.UuidV7Generator;
 import de.hsh.favs.sharewise.shared.result.Result;
 import java.util.Objects;
 import java.util.Optional;
@@ -14,19 +14,20 @@ import org.springframework.stereotype.Component;
 /**
  * Records an expense that the caller paid, following the {@link ExpenseMutationProtocol}. Under the
  * root lock, every participant must be an active actor of the group; then the expense receives a
- * new key, and its first version and {@code create} journal entry are committed at the next revision.
+ * new UUIDv7 key from the shared generator, and its first version and {@code create} journal entry are
+ * committed at the next revision. The history store rejects a key that already exists.
  */
 @Component
 @Scope("operation")
 public class ExpenseCreationService {
 
     private final ExpenseMutationProtocol protocol;
-    private final FinancialHistoryStore history;
+    private final UuidV7Generator keys;
     private final ExpenseTermsFactory terms = new ExpenseTermsFactory();
 
-    ExpenseCreationService(ExpenseMutationProtocol protocol, FinancialHistoryStore history) {
+    ExpenseCreationService(ExpenseMutationProtocol protocol, UuidV7Generator keys) {
         this.protocol = Objects.requireNonNull(protocol, "protocol");
-        this.history = Objects.requireNonNull(history, "history");
+        this.keys = Objects.requireNonNull(keys, "keys");
     }
 
     public Result<CommittedExpense, ExpenseFailure> create(CreateExpenseCommand command) {
@@ -37,7 +38,7 @@ public class ExpenseCreationService {
             if (ineligible.isPresent()) {
                 return Result.err(ineligible.get());
             }
-            UUID key = history.newExpenseKey();
+            UUID key = keys.generate();
             return Result.ok(revision -> new ExpenseChange(
                     accepted.versionAt(group.root().id(), key, revision, group.caller()), ChangeKind.CREATE));
         });

@@ -1,6 +1,7 @@
 package de.hsh.favs.sharewise.finance.internal.expense;
 
 import de.hsh.favs.sharewise.finance.internal.actor.MembershipState;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -21,7 +22,8 @@ enum ParticipantEligibility {
      *
      * @param requested the participants of the new version
      * @param preceding the participants of the immediately preceding version; empty for a creation
-     * @param states    the states of at least the requested participants that the group knows
+     * @param states    the states of at least the participants that {@link #mustBeActive} names and the
+     *                  group knows
      */
     static ParticipantEligibility of(Set<UUID> requested, Set<UUID> preceding, Map<UUID, MembershipState> states) {
         Objects.requireNonNull(requested, "requested");
@@ -42,5 +44,12 @@ enum ParticipantEligibility {
             }
         }
         return eligibility;
+    }
+
+    /** The requested participants that must be active: those the immediately preceding version did not have. */
+    static Set<UUID> mustBeActive(Set<UUID> requested, Set<UUID> preceding) {
+        Set<UUID> required = new HashSet<>(Objects.requireNonNull(requested, "requested"));
+        required.removeAll(Objects.requireNonNull(preceding, "preceding"));
+        return Set.copyOf(required);
     }
 }

@@ -20,6 +20,7 @@ import de.hsh.favs.sharewise.finance.internal.history.ExpenseChange;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
 import de.hsh.favs.sharewise.finance.internal.history.FinancialHistoryStore;
 import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
+import de.hsh.favs.sharewise.shared.infra.identifiers.UuidV7Generator;
 import de.hsh.favs.sharewise.shared.infra.di.ServiceScopeFactory;
 import de.hsh.favs.sharewise.shared.infra.persistence.jooq.JooqAccess;
 import de.hsh.favs.sharewise.shared.infra.transactions.TransactionOutcome;
@@ -33,8 +34,10 @@ import de.hsh.favs.sharewise.testsupport.postgres.JooqStatementCapture.Captured;
 import de.hsh.favs.sharewise.testsupport.postgres.ProductionEntityScanConfiguration;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.BiFunction;
 import org.jooq.DSLContext;
@@ -51,6 +54,8 @@ import org.springframework.dao.DataIntegrityViolationException;
  */
 @Tag("e2e")
 class JooqFinancialHistoryStoreE2E extends E2ETestBase {
+
+    private static final UuidV7Generator IDENTIFIERS = new UuidV7Generator(Clock.systemUTC());
 
     /** One committed group's history and head, compared as a whole. */
     private record Committed(long revision, int versions, int allocations, int journalEntries) {
@@ -196,6 +201,76 @@ class JooqFinancialHistoryStoreE2E extends E2ETestBase {
         });
     }
 
+    @Test
+    void latestVersionProjectsOnlyItsExactCompositeFkSharesInOneStatement() {
+        runTest(fixture -> {
+            JooqStatementCapture capture = fixture.context().getBean(JooqStatementCapture.class);
+            Seeded group = seed(fixture);
+            Seeded other = seed(fixture);
+            UUID key = IDENTIFIERS.generate();
+            // Same logical key and revision in two different groups, with distinct actors.
+            for (Seeded seeded : List.of(group, other)) {
+                inSegment(fixture, (stores, db) -> {
+                    FinancialGroup advanced = advance(stores, seeded);
+                    stores.history().append(advanced, seeded.payer(),
+                            new ExpenseChange(version(seeded, advanced, key), ChangeKind.CREATE));
+                    return TransactionOutcome.commit(null);
+                });
+            }
+            // Both groups now also have a version at revision 2. The target's shares differ
+            // from its previous version and from those of the same key/revision in the other group.
+            ExpenseVersion corrected = inSegment(fixture, (stores, db) -> {
+                FinancialGroup advanced = advance(stores, group);
+                ExpenseVersion value = new ExpenseVersion(group.id(), key, advanced.currentRevision(),
+                        group.payer(), "Corrected", "Changed split", new ExpenseAmount(7), SplitStrategy.FIXED,
+                        false, List.of(share(group.participant(), 7)));
+                stores.history().append(advanced, group.payer(), new ExpenseChange(value, ChangeKind.UPDATE));
+                return TransactionOutcome.commit(value);
+            });
+            inSegment(fixture, (stores, db) -> {
+                FinancialGroup advanced = advance(stores, other);
+                stores.history().append(advanced, other.payer(),
+                        new ExpenseChange(version(other, advanced, key), ChangeKind.UPDATE));
+                return TransactionOutcome.commit(null);
+            });
+            inSegment(fixture, (stores, db) -> {
+                stores.roots().lockExisting(group.id());
+                Captured<Optional<ExpenseVersion>> result = capture.run(() ->
+                        stores.history().latestExpenseVersion(group.id(), key));
+                assertEquals(Optional.of(corrected), result.value());
+                assertLatestVersionStatement(result.sql());
+                Captured<Optional<ExpenseVersion>> missing = capture.run(() ->
+                        stores.history().latestExpenseVersion(group.id(), IDENTIFIERS.generate()));
+                assertEquals(Optional.empty(), missing.value());
+                assertLatestVersionStatement(missing.sql());
+                return TransactionOutcome.abstain(null);
+            });
+            ExpenseVersion tombstone = inSegment(fixture, (stores, db) -> {
+                FinancialGroup advanced = advance(stores, group);
+                ExpenseVersion value = corrected.tombstoneAt(advanced.currentRevision());
+                stores.history().append(advanced, group.payer(), new ExpenseChange(value, ChangeKind.DELETE));
+                return TransactionOutcome.commit(value);
+            });
+            inSegment(fixture, (stores, db) -> {
+                stores.roots().lockExisting(group.id());
+                Captured<Optional<ExpenseVersion>> result = capture.run(() ->
+                        stores.history().latestExpenseVersion(group.id(), key));
+                assertEquals(Optional.of(tombstone), result.value());
+                assertLatestVersionStatement(result.sql());
+                return TransactionOutcome.abstain(null);
+            });
+        }, ProductionEntityScanConfiguration.class, JooqStatementCapture.CaptureConfiguration.class);
+    }
+
+    private static void assertLatestVersionStatement(List<String> statements) {
+        assertEquals(1, statements.size(), statements::toString);
+        String sql = statements.getFirst();
+        assertTrue(sql.startsWith("select "), statements::toString);
+        assertTrue(sql.contains("\"finance\".\"expenses\""), statements::toString);
+        assertTrue(sql.contains("\"finance\".\"allocations\""), statements::toString);
+        assertTrue(!sql.contains("for update"), statements::toString);
+    }
+
     private record Seeded(UUID id, UUID payer, UUID participant) {
     }
 
@@ -215,7 +290,7 @@ class JooqFinancialHistoryStoreE2E extends E2ETestBase {
     /** Lock, allocate and append a new two-share expense; returns its key. */
     private static UUID appendCreate(Stores stores, Seeded group) {
         FinancialGroup advanced = advance(stores, group);
-        UUID key = stores.history().newExpenseKey();
+        UUID key = IDENTIFIERS.generate();
         stores.history().append(advanced, group.payer(),
                 new ExpenseChange(version(group, advanced, key), ChangeKind.CREATE));
         return key;
