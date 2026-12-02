@@ -1,6 +1,6 @@
 # P4.2 - Expense mutation operations and HTTP API: implementation plan
 
-**Status:** Approved by the maintainer (2026-11-30). Phases A to D are complete and approved; see the [phase records](#phase-records). The [P4.1b gate](#gate---p41b-available) was passed against the complete but unmerged P4.1b branch on the maintainer's instruction, Phases E to I are complete and approved (2026-12-02); the implementation behavior is accepted. Follows the approved [specification](specification.md). Checkboxes denote verified and human-approved work, not merely written code. The [AI development workflow](../../../development/ai-development-workflow.md) applies in its default human-gated form; no autonomous execution is authorized.
+**Status:** Approved by the maintainer (2026-11-30). Phases A to D are complete and approved; see the [phase records](#phase-records). The [P4.1b gate](#gate---p41b-available) was passed against the complete but unmerged P4.1b branch on the maintainer's instruction, Phases E to J are complete and approved (2026-12-02); the implementation behavior is accepted. Follows the approved [specification](specification.md). Checkboxes denote verified and human-approved work, not merely written code. The [AI development workflow](../../../development/ai-development-workflow.md) applies in its default human-gated form; no autonomous execution is authorized.
 
 ## Approach
 
@@ -190,11 +190,11 @@ The maintainer replaced the first condition on 2026-12-02: P4.1b is complete but
 
 ## Phase J - Documentation
 
-- [ ] [Persistence architecture](../../../architecture/persistence.md): payment domains, the expense mutation protocol, and removal of the statement that no application code writes the tables, in agreement with what P4.1b documented.
-- [ ] [Phase 4 foundation](../../integration/phase-4-foundation.md): status line (Q6), implemented migration and provider status of the mutation routes.
-- [ ] [Domain model](../../../data-model-design.md) and [security design](../../../stack/security.md): implementation status, including Finance as the first production consumer of attestations, with P4.5 still open.
-- [ ] Search for further statements that describe expense mutations or the monetary migration as future work, including the [Phase 3 foundation](../../integration/phase-3-foundation.md).
-- [ ] Validate links, headings and whitespace; record the self-review.
+- [x] [Persistence architecture](../../../architecture/persistence.md): payment domains, the expense mutation protocol, and removal of the statement that no application code writes the tables, in agreement with what P4.1b documented.
+- [x] [Phase 4 foundation](../../integration/phase-4-foundation.md): status line (Q6), implemented migration and provider status of the mutation routes.
+- [x] [Domain model](../../../data-model-design.md) and [security design](../../../stack/security.md): implementation status, including Finance as the first production consumer of attestations, with P4.5 still open.
+- [x] Search for further statements that describe expense mutations or the monetary migration as future work, including the [Phase 3 foundation](../../integration/phase-3-foundation.md).
+- [x] Validate links, headings and whitespace; record the self-review.
 
 **Suggested commit:** `P4.2-J: Document expense mutations`
 
@@ -640,3 +640,31 @@ The maintainer runbook for the six manual scenarios is [acceptance-runbook.md](a
 - The implementation behavior is accepted.
 
 **Outstanding:** the pipeline result; the two notifications in [Baseline and prerequisites](#baseline-and-prerequisites). If P4.1b changes again before it merges into `main`, this branch merges it again.
+
+### Phase J - Documentation
+
+**Status:** Implemented and approved at Gate J by the maintainer (2026-12-02). **Baseline:** `95787d9`.
+
+**Result**
+
+- [Persistence architecture](../../../architecture/persistence.md):
+    - The expense history section describes the bounded payment domains: their base domains, the bound on single constituents only, and the runtime grant.
+    - A new section, [Expense mutation operations](../../../architecture/persistence.md#expense-mutation-operations), explains the shared protocol and the rules of creation, correction and removal. It also covers serialization with membership projection, failure and commit semantics, and the HTTP adapter.
+    - The verification boundary lists the expense mutation tests.
+    - The statement that no application code writes the tables was already replaced in P4.1b by `FinancialHistoryStore` as the only writer; this phase keeps that wording.
+- [Phase 4 foundation](../../integration/phase-4-foundation.md):
+    - The status line names P4.0 as approved (Q6) and P4.2 as implemented.
+    - The schema note names the implemented migration.
+    - The REST section states that the mutation routes are implemented and attestation-protected, while the read routes remain requirements.
+- [Security design](../../../stack/security.md): the status line and the attestation section name Finance's expense mutations as the first production consumer, including the separate actor check that stops a removed member, with P4.5 still open. The route table lists the expense mutation routes as implemented instead of a planned Finance example.
+- [Domain model](../../../data-model-design.md): the status line names the implemented expense operations and the approved P4.0 handoff.
+- The search for statements that describe expense mutations or the monetary migration as future work found two more:
+    - [Application architecture](../../../architecture.md) listed Finance's old dependencies. It now describes the expense mutation services and the complete set of declared dependencies.
+    - The [Phase 5 foundation](../../integration/phase-5-foundation.md#shared-monetary-storage-contract) asked P4.2a to coordinate a future bound migration. It now names the implemented migration that P5 reuses.
+- The [Phase 3 foundation](../../integration/phase-3-foundation.md) needs no change: it describes P3.3's scope and the shared write obligation, both still accurate. The backlog is updated in Phase K, after the merge.
+
+**Self-review**
+
+- Every new statement was checked against the code: the protocol and its order of checks, the single-statement lookup of added participants, share copying, final removal, and the challenge's requirement and caching policy.
+- Statements about tests name only behavior that the records of Phases E to H show.
+- `git diff --check` passes. A local script resolved every relative link and heading anchor in the six changed documents.
