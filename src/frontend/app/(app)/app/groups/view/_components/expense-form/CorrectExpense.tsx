@@ -147,6 +147,6 @@ function VersionComparison({ original, latest }: { original: ExpenseDetail; late
         {data.expense.description && <Text size="sm" className={styles.description}>{data.expense.description}</Text>}
         <Group justify="space-between"><FinanceIdentity userId={data.expense.payerId} identities={identities} distinguish /><Text fw={600} className={styles.amount}>{data.expense.total.toString()}</Text></Group>
         <Text size="sm">{data.expense.splitStrategy === 'equal' ? 'Equal split' : 'Fixed amounts'}</Text>
-        <FinanceAllocationList label="Committed allocations" allocations={data.expense.allocations} actors={data.actors} identities={identities} />
+        <FinanceAllocationList distinguish label="Committed allocations" allocations={data.expense.allocations} actors={data.actors} identities={identities} />
     </Stack></Card>)}</Stack>;
 }

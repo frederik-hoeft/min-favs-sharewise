@@ -36,7 +36,7 @@ function SettlementLedgerContent({ data, reload }: { data: SettlementList; reloa
     </Stack>;
 }
 /** Also used to inspect the authoritative ledger after an uncertain creation. */
-export function SettlementRecords({ data, searchable = false, action }: { data: SettlementList; searchable?: boolean; action?: ReactNode }) {
+export function SettlementRecords({ data, searchable = false, action, distinguish = false }: { data: SettlementList; searchable?: boolean; action?: ReactNode; distinguish?: boolean }) {
     const context = useFinancialReadContext();
     const caller = useFinanceCaller();
     const identities = useFinanceIdentities(data.actors.map(actor => actor.userId), caller);
@@ -45,7 +45,7 @@ export function SettlementRecords({ data, searchable = false, action }: { data: 
     assertUniqueBy(data.items, item => item.key, 'Settlement ledger');
     const query = search.trim().toLocaleLowerCase();
     const items = data.items.filter(item => [item.senderId, item.recipientId, item.change.actorId].some(id => userDisplayLabel(identities.values.get(id)).toLocaleLowerCase().includes(query)));
-    function identity(id: string) { return <CompactUserIdentity userId={id} profile={identities.values.get(id)} secondaryId={identities.secondaryIds.get(id)} own={id === caller} status={status.get(id) === 'inactive' ? 'Left' : undefined} />; }
+    function identity(id: string) { return <CompactUserIdentity distinguish={distinguish} userId={id} profile={identities.values.get(id)} secondaryId={identities.secondaryIds.get(id)} own={id === caller} status={status.get(id) === 'inactive' ? 'Left' : undefined} />; }
     return <Stack gap="md">
         {((searchable && data.items.length > 0) || action) && <Group align="center" wrap="wrap" justify="flex-end">{searchable && data.items.length > 0 && <TextInput flex="1 1 14rem" aria-label="Search settlements" placeholder="Search by participant name" leftSection={<MagnifyingGlassIcon aria-hidden />} value={search} onChange={event => setSearch(event.currentTarget.value)} />}{action}</Group>}
         {data.items.length === 0 ? <Card padding="lg"><Title order={3} size="h4">No settlements yet</Title><Text c="dimmed" size="sm">Reported transfers will appear here.</Text></Card>

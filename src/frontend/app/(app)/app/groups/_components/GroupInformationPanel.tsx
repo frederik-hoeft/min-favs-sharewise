@@ -49,7 +49,7 @@ export function GroupInformationPanel({ workspace, profiles, secondaryIds, onInv
           return <li key={member.id}>
             <Group wrap="nowrap" gap="sm" align="center">
               <Stack gap={4} flex={1} miw={0}>
-                <UserIdentity userId={member.userId} profile={profile} secondaryId={shortUserId(member.userId)} own={own}
+                <UserIdentity userId={member.userId} profile={profile} secondaryId={secondaryId} own={own}
                   identifierAccessory={member.role === "admin"
                     ? <Badge size="xs" flex="0 0 auto" aria-label={own ? "Your role: Admin" : undefined}>Admin</Badge>
                     : <VisuallyHidden>{own ? "Your role: Member" : "Role: Member"}</VisuallyHidden>} />

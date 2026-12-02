@@ -147,7 +147,7 @@ function Editor({ initialSource, caller }: { initialSource: Source; caller: stri
         {recovery && <Alert role="alert" title={recovery.kind === 'unknown' ? 'Settlement outcome unknown' : recovery.kind === 'conflict' ? 'Settlement version conflict' : 'Settlement unavailable'}><Stack gap="sm"><Text size="sm">{recovery.message}</Text>
             {recovery.latest ? <>
                 {recovery.latest.detail && <Text size="sm">Original amount: {settlement?.amount.toString()} (revision {settlement?.change.revision.toDecimalString()}). Current amount: {recovery.latest.detail.settlement.amount.toString()} (revision {recovery.latest.detail.settlement.change.revision.toDecimalString()}).</Text>}
-                {recovery.ledger && <SettlementRecords data={recovery.ledger} />}
+                {recovery.ledger && <SettlementRecords distinguish data={recovery.ledger} />}
                 <Group><Button variant="outline" disabled={busy} onClick={() => accept(recovery.latest!, false)}>{settlement ? 'Rebase my draft' : 'I reviewed the ledger'}</Button><Button type="button" variant="default" disabled={busy} onClick={() => accept(recovery.latest!, true)}>Discard draft</Button></Group>
             </> : recovery.kind !== 'blocked' && <Button variant="default" loading={write.operation.pending === 'reload'} onClick={() => refresh(recovery.kind)}>Refresh current financial state</Button>}
         </Stack></Alert>}

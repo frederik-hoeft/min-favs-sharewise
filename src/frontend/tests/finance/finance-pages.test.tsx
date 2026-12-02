@@ -8,6 +8,7 @@ import { RequireAuthentication } from '@/components/auth/RequireAuthentication';
 import { createIdentityRuntime, type IdentityRuntime } from '@/core/identity';
 import { FinanceApi } from '@/core/finance/finance-api';
 import { Money } from '@/core/finance/money';
+import { userAvatarColor } from '@/components/participants/user-presentation';
 import { createApiClient } from '@/lib/api';
 import GroupViewLayout from '@/app/(app)/app/groups/view/layout';
 import ExpensesPage from '@/app/(app)/app/groups/view/page';
@@ -1458,4 +1459,63 @@ describe('Current financial interaction reservation', () => {
         expect(mutations().filter(request => request.method === 'DELETE')).toHaveLength(1);
     });
 
+});
+
+
+describe('Consequential financial identities', () => {
+    const first = '0193a5ed-7e1f-7c2a-9b3d-0000a8d291cf';
+    const second = '0193a635-7e1f-7c2a-9b3d-0000a8d291cf';
+    const firstSuffix = '#d7e1f7c2a9b3d0000a8d291cf';
+    const secondSuffix = '#57e1f7c2a9b3d0000a8d291cf';
+    function collidingActors() {
+        expect(userAvatarColor(first)).toBe(userAvatarColor(second));
+        fixture.setActor(BOB, null); fixture.setActor(CHARLIE, null);
+        fixture.setActor(first, 'active'); fixture.setActor(second, 'active');
+        groups = scriptedClient(true, true);
+        const initial = roster(); groups.respond('GET', groupPath(), json(200, { ...initial, members: initial.members.map((member, index) => ({ ...member, userId: [ALICE, first, second][index] })) }));
+        // Default profile fixture labels both colliding users identically.
+    }
+    function expectVisibleIdentifier(element: HTMLElement, suffix: string) {
+        const identifier = within(element).getByText(suffix);
+        expect(identifier).toBeVisible(); expect(identifier.parentElement).not.toHaveClass('mantine-VisuallyHidden-root');
+    }
+    it('visibly distinguishes colliding participants in pills, options, fixed allocation inputs and review', async () => {
+        collidingActors(); creationRoute(); render(page()); const user = userEvent.setup();
+        await user.type(await screen.findByRole('textbox', { name: /^Name/ }), 'Collision test');
+        await user.type(screen.getByRole('textbox', { name: /Total amount/ }), '10.00');
+        const pills = await screen.findByRole('group', { name: 'Selected participants' });
+        expectVisibleIdentifier(pills, firstSuffix); expectVisibleIdentifier(pills, secondSuffix);
+        await user.click(within(pills).getByRole('button', { name: new RegExp(`Remove .*${firstSuffix}`) }));
+        await user.click(screen.getByRole('combobox', { name: 'Participants (2 selected)' }));
+        const option = await screen.findByRole('option', { name: new RegExp(firstSuffix) });
+        expectVisibleIdentifier(option, firstSuffix); await user.click(option);
+        await user.click(screen.getByRole('button', { name: 'Next' }));
+        const preview = screen.getByRole('list', { name: 'Allocation preview' });
+        expectVisibleIdentifier(preview, firstSuffix); expectVisibleIdentifier(preview, secondSuffix);
+        await chooseFixed(user);
+        const firstShare = screen.getByRole('textbox', { name: new RegExp(`Share for .*${firstSuffix}`) });
+        const secondShare = screen.getByRole('textbox', { name: new RegExp(`Share for .*${secondSuffix}`) });
+        expectVisibleIdentifier(firstShare.closest('.mantine-Group-root')!, firstSuffix);
+        expectVisibleIdentifier(secondShare.closest('.mantine-Group-root')!, secondSuffix);
+        await user.type(firstShare, '7.00'); await user.type(secondShare, '3.00');
+        await user.type(screen.getByRole('textbox', { name: /Share for .*#00000001/ }), '0');
+        await user.click(screen.getByRole('button', { name: 'Next' }));
+        const review = screen.getByRole('list', { name: 'Allocation preview' });
+        expectVisibleIdentifier(review, firstSuffix); expectVisibleIdentifier(review, secondSuffix);
+        await user.click(screen.getByRole('button', { name: 'Create expense' }));
+        await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+        expect(mutations()[0].body).toMatchObject({ allocations: expect.arrayContaining([{ participantId: first, amountMinor: 700 }, { participantId: second, amountMinor: 300 }]) });
+    });
+    it('visibly distinguishes colliding Settlement counterparties and submits the selected UUID', async () => {
+        collidingActors(); settlementRoute('/new'); render(page()); const user = userEvent.setup();
+        await user.click(await screen.findByRole('combobox', { name: 'Recipient' }));
+        const firstOption = await screen.findByRole('option', { name: new RegExp(firstSuffix) });
+        const secondOption = screen.getByRole('option', { name: new RegExp(secondSuffix) });
+        expectVisibleIdentifier(firstOption, firstSuffix); expectVisibleIdentifier(secondOption, secondSuffix);
+        await user.click(secondOption);
+        await user.type(screen.getByRole('textbox', { name: 'Amount (€)' }), '3.00');
+        await user.click(screen.getByRole('button', { name: 'Record settlement' }));
+        await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+        expect(mutations()[0].body).toEqual({ senderId: ALICE, recipientId: second, amountMinor: 300 });
+    });
 });

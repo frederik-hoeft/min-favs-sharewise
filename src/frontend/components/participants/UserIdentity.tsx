@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Group, Stack, Text, VisuallyHidden } from '@mantine/core';
+import { Group, Stack, Text } from '@mantine/core';
 import type { ProfileResolution } from '@/core/identity';
 import { UserAvatar } from './UserAvatar';
 import { shortUserId, userDisplayLabel } from './user-presentation';
@@ -14,14 +14,12 @@ export interface UserIdentityProps {
   nameAccessory?: ReactNode;
   identifierAccessory?: ReactNode;
   wrapName?: boolean;
-  accessibleId?: string;
 }
 
-/** Short visible IDs; consequential contexts can provide a distinct accessible identifier. */
-export function UserIdentity({ userId, profile, secondaryId = shortUserId(userId), own = false, showSecondaryId = true, nameAccessory, identifierAccessory, wrapName = false, accessibleId }: UserIdentityProps) {
+/** Short visible IDs by default; consequential contexts supply a collision-resolved identifier. */
+export function UserIdentity({ userId, profile, secondaryId = shortUserId(userId), own = false, showSecondaryId = true, nameAccessory, identifierAccessory, wrapName = false }: UserIdentityProps) {
   const name = profile?.status === 'resolved' || profile?.status === 'unavailable' ? profile.displayName : undefined;
-  const accessibleOverride = accessibleId && accessibleId !== secondaryId ? accessibleId : undefined;
-  const identifier = <Text size="xs" c="dimmed" className={styles.identifier} title={userId}><bdi dir="ltr" aria-hidden={accessibleOverride !== undefined}>{secondaryId}</bdi>{accessibleOverride && <VisuallyHidden component="span"><bdi dir="ltr">{accessibleOverride}</bdi></VisuallyHidden>}</Text>;
+  const identifier = <Text size="xs" c="dimmed" className={styles.identifier} title={userId}><bdi dir="ltr">{secondaryId}</bdi></Text>;
   return <Group wrap="nowrap" gap="sm" align="center" className={styles.identity}>
     <UserAvatar userId={userId} displayName={name} />
     <Stack gap={2} className={styles.label}>

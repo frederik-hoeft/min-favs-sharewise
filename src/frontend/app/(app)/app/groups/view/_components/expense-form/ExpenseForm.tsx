@@ -110,7 +110,7 @@ export function ExpenseForm({ title, submitLabel, initial, actors, payer, preced
                             {errors.split && <Alert id="expense-split-error" tabIndex={-1} role="alert" color="red">{errors.split}</Alert>}
                         </Stack> : <Stack gap="sm">
                             <Group justify="space-between"><Text c="dimmed">Split strategy</Text><Text fw={600}>{draft.strategy === 'equal' ? 'Equal split' : 'Fixed amounts'}</Text></Group>
-                            {preview && <><FinanceAllocationList label="Allocation preview" allocations={preview.allocations} actors={actors} identities={identities} /><SplitTotals total={preview.input.total} allocated={sumAllocations(preview.allocations, preview.input.total.currency)} /></>}
+                            {preview && <><FinanceAllocationList distinguish label="Allocation preview" allocations={preview.allocations} actors={actors} identities={identities} /><SplitTotals total={preview.input.total} allocated={sumAllocations(preview.allocations, preview.input.total.currency)} /></>}
                             <Text size="sm" c="dimmed">Review the expense before submitting. The committed allocations are confirmed by Finance.</Text>
                         </Stack>}
                         <Group justify="space-between" wrap="wrap" gap="xs">

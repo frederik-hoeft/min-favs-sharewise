@@ -14,3 +14,17 @@
   text-overflow: ellipsis;
   color: var(--sw-muted);
 }
+
+.collision {
+  flex-wrap: wrap;
+}
+
+.identifier {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
+  color: var(--sw-muted);
+  font-variant-numeric: tabular-nums;
+}

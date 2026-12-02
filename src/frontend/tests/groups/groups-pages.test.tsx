@@ -10,6 +10,7 @@ import { createIdentityRuntime, type IdentityRuntime } from "@/core/identity";
 import GroupsPage from "@/app/(app)/app/(standard)/groups/page";
 import NewGroupPage from "@/app/(app)/app/(standard)/groups/new/page";
 import GroupViewLayout from "@/app/(app)/app/groups/view/layout";
+import { userAvatarColor } from "@/components/participants/user-presentation";
 import { useGroupWorkspace } from "@/app/(app)/app/groups/_components/group-workspace-context";
 // Group-specific tests exercise the layout independently of its Finance route consumer.
 function GroupViewPage() { return <GroupViewLayout><p>Group center view</p></GroupViewLayout>; }
@@ -671,27 +672,32 @@ describe("GM-FT05 membership administration", () => {
     ]);
   });
 
-  it("keeps member rows compact despite colliding suffixes and disambiguates the consequential confirmation", async () => {
+  it("visibly distinguishes equal-name, equal-color member targets with colliding suffixes", async () => {
     search = `id=${GROUP_ID}`;
-    const firstId = "0193a5c4-7e1f-7c2a-9b3d-0000a8d291cf";
-    const secondId = "8193a5c4-7e1f-7c2a-9b3d-0000a8d291cf";
+    const firstId = "0193a5ed-7e1f-7c2a-9b3d-0000a8d291cf";
+    const secondId = "0193a635-7e1f-7c2a-9b3d-0000a8d291cf";
+    expect(userAvatarColor(firstId)).toBe(userAvatarColor(secondId));
     const members = initial.members.map((member, index) => ({ ...member, userId: index === 1 ? firstId : index === 2 ? secondId : member.userId }));
     const roster = { ...initial, members };
     fake.respond("GET", WORKSPACE, json(200, roster), json(200, { ...roster, members: members.slice(0, 2) }));
     fake.respond("POST", "/api/iam/v1/profiles/lookup", json(200, { profiles: members.map(member => ({ userId: member.userId, displayName: "Thomas Müller" })) }));
     const selected = members[2];
-    const secondary = "#8193a5c47e1f7c2a9b3d0000a8d291cf";
+    const secondary = "#57e1f7c2a9b3d0000a8d291cf";
     fake.respond("DELETE", `${GROUP}/members/${selected.id}`, noContent());
     const user = userEvent.setup();
     renderPage(<GroupViewPage />);
     await user.click(await screen.findByRole("button", { name: `Manage member \u2068Thomas Müller\u2069 (\u2066${secondary}\u2069)` }));
-    expect(screen.getAllByText("#a8d291cf")).toHaveLength(2);
-    expect(screen.queryByText("#0193a5c47e1f7c2a9b3d0000a8d291cf")).not.toBeInTheDocument();
+    expect(screen.queryByText("#a8d291cf")).not.toBeInTheDocument();
+    for (const id of ["#d7e1f7c2a9b3d0000a8d291cf", secondary]) {
+      const visible = within(screen.getByRole("list", { name: "Group members" })).getByText(id);
+      expect(visible).toBeVisible(); expect(visible.parentElement).not.toHaveClass("mantine-VisuallyHidden-root");
+    }
     expect(fake.profileRequests).toEqual([{ method: "POST", path: "/api/iam/v1/profiles/lookup", body: { userIds: members.map(member => member.userId).sort() } }]);
     await user.click(screen.getByRole("menuitem", { name: "Remove member" }));
     const dialog = screen.getByRole("dialog", { name: "Remove member?" });
     expect(within(dialog).getByText("Thomas Müller")).toBeVisible();
-    expect(within(dialog).getByText("#a8d291cf").parentElement).toHaveAttribute("title", selected.userId);
+    expect(within(dialog).getByText(secondary)).toBeVisible();
+    expect(within(dialog).getByText(secondary).parentElement).toHaveAttribute("title", selected.userId);
     await user.click(within(dialog).getByRole("button", { name: "Remove member" }));
     await screen.findByText("Membership updated.");
     expect(fake.requests.filter(request => request.method === "DELETE")).toEqual([{ method: "DELETE", path: `${GROUP}/members/${selected.id}`, body: undefined }]);
