@@ -40,6 +40,14 @@ export function CorrectSettlement() {
     return selection?.subject === 'settlement' ? <EditorResource key={selection.key} settlementKey={selection.key} /> : <FinanceFailure problem={{ kind: 'finance_settlement_not_found' }} onRetry={() => {}} />;
 }
 function EditorResource({ settlementKey }: { settlementKey?: string }) {
+    const [denied, setDenied] = useState(false);
+    const revalidate = useGroupAdmissionRevalidation();
+    // Denial disposes the complete protected resource and draft, including its
+    // navigation guard and any dependent recovery reads.
+    if (denied) return <FinanceFailure problem={{ kind: 'denied' }} onRetry={() => {}} />;
+    return <EditorAdmission settlementKey={settlementKey} onDenial={() => { setDenied(true); revalidate(); }} />;
+}
+function EditorAdmission({ settlementKey, onDenial }: { settlementKey?: string; onDenial: () => void }) {
     const load = useSourceLoader(settlementKey);
     const resource = useFinanceResource(load);
     const caller = useFinanceCaller();
@@ -52,16 +60,15 @@ function EditorResource({ settlementKey }: { settlementKey?: string }) {
     if (eligibility !== 'eligible' || !caller || !isParty(source.detail, caller)) return <Stack><Title order={2}>{settlementKey ? 'Correct settlement' : 'Record settlement'}</Title>
         {!isParty(source.detail, caller) ? <Alert role="alert">Only a party to the transfer can correct this settlement.</Alert> : <WriteEligibilityNotice eligibility={eligibility} onRetry={() => void resource.reload()} />}
         <Anchor component={Link} href={back}>Back to settlements</Anchor></Stack>;
-    return <Editor initialSource={source} caller={caller} />;
+    return <Editor initialSource={source} caller={caller} onDenial={onDenial} />;
 }
 
 type FieldErrors = { amount?: string; partner?: string; form?: string };
 type Recovery = { kind: 'unknown' | 'conflict' | 'eligibility' | 'blocked'; message: string; latest?: Source; ledger?: SettlementList };
-function Editor({ initialSource, caller }: { initialSource: Source; caller: string }) {
+function Editor({ initialSource, caller, onDenial }: { initialSource: Source; caller: string; onDenial: () => void }) {
     const context = useFinancialReadContext();
     const api = useFinanceApi();
     const router = useRouter();
-    const revalidate = useGroupAdmissionRevalidation();
     const [source, setSource] = useState(initialSource);
     const detail = source.detail;
     const settlement = detail?.settlement;
@@ -71,7 +78,6 @@ function Editor({ initialSource, caller }: { initialSource: Source; caller: stri
     const [attempted, setAttempted] = useState(false);
     const [serverErrors, setServerErrors] = useState<FieldErrors>();
     const [recovery, setRecovery] = useState<Recovery>();
-    const [denied, setDenied] = useState(false);
     const write = useFinancialEntityWrite('settlement');
     const load = useSourceLoader(settlement?.key);
     const eligibility = writeEligibility(context, eligibilityState(source), source.actors.items, caller, 'settlement');
@@ -84,7 +90,6 @@ function Editor({ initialSource, caller }: { initialSource: Source; caller: stri
     const dirty = settlement ? amount !== settlement.amount.toInput() : amount !== '' || partner !== null || direction !== 'sent';
     const mayLeave = useGroupDraftGuard(dirty && !write.navigating, busy, 'Discard unsaved settlement changes?');
     const back = settlement ? settlementDetailHref(context.groupId, settlement.key) : financeSectionHref('settlements', context.groupId);
-    function terminalDenial() { setDenied(true); setRecovery(undefined); revalidate(); }
     function refresh(kind: Recovery['kind']) {
         write.startRecoveryRead(async signal => {
             const latest = await load(signal);
@@ -94,7 +99,7 @@ function Editor({ initialSource, caller }: { initialSource: Source; caller: stri
         }, outcome => {
             if (outcome.status === 'rejected') {
                 const problem = classifyFinanceProblem(outcome.error);
-                if (problem.kind === 'denied') terminalDenial();
+                if (problem.kind === 'denied') onDenial();
                 else if (problem.kind === 'finance_settlement_not_found') setRecovery({ kind: 'blocked', message: 'This settlement no longer exists in the current ledger.' });
                 else setRecovery({ kind, message: 'Current financial state could not be loaded. Refresh before continuing.' });
                 return;
@@ -122,7 +127,7 @@ function Editor({ initialSource, caller }: { initialSource: Source; caller: stri
             : api.createSettlement(context.groupId, { senderId: direction === 'sent' ? caller : partner!, recipientId: direction === 'sent' ? partner! : caller, amount: parsedAmount }), outcome => {
             if (outcome.status === 'fulfilled') { write.commit(outcome.value, settlement ? 'corrected' : 'created'); return; }
             const problem = classifyFinanceProblem(outcome.error);
-            if (problem.kind === 'denied') terminalDenial();
+            if (problem.kind === 'denied') onDenial();
             else if (problem.kind === 'invalid') {
                 const errors: FieldErrors = {};
                 const partnerField = direction === 'sent' ? 'recipientId' : 'senderId';
@@ -140,7 +145,6 @@ function Editor({ initialSource, caller }: { initialSource: Source; caller: stri
             else setRecovery({ kind: 'unknown', message: 'The outcome is unknown. Refresh current financial state and review before deciding whether to submit again.' });
         });
     }
-    if (denied) return <FinanceFailure problem={{ kind: 'denied' }} onRetry={() => {}} />;
     const disabled = busy || !!recovery || eligibility !== 'eligible';
     return <Stack gap="md"><Title order={2}>{settlement ? 'Correct settlement' : 'Record settlement'}</Title>
         <WriteEligibilityNotice eligibility={eligibility} onRetry={() => refresh('eligibility')} />

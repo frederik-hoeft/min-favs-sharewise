@@ -40,7 +40,7 @@ export function RequireAuthentication({ children }: Readonly<{ children: ReactNo
       <Alert title="Sign-in changed" color="gray" role="alert">
         <Stack gap="sm" align="flex-start">
           <Text size="sm">Another sign-in changed the browser session. Reload this page to use the current sign-in.</Text>
-          <Button component="a" href={pathname} variant="default">Reload page</Button>
+          <Button type="button" variant="default" onClick={() => window.location.reload()}>Reload page</Button>
         </Stack>
       </Alert>
     );

@@ -63,3 +63,11 @@ The preview simulates one identity (Alice), not multi-account authentication or 
 ## Acceptance record
 
 On 2026-12-02 the task owner accepted Phase B, including narrative history and the compact identity experiment, after iterative mock-backed UI review. See the [B5.7 checkpoint in the plan](plan.md#b57--final-provenance-polish-and-post-acceptance-reconciliation-2026-12-02) for source identity, evidence limits and remaining merge gates. Recheck the final neutral-ink identity references and text-only detail provenance against the same isolated preview. This is not live provider acceptance or an authorization to merge.
+
+### Review-fix recheck (B5.8–B5.10)
+
+- [ ] Verify lifecycle preparation/confirmation and entity removal exclude each other until cancellation, completion or reconciliation. Verify colliding consequential identities remain distinguishable on narrow screens while ordinary ledger/history identities remain compact.
+- [ ] On bounded journal denial with Group admission retained, verify protected content disappears and Back to current remains available; no unbounded read before explicit navigation. Exercise lost Settlement correction/removal, explicit rebase/discard, terminal recovery denial and abandoned recovery.
+- [ ] On an actual session-context change at a bounded financial deep link, verify Reload page restores the same full URL and establishes the current session without retaining old protected state. The single-identity preview cannot establish this behavior; use the authenticated application.
+
+The task owner reported successful final CI and deployment smoke tests on 2026-12-02 before the independent review fixes. The reviewed PR #49 head was `a9398587b09cdc7c5140de4061b918ea7b45c5a7`; the exact CI/smoke checkout and command transcript were not separately supplied. These results do not establish verification of the follow-up patches or live P5 provider conformance.

@@ -1519,3 +1519,113 @@ describe('Consequential financial identities', () => {
         expect(mutations()[0].body).toEqual({ senderId: ALICE, recipientId: second, amountMinor: 300 });
     });
 });
+
+describe('P5.4 review recovery', () => {
+    async function lostCorrection() {
+        const created = await seedTransfer(); settlementRoute('/edit', created.key);
+        const view = render(page()); const user = userEvent.setup();
+        const input = await screen.findByRole('textbox', { name: 'Amount (€)' });
+        await user.clear(input); await user.type(input, '7.00');
+        fixture.loseNextMutationResponse = true;
+        await user.click(screen.getByRole('button', { name: 'Save correction' }));
+        expect(await screen.findByText('Settlement outcome unknown')).toBeVisible();
+        return { created, view, user, input };
+    }
+    it('retains explicit return to current after historical journal admission denial', async () => {
+        await seed(); historyRoute(); search += '&maxRevision=0000000000000001&focusRevision=0000000000000001';
+        groups.respond('GET', groupPath(), json(200, roster())); fixture.denied = true;
+        const view = render(page());
+        expect(await screen.findByRole('heading', { name: 'Financial access unavailable' })).toBeVisible();
+        await waitFor(() => expect(groups.requests.filter(r => r.path === groupPath())).toHaveLength(2));
+        expect(screen.getByRole('complementary', { name: 'Group information' })).toBeInTheDocument();
+        expect(screen.queryByText('Viewing historical data')).not.toBeInTheDocument();
+        expect(screen.queryByRole('list', { name: 'Financial changes' })).not.toBeInTheDocument();
+        const href = screen.getByRole('link', { name: 'Back to current' }).getAttribute('href')!;
+        expect(href).toBe(`/app/groups/view/history?id=${GROUP}`);
+        expect(fixture.requests.filter(r => r.method === 'GET').every(r => r.url.includes('maxRevision=0000000000000001'))).toBe(true);
+        fixture.denied = false; const destination = new URL(href, 'http://localhost'); path = destination.pathname; search = destination.search.slice(1);
+        view.rerender(page()); expect(await screen.findByRole('list', { name: 'Financial changes' })).toBeVisible();
+        expect(fixture.requests.some(r => r.method === 'GET' && r.url.endsWith('/history'))).toBe(true);
+    });
+    it.each([false, true])('requires explicit review of a lost committed Settlement correction (discard: %s)', async discard => {
+        const { created, user, input } = await lostCorrection();
+        const committed = await api.getSettlement({ groupId: GROUP }, created.key);
+        expect(committed.settlement.amount.toInput()).toBe('7.00');
+        await api.correctSettlement(GROUP, created.key, { amount: new Money(BigInt(800)), expectedRevision: committed.settlement.change.revision });
+        expect(screen.getByRole('button', { name: 'Save correction' })).toBeDisabled();
+        await user.click(screen.getByRole('button', { name: 'Refresh current financial state' }));
+        expect(await screen.findByText(/Original amount: €5\.00 \(revision 1\)\. Current amount: €8\.00 \(revision 3\)/)).toBeVisible();
+        expect(mutations().filter(r => r.method === 'PUT')).toHaveLength(2);
+        expect(replace).not.toHaveBeenCalled(); expect(screen.queryByText('Settlement corrected.')).not.toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: discard ? 'Discard draft' : 'Rebase my draft' }));
+        expect(input).toHaveValue(discard ? '8.00' : '7.00');
+        expect(mutations().filter(r => r.method === 'PUT')).toHaveLength(2);
+        if (!discard) {
+            await user.click(screen.getByRole('button', { name: 'Save correction' }));
+            await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+            expect(mutations().at(-1)?.body).toEqual({ amountMinor: 700, expectedRevision: '0000000000000003' });
+        }
+    });
+    it('retains removed Settlement history after losing a committed removal acknowledgment', async () => {
+        const created = await seedTransfer(); settlementRoute('/detail', created.key); const view = render(page()); const user = userEvent.setup();
+        await user.click(await screen.findByRole('button', { name: 'Settlement actions' }));
+        await user.click(screen.getByRole('menuitem', { name: 'Remove settlement' })); fixture.loseNextMutationResponse = true;
+        await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove settlement' }));
+        expect(await screen.findByRole('heading', { name: 'Settlement not found' })).toBeVisible();
+        expect(screen.getByText(/removal outcome is unknown/)).toBeVisible(); expect(replace).not.toHaveBeenCalled();
+        expect(mutations().filter(r => r.method === 'DELETE')).toHaveLength(1);
+        const href = screen.getByRole('link', { name: 'View settlement history' }).getAttribute('href')!;
+        expect(href).toBe(`/app/groups/view/history?id=${GROUP}&settlementKey=${created.key}`);
+        const destination = new URL(href, 'http://localhost'); path = destination.pathname; search = destination.search.slice(1); view.rerender(page());
+        expect(await screen.findByText('Settlement removed', { exact: true })).toBeVisible();
+        expect(screen.getByText('Settlement recorded', { exact: true })).toBeVisible();
+    });
+    it('disposes the protected Settlement draft and its navigation guard on recovery denial', async () => {
+        const { user } = await lostCorrection();
+        groups.respond('GET', groupPath(), json(200, roster()));
+        interceptFinance = url => url.endsWith('/actors') ? Promise.resolve(problem(404, 'group_not_found')) : undefined;
+        await user.click(screen.getByRole('button', { name: 'Refresh current financial state' }));
+        expect(await screen.findByRole('heading', { name: 'Financial access unavailable' })).toBeVisible();
+        expect(screen.queryByRole('textbox', { name: 'Amount (€)' })).not.toBeInTheDocument();
+        expect(screen.queryByText('Settlement outcome unknown')).not.toBeInTheDocument();
+        await waitFor(() => expect(groups.requests.filter(r => r.path === groupPath())).toHaveLength(2));
+        expect(screen.getByRole('complementary', { name: 'Group information' })).toBeInTheDocument();
+        expect(mutations().filter(r => r.method === 'PUT')).toHaveLength(1);
+        const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+        await user.click(screen.getByRole('button', { name: 'Edit details' }));
+        expect(confirm).not.toHaveBeenCalled();
+        expect(screen.getByRole('heading', { name: 'Edit details' })).toBeVisible();
+    });
+    it('aborts an abandoned Settlement correction recovery before its dependent actor read', async () => {
+        const { created, user, view } = await lostCorrection(); const pending = deferred<Response>();
+        const recoveryFetch = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(() => pending.promise); const actorsFetch = vi.fn();
+        interceptFinance = (url, init) => {
+            if (url.endsWith(`/settlements/${created.key}`)) return recoveryFetch(url, init);
+            if (url.endsWith('/actors')) actorsFetch(url);
+            return undefined;
+        };
+        await user.click(screen.getByRole('button', { name: 'Refresh current financial state' }));
+        await waitFor(() => expect(recoveryFetch).toHaveBeenCalledOnce());
+        const signal = recoveryFetch.mock.calls[0][1]?.signal; expect(signal?.aborted).toBe(false);
+        balanceRoute(); view.rerender(page()); await screen.findByRole('list', { name: 'Group balances' });
+        expect(signal?.aborted).toBe(true);
+        const late = await fixture.fetch(`http://localhost/api/finance/v1/groups/${GROUP}/settlements/${created.key}`);
+        await act(async () => pending.resolve(late));
+        expect(actorsFetch).toHaveBeenCalledOnce(); expect(replace).not.toHaveBeenCalled();
+        expect(screen.queryByRole('button', { name: 'Rebase my draft' })).not.toBeInTheDocument();
+        expect(mutations().filter(r => r.method === 'PUT')).toHaveLength(1);
+    });
+    it('rejects duplicate actor identities in an uncertain-create recovery ledger', async () => {
+        settlementRoute('/new'); render(<ContractErrorBoundary>{page()}</ContractErrorBoundary>, { onCaughtError: () => {} }); const user = userEvent.setup();
+        await user.type(await screen.findByRole('textbox', { name: 'Amount (€)' }), '9.00');
+        await user.click(screen.getByRole('combobox', { name: 'Recipient' })); await user.click(await screen.findByRole('option', { name: /#00000002/ }));
+        fixture.loseNextMutationResponse = true; await user.click(screen.getByRole('button', { name: 'Record settlement' }));
+        await screen.findByText('Settlement outcome unknown');
+        const wire = await (await fixture.fetch(`http://localhost/api/finance/v1/groups/${GROUP}/settlements`)).json();
+        wire.actors.push({ ...wire.actors[0], status: 'inactive' });
+        interceptFinance = url => url.endsWith('/settlements') ? Promise.resolve(json(200, wire)) : undefined;
+        await user.click(screen.getByRole('button', { name: 'Refresh current financial state' }));
+        expect(await screen.findByText('Settlement ledger actors: expected unique identities')).toBeVisible();
+        expect(mutations()).toHaveLength(1); expect(replace).not.toHaveBeenCalled();
+    });
+});

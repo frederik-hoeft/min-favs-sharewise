@@ -40,9 +40,10 @@ export function SettlementRecords({ data, searchable = false, action, distinguis
     const context = useFinancialReadContext();
     const caller = useFinanceCaller();
     const identities = useFinanceIdentities(data.actors.map(actor => actor.userId), caller);
-    const status = new Map(data.actors.map(actor => [actor.userId, actor.status]));
     const [search, setSearch] = useState('');
     assertUniqueBy(data.items, item => item.key, 'Settlement ledger');
+    assertUniqueBy(data.actors, actor => actor.userId, 'Settlement ledger actors');
+    const status = new Map(data.actors.map(actor => [actor.userId, actor.status]));
     const query = search.trim().toLocaleLowerCase();
     const items = data.items.filter(item => [item.senderId, item.recipientId, item.change.actorId].some(id => userDisplayLabel(identities.values.get(id)).toLocaleLowerCase().includes(query)));
     function identity(id: string) { return <CompactUserIdentity distinguish={distinguish} userId={id} profile={identities.values.get(id)} secondaryId={identities.secondaryIds.get(id)} own={id === caller} status={status.get(id) === 'inactive' ? 'Left' : undefined} />; }

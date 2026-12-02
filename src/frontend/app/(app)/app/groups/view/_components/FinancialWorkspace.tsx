@@ -76,7 +76,7 @@ function HistoricalWorkspace({ pathname, query, children }: { pathname: string; 
     const alreadyFocusedJournal = pathname === financeRoutes.history && parseEntityHistory(currentQuery) === undefined && currentQuery.get('focusRevision') === revision.value;
     currentQuery.delete('maxRevision'); currentQuery.delete('focusRevision'); currentQuery.delete('entry');
     const current = `${pathname}?${currentQuery.toString()}`;
-    if (journal.state.status === 'failed' && journal.state.problem.kind === 'denied') return <FinanceFailure problem={journal.state.problem} onRetry={() => {}} />;
+    if (journal.state.status === 'failed' && journal.state.problem.kind === 'denied') return <Stack gap="sm"><FinanceFailure problem={journal.state.problem} onRetry={() => {}} /><Group justify="flex-end"><Button component={Link} href={current} variant="default" size="sm" leftSection={<ArrowLeftIcon aria-hidden />}>Back to current</Button></Group></Stack>;
     const data = journal.state.status === 'ready' ? journal.state.data : undefined;
     const entry = data?.items.find(item => item.revision.value === revision.value);
     const initial = revision.value === '0000000000000000';
