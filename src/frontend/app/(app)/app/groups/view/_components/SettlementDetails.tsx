@@ -5,7 +5,7 @@ import { ArrowLeftIcon } from '@phosphor-icons/react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useCallback, useMemo, useState } from 'react';
-import { useGroupAdmissionRevalidation } from '../../_components/group-workspace-context';
+import { useGroupAdmissionRevalidation, useGroupDraftGuard } from '../../_components/group-workspace-context';
 import { useFinanceApi } from '@/app/use-finance-api';
 import type { ChangeMetadata, SettlementDetail } from '@/core/finance/models';
 import { isFinanceEligibilityProblem, type FinanceProblem } from '@/core/finance/finance-problems';
@@ -18,6 +18,7 @@ import { useFinanceResource } from './use-finance-resource';
 import styles from './finance.module.scss';
 import { FinancialTimestamp } from './FinancialTimestamp';
 import { JournalTimeline } from './JournalTimeline';
+import { useFinancialInteraction, type FinancialInteraction } from './financial-interaction';
 
 export function SettlementDetails() {
     const selection = parseEntityHistory(useSearchParams());
@@ -34,10 +35,12 @@ function DetailResource({ settlementKey }: { settlementKey: string }) {
     const load = useCallback((signal: AbortSignal) => api.getSettlement(context, settlementKey, signal), [api, context, settlementKey]);
     const resource = useFinanceResource(load);
     const revalidate = useGroupAdmissionRevalidation();
+    const interaction = useFinancialInteraction();
+    useGroupDraftGuard(false, interaction.held);
     const [denied, setDenied] = useState(false);
     const [removalNotice, setRemovalNotice] = useState<string>();
     const [partyDenied, setPartyDenied] = useState(false);
-    function removalFailure(problem: FinanceProblem) {
+    async function removalFailure(problem: FinanceProblem) {
         if (problem.kind === 'denied') { setDenied(true); revalidate(); return; }
         if (problem.kind === 'finance_settlement_party_required') setPartyDenied(true);
         setRemovalNotice(problem.kind === 'finance_settlement_version_conflict' ? 'The settlement changed. Review its current version and confirm removal again if appropriate.'
@@ -45,14 +48,14 @@ function DetailResource({ settlementKey }: { settlementKey: string }) {
             : problem.kind === 'finance_settlement_party_required' ? 'Only a party to the transfer can remove this settlement.'
             : isFinanceEligibilityProblem(problem) ? 'Financial eligibility changed. Current state has been requested.'
             : 'The removal outcome is unknown. Current state has been requested; review it before confirming another removal.');
-        void resource.reload();
+        await resource.reload();
     }
     if (denied) return <FinanceFailure problem={{ kind: 'denied' }} onRetry={() => {}} />;
     if (resource.state.status === 'loading') return <FinanceLoading label="Loading settlement…" />;
     if (resource.state.status === 'failed') return <Stack>{resource.state.problem.kind !== 'denied' && removalNotice && <Alert role="alert">{removalNotice}</Alert>}<FinanceFailure problem={resource.state.problem} onRetry={() => void resource.reload()} />{resource.state.problem.kind === 'finance_settlement_not_found' && <Anchor component={Link} href={historyHref(context.groupId, context.maxRevision, { subject: 'settlement', key: settlementKey })}>View settlement history</Anchor>}</Stack>;
-    return <Stack gap="sm">{removalNotice && <Alert role="alert">{removalNotice}</Alert>}<DetailContent data={resource.state.data} reload={() => void resource.reload()} onRemovalFailure={removalFailure} partyDenied={partyDenied} /></Stack>;
+    return <Stack gap="sm">{removalNotice && <Alert role="alert">{removalNotice}</Alert>}<DetailContent data={resource.state.data} reload={() => void resource.reload()} interaction={interaction} onRemovalFailure={removalFailure} partyDenied={partyDenied} /></Stack>;
 }
-function DetailContent({ data, reload, onRemovalFailure, partyDenied }: { data: SettlementDetail; reload: () => void; onRemovalFailure: (problem: FinanceProblem) => void; partyDenied: boolean }) {
+function DetailContent({ data, reload, interaction, onRemovalFailure, partyDenied }: { data: SettlementDetail; reload: () => void; interaction: FinancialInteraction; onRemovalFailure: (problem: FinanceProblem) => Promise<void>; partyDenied: boolean }) {
     const { settlement, actors } = data;
     const context = useFinancialReadContext();
     const caller = useFinanceCaller();
@@ -68,7 +71,7 @@ function DetailContent({ data, reload, onRemovalFailure, partyDenied }: { data: 
     return <Stack gap="md">
         <WriteEligibilityNotice eligibility={eligibility} onRetry={reload} />
         <Card padding="lg"><Stack gap="md">
-            <Group justify="space-between" align="flex-start"><Title order={2}>Settlement</Title>{!partyDenied && eligibility === 'eligible' && (caller === settlement.senderId || caller === settlement.recipientId) && <SettlementActions data={data} onFailure={onRemovalFailure} />}</Group>
+            <Group justify="space-between" align="flex-start"><Title order={2}>Settlement</Title>{!partyDenied && eligibility === 'eligible' && (caller === settlement.senderId || caller === settlement.recipientId) && <SettlementActions interaction={interaction} data={data} onFailure={onRemovalFailure} />}</Group>
             <Title order={3} size="h2" className={styles.amount}>{settlement.amount.toString()}</Title>
             <Group align="flex-start" wrap="wrap"><Stack gap="xs" className={styles.identity}><Text c="dimmed" size="sm">Sender</Text><FinanceIdentity userId={settlement.senderId} identities={identities} status={status.get(settlement.senderId)} wrapName /></Stack><Stack gap="xs" className={styles.identity}><Text c="dimmed" size="sm">Recipient</Text><FinanceIdentity userId={settlement.recipientId} identities={identities} status={status.get(settlement.recipientId)} wrapName /></Stack></Group>
             <Divider />

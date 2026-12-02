@@ -16,6 +16,7 @@ import { useGroupAdmissionRevalidation, useGroupDraftGuard, useGroupWorkspace } 
 import { useFinanceCaller, useFinancialReadContext } from './finance-context';
 import { FinanceSectionNavigation } from './FinanceSectionNavigation';
 import styles from './finance.module.scss';
+import { useFinancialInteraction } from './financial-interaction';
 
 const labels = { open: 'Open', closed: 'Closed', archived: 'Archived' } as const;
 const actions = { open: 'Reopen financial group', closed: 'Close financial group', archived: 'Archive financial group' } as const;
@@ -50,6 +51,7 @@ export function FinancialLifecycle({ pathname, onReconcile }: { pathname: string
     // conceal its independent resource or dispatch another Group admission check.
     const resource = useResource(load, classifyFinanceProblem);
     const operation = useExclusiveOperation<'prepare' | 'submit'>();
+    const { held, blocked, acquire, isHeld, release } = useFinancialInteraction();
     const [confirmation, setConfirmation] = useState<{ target: FinancialState; snapshot: Snapshot; remaining?: Money }>();
     const [feedback, setFeedback] = useState<{ text: string; unsettled?: boolean; success?: boolean }>();
     const [permissionDenied, setPermissionDenied] = useState(false);
@@ -62,16 +64,24 @@ export function FinancialLifecycle({ pathname, onReconcile }: { pathname: string
     const data = resource.state.status === 'ready' ? resource.state.data : undefined;
     const eligible = data !== undefined && group.callerRole === 'admin' && !permissionDenied && writeEligibility(context, data.state, data.items, caller, 'lifecycle') === 'eligible';
     if (confirmation && !eligible && !busy) setConfirmation(undefined);
-    useGroupDraftGuard(false, busy || (eligible && confirmation !== undefined));
+    useGroupDraftGuard(false, held);
+    // Keep the reservation through the header/content reconciliation render.
     useEffect(() => {
-        if (!confirmation && !busy && restoreFocus.current && resource.state.status !== 'loading') {
+        if (held && !busy && !confirmation && resource.state.status !== 'loading') release();
+    }, [held, busy, confirmation, resource.state.status, release]);
+    useEffect(() => {
+        if (!confirmation && !busy && !held && restoreFocus.current && resource.state.status !== 'loading') {
             restoreFocus.current = false;
             if (trigger.current && !trigger.current.disabled) trigger.current.focus(); else status.current?.focus();
         }
-    }, [confirmation, busy, resource.state.status]);
-    function reconcile() { void resource.reload(); onReconcile(); }
+    }, [confirmation, busy, held, resource.state.status]);
+    function reconcile() {
+        if (!isHeld()) return;
+        void resource.reload(); onReconcile();
+    }
+    function refresh() { if (acquire()) reconcile(); }
     function prepare(target: FinancialState) {
-        if (!eligible || !data || !availableTransitions(data.state).includes(target) || confirmation || operation.isRunning()) return;
+        if (!eligible || !data || !availableTransitions(data.state).includes(target) || confirmation || operation.isRunning() || !acquire()) return;
         setFeedback(undefined);
         operation.start('prepare', async (): Promise<ActorList | BalanceView> => {
             const controller = new AbortController(); preparation.current = controller;
@@ -92,7 +102,7 @@ export function FinancialLifecycle({ pathname, onReconcile }: { pathname: string
         });
     }
     function submit() {
-        if (!confirmation || !eligible || operation.isRunning()) return;
+        if (!confirmation || !eligible || operation.isRunning() || !isHeld()) return;
         operation.start('submit', () => api.transition(context.groupId, { newState: confirmation.target, expectedRevision: confirmation.snapshot.revision }), outcome => {
             setConfirmation(undefined); restoreFocus.current = true;
             if (outcome.status === 'fulfilled') setFeedback({ text: `Financial group ${outcome.value.state === 'open' ? 'reopened' : outcome.value.state}.`, success: true });
@@ -108,17 +118,17 @@ export function FinancialLifecycle({ pathname, onReconcile }: { pathname: string
         <FinanceSectionNavigation groupId={context.groupId} pathname={pathname} status={
             <Group gap="xs" wrap="wrap" ref={status} role="group" tabIndex={-1} aria-label="Financial lifecycle">
                 {data ? <>
-                    {eligible ? <Menu position="bottom-end" shadow="md" width={220} disabled={busy || confirmation !== undefined}>
-                        <Menu.Target><Button ref={trigger} aria-label="Financial lifecycle actions" aria-description={`${labels[data.state]}. ${explanations[data.state]}`} title={explanations[data.state]} variant="default" size="sm" rightSection={<CaretDownIcon size={14} weight="fill" aria-hidden />} disabled={busy || confirmation !== undefined}>{labels[data.state]}</Button></Menu.Target>
+                    {eligible ? <Menu position="bottom-end" shadow="md" width={220} disabled={blocked || held || busy || confirmation !== undefined}>
+                        <Menu.Target><Button ref={trigger} aria-label="Financial lifecycle actions" aria-description={`${labels[data.state]}. ${explanations[data.state]}`} title={explanations[data.state]} variant="default" size="sm" rightSection={<CaretDownIcon size={14} weight="fill" aria-hidden />} disabled={blocked || held || busy || confirmation !== undefined}>{labels[data.state]}</Button></Menu.Target>
                         <Menu.Dropdown><Menu.Label className={styles.wrap}>{explanations[data.state]}</Menu.Label>{availableTransitions(data.state).map(target => <Menu.Item key={target} color={target === 'archived' ? 'red' : undefined} onClick={() => prepare(target)}>{actions[target]}</Menu.Item>)}</Menu.Dropdown>
                     </Menu> : <Badge variant="light" color="gray" radius="xl" size="lg" tt="none" title={explanations[data.state]}>{labels[data.state]}</Badge>}
                     <VisuallyHidden>{explanations[data.state]}</VisuallyHidden>
                 </> : <Text size="sm" c="dimmed">{resource.state.status === 'loading' ? 'Loading financial lifecycle…' : 'Financial lifecycle unavailable.'}</Text>}
-                {resource.state.status === 'failed' && <Button size="compact-xs" variant="subtle" onClick={reconcile}>Refresh lifecycle</Button>}
+                {resource.state.status === 'failed' && <Button size="compact-xs" variant="subtle" disabled={blocked || held} onClick={refresh}>Refresh lifecycle</Button>}
             </Group>
         } />
         {feedback && <Alert role={feedback.success ? 'status' : 'alert'} variant="light"><Stack gap="xs"><Text size="sm">{feedback.text}</Text>{feedback.unsettled && <Anchor component={Link} href={financeSectionHref('balances', context.groupId)}>View balances</Anchor>}</Stack></Alert>}
-        {confirmation && eligible && <ConfirmationDialog title={`${actions[confirmation.target]}?`} confirmLabel={actions[confirmation.target]} danger={confirmation.target === 'archived'} pending={busy} onConfirm={submit} onCancel={() => { restoreFocus.current = true; setConfirmation(undefined); }}>
+        {confirmation && eligible && <ConfirmationDialog title={`${actions[confirmation.target]}?`} confirmLabel={actions[confirmation.target]} danger={confirmation.target === 'archived'} pending={busy} onConfirm={submit} onCancel={() => { if (operation.isRunning()) return; restoreFocus.current = true; setConfirmation(undefined); release(); }}>
             <Text>{effects[confirmation.target]}</Text>
             {confirmation.remaining && <Text size="sm">Observed remaining to settle: {confirmation.remaining.toString()}. The server verifies all current balances before archiving.</Text>}
             <Text size="sm" c="dimmed">Expected financial revision: {confirmation.snapshot.revision.toDecimalString()}</Text>

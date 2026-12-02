@@ -5,7 +5,7 @@ import { ArrowLeftIcon } from '@phosphor-icons/react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useCallback, useMemo, useState } from 'react';
-import { useGroupAdmissionRevalidation } from '../../_components/group-workspace-context';
+import { useGroupAdmissionRevalidation, useGroupDraftGuard } from '../../_components/group-workspace-context';
 import { useFinanceApi } from '@/app/use-finance-api';
 import type { ExpenseDetail } from '@/core/finance/models';
 import { sumAllocations } from '@/core/finance/splitting';
@@ -20,6 +20,7 @@ import { useFinanceResource } from './use-finance-resource';
 import styles from './finance.module.scss';
 import { FinancialTimestamp } from './FinancialTimestamp';
 import { JournalTimeline } from './JournalTimeline';
+import { useFinancialInteraction, type FinancialInteraction } from './financial-interaction';
 
 export function ExpenseDetails() {
     const selection = parseEntityHistory(useSearchParams());
@@ -36,10 +37,12 @@ function DetailResource({ expenseKey }: { expenseKey: string }) {
     const load = useCallback((signal: AbortSignal) => api.getExpense(context, expenseKey, signal), [api, context, expenseKey]);
     const resource = useFinanceResource(load);
     const revalidate = useGroupAdmissionRevalidation();
+    const interaction = useFinancialInteraction();
+    useGroupDraftGuard(false, interaction.held);
     const [denied, setDenied] = useState(false);
     const [removalNotice, setRemovalNotice] = useState<string>();
     const [payerDenied, setPayerDenied] = useState(false);
-    function removalFailure(problem: FinanceProblem) {
+    async function removalFailure(problem: FinanceProblem) {
         if (problem.kind === 'denied') { setDenied(true); revalidate(); return; }
         if (problem.kind === 'finance_payer_required') setPayerDenied(true);
         setRemovalNotice(problem.kind === 'finance_expense_version_conflict' ? 'The expense changed. Review its current version and confirm removal again if appropriate.'
@@ -47,14 +50,14 @@ function DetailResource({ expenseKey }: { expenseKey: string }) {
             : problem.kind === 'finance_payer_required' ? 'Only the original payer can remove this expense.'
             : isFinanceEligibilityProblem(problem) ? 'Financial eligibility changed. Current state has been requested.'
             : 'The removal outcome is unknown. Current state has been requested; review it before confirming another removal.');
-        void resource.reload();
+        await resource.reload();
     }
     if (denied) return <FinanceFailure problem={{ kind: 'denied' }} onRetry={() => {}} />;
     if (resource.state.status === 'loading') return <FinanceLoading label="Loading expense…" />;
     if (resource.state.status === 'failed') return <Stack>{resource.state.problem.kind !== 'denied' && removalNotice && <Alert role="alert">{removalNotice}</Alert>}<FinanceFailure problem={resource.state.problem} onRetry={() => void resource.reload()} />{resource.state.problem.kind === 'finance_expense_not_found' && <Anchor component={Link} href={historyHref(context.groupId, context.maxRevision, { subject: 'expense', key: expenseKey })}>View expense history</Anchor>}</Stack>;
-    return <Stack gap="sm">{removalNotice && <Alert role="alert">{removalNotice}</Alert>}<DetailContent data={resource.state.data} reload={() => void resource.reload()} onRemovalFailure={removalFailure} payerDenied={payerDenied} /></Stack>;
+    return <Stack gap="sm">{removalNotice && <Alert role="alert">{removalNotice}</Alert>}<DetailContent data={resource.state.data} reload={() => void resource.reload()} interaction={interaction} onRemovalFailure={removalFailure} payerDenied={payerDenied} /></Stack>;
 }
-function DetailContent({ data, reload, onRemovalFailure, payerDenied }: { data: ExpenseDetail; reload: () => void; onRemovalFailure: (problem: FinanceProblem) => void; payerDenied: boolean }) {
+function DetailContent({ data, reload, interaction, onRemovalFailure, payerDenied }: { data: ExpenseDetail; reload: () => void; interaction: FinancialInteraction; onRemovalFailure: (problem: FinanceProblem) => Promise<void>; payerDenied: boolean }) {
     const { expense, actors } = data;
     const context = useFinancialReadContext();
     const caller = useFinanceCaller();
@@ -70,7 +73,7 @@ function DetailContent({ data, reload, onRemovalFailure, payerDenied }: { data: 
     return <Stack gap="md">
         <WriteEligibilityNotice eligibility={eligibility} onRetry={reload} />
         <Card padding="lg"><Stack gap="md">
-            <Group justify="space-between" align="flex-start" wrap="wrap"><Title order={2} className={styles.wrap}>{expense.name}</Title>{!payerDenied && eligibility === 'eligible' && caller === expense.payerId && <ExpenseActions data={data} onFailure={onRemovalFailure} />}</Group>
+            <Group justify="space-between" align="flex-start" wrap="wrap"><Title order={2} className={styles.wrap}>{expense.name}</Title>{!payerDenied && eligibility === 'eligible' && caller === expense.payerId && <ExpenseActions interaction={interaction} data={data} onFailure={onRemovalFailure} />}</Group>
             <Title order={3} size="h2" className={styles.amount}>{expense.total.toString()}</Title>
             {expense.description && <Text className={styles.description}>{expense.description}</Text>}
             <Divider />

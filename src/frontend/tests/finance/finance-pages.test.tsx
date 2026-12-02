@@ -1380,3 +1380,82 @@ describe('P5.4 acceptance navigation refinements', () => {
         expect(screen.queryByRole('menuitem', { name: 'Show settlement history' })).not.toBeInTheDocument();
     });
 });
+
+describe('Current financial interaction reservation', () => {
+    async function openDetail(subject: 'expense' | 'settlement') {
+        const result = subject === 'expense' ? await seed() : await seedTransfer();
+        if (subject === 'expense') detailRoute(result.key); else settlementRoute('/detail', result.key);
+        render(page(subject === 'expense'));
+        const actions = await screen.findByRole('button', { name: subject === 'expense' ? 'Expense actions' : 'Settlement actions' });
+        const lifecycle = await screen.findByRole('button', { name: 'Financial lifecycle actions' });
+        return { result, actions, lifecycle };
+    }
+    it.each(['expense', 'settlement'] as const)('excludes %s removal throughout lifecycle preparation and confirmation', async subject => {
+        const { actions, lifecycle } = await openDetail(subject);
+        const user = userEvent.setup(); const pending = deferred<Response>();
+        const prepare = vi.fn(() => pending.promise);
+        interceptFinance = url => url.endsWith('/balances') ? prepare() : undefined;
+        await user.click(lifecycle); await user.click(screen.getByRole('menuitem', { name: 'Archive financial group' }));
+        expect(prepare).toHaveBeenCalledOnce(); expect(actions).toBeDisabled();
+        await user.click(actions); expect(screen.queryByRole('menuitem', { name: `Remove ${subject}` })).not.toBeInTheDocument();
+        const balance = await fixture.fetch(`http://localhost/api/finance/v1/groups/${GROUP}/balances`);
+        await act(async () => pending.resolve(balance));
+        const dialog = await screen.findByRole('dialog', { name: 'Archive financial group?' });
+        expect(actions).toBeDisabled(); expect(screen.getAllByRole('dialog')).toHaveLength(1);
+        await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+        expect(actions).toBeEnabled(); expect(mutations()).toHaveLength(1); // seed only
+        // Failed preparation also reconciles without an incompatible removal.
+        const failed = deferred<Response>(); interceptFinance = url => url.endsWith('/balances') ? failed.promise : undefined;
+        await user.click(lifecycle); await user.click(screen.getByRole('menuitem', { name: 'Archive financial group' }));
+        expect(actions).toBeDisabled();
+        await act(async () => failed.resolve(problem(503, 'finance_authority_unavailable')));
+        expect(await screen.findByText('Could not load the current financial state for confirmation.')).toBeVisible();
+        await waitFor(() => expect(screen.getByRole('button', { name: subject === 'expense' ? 'Expense actions' : 'Settlement actions' })).toBeEnabled());
+        expect(mutations()).toHaveLength(1);
+    });
+    it.each(['expense', 'settlement'] as const)('excludes lifecycle preparation while %s removal and recovery are active', async subject => {
+        const { result, actions, lifecycle } = await openDetail(subject);
+        const user = userEvent.setup(); const pending = deferred<Response>(); const recovery = deferred<Response>();
+        const deletion = vi.fn(() => pending.promise); const reload = vi.fn(() => recovery.promise);
+        interceptFinance = (url, init) => new URL(url, "http://localhost").pathname.endsWith(`/${subject}s/${result.key}`) ? init?.method === 'DELETE' ? deletion() : reload() : undefined;
+        await user.click(actions); await user.click(screen.getByRole('menuitem', { name: `Remove ${subject}` }));
+        expect(lifecycle).toBeDisabled();
+        const dialog = screen.getByRole('dialog', { name: `Remove ${subject}?` });
+        await user.click(within(dialog).getByRole('button', { name: `Remove ${subject}` }));
+        expect(deletion).toHaveBeenCalledOnce(); expect(lifecycle).toBeDisabled();
+        await user.click(lifecycle); expect(screen.queryByRole('menuitem', { name: 'Archive financial group' })).not.toBeInTheDocument();
+        await act(async () => pending.resolve(problem(409, `finance_${subject}_version_conflict`)));
+        await waitFor(() => expect(reload).toHaveBeenCalledOnce());
+        expect(lifecycle).toBeDisabled();
+        const detail = await fixture.fetch(`http://localhost/api/finance/v1/groups/${GROUP}/${subject}s/${result.key}`);
+        await act(async () => recovery.resolve(detail));
+        await waitFor(() => expect(lifecycle).toBeEnabled());
+        expect(await screen.findByText(new RegExp(`The ${subject} changed`))).toBeVisible();
+        expect(deletion).toHaveBeenCalledOnce(); expect(replace).not.toHaveBeenCalled();
+    });
+    it.each(['expense', 'settlement'] as const)('blocks lifecycle refresh until a committed %s removal finishes', async subject => {
+        const result = subject === 'expense' ? await seed() : await seedTransfer();
+        if (subject === 'expense') detailRoute(result.key); else settlementRoute('/detail', result.key);
+        const header = vi.fn(async () => problem(503, 'finance_authority_unavailable'));
+        interceptFinance = url => url.endsWith('/actors') ? header() : undefined;
+        render(page(subject === 'expense')); const user = userEvent.setup();
+        const refresh = await screen.findByRole('button', { name: 'Refresh lifecycle' });
+        const response = deferred<Response>();
+        const remove = vi.fn(async (url: string, init?: RequestInit) => {
+            const committed = await fixture.fetch(url, init);
+            expect(committed.status).toBe(200);
+            return response.promise.then(() => committed);
+        });
+        interceptFinance = (url, init) => init?.method === 'DELETE' ? remove(url, init) : url.endsWith('/actors') ? header() : undefined;
+        await user.click(await screen.findByRole('button', { name: subject === 'expense' ? 'Expense actions' : 'Settlement actions' }));
+        await user.click(screen.getByRole('menuitem', { name: `Remove ${subject}` }));
+        expect(refresh).toBeDisabled();
+        await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: `Remove ${subject}` }));
+        expect(remove).toHaveBeenCalledOnce(); await user.click(refresh);
+        expect(header).toHaveBeenCalledOnce(); expect(replace).not.toHaveBeenCalled();
+        await act(async () => response.resolve(new Response()));
+        await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+        expect(mutations().filter(request => request.method === 'DELETE')).toHaveLength(1);
+    });
+
+});

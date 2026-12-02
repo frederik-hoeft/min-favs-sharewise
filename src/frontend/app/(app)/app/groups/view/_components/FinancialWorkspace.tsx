@@ -17,6 +17,7 @@ import { useFinanceResource } from './use-finance-resource';
 import { FinancialTimestamp } from './FinancialTimestamp';
 import { focusJournalRevision } from './JournalTimeline';
 import { FinancialLifecycle } from './FinancialLifecycle';
+import { FinancialInteractionProvider } from './financial-interaction';
 
 const HistoricalJournalContext = createContext<Resource<JournalView, FinanceProblem> | null>(null);
 export function useHistoricalJournal() { return useContext(HistoricalJournalContext); }
@@ -37,7 +38,7 @@ export function FinancialWorkspace({ groupId, pathname, query, maxRevision, chil
         ? <Stack><Anchor component={Link} href={financeSectionHref(section, groupId, maxRevision)}>Back to {section}</Anchor></Stack> : children;
     const entering = maxRevision === undefined && pathname === financeRoutes.expenses && new URLSearchParams(query).get('entry') === '1';
     return <FinancialReadContextProvider.Provider value={readContext}>
-        {entering ? <GroupEntry /> : maxRevision === undefined ? <CurrentWorkspace key="current" route={`${pathname}?${query}`} pathname={pathname} showLifecycle={!mutation && validDetail}>{content}</CurrentWorkspace> : <HistoricalWorkspace key={token} pathname={pathname} query={query}>{content}</HistoricalWorkspace>}
+        <FinancialInteractionProvider key={`${groupId}:${token ?? "current"}`}>{entering ? <GroupEntry /> : maxRevision === undefined ? <CurrentWorkspace key="current" route={`${pathname}?${query}`} pathname={pathname} showLifecycle={!mutation && validDetail}>{content}</CurrentWorkspace> : <HistoricalWorkspace key={token} pathname={pathname} query={query}>{content}</HistoricalWorkspace>}</FinancialInteractionProvider>
     </FinancialReadContextProvider.Provider>;
 }
 
