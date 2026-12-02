@@ -1,0 +1,88 @@
+# P4.1b - Shared write persistence: specification
+
+**Status:** Draft for review. Preconditions are met: P4.1a (schema) and P3.4 (financial revisions) are merged. **Scope:** [P4.1b](../backlog.md#phase-4---expenses-history-and-balances-vertical-slice). **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md); see the [implementation plan](plan.md). **Consumers:** P4.2 expense mutations (its specification, section "Required write capability", WRT-01 to WRT-05, on branch `task/p4.2-expense-mutations`) and P5.1b/P5.3a.
+
+## Architectural solution and scope
+
+P4.1a created the history tables, but nothing writes them. P4.1b adds the one shared Finance capability that does: a persistence port `FinancialHistoryStore` with a jOOQ adapter, plus the immutable values it stores. Every Finance mutation uses it inside its own transaction segment, after locking the root and allocating one revision with P3.4's `advanceRevision`. The store is the only writer of `finance.expenses`, `finance.allocations` and `finance.change_records`. It enforces the cross-row invariants that the P4.1a schema deliberately leaves to it ([P4.1a specification](../p4.1a-finance-schema/specification.md#architectural-solution-and-scope)).
+
+```mermaid
+sequenceDiagram
+    participant M as Mutation (P4.2 / P5)
+    participant R as FinancialGroupStore (P3)
+    participant H as FinancialHistoryStore (P4.1b)
+    participant DB as PostgreSQL
+    M->>R: lockExisting(group)
+    M->>H: latestExpenseVersion(group, key)
+    Note over M: business checks (payer, expected revision, participants)
+    M->>R: advanceRevision(locked)
+    R-->>M: advanced snapshot (revision n)
+    M->>H: append(advanced, actor, change)
+    H->>DB: key lifecycle check, version, shares, journal entry at n
+    M->>DB: commit or roll back (segment owner)
+```
+
+The mutation owns authorization, business validation, the order of checks and the transaction outcome. The store owns the persistence protocol and its invariants. It never decides a business outcome.
+
+**Placement.** Values and port live in the new package `finance.internal.history`; the adapter lives next to the other Finance adapters in `finance.internal.persistence`. P4.2's `finance.internal.expense` package keeps the input rules; its own `SplitStrategy` is replaced by this task's type at the P4.2 gate (P4.2 plan note).
+
+**Out of scope:** expense operations, input validation, payer and expected-revision rules, participant eligibility and the HTTP API (P4.2); revision-aware queries (P4.3); Settlement and lifecycle subjects (P5.1b, P5.3a extend the sealed change type); new migrations or generated sources; the P4.2a bounds migration.
+
+## Values
+
+| ID | Requirement |
+| --- | --- |
+| HIS-V01 | `ExpenseVersion(groupId, key, revision, payerId, name, description, total, splitStrategy, deleted, shares)` is one complete stored version. All components except `description` are non-null; `description` is `null` when absent. The revision is positive. |
+| HIS-V02 | **WRT-03:** construction requires a positive total, at least one share, distinct participants and shares whose exact sum equals the total. The sum uses `long`, so no `int` overflow can make an invalid version pass. A violation throws `IllegalArgumentException`. |
+| HIS-V03 | Shares are stored in a canonical order by participant ID and the list is an immutable copy, so a version read back equals the one appended. |
+| HIS-V04 | Name and description are not validated against the Unicode input policy. Reading an old version never depends on today's input rules (P4.2 plan note). The database still enforces length and the non-blank name. |
+| HIS-V05 | `tombstoneAt(revision)` returns the complete copy of a live version marked as deleted at the given revision. A deleted version cannot be deleted again (`IllegalStateException`). |
+| HIS-V06 | `ExpenseShare(participantId, amount)` uses P3.3's `ExpenseAmount`; zero is a valid share. `SplitStrategy` is `EQUAL` or `FIXED`; `ChangeKind` is `CREATE`, `UPDATE` or `DELETE`. |
+| HIS-V07 | **WRT-05:** `FinancialChange` is a sealed interface, one permitted record per journal subject. P4.1b permits `ExpenseChange(version, kind)`. Its kind is `DELETE` exactly for a deleted version, otherwise construction throws `IllegalArgumentException`. P5 adds its subjects as further permitted records; the adapter's exhaustive `switch` then fails to compile until each new subject is written. |
+
+## Port and adapter
+
+| ID | Requirement |
+| --- | --- |
+| HIS-P01 | `UUID newExpenseKey()` returns a new UUIDv7 from PostgreSQL's `uuidv7()`, generated in the caller's segment (P4.2 D6). |
+| HIS-P02 | **WRT-01:** `Optional<ExpenseVersion> latestExpenseVersion(groupId, key)` returns the version with the greatest revision for this group and key, with all its shares and its deletion flag, or empty. A deleted version is returned as such. It reads in the caller's segment with plain statements of its own and takes no row locks; the caller calls it after the root lock. |
+| HIS-P03 | **WRT-02:** `append(advanced, actorId, change)` persists, for an `ExpenseChange`, the version row, all allocation rows and exactly one journal entry (`subject = expense`, the change's kind, `actorId`, `expense_key`, `new_state` NULL) at the revision of `advanced`. There is no public operation that writes only one or two of the three. |
+| HIS-P04 | `append` requires that `advanced` is not provisioning and that the version's group and revision equal `advanced.id()` and `advanced.currentRevision()`. Otherwise it throws `IllegalArgumentException` before any statement. The caller passes the snapshot returned by `advanceRevision` in the same segment; the store does not verify the lock or the allocation. |
+| HIS-P05 | **Key lifecycle** (P4.1a cross-row invariant, enforced under the caller's root lock): `CREATE` requires that the key has no version in the group; `UPDATE` and `DELETE` require that its latest version is live and has a lower revision. A deleted key cannot be reused. A violation throws `IllegalStateException` before anything is written. |
+| HIS-P06 | Allocations are inserted in statements of at most 4096 rows, so any share count stays below PostgreSQL's limit of 65535 bind parameters per statement (P4.2 requires at least 13108 participants). |
+| HIS-P07 | **WRT-04:** the store never starts, commits, nests or retries a segment and never advances a revision. Every method requires an active segment; without one it fails. All failures propagate to the transaction owner. |
+| HIS-P08 | The adapter is `@Repository @Scope("operation")`, like the P3 adapters. Its `IllegalArgumentException`/`IllegalStateException` reach callers as `InvalidDataAccessApiUsageException` with the original cause; SQL errors (for example a payer, participant or journal actor that is no actor of the group) as other `DataAccessException` subtypes; null arguments as untranslated `NullPointerException`. These are programming or consistency errors, never expected business outcomes. |
+
+The P4.2 requirements WRT-01 to WRT-05 map to HIS-P02, HIS-P03, HIS-V02/HIS-V07, HIS-P07 and HIS-V07. The P4.2 phase E–H services call `lockExisting`, `latestExpenseVersion` (correction, removal), their business checks, `advanceRevision`, then `append`, and finally return the outcome to `Transactions.executeWrite`.
+
+## Failure behavior
+
+A rejected precondition (HIS-P04, HIS-P05) writes nothing. A database failure after a partial write (for example the journal insert after the version and shares) aborts the PostgreSQL transaction; the segment owner rolls back. A rolled-back, abstained or failed segment leaves no version, allocation, journal entry or revision increment, and the next successful mutation of the group receives the same revision. The store itself has no compensating logic.
+
+## Verification and acceptance
+
+| ID | Test | Expected | Level |
+| --- | --- | --- | --- |
+| HIS-T01 | Value invariants: canonical order and immutability, zero and maximal shares, unvalidated stored text, empty, duplicate, wrong sum, overflowing sum, zero total and zero revision, nulls, tombstone, journal kind against deletion flag. | As HIS-V01 to V07. | Unit |
+| HIS-T02 | Append and read back: all columns of the three rows, `null` description, maximal amount, zero share. | Version equals the read version; one journal entry per version. | Integration |
+| HIS-T03 | Create, second create, correction and deletion; latest for each key, unknown key and other group. | Greatest revision including tombstone; group-local; earlier versions unchanged; journal kinds in order. | Integration |
+| HIS-T04 | Lifecycle violations: create on existing key, update or delete of unknown key, update, delete and create after deletion. | `IllegalStateException` (translated), nothing written. | Integration |
+| HIS-T05 | Mismatched snapshot: unadvanced root, other group, other revision, provisioning; null arguments. | `IllegalArgumentException` (translated) resp. `NullPointerException`, nothing written. | Integration |
+| HIS-T06 | 13108 shares in one version. | All allocations written and read back. | Integration |
+| HIS-T07 | `newExpenseKey`. | Distinct UUIDv7 values. | Integration |
+| HIS-T08 | Participant that is no actor. | `DataIntegrityViolationException`. | Integration |
+| HIS-T09 | Each method without active segment. | Fails with "No active logical transaction segment". | Integration |
+| HIS-T10 | Lock, advance and append, then observe from an independent connection before commit; capture the statements of `append`. | Nothing visible before the commit, everything after it; exactly the lifecycle read and three inserts, no update. | E2E |
+| HIS-T11 | Rollback, abstention and an exception after `append`. | Committed state unchanged, revision 0; the next success commits revision 1. | E2E |
+| HIS-T12 | Failing allocation insert and failing journal insert after earlier inserts. | `DataIntegrityViolationException`; nothing committed; next success at revision 1. | E2E |
+| HIS-T13 | Committed create, correction and deletion of one key; an independent group. | Three versions, six allocations, three journal entries, revision 3; other group unchanged; latest is the tombstone. | E2E |
+
+P4.1b is accepted when the code matches this specification, `./mvnw clean verify` and the GitLab pipeline are green, an independent review against this specification and against WRT-01 to WRT-05 found no unresolved issues, and the P4.2 owner confirms the contract. There is no UI workflow. The persistence architecture describes the implemented write capability.
+
+## Questions
+
+| ID | Question | Decision |
+| --- | --- | --- |
+| Q1 | Does the store enforce the key lifecycle, or does P4.2? | The store (HIS-P05): the P4.1a specification assigns it to the shared write operation, and P5 reuses it. P4.2 still checks it first to report typed outcomes; the store's check is a safety net, not a business result. |
+| Q2 | Does the store check the payer of a correction? | No. "Payer unchanged" is a business rule of P4.2's correction operation. |
+| Q3 | Group lifecycle journal entries? | Not in P4.1b. P5.3a adds a permitted subject together with its state transition, so no journal entry can exist without the matching root update. |
