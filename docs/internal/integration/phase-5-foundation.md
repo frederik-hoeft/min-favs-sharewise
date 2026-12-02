@@ -6,7 +6,7 @@
 
 ## Scope and provenance
 
-P5 completes the financial vertical: recording, correcting and removing Settlement reports, settlement-aware balances, close/reopen/terminal archival, shared historical revision navigation and expense-specific history. A Settlement reports a transfer outside ShareWise between two retained FinancialActors; it neither initiates nor confirms payment and is not matched to particular expenses. Reports may overpay or reverse balances. Counterparty confirmation, automatic settlement suggestions, external contributions, debt waivers, managed actors without IAM accounts, attachments and currency management are post-MVP concerns.
+P5 completes the financial vertical: recording, correcting and removing Settlement reports, settlement-aware balances, close/reopen/terminal archival, shared historical revision navigation and entity-specific Expense and Settlement history. A Settlement reports a transfer outside ShareWise between two retained FinancialActors; it neither initiates nor confirms payment and is not matched to particular expenses. Reports may overpay or reverse balances. Counterparty confirmation, automatic settlement suggestions, external contributions, debt waivers, managed actors without IAM accounts, attachments and currency management are post-MVP concerns.
 
 | Marker | Source / authority | Used for |
 | --- | --- | --- |
@@ -120,23 +120,45 @@ All lifecycle mutations compare a required **expected group-head revision** (zer
 
 ## REST and frontend handoffs
 
-Extend the [binding P4 REST contract](phase-4-foundation.md#api-and-frontend-coordination) and existing authenticated Finance adapter rather than create a separate client. Paths use `G = /api/finance/v1/groups/{groupId}`. P4's UUID spelling, 16-character lowercase hexadecimal signed-int8 revision tokens, constituent JSON integer validation, arbitrary-precision aggregate Money decimal strings, Snapshot/ActorRef, non-cacheable responses, error/recovery and admission contracts remain binding. `maxRevision` is an optional bound on financial reads, with identical semantics to P4; no bound on current `GET G/actors`. Lifecycle expected revision is a group token and may be zero, whereas expected entity versions are positive.
+Extend the [binding P4 REST contract](phase-4-foundation.md#api-and-frontend-coordination) and existing authenticated Finance adapter rather than create a separate client. Paths use `G = /api/finance/v1/groups/{groupId}`. The P5 read DTO and history endpoint refinements below supersede the corresponding P4 wire shapes at the P5 provider/consumer integration boundary. The preparation increment preserves the existing P4 executable contract; coordinate the breaking read-shape migration before integrating P5 providers. P4's UUID spelling, 16-character lowercase hexadecimal signed-int8 revision tokens, constituent JSON integer validation, arbitrary-precision aggregate Money decimal strings, Snapshot/ActorRef, non-cacheable responses, error/recovery and admission contracts remain binding. `maxRevision` is an optional bound on financial reads, with identical semantics to P4; no bound on current `GET G/actors`. Lifecycle expected revision is a group token and may be zero, whereas expected entity versions are positive.
 
 | Method and path | Request | Success |
 | --- | --- | --- |
 | `GET G/settlements` | Optional `maxRevision` | `200 SettlementList` |
 | `GET G/settlements/{settlementKey}` | Optional `maxRevision` | `200 SettlementDetail` |
+| `GET G/history` | Optional `maxRevision` | `200 JournalView` (revised P5 payloads) |
+| `GET G/expenses/{expenseKey}/history` | Optional `maxRevision` | `200 JournalView` |
+| `GET G/settlements/{settlementKey}/history` | Optional `maxRevision` | `200 JournalView` |
 | `POST G/settlements` | `SettlementInput` | `201 SettlementMutationResult` |
 | `PUT G/settlements/{settlementKey}` | `CorrectSettlementInput` | `200 SettlementMutationResult` |
 | `DELETE G/settlements/{settlementKey}?expectedRevision=R` | Required expected entity revision | `200 SettlementMutationResult` |
 | `POST G/transitions` | `LifecycleInput` | `200 Snapshot` (committed head and resulting state) |
 
-The following DTOs extend the existing P4 wire types; names are illustrative, field names and representations establish the handoff. Positive amounts use the existing bounded numeric codec (`ExpenseMinor` in P4); no currency or author supplied in mutation inputs.
+The following DTOs extend or replace the indicated P4 read types; names are illustrative, field names and representations establish the handoff. Positive amounts use the existing bounded numeric codec (`ExpenseMinor` in P4); no currency or author supplied in mutation inputs.
+
+### Version provenance
+
+`ChangeMetadata` is a reusable read projection of the exact ChangeRecord for an immutable entity version. It contains the responsible actor UUID, positive financial revision and recorded operation timestamp. Serialize timestamps as ISO 8601 UTC (with `Z`); clients localize them for presentation. The database timestamp (`timestamptz DEFAULT now()`) is transaction-start time, not necessarily commit time or the external payment date. Revision remains the ordering coordinate.
 
 ```typescript
-interface Settlement {
+interface ChangeMetadata {
+    actorId: Uuid;
+    revision: Revision;              // positive
+    createdAt: Instant;              // UTC
+}
+interface VersionedFinancialEntity {
     key: Uuid;
-    revision: Revision;
+    change: ChangeMetadata;
+}
+interface ExpenseSummary extends VersionedFinancialEntity {
+    payerId: Uuid;
+    name: string;
+    description: string | null;
+    totalAmountMinor: ExpenseMinor;  // positive
+    splitStrategy: SplitStrategy;
+    participantCount: number;
+}
+interface Settlement extends VersionedFinancialEntity {
     senderId: Uuid;
     recipientId: Uuid;
     amountMinor: ExpenseMinor;       // positive
@@ -169,36 +191,61 @@ interface LifecycleInput {
 }
 ```
 
+The existing P4 `ExpenseList` and `ExpenseDetail` wrappers (including allocations), and the Settlement wrappers above, use these P5 entity shapes. `change.revision` replaces the former top-level entity `revision`; `Snapshot.revision`, command `expectedRevision` and mutation acknowledgment `revision` retain their existing meanings and representation. All fields are required. The entity metadata describes the selected version, not the creation revision unless that is the selected version. List ordering and entity concurrency use `change.revision`. Effective-state detail lookup of an absent/deleted Expense or Settlement returns the ordinary typed not-found result. Include the change author in the list/detail `actors` sets alongside referenced parties, allocation participants where applicable and the replicated caller, deduplicated; actor status is current. No profile names or organizational roles are added to Finance DTOs.
+
+Resolve provenance by joining the effective version to its exact ChangeRecord on `(group_id, revision)` within the same consistent database snapshot, not by reading the latest journal entry separately. Reuse existing keys and immutable records; no schema columns or independent timestamps are required. P5.1c owns the P5 Expense read migration in coordination with P4.3a, as well as Settlement reads. Existing P4 consumers and providers must migrate together to the revised wire shape; no dual-field fallback or version-guessing decoder is required for MVP.
+
+### Lifecycle acknowledgment
+
 A successful lifecycle acknowledgment is the Snapshot of the committed transition itself: `groupId` equals the requested group, `revision` is the exact checked successor of `expectedRevision` (including zero to one), and `state` equals `newState`. Construct the result within the operation and return it only after commit; a separate unbounded post-commit read may observe another writer and is not the acknowledgment. The consumer verifies these request/response correlations using exact revision arithmetic. A malformed or mismatched success leaves the outcome uncertain and requires authorized reconciliation, not automatic retry.
 
-List/detail actor sets include the referenced parties and caller if replicated, without duplicate identities. Effective-state lookup of absent/deleted reports returns not found. The existing journal adds a variant to its discriminated union (common revision, actorId and createdAt remain unchanged):
+### Polymorphic journal and entity history
+
+All three history endpoints return the same `JournalView` envelope and subject-discriminated entry union. The common metadata is kept at entry level (the same fields as `ChangeMetadata`); the nested subject payload carries only the compact exact-version data required for history presentation. This replaces P4's flat expense label fields and the originally proposed flat Settlement fields. Use typed subject variants (for example a sealed Java interface with record implementations); do not introduce a DTO permitting arbitrary nullable subject payloads.
 
 ```typescript
-{
-    subject: "settlement";
-    kind: "create" | "update" | "delete";
-    settlementKey: Uuid;
+type EntityChangeKind = "create" | "update" | "delete";
+interface ExpenseJournalPayload {
+    key: Uuid;
+    name: string;
+    payerId: Uuid;
+    totalAmountMinor: ExpenseMinor;  // positive
+}
+interface SettlementJournalPayload {
+    key: Uuid;
     senderId: Uuid;
     recipientId: Uuid;
-    amountMinor: ExpenseMinor;
+    amountMinor: ExpenseMinor;       // positive
+}
+type JournalEntry = ChangeMetadata & (
+    | { subject: "expense"; kind: EntityChangeKind; expense: ExpenseJournalPayload }
+    | { subject: "settlement"; kind: EntityChangeKind; settlement: SettlementJournalPayload }
+    | { subject: "group"; kind: "update"; newState: FinancialState }
+);
+interface JournalView extends Snapshot {
+    items: JournalEntry[];
 }
 ```
 
-Journal payloads come from the exact version referenced by the FK, including deletion tombstones, not from current effective Settlement state. Preserve the complete descending journal prefix and existing expense/group variants. P5.1c and P5.4a coordinate the journal provider and strict subject codec; update fixtures and decoding/response correlation tests, not the generic authentication transport. P5.2 extends `/balances` without changing the DTO.
+All metadata and payload properties are required; the discriminator determines the only valid payload. Resolve payloads from the exact version referenced by the ChangeRecord FK, including complete removal tombstones, never from current effective state. The journal does not embed allocation sets or duplicate version metadata inside the payload. The previous lifecycle state follows from the preceding lifecycle entry (initially `open`); derive it from the full journal before any client-side subject filtering. Profile resolution includes authors and all referenced parties/payers using the existing IAM capability; it does not depend on the current Group roster.
 
-Integrated MVP acceptance requires the migrated P5.1a schema, P5.1b mutations, P5.1c Settlement-aware journal provider, P5.2 complete balance provider and compatible P5.4a frontend together. A P4-only balance provider returns semantically incomplete positions once settlements exist, even if its DTO and zero-sum invariant remain valid; a P4-only journal consumer rejects the new subject. Intermediate WIP branches or deployments may expose partially implemented contracts, and this requirement does not block independent development, review or merge. Such a partial vertical is not accepted as complete. Once Settlement records exist, reverting to expense-only read providers is not a valid data-preserving operational rollback. No separate compatibility mechanism for already-running P4 browser tabs is required for the MVP.
+The general journal returns every revision from the resolved group coordinate down to one, empty at zero. Entity history restricts the same projection to the requested subject and logical key in the authorized group, retaining descending revision order (nonconsecutive entity revisions are valid). Apply the restriction in the database; expose specialized application operations/endpoints over shared snapshot and journal query infrastructure, not independent history engines. All three resolve the same optional `maxRevision` and return the resolved **group** revision and lifecycle, even when the most recent matching entry predates that revision. Enforce scoped admission and root readiness before entity lookup. A key with no matching version at or before the resolved bound (including a key from another group, an unknown key or a bound before creation) returns the subject's ordinary typed not-found result after admission. Once created, the entity's history remains available at and after deletion, although effective detail returns not found. No exact-version detail endpoint is required. General subject filtering, if introduced, operates locally on the already loaded complete group journal, not on additional server requests.
+
+P5.1c owns these three read operations, including the migration of the P4 group journal and Expense projections, in coordination with P4.3a and P5.4. Reuse P4's read admission and response correlation contracts; the consumer additionally correlates every entity-history entry's subject/key with the requested endpoint and validates the bound. Verify exact version metadata and payloads, complete group and restricted prefixes, pre-creation/not-found and deletion behavior, current actor status, wrong-group isolation and consistency in real provider tests. P5.2 extends `/balances` without changing the DTO.
+
+Integrated MVP acceptance requires the migrated P5.1a schema, P5.1b mutations, P5.1c Settlement-aware journal provider, P5.2 complete balance provider and compatible P5.4a frontend together. A P4-only balance provider returns semantically incomplete positions once settlements exist, even if its DTO and zero-sum invariant remain valid; a P4-only read consumer cannot decode the revised entity or journal shapes. Intermediate WIP branches or deployments may expose partially implemented contracts, and this requirement does not block independent development, review or merge. Such a partial vertical is not accepted as complete. Once Settlement records exist, reverting to expense-only read providers is not a valid data-preserving operational rollback. No separate compatibility mechanism for already-running P4 browser tabs is required for the MVP.
 
 Use the existing typed `ProblemDetail`/attestation challenge and uncertainty conventions. Settlement-not-found, expected-version conflict, caller-not-party, invalid amount/party, inactive/missing caller, non-writable lifecycle, stale group-head, invalid transition and unsettled archival are distinct outcomes. P5.1b/c and P5.3 agree concrete codes/statuses and fixtures with P5.4 owners in their task specifications before independent implementation; retain P4's existing readiness/actor/admission meanings and non-disclosing authorization boundary. Ordinary field errors use the existing validation mapping. Stale versions/head require a user-reviewed reload, not automatic substitution or resubmission. An ambiguous mutation outcome requires reconciliation through authorized reads. No client-side role hint or cached balance is authoritative. Authority unavailability is a retryable service failure (not a permission denial); only explicit safe pre-effect recovery is allowed by the common protocol.
 
 The Settlement form loads current `/actors` (all retained actors, including inactive) and current detail when correcting. It allows a choice of direction relative to the admitted active caller and a distinct same-group counterparty; former members are secondary, visibly marked choices. Expense form eligibility stays unchanged. Resolve display identities through P4's existing shared profile resolution/`FinanceIdentity` presentation; current organizational roster alone is insufficient. Lifecycle controls use current role and financial state/head as UI hints, display terminal archive confirmation and outstanding-balance rejection, and rely on the server for authority and exact archival eligibility. If an empty activated group is archived, expected revision zero is valid.
 
-## Shared historical workspace and expense history
+## Shared historical workspace and entity history
 
-P5.4c owns a single shared revision selection integrated into the existing workspace/`FinancialReadContext` and static-export-compatible URL/query navigation. No explicit bound means current mode; an explicit `maxRevision` selects historical read-only mode even if it equals the latest head. Propagate the same bound to expense and Settlement lists/details, balances and journal; the resolved group state and coordinate describe that financial snapshot. Each response is internally snapshot-consistent, and explicit bounds align financial facts across views; current unbounded requests may observe different committed heads. Actor activity and authorization are current, not historical. Do not use a historical actor status or lifecycle to authorize writes. In historical mode suppress mutation controls and prevent form/command dispatch, including direct route navigation; backend commands still independently check current authorization, state and revision. Returning to current clears the bound and reloads current data. Journal prefix navigation must permit returning to the head, not trap the user in an earlier prefix. Revision zero is selectable; invalid/future bounds fail predictably rather than silently falling back.
+P5.4c owns a single shared revision selection integrated into the existing workspace/`FinancialReadContext` and static-export-compatible URL/query navigation. The preceding preparation increment removes retained acknowledgment tracking and consolidates the Group header/description and responsive information toggle without changing the P4 wire contract. No explicit bound means current mode; an explicit `maxRevision` selects historical read-only mode even if it equals the latest head. Propagate the same bound to expense and Settlement lists/details, balances and journal; the resolved group state and coordinate describe that financial snapshot. Each response is internally snapshot-consistent, and explicit bounds align financial facts across views; current unbounded requests may observe different committed heads. Actor activity and authorization are current, not historical. Do not use a historical actor status or lifecycle to authorize writes. In historical mode suppress mutation controls and prevent form/command dispatch, including direct route navigation; backend commands still independently check current authorization, state and revision. Returning to current clears the bound and reloads current data. Journal prefix navigation must permit returning to the head, not trap the user in an earlier prefix. History entries are the sole user-facing revision selector, including a synthetic initial-state entry for revision zero (no timestamp). The shared workspace banner displays the selected revision and its recorded journal timestamp when available, with Back to current and Show in history (focus the selected entry). Resolve metadata from the bounded general journal for direct links; do not infer a date from an unrelated entity version. Invalid/future bounds fail predictably rather than silently falling back.
 
-Financial views own only their requested projection and transient interaction state. After a successful correlated mutation, reload the relevant authoritative view and replace its resource state; ordinary not-found results use normal view handling. P5.4c removes the existing cross-request mutation-acknowledgment consistency checks, retained revision watermarks and acknowledgment-driven recovery redirects in the Expense workspace, and coordinates the same model with P5.4a/b. A prior mutation must not determine whether a later current or historical projection is valid. The provider owns committed read-after-write consistency: a fresh unbounded read started after a successful mutation acknowledgment must observe that commit or a later committed snapshot. The consumer retains wire and request/response correlation, transient success notifications, explicit uncertain-outcome reconciliation, draft/conflict handling and cancellation or suppression of superseded requests. Historical navigation must not display stale mutation notices or allow a response for a previous bound to replace the selected view. Update the existing acknowledgment-specific frontend tests and reconcile the [frontend architecture](../../architecture/frontend.md) and [development guidance](../../development/frontend.md) when this refactoring is implemented; the existing P4 implementation is not changed by this planning contract.
+Financial views own only their requested projection and transient interaction state. After a successful correlated mutation, reload the relevant authoritative view and replace its resource state; ordinary not-found results use normal view handling. The P5.4 preparation increment establishes this model in the Expense workspace without cross-request mutation-acknowledgment consistency checks, retained revision watermarks or acknowledgment-driven recovery redirects. P5.4a/b reuse the same model. A prior mutation must not determine whether a later current or historical projection is valid. The provider owns committed read-after-write consistency: a fresh unbounded read started after a successful mutation acknowledgment must observe that commit or a later committed snapshot. The consumer retains wire and request/response correlation, transient success notifications, explicit uncertain-outcome reconciliation, draft/conflict handling and cancellation or suppression of superseded requests. Historical navigation must not display stale mutation notices or allow a response for a previous bound to replace the selected view. The [frontend architecture](../../architecture/frontend.md) and [development guidance](../../development/frontend.md) describe the implemented preparation behavior. The revised P5 read DTOs and specialized journal endpoints remain target contracts until the compatible provider/consumer migration; preparation does not change the P4 wire contract.
 
-Expense-specific history is part of the MVP. Reuse the journal and existing timeline component to present the selected logical Expense's creation, edits and deletion with author, timestamp and revision. Filter by subject and logical key; the complete journal is sufficient for the small MVP workload. A dedicated targeted query is optional if the individual task establishes a need. Selecting an event can navigate the shared revision context to inspect effective state; at deletion the Expense is absent from effective detail, but its journal entry remains available. Do not invent a live version from a tombstone or require an exact-version endpoint, consecutive per-entity version numbers or field-level diffs. The timeline must remain usable from the journal for a deleted expense and respect the selected bound and scoped admission.
+Expense- and Settlement-specific history are MVP requirements. Detail views load the specialized entity history endpoint and compose the same timeline as general History. The timeline accepts decoded entries independently of acquisition; a shared item shell owns common revision, author, timestamp and navigation while a statically composed, exhaustively typed subject renderer registry supplies subject-specific content. Entity detail shows the effective version's change metadata and can obtain creation provenance from the first entity history entry; align those financial reads to the detail's resolved group revision. Selecting an event navigates the shared revision context. At deletion the entity is absent from effective detail but its history remains accessible independently through the journal. Do not invent a live version from a tombstone or require field-level diffs. The [P5.4 specification](../tasks/p5.4-finance-workspace/specification.md) owns frontend layout, route semantics and acceptance criteria.
 
 ## Cross-team handoffs and acceptance
 
@@ -209,12 +256,12 @@ The backlog owns sequencing; these are the integration capabilities that enable 
 | Monetary types | P4.2a → P5.1a/b, P5.2 | Finance-owned payment domains and exact bounded constituent contract; coordinate migration/generated metadata with P4.1a. |
 | Schema | P4.1a + P4.2a → P5.1a → P5.1b/c, P5.2 | One owner for Settlement table/journal extension; real migrated database and generated metadata before dependent persistence acceptance. |
 | Writes | P3.1/4 + P4.1b → P5.1b, P5.3a/b | Shared root lock, checked revision allocator and single in-segment journal append; P5.1b owns the typed Settlement append/adapter extension coordinated with P4.1b; P5.3a owns lifecycle store extension. |
-| Read/query | P4.3a → P5.1c | Effective-state selection and exact journal reference projection; one journal provider. |
+| Read/query | P4.3a → P5.1c | Effective-state selection, exact ChangeRecord provenance, compact subject payloads and specialized entity history; one shared journal provider. |
 | Balance | P4.3b → P5.2 → P5.3b | One complete in-segment exact net-position projection, including former actors, reusable for the locked archival guard. |
 | Authority | P2.5/P4.5 → P5.1b/c, P5.2, P5.3 | Scoped admission, active caller eligibility for writes; Group administrator attestations and fresh archive verification outside the Finance segment. |
-| Settlement API | P5.1b/c → P5.4a/c | Agreed DTOs, journal subject extension, errors and fixtures; coordinate deploy compatibility. |
+| Settlement API | P5.1b/c → P5.4a/c | Agreed P5 Expense/Settlement provenance, polymorphic journal DTOs, specialized history endpoints, errors and fixtures; coordinate deploy compatibility. |
 | Lifecycle API | P5.3a/b → P5.4b | Shared transitions command, group-head tokens, archive guard and typed failures. |
-| Workspace | P5.4c → P5.4a/b and P4 views | One revision context/URL, read-only policy and authoritative resource replacement; P5.4c owns acknowledgment simplification and coordinates shared client, codecs and workspace shell. |
+| Workspace | P5.4 preparation → P5.4a/b/c; P5.4c → P5.4a/b and P4 views | Merge acknowledgment simplification and workspace header refactoring before new features; then one revision context/URL, read-only policy, typed client/codecs and shared timeline. |
 | Acceptance | P4.4c + all P5 lanes → P5.4d | Real providers, reusable deployed harness, regression and multi-account user journey. |
 
 ### Shared integration scenarios
@@ -230,7 +277,8 @@ The following are acceptance obligations, not executed tests. Use Unit tests for
 | Balances | Partial/full/overpayment, transfer without expenses, correction/removal, inactive counterparties, historical bounds before/after each operation, zero sum and exact large aggregates; no duplicate contributions or recomputation of expense shares. |
 | Lifecycle/readiness | Missing/provisioning reject business operations after admission; zero is valid after activation. Close freezes all Expense writes but permits settlements; reopen restores them. Same-state/invalid/stale-head commands reject. Archived groups stay readable, reject all monetary/lifecycle writes, still replicate membership. |
 | Archive | Deny non-admin, downgraded or unavailable authoritative Group verification; valid stale attestation cannot substitute. Reject any nonzero position even if sum zero, including inactive actor debt; settled or empty groups may archive from open/closed. Race archival with monetary mutation under the shared lock; no stale balance decision or partially committed state. |
-| API/consumer | P4 and P5 journal variants and exact amounts/revision tokens round-trip; reject malformed/mismatched responses, including lifecycle acknowledgment group, exact successor (zero to one included) and state. A subsequent writer does not change the acknowledged transition. Typed denial, conflict, actor lag and uncertain-outcome handling through shared transport. |
+| Provenance/history | Exact effective-version author/revision/timestamp, exact tombstone payloads, subject/key isolation and bounded specialized histories (including before creation and after deletion); no N+1 queries or metadata from later versions. |
+| API/consumer | Revised P5 journal variants and exact amounts/revision tokens round-trip; reject malformed/mismatched responses, including lifecycle acknowledgment group, exact successor (zero to one included) and state. A subsequent writer does not change the acknowledged transition. Typed denial, conflict, actor lag and uncertain-outcome handling through shared transport. |
 | Committed read-after-write | With real providers, initiate fresh unbounded reads after successful correlated Expense/Settlement create, correct and remove acknowledgments and lifecycle transitions. Relevant detail/list, balance, journal and lifecycle projections reflect the acknowledged commit or a later committed snapshot, including absence after removal. Reads already in flight before acknowledgment are outside this guarantee; superseded-response protection remains consumer-owned. Coordinate coverage with P4/P5 query owners at P5.4d; no cross-request consumer watermarks. |
 | Historical UI | Select revision zero and intermediate revisions across all views; historical mode never dispatches writes even at explicit head. After a correction/removal, navigate to an earlier bound in the same workspace and back to current: render the requested authoritative projection without prior-acknowledgment rejection, redirects or stale notices; superseded requests cannot replace it. Preserve mutation response correlation, normal not-found handling, current permissions and timeline deletion entries without effective-state resurrection. |
 | Deployed journey | Multi-account expense, former-member repayment, correction/deletion, close/reopen, settlement to zero, archive and historical reconstruction through actual ingress. Verify that committed settlements affect both journal and exact current/historical balances with all P5 providers and compatible frontend present; partial WIP integration is not acceptance. Reuse P4.4c smoke/acceptance harness, record human review and manual acceptance. |

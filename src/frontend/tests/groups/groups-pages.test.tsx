@@ -330,13 +330,55 @@ describe("GM-FT03 group details", () => {
     renderPage(<GroupViewPage />);
     const toggle = await screen.findByRole("button", { name: "Group information" });
     expect(screen.getByRole("navigation", { name: "Breadcrumb" }).querySelector("[aria-current=page]")).toHaveTextContent("Flat share");
+    expect(screen.getByRole("main")).toContainElement(toggle);
+    expect(screen.getByRole("banner")).not.toContainElement(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveAttribute("aria-haspopup", "dialog");
+    expect(screen.getAllByText("Rent and groceries")).toHaveLength(1);
     expect(screen.queryByRole("list", { name: "Group members" })).not.toBeInTheDocument();
     await user.click(toggle);
     const drawer = await screen.findByRole("dialog", { name: "Group information" });
     expect(within(drawer).getByRole("list", { name: "Group members" })).toBeInTheDocument();
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(document.getElementById(toggle.getAttribute("aria-controls")!)).toContainElement(drawer);
+    expect(within(drawer).queryByText("Rent and groceries")).not.toBeInTheDocument();
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Group information" })).not.toBeInTheDocument());
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(fake.requests).toHaveLength(1);
+  });
+
+  it("toggles the desktop aside from the workspace without fetching another roster", async () => {
+    search = `id=${GROUP_ID}`;
+    fake.respond("GET", WORKSPACE, json(200, workspace()));
+    const user = userEvent.setup();
+    renderPage(<GroupViewPage />);
+    const toggle = await screen.findByRole("button", { name: "Group information" });
+    const aside = screen.getByRole("complementary", { name: "Group information" });
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(toggle).toHaveAttribute("aria-controls", aside.id);
+    expect(toggle).not.toHaveAttribute("aria-haspopup");
+    expect(screen.getAllByText("Rent and groceries")).toHaveLength(1);
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("complementary", { name: "Group information" })).not.toBeInTheDocument();
+    expect(toggle).toHaveFocus();
+    await user.click(toggle);
+    expect(screen.getByRole("complementary", { name: "Group information" })).toBeInTheDocument();
+    expect(fake.requests).toHaveLength(1);
+  });
+
+  it("shows only the admin badge beside the secondary identifier", async () => {
+    search = `id=${GROUP_ID}`;
+    const roster = workspace();
+    fake.respond("GET", WORKSPACE, json(200, roster));
+    renderPage(<GroupViewPage />);
+    const members = await screen.findByRole("list", { name: "Group members" });
+    const admin = within(members).getByLabelText("Your role: Admin");
+    const identifier = within(members).getByText(`#${roster.members[0].userId.slice(-8)}`);
+    expect(admin.parentElement).toBe(identifier.parentElement?.parentElement);
+    expect(within(members).queryByText("Member", { exact: true })).not.toBeInTheDocument();
+    expect(within(members).getAllByText("Role: Member", { exact: true })).toHaveLength(2);
   });
 
   it("provides the same workspace snapshot to a replaceable center view without an additional request", async () => {
@@ -363,11 +405,14 @@ describe("GM-FT03 group details", () => {
     const navigation = () => within(screen.getByRole("navigation", { name: "Workspace navigation" }));
     expect(navigation().getByRole("link", { name: "Flat share" })).toHaveAttribute("aria-current", "location");
     expect(navigation().getByRole("link", { name: "Ski trip" })).not.toHaveAttribute("aria-current");
+    await userEvent.setup().click(screen.getByRole("button", { name: "Group information" }));
+    expect(screen.queryByRole("complementary", { name: "Group information" })).not.toBeInTheDocument();
     search = `id=${secondId}`;
     view.rerender(tree());
     await screen.findByRole("heading", { name: "Ski trip", level: 1 });
     expect(navigation().getByRole("link", { name: "Ski trip" })).toHaveAttribute("aria-current", "location");
     expect(navigation().getByRole("link", { name: "Flat share" })).not.toHaveAttribute("aria-current");
+    expect(screen.getByRole("complementary", { name: "Group information" })).toBeInTheDocument();
     expect(fake.directoryRequests).toHaveLength(1);
   });
 
@@ -564,7 +609,7 @@ describe("GM-FT03 group details", () => {
     await user.click(await screen.findByRole("button", { name: "Edit details" }));
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     expect(await screen.findByText(/no longer an admin/)).toBeInTheDocument();
-    expect(await screen.findByLabelText("Your role: Member")).toBeInTheDocument();
+    expect(await screen.findByText("Your role: Member")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Edit details" })).not.toBeInTheDocument();
   });
 
@@ -719,7 +764,7 @@ describe("GM-FT05 membership administration", () => {
     await openMenu(user);
     await user.click(screen.getByRole("menuitem", { name: "Make admin" }));
     await user.click(within(screen.getByRole("dialog", { name: "Make admin?" })).getByRole("button", { name: "Make admin" }));
-    await screen.findByLabelText("Your role: Member");
+    await screen.findByText("Your role: Member");
     expect(screen.queryByRole("button", { name: /^Manage member/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Edit details" })).not.toBeInTheDocument();
   });
@@ -800,7 +845,7 @@ describe("GM-FT05 membership administration", () => {
     await user.click(within(screen.getByRole("dialog", { name: "Remove member?" })).getByRole("button", { name: "Remove member" }));
     await waitFor(() => expect(fake.requests.filter(request => request.method === "DELETE")).toHaveLength(1));
     await act(async () => runtime.session.accept(authenticationResponse("replacement", undefined, SESSION_TWO)));
-    await screen.findByLabelText("Your role: Member");
+    await screen.findByText("Your role: Member");
     await act(async () => response.resolve(noContent()));
     await settlePendingWork();
     expect(screen.queryByText("Membership updated.")).not.toBeInTheDocument();
@@ -835,7 +880,7 @@ describe("GM-FT05 membership administration", () => {
     expect(screen.getByRole("dialog", { name: "Remove member?" })).toBe(dialog);
     expect(fake.requests).toHaveLength(1);
     await act(async () => runtime.session.accept(authenticationResponse("replacement", undefined, SESSION_TWO)));
-    await screen.findByLabelText("Your role: Member");
+    await screen.findByText("Your role: Member");
     expect(dialog).not.toBeInTheDocument();
     expect(fake.requests.every(request => request.method === "GET")).toBe(true);
   });
@@ -971,7 +1016,7 @@ describe("GI-FT16 invitation management", () => {
     await waitFor(() => expect(fake.requests.filter(request => request.method === "POST")).toHaveLength(1));
     fake.respond("GET", WORKSPACE, json(200, workspace({ callerRole: "member" })));
     await act(async () => runtime.session.accept(authenticationResponse("replacement", undefined, SESSION_TWO)));
-    await screen.findByLabelText("Your role: Member");
+    await screen.findByText("Your role: Member");
     await act(async () => pending.resolve(json(201, { invitation, token: INVITATION_TOKEN })));
     await settlePendingWork();
     expect(screen.queryByLabelText("Invitation link")).not.toBeInTheDocument();

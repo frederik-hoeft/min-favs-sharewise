@@ -1,12 +1,11 @@
 "use client";
 
-import { ActionIcon, Button, Divider, Group, Menu, Stack, Text, Title } from "@mantine/core";
+import { ActionIcon, Badge, Button, Divider, Group, Menu, Stack, Text, Title, VisuallyHidden } from "@mantine/core";
 import { DotsThreeIcon, LinkSimpleIcon, PencilSimpleIcon, SignOutIcon } from "@phosphor-icons/react";
 import { useRef } from "react";
 import type { GroupWorkspace } from "@/core/groups";
 import { GroupAvatar } from "./GroupAvatar";
 import { memberOptions, type MembershipAction, type MembershipOption } from "./membership-actions";
-import { RoleBadge } from "./RoleBadge";
 import styles from "./GroupInformationPanel.module.scss";
 import { UserIdentity } from "@/components/participants/UserIdentity";
 import { shortUserId, memberIdentityLabel } from "@/components/participants/user-presentation";
@@ -34,7 +33,6 @@ export function GroupInformationPanel({ workspace, profiles, secondaryIds, onEdi
       <Stack align="center" gap="sm">
         <GroupAvatar size="4rem" />
         <Title order={2} size="h3" ta="center" className={styles.wrap}>{group.name}</Title>
-        <Text size="sm" c="dimmed" className={styles.description}>{group.description ?? "No description"}</Text>
         {group.callerRole === "admin" && !editing ? <Button variant="subtle" size="xs" disabled={busy} leftSection={<PencilSimpleIcon aria-hidden="true" />} onClick={onEdit}>Edit details</Button> : null}
       </Stack>
       <Divider />
@@ -54,7 +52,9 @@ export function GroupInformationPanel({ workspace, profiles, secondaryIds, onEdi
             <Group wrap="nowrap" gap="sm" align="center">
               <Stack gap={4} flex={1} miw={0}>
                 <UserIdentity userId={member.userId} profile={profile} secondaryId={secondaryId} own={own}
-                  nameAccessory={<RoleBadge role={member.role} own={own} />} />
+                  identifierAccessory={member.role === "admin"
+                    ? <Badge size="xs" flex="0 0 auto" aria-label={own ? "Your role: Admin" : undefined}>Admin</Badge>
+                    : <VisuallyHidden>{own ? "Your role: Member" : "Role: Member"}</VisuallyHidden>} />
               </Stack>
               {options.length > 0 ? <MemberMenu label={`Manage member ${memberIdentityLabel(profile, secondaryId)}`} options={options} disabled={controlsDisabled} onSelect={onMemberAction} /> : null}
             </Group>

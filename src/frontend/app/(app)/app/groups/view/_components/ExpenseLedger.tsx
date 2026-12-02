@@ -1,10 +1,9 @@
 'use client';
 import { assertUniqueBy } from '@/lib/collections';
-import { Alert, Button, Card, Group, Paper, Stack, Text, TextInput, Title, VisuallyHidden } from '@mantine/core';
+import { Button, Card, Group, Paper, Stack, Text, TextInput, Title, VisuallyHidden } from '@mantine/core';
 import { MagnifyingGlassIcon, CaretRightIcon, PlusIcon } from '@phosphor-icons/react';
 import Link from 'next/link';
-import { useCallback, useEffect, useState } from 'react';
-import { useFinancialAcknowledgment } from '../../_components/group-workspace-context';
+import { useCallback, useState } from 'react';
 import { useFinanceApi } from '@/app/use-finance-api';
 import { expenseCreateHref, expenseDetailHref } from '@/lib/navigation/group-routes';
 import type { ExpenseList } from '@/core/finance/models';
@@ -21,16 +20,11 @@ export function ExpenseLedger() {
     const api = useFinanceApi();
     const load = useCallback((signal: AbortSignal) => api.listExpenses(context, signal), [api, context]);
     const resource = useFinanceResource(load);
-    const { acknowledgment, publish } = useFinancialAcknowledgment();
-    const [notice] = useState(() => acknowledgment?.operation === 'missing' || acknowledgment?.operation === 'removed' ? acknowledgment : null);
-    useEffect(() => { if (notice) publish(null); }, [notice, publish]);
-    const inconsistent = notice && resource.state.status === 'ready' && (resource.state.data.revision.compareTo(notice.revision) < 0 || resource.state.data.items.some(item => item.key === notice.key));
+    if (resource.state.status === 'ready') return <LedgerContent data={resource.state.data} reload={() => void resource.reload()} />;
     return <Stack gap="md">
-        {notice && <Alert role="status" variant="light">{notice.operation === 'missing' ? 'The expense was committed but is no longer available.' : 'Expense removed.'}</Alert>}
-        {resource.state.status === 'loading' ? <><VisuallyHidden component="h2">Expenses</VisuallyHidden><FinanceLoading label="Loading expenses…" /></>
-            : resource.state.status === 'failed' ? <><VisuallyHidden component="h2">Expenses</VisuallyHidden><FinanceFailure problem={resource.state.problem} onRetry={() => void resource.reload()} /></>
-            : inconsistent ? <Stack><VisuallyHidden component="h2">Expenses</VisuallyHidden><Alert role="alert">The loaded ledger does not reflect the committed financial change.</Alert><FinanceFailure problem={{ kind: 'unavailable' }} onRetry={() => void resource.reload()} /></Stack>
-            : <LedgerContent data={resource.state.data} reload={() => void resource.reload()} />}
+        <VisuallyHidden component="h2">Expenses</VisuallyHidden>
+        {resource.state.status === 'loading' ? <FinanceLoading label="Loading expenses…" />
+            : <FinanceFailure problem={resource.state.problem} onRetry={() => void resource.reload()} />}
     </Stack>;
 }
 

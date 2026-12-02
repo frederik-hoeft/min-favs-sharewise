@@ -1,0 +1,285 @@
+package de.hsh.favs.sharewise.finance.internal.persistence;
+
+import static de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Allocations.ALLOCATIONS;
+import static de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.ChangeRecords.CHANGE_RECORDS;
+import static de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Expenses.EXPENSES;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import de.hsh.favs.sharewise.finance.internal.accounting.Allocation;
+import de.hsh.favs.sharewise.finance.internal.accounting.ExpenseAmount;
+import de.hsh.favs.sharewise.finance.internal.actor.FinancialActor;
+import de.hsh.favs.sharewise.finance.internal.actor.MembershipState;
+import de.hsh.favs.sharewise.finance.internal.group.FinancialGroup;
+import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupState;
+import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupStore;
+import de.hsh.favs.sharewise.finance.internal.history.ChangeKind;
+import de.hsh.favs.sharewise.finance.internal.history.ExpenseChange;
+import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
+import de.hsh.favs.sharewise.finance.internal.history.FinancialHistoryStore;
+import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
+import de.hsh.favs.sharewise.shared.infra.di.ServiceScopeFactory;
+import de.hsh.favs.sharewise.shared.infra.persistence.jooq.JooqAccess;
+import de.hsh.favs.sharewise.shared.infra.transactions.TransactionOutcome;
+import de.hsh.favs.sharewise.shared.infra.transactions.Transactions;
+import de.hsh.favs.sharewise.testsupport.e2e.E2ETestBase;
+import de.hsh.favs.sharewise.testsupport.execution.TestCallbacks;
+import de.hsh.favs.sharewise.testsupport.integration.IntegrationTestContext;
+import de.hsh.favs.sharewise.testsupport.operation.OperationTestHarness;
+import de.hsh.favs.sharewise.testsupport.postgres.JooqStatementCapture;
+import de.hsh.favs.sharewise.testsupport.postgres.JooqStatementCapture.Captured;
+import de.hsh.favs.sharewise.testsupport.postgres.ProductionEntityScanConfiguration;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.function.BiFunction;
+import org.jooq.DSLContext;
+import org.jooq.SQLDialect;
+import org.jooq.impl.DSL;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataIntegrityViolationException;
+
+/**
+ * Committed atomicity of the shared history write with the caller's revision allocation: a version,
+ * its shares, its journal entry and the revision increment commit together or not at all, and the
+ * store never commits on its own.
+ */
+@Tag("e2e")
+class JooqFinancialHistoryStoreE2E extends E2ETestBase {
+
+    /** One committed group's history and head, compared as a whole. */
+    private record Committed(long revision, int versions, int allocations, int journalEntries) {
+        static final Committed EMPTY = new Committed(0, 0, 0, 0);
+    }
+
+    /** The stores of one operation scope, resolved inside the caller-owned segment. */
+    private record Stores(FinancialGroupStore roots, FinancialHistoryStore history, DSLContext db) {
+    }
+
+    @Test
+    void appendCommitsOnlyWithTheCallersSegmentAndUsesOnlyHistoryStatements() {
+        runTest(fixture -> {
+            JooqStatementCapture capture = fixture.context().getBean(JooqStatementCapture.class);
+            Seeded group = seed(fixture);
+            inSegment(fixture, (stores, db) -> {
+                FinancialGroup advanced = stores.roots().advanceRevision(stores.roots().lockExisting(group.id())
+                        .group().orElseThrow());
+                ExpenseChange change = new ExpenseChange(version(group, advanced, UUID.randomUUID()), ChangeKind.CREATE);
+                Captured<Void> append = capture.run(() -> {
+                    stores.history().append(advanced, group.payer(), change);
+                    return null;
+                });
+                assertHistoryStatements(append.sql());
+                // Written in the open segment but invisible to an independent connection: nothing committed yet.
+                assertEquals(Committed.EMPTY, committed(fixture, group.id()));
+                return TransactionOutcome.commit(null);
+            });
+            assertEquals(new Committed(1, 1, 2, 1), committed(fixture, group.id()));
+        }, ProductionEntityScanConfiguration.class, JooqStatementCapture.CaptureConfiguration.class);
+    }
+
+    @Test
+    void allocationsAreWrittenInBoundedStatements() {
+        runTest(fixture -> {
+            JooqStatementCapture capture = fixture.context().getBean(JooqStatementCapture.class);
+            Seeded group = seed(fixture);
+            int count = JooqFinancialHistoryStore.ALLOCATION_ROWS_PER_STATEMENT + 1;
+            List<UUID> participants = new ArrayList<>();
+            IntegrationTestContext.seedCommitted(fixture.database(), connection -> participants.addAll(
+                    DSL.using(connection, SQLDialect.POSTGRES).fetch("""
+                            insert into finance.actors (group_id, user_id, deleted, upstream_revision)
+                            select ?::uuid, gen_random_uuid(), false, 1 from generate_series(1, ?::int)
+                            returning user_id""", group.id(), count).getValues(0, UUID.class)));
+            List<Allocation> shares = participants.stream().map(participant -> share(participant, 1)).toList();
+            inSegment(fixture, (stores, db) -> {
+                FinancialGroup advanced = advance(stores, group);
+                ExpenseVersion version = new ExpenseVersion(group.id(), UUID.randomUUID(), advanced.currentRevision(),
+                        group.payer(), "Festival", null, new ExpenseAmount(count), SplitStrategy.EQUAL, false, shares);
+                Captured<Void> append = capture.run(() -> {
+                    stores.history().append(advanced, group.payer(), new ExpenseChange(version, ChangeKind.CREATE));
+                    return null;
+                });
+                List<String> sql = append.sql();
+                assertEquals(5, sql.size(), "One allocation insert per started block of rows");
+                assertTrue(sql.get(0).startsWith("select "), sql::toString);
+                assertTrue(sql.get(1).startsWith("insert into \"finance\".\"expenses\""), sql::toString);
+                assertTrue(sql.get(2).startsWith("insert into \"finance\".\"allocations\""), sql::toString);
+                assertTrue(sql.get(3).startsWith("insert into \"finance\".\"allocations\""), sql::toString);
+                assertTrue(sql.get(4).startsWith("insert into \"finance\".\"change_records\""), sql::toString);
+                return TransactionOutcome.commit(null);
+            });
+            assertEquals(new Committed(1, 1, count, 1), committed(fixture, group.id()));
+        }, ProductionEntityScanConfiguration.class, JooqStatementCapture.CaptureConfiguration.class);
+    }
+
+    @Test
+    void rollbackAbstentionAndFailureAfterAppendLeaveNoHistoryOrRevision() {
+        runFinanceTest(fixture -> {
+            Seeded group = seed(fixture);
+            inSegment(fixture, (stores, db) -> TransactionOutcome.rollback(appendCreate(stores, group)));
+            assertEquals(Committed.EMPTY, committed(fixture, group.id()));
+            inSegment(fixture, (stores, db) -> TransactionOutcome.abstain(appendCreate(stores, group)));
+            assertEquals(Committed.EMPTY, committed(fixture, group.id()));
+            IllegalStateException failure = new IllegalStateException("injected failure after append");
+            assertSame(failure, assertThrows(IllegalStateException.class, () -> inSegment(fixture, (stores, db) -> {
+                appendCreate(stores, group);
+                throw failure;
+            })));
+            assertEquals(Committed.EMPTY, committed(fixture, group.id()));
+
+            UUID key = inSegment(fixture, (stores, db) -> TransactionOutcome.commit(appendCreate(stores, group)));
+            assertEquals(new Committed(1, 1, 2, 1), committed(fixture, group.id()), "The next success reuses revision 1");
+            assertEquals(1L, committedRevisionOf(fixture, group.id(), key));
+        });
+    }
+
+    @Test
+    void failingAllocationOrJournalInsertRollsBackTheWholeMutation() {
+        runFinanceTest(fixture -> {
+            Seeded group = seed(fixture);
+            UUID stranger = UUID.randomUUID();
+            // The expense row is written first; the allocation of a non-actor then fails its reference.
+            assertThrows(DataIntegrityViolationException.class, () -> inSegment(fixture, (stores, db) -> {
+                FinancialGroup advanced = advance(stores, group);
+                ExpenseVersion version = new ExpenseVersion(group.id(), UUID.randomUUID(), advanced.currentRevision(),
+                        group.payer(), "Pizza", null, new ExpenseAmount(2), SplitStrategy.EQUAL, false,
+                        List.of(share(group.payer(), 1), share(stranger, 1)));
+                stores.history().append(advanced, group.payer(), new ExpenseChange(version, ChangeKind.CREATE));
+                return TransactionOutcome.commit(null);
+            }));
+            assertEquals(Committed.EMPTY, committed(fixture, group.id()));
+            // Expense and allocations are written; the journal entry of a non-actor then fails its reference.
+            assertThrows(DataIntegrityViolationException.class, () -> inSegment(fixture, (stores, db) -> {
+                FinancialGroup advanced = advance(stores, group);
+                stores.history().append(advanced, stranger,
+                        new ExpenseChange(version(group, advanced, UUID.randomUUID()), ChangeKind.CREATE));
+                return TransactionOutcome.commit(null);
+            }));
+            assertEquals(Committed.EMPTY, committed(fixture, group.id()));
+
+            inSegment(fixture, (stores, db) -> TransactionOutcome.commit(appendCreate(stores, group)));
+            assertEquals(new Committed(1, 1, 2, 1), committed(fixture, group.id()));
+        });
+    }
+
+    @Test
+    void committedVersionsOfOneKeyFormItsHistoryAndOtherGroupsStayUnchanged() {
+        runFinanceTest(fixture -> {
+            Seeded group = seed(fixture);
+            Seeded other = seed(fixture);
+            UUID key = inSegment(fixture, (stores, db) -> TransactionOutcome.commit(appendCreate(stores, group)));
+            ExpenseVersion corrected = inSegment(fixture, (stores, db) -> {
+                FinancialGroup advanced = advance(stores, group);
+                ExpenseVersion version = new ExpenseVersion(group.id(), key, advanced.currentRevision(), group.payer(),
+                        "Pizza Friday", "With drinks", new ExpenseAmount(4), SplitStrategy.FIXED, false,
+                        List.of(share(group.payer(), 1), share(group.participant(), 3)));
+                stores.history().append(advanced, group.payer(), new ExpenseChange(version, ChangeKind.UPDATE));
+                return TransactionOutcome.commit(version);
+            });
+            ExpenseVersion tombstone = inSegment(fixture, (stores, db) -> {
+                FinancialGroup advanced = advance(stores, group);
+                ExpenseVersion latest = stores.history().latestExpenseVersion(group.id(), key).orElseThrow();
+                assertEquals(corrected, latest);
+                ExpenseVersion deleted = latest.tombstoneAt(advanced.currentRevision());
+                stores.history().append(advanced, group.payer(), new ExpenseChange(deleted, ChangeKind.DELETE));
+                return TransactionOutcome.commit(deleted);
+            });
+            assertEquals(new Committed(3, 3, 6, 3), committed(fixture, group.id()));
+            assertEquals(Committed.EMPTY, committed(fixture, other.id()));
+            assertEquals(tombstone, inSegment(fixture, (stores, db) -> TransactionOutcome.abstain(
+                    stores.history().latestExpenseVersion(group.id(), key).orElseThrow())));
+        });
+    }
+
+    private record Seeded(UUID id, UUID payer, UUID participant) {
+    }
+
+    private static Seeded seed(IntegrationTestContext fixture) throws SQLException {
+        Seeded group = new Seeded(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
+        FinanceTestFixture.seedRoot(fixture, group.id(), FinancialGroupState.OPEN, 0);
+        FinanceTestFixture.seedActor(fixture, new FinancialActor(group.id(), group.payer(), MembershipState.ACTIVE, 1));
+        FinanceTestFixture.seedActor(fixture,
+                new FinancialActor(group.id(), group.participant(), MembershipState.ACTIVE, 1));
+        return group;
+    }
+
+    private static FinancialGroup advance(Stores stores, Seeded group) {
+        return stores.roots().advanceRevision(stores.roots().lockExisting(group.id()).group().orElseThrow());
+    }
+
+    /** Lock, allocate and append a new two-share expense; returns its key. */
+    private static UUID appendCreate(Stores stores, Seeded group) {
+        FinancialGroup advanced = advance(stores, group);
+        UUID key = stores.history().newExpenseKey();
+        stores.history().append(advanced, group.payer(),
+                new ExpenseChange(version(group, advanced, key), ChangeKind.CREATE));
+        return key;
+    }
+
+    private static ExpenseVersion version(Seeded group, FinancialGroup advanced, UUID key) {
+        return new ExpenseVersion(group.id(), key, advanced.currentRevision(), group.payer(), "Pizza", null,
+                new ExpenseAmount(10), SplitStrategy.EQUAL, false,
+                List.of(share(group.payer(), 5), share(group.participant(), 5)));
+    }
+
+    private static Allocation share(UUID participant, int amount) {
+        return new Allocation(participant, new ExpenseAmount(amount));
+    }
+
+    private static void assertHistoryStatements(List<String> statements) {
+        assertEquals(4, statements.size(), statements::toString);
+        assertTrue(statements.get(0).startsWith("select "), statements::toString);
+        assertTrue(statements.get(0).contains("from \"finance\".\"groups\""), statements::toString);
+        assertTrue(statements.get(0).contains("from \"finance\".\"expenses\""), statements::toString);
+        assertTrue(statements.get(1).startsWith("insert into \"finance\".\"expenses\""), statements::toString);
+        assertTrue(statements.get(2).startsWith("insert into \"finance\".\"allocations\""), statements::toString);
+        assertTrue(statements.get(3).startsWith("insert into \"finance\".\"change_records\""), statements::toString);
+    }
+
+    /** Observed on independent application-role connections, never through the segment under test. */
+    private static Committed committed(IntegrationTestContext fixture, UUID groupId) {
+        return read(fixture, db -> new Committed(
+                FinanceTestFixture.root(fixture, groupId).orElseThrow().currentRevision().value(),
+                db.fetchCount(EXPENSES, EXPENSES.GROUP_ID.eq(groupId)),
+                db.fetchCount(ALLOCATIONS, ALLOCATIONS.GROUP_ID.eq(groupId)),
+                db.fetchCount(CHANGE_RECORDS, CHANGE_RECORDS.GROUP_ID.eq(groupId))));
+    }
+
+    private static long committedRevisionOf(IntegrationTestContext fixture, UUID groupId, UUID key) {
+        return read(fixture, db -> db.select(EXPENSES.REVISION).from(EXPENSES)
+                .where(EXPENSES.GROUP_ID.eq(groupId).and(EXPENSES.KEY.eq(key))).fetchSingle().value1());
+    }
+
+    private static <T> T read(IntegrationTestContext fixture, SqlFunction<DSLContext, T> query) {
+        try (Connection connection = fixture.connectAsApplication()) {
+            return query.apply(DSL.using(connection, SQLDialect.POSTGRES));
+        } catch (SQLException failure) {
+            throw new IllegalStateException("Committed-state read failed", failure);
+        }
+    }
+
+    @FunctionalInterface
+    private interface SqlFunction<A, R> {
+        R apply(A argument) throws SQLException;
+    }
+
+    private static <T> T inSegment(IntegrationTestContext fixture,
+            BiFunction<Stores, DSLContext, TransactionOutcome<T>> callback) {
+        return new OperationTestHarness(fixture.context().getBean(ServiceScopeFactory.class))
+                .inOperationScope(scope -> scope.resolve(Transactions.class).execute(() -> {
+                    DSLContext db = scope.resolve(JooqAccess.class).dsl();
+                    db.execute("set local statement_timeout = '15s'");
+                    return callback.apply(new Stores(scope.resolve(FinancialGroupStore.class),
+                            scope.resolve(FinancialHistoryStore.class), db), db);
+                }));
+    }
+
+    private void runFinanceTest(TestCallbacks.Action<IntegrationTestContext> test) {
+        runTest(test, ProductionEntityScanConfiguration.class);
+    }
+}

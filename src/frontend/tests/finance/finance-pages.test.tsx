@@ -698,24 +698,66 @@ it('does not navigate on a correction response that settles after the expense ro
     expect(replace).not.toHaveBeenCalled(); expect(screen.getByRole('heading', { name: 'Museum' })).toBeVisible();
 });
 
-it('rejects a post-correction projection older than the committed acknowledgment', async () => {
+it('renders an authoritative post-correction projection without an acknowledgment watermark', async () => {
     const result = await seed(); editRoute(result.key); const view = render(page()); const user = await advanceCorrection();
     await user.click(screen.getByRole('button', { name: 'Save changes' })); await waitFor(() => expect(replace).toHaveBeenCalledOnce());
     hold = Promise.resolve(await fixture.fetch(`http://localhost/api/finance/v1/groups/${GROUP}/expenses/${result.key}?maxRevision=0000000000000001`));
     detailRoute(result.key); view.rerender(page(true));
-    expect(await screen.findByText(/older than its acknowledged version/)).toBeVisible(); expect(screen.queryByRole('heading', { name: 'Dinner' })).not.toBeInTheDocument();
-    hold = undefined; await user.click(screen.getByRole('button', { name: 'Try again' }));
-    expect(await screen.findByText('Expense corrected.')).toBeVisible(); expect(screen.getByText('Expense version: revision 2')).toBeVisible();
+    expect(await screen.findByRole('heading', { name: 'Dinner' })).toBeVisible();
+    expect(screen.getByText('Expense corrected.')).toBeVisible();
+    expect(screen.getByText('Expense version: revision 1')).toBeVisible();
+    expect(replace).toHaveBeenCalledOnce();
 });
 
-it('rejects an inconsistent post-removal ledger rather than presenting a resurrected expense', async () => {
+it('renders the authoritative ledger without a retained removal predicate', async () => {
     const result = await seed(); detailRoute(result.key); const view = render(page(true)); const user = userEvent.setup(); const dialog = await openRemoval(user);
     await user.click(within(dialog).getByRole('button', { name: 'Remove expense' })); await waitFor(() => expect(replace).toHaveBeenCalledOnce());
     const previous = await fixture.fetch(`http://localhost/api/finance/v1/groups/${GROUP}/expenses?maxRevision=0000000000000001`);
     hold = Promise.resolve(previous); path = '/app/groups/view'; search = `id=${GROUP}`; view.rerender(page());
-    expect(await screen.findByText(/loaded ledger does not reflect/)).toBeVisible(); expect(screen.queryByRole('list', { name: 'Expenses' })).not.toBeInTheDocument();
-    hold = undefined; await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('list', { name: 'Expenses' })).toBeVisible();
+    expect(screen.getByText('Dinner')).toBeVisible();
+    expect(screen.getByText('Expense removed.')).toBeVisible();
+    expect(replace).toHaveBeenCalledOnce();
+});
+
+it('handles an expense removed after a successful correction as ordinary not-found', async () => {
+    const result = await seed(); editRoute(result.key); const view = render(page()); const user = await advanceCorrection();
+    await user.click(screen.getByRole('button', { name: 'Save changes' })); await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+    const current = await api.getExpense({ groupId: GROUP }, result.key);
+    await api.removeExpense(GROUP, result.key, current.expense.revision);
+    detailRoute(result.key); view.rerender(page(true));
+    expect(await screen.findByRole('heading', { name: 'Expense not found' })).toBeVisible();
+    expect(screen.getByText('Expense corrected.')).toBeVisible();
+    expect(replace).toHaveBeenCalledOnce();
+});
+
+it('discards command feedback when navigation abandons the intended destination', async () => {
+    const result = await seed(); editRoute(result.key); const view = render(page()); const user = await advanceCorrection();
+    await user.click(screen.getByRole('button', { name: 'Save changes' })); await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+    balanceRoute(); view.rerender(page()); await screen.findByRole('list', { name: 'Group balances' });
+    expect(screen.queryByText('Expense corrected.')).not.toBeInTheDocument();
+    detailRoute(result.key); view.rerender(page(true)); await screen.findByRole('heading', { name: 'Dinner' });
+    expect(screen.queryByText('Expense corrected.')).not.toBeInTheDocument();
+});
+
+it.each([
+    ['Edit details', 'Edit details', 'Cancel'],
+    ['Manage invitation links', 'Invitation links', 'Back to overview'],
+])('discards command feedback when %s replaces the center view without navigation', async (action, heading, returnAction) => {
+    const result = await seed(); detailRoute(result.key); const view = render(page(true)); const user = userEvent.setup(); const dialog = await openRemoval(user);
+    await user.click(within(dialog).getByRole('button', { name: 'Remove expense' })); await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+    path = '/app/groups/view'; search = `id=${GROUP}`; view.rerender(page());
     expect(await screen.findByRole('heading', { name: 'No expenses yet' })).toBeVisible();
+    expect(screen.getByText('Expense removed.')).toBeVisible();
+    groups.respond('GET', `/api/groups/v1/groups/${GROUP}/invitations`, json(200, { items: [] }));
+    groups.respond('GET', groupPath(), json(200, roster()));
+    await user.click(screen.getByRole('button', { name: action }));
+    expect(await screen.findByRole('heading', { name: heading })).toBeVisible();
+    expect(screen.queryByText('Expense removed.')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: returnAction }));
+    expect(await screen.findByRole('heading', { name: 'No expenses yet' })).toBeVisible();
+    expect(screen.queryByText('Expense removed.')).not.toBeInTheDocument();
+    expect(replace).toHaveBeenCalledOnce();
 });
 
 function balanceRoute(id = GROUP) { path = '/app/groups/view/balances'; search = `id=${id}`; }
