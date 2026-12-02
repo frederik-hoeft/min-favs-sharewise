@@ -235,8 +235,10 @@ class JooqFinancialHistoryStoreE2E extends E2ETestBase {
     }
 
     private static List<ChangeRecordsRecord> journal(IntegrationTestContext fixture, UUID groupId) {
-        return read(fixture, db -> db.selectFrom(CHANGE_RECORDS).where(CHANGE_RECORDS.GROUP_ID.eq(groupId))
-                .orderBy(CHANGE_RECORDS.REVISION).fetch());
+        // jOOQ Result equality is type-specific; use standard List equality for prefix comparisons.
+        return read(fixture, db -> List.copyOf(db.selectFrom(CHANGE_RECORDS)
+                .where(CHANGE_RECORDS.GROUP_ID.eq(groupId))
+                .orderBy(CHANGE_RECORDS.REVISION).fetch()));
     }
 
     @Test
