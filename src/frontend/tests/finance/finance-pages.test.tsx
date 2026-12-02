@@ -120,11 +120,28 @@ describe('P4.4 expense read routes', () => {
         expect(links[0]).toHaveAttribute('href', `/app/groups/view/expenses/detail?id=${GROUP}&expenseKey=${second.key}`);
         expect(links[1]).toHaveAttribute('href', `/app/groups/view/expenses/detail?id=${GROUP}&expenseKey=${first.key}`);
         expect(links[0]).toHaveAccessibleName(/Museum.*€10\.00.*Paid by.*#00000001.*2 participants/);
-        expect(within(links[0]).getByText('#00000001')).toBeVisible();
+        expect(within(links[0].closest('li')!).getByText('#00000001').parentElement).toHaveClass('mantine-VisuallyHidden-root');
+        expect(links[0].querySelector('[data-identity-reference]')).toBeNull();
         const requests = fixture.requests.length;
         await userEvent.setup().type(screen.getByRole('textbox', { name: 'Search expenses' }), 'restaurant');
         expect(within(list).getAllByRole('link')).toHaveLength(1);
         expect(fixture.requests).toHaveLength(requests);
+    });
+    it('keeps expense row navigation separate from its compact identity preview', async () => {
+        const result = await seed(); const { container } = render(page());
+        const list = await screen.findByRole('list', { name: 'Expenses' });
+        const link = within(list).getByRole('link');
+        const name = await within(list).findByText('Member 00000001');
+        const target = name.parentElement!;
+        expect(target.closest('a')).toBeNull();
+        expect(link).toHaveAttribute('href', `/app/groups/view/expenses/detail?id=${GROUP}&expenseKey=${result.key}`);
+        const user = userEvent.setup();
+        await user.pointer([{ keys: '[TouchA]', target }, { keys: '[/TouchA]', target }]);
+        expect(within(await screen.findByRole('tooltip')).getByText(ALICE)).toBeVisible();
+        expect(push).not.toHaveBeenCalled(); expect(replace).not.toHaveBeenCalled();
+        await user.keyboard('{Escape}');
+        await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument());
+        expect((await axe.run(container, { rules: { 'color-contrast': { enabled: false } } })).violations).toEqual([]);
     });
     it('offers expense editing through its transparent overflow menu', async () => {
         const result = await seed(); detailRoute(result.key); render(page(true));
@@ -393,11 +410,17 @@ describe('P4.4 creation boundaries', () => {
         const pills = await screen.findByRole('group', { name: 'Selected participants' });
         await waitFor(() => expect(within(pills).getAllByRole('button', { name: /Remove .*Alex/ })).toHaveLength(3));
         expect(pills).not.toContainElement(picker);
+        const user = userEvent.setup();
+        const name = within(pills).getAllByText('Alex')[1].parentElement!;
+        await user.hover(name);
+        expect(within(await screen.findByRole('tooltip')).getByText(BOB)).toBeVisible();
         expect(picker).toHaveAccessibleName('Participants (3 selected)');
+        await user.unhover(name);
+        await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument());
         expect(screen.getByRole('region', { name: 'Selected participant list' })).toContainElement(pills);
         expect(screen.queryByRole('button', { name: 'Select all' })).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'Deselect all' })).not.toBeInTheDocument();
-        const user = userEvent.setup(); await user.click(picker);
+        await user.click(picker);
         expect(screen.queryAllByRole('option')).toHaveLength(0);
         await user.keyboard('{Escape}');
         await user.click(screen.getByRole('button', { name: /Remove .*#00000002/ }));
@@ -1250,6 +1273,23 @@ describe('P5.4 Settlement workspace', () => {
 });
 
 describe('P5.4 Settlement boundaries and recovery', () => {
+    it('makes settlement sender and recipient previews independent of the detail link', async () => {
+        const created = await seedTransfer(); settlementRoute(); const { container } = render(page());
+        const list = await screen.findByRole('list', { name: 'Settlements' });
+        const link = within(list).getByRole('link');
+        expect(link).toHaveAttribute('href', `/app/groups/view/settlements/detail?id=${GROUP}&settlementKey=${created.key}`);
+        const sender = (await within(list).findByText('Member 00000002')).parentElement!;
+        expect(sender.closest('a')).toBeNull();
+        const user = userEvent.setup();
+        await act(async () => { link.focus(); });
+        await user.tab();
+        expect(sender).toHaveFocus();
+        expect(within(await screen.findByRole('tooltip')).getByText(BOB)).toBeVisible();
+        await user.keyboard('{Escape}');
+        await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument());
+        expect(push).not.toHaveBeenCalled(); expect(replace).not.toHaveBeenCalled();
+        expect((await axe.run(container, { rules: { 'color-contrast': { enabled: false } } })).violations).toEqual([]);
+    });
     it('filters effective settlement rows by resolved names and exposes balance navigation', async () => {
         await seedTransfer(); await api.createSettlement(GROUP, { senderId: ALICE, recipientId: CHARLIE, amount: new Money(BigInt(700)) });
         settlementRoute(); const view = render(page()); const user = userEvent.setup();

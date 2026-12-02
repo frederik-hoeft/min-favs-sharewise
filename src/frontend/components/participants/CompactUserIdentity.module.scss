@@ -7,30 +7,10 @@
   vertical-align: middle;
 }
 
-.name {
-  display: inline-flex;
-  min-width: 0;
-  gap: 0.125rem;
-}
-
-.own {
-  flex-shrink: 0;
-  white-space: nowrap;
-}
-
-.name > bdi, .identifier, .detail {
+.detail {
   min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.identifier {
-  flex-shrink: 0;
-  max-width: 65%;
-  font-variant-numeric: tabular-nums;
-}
-
-.detail {
   color: var(--sw-muted);
 }

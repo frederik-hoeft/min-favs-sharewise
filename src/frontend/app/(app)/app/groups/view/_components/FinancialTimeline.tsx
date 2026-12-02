@@ -18,7 +18,7 @@ const operationLabels = { create: 'created', update: 'corrected', delete: 'remov
 const operationIcons = { create: PlusCircleIcon, update: PencilSimpleIcon, delete: TrashIcon };
 function identity(id: string, context: PresentationContext) {
     const { identities } = context;
-    return <CompactUserIdentity userId={id} profile={identities.values.get(id)} own={id === identities.callerId} />;
+    return <CompactUserIdentity userId={id} profile={identities.values.get(id)} secondaryId={identities.secondaryIds.get(id)} own={id === identities.callerId} />;
 }
 function reference(id: string, context: PresentationContext) {
     const { identities } = context;

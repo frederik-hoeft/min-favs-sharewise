@@ -2,6 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { UserIdentityReference } from '@/components/participants/UserIdentityReference';
+import { CompactUserIdentity } from '@/components/participants/CompactUserIdentity';
 import { TestProviders } from '../support/TestProviders';
 
 const one = '0193a5c4-7e1f-7c2a-9b3d-0000a8d291cf';
@@ -9,6 +10,16 @@ const two = '8193a5c4-7e1f-7c2a-9b3d-0000a8d291cf';
 const profile = { status: 'resolved', displayName: 'Alex' } as const;
 
 describe('Inline identity reference', () => {
+    it('uses the shared preview in compact identities without a visible ID', async () => {
+        render(<TestProviders><div><CompactUserIdentity userId={two} profile={profile} secondaryId='#8193a5c47e1f7c2a9b3d0000a8d291cf' own /></div></TestProviders>);
+        const target = screen.getByText('Alex').parentElement!;
+        const hidden = screen.getByText('#8193a5c47e1f7c2a9b3d0000a8d291cf').parentElement!;
+        expect(hidden).toHaveClass('mantine-VisuallyHidden-root');
+        expect(target).not.toContainElement(hidden);
+        await userEvent.setup().tab();
+        expect(target).toHaveFocus();
+        expect(within(await screen.findByRole('tooltip')).getByText(two)).toBeVisible();
+    });
     it('reveals the exact identity for duplicate names by keyboard and dismisses without trapping focus', async () => {
         render(<TestProviders><div><UserIdentityReference userId={one} profile={profile} own /> to <UserIdentityReference userId={two} profile={profile} /></div></TestProviders>);
         const [first, second] = screen.getAllByText('Alex').map(name => name.parentElement!);

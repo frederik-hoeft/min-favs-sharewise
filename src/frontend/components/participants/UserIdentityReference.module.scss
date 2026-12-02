@@ -23,3 +23,20 @@
   background: var(--sw-surface);
   border-color: var(--sw-border);
 }
+
+// Compact metadata and pills retain a single-line name while the overlay
+// exposes the full text. Narrative references continue to wrap normally.
+.compact {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  font-size: var(--mantine-font-size-xs);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.compact > bdi {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.compact .own { flex-shrink: 0; white-space: pre; }

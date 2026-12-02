@@ -2,6 +2,8 @@
 
 **Status:** Maintainer-approved specification. The architectural direction and precise API, migration, cache and presentation contracts were approved in task discussion. See the [backlog](../backlog.md) and [implementation plan](plan.md).
 
+**Presentation follow-up:** P5.4 B5.5/B5.6 refine the visible identifier and compact identity rules in UP-12; see [P5.4 PRE-03 and HIS-01](../p5.4-finance-workspace/specification.md). Authoritative UUID selection, contextual accessible disambiguation and profile-resolution semantics remain unchanged.
+
 ## Purpose and scope
 
 The Group workspace currently identifies members by IAM user UUID. A UUID is appropriate for references and commands, but not for recognizing people, especially when selecting expense participants or confirming administrative actions. ShareWise needs a reusable way to present user identities without moving IAM-owned profile data into each domain's persistence or response contracts.

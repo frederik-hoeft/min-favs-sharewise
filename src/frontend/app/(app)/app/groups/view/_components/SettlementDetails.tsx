@@ -85,7 +85,7 @@ function DetailContent({ data, reload, onRemovalFailure, partyDenied }: { data: 
 
 function ProvenanceRow({ label, change, identities, former }: { label: string; change: ChangeMetadata; identities: FinanceIdentities; former: boolean }) {
     return <Group justify="space-between" gap="xs" wrap="wrap">
-        <Group gap="xs" wrap="nowrap" miw={0} flex="1 1 16rem"><Text size="sm" c="dimmed" className={styles.provenanceLabel}>{label}</Text><CompactUserIdentity userId={change.actorId} profile={identities.values.get(change.actorId)} own={change.actorId === identities.callerId} status={former ? 'Former member' : undefined} /></Group>
+        <Group gap="xs" wrap="nowrap" miw={0} flex="1 1 16rem"><Text size="sm" c="dimmed" className={styles.provenanceLabel}>{label}</Text><CompactUserIdentity userId={change.actorId} profile={identities.values.get(change.actorId)} secondaryId={identities.secondaryIds.get(change.actorId)} own={change.actorId === identities.callerId} status={former ? 'Former member' : undefined} /></Group>
         <div className={styles.historyAmount}><FinancialTimestamp value={change.createdAt} /></div>
     </Group>;
 }

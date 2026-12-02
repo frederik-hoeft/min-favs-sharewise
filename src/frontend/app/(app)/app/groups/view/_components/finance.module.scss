@@ -160,11 +160,20 @@
   --record-header-end: 1rem;
 }
 .ledger .ledgerRow {
+  position: relative;
+  isolation: isolate;
   row-gap: 0.5rem;
   padding-block: 0.75rem;
   align-items: start;
 }
-.ledgerName { grid-column: 1; grid-row: 1; }
+.ledgerName { grid-column: 1; grid-row: 1; min-width: 0; }
+// Stretch the real link over the record; identity previews remain independent
+// focus/touch targets above it instead of interactive descendants of a link.
+.ledgerLink { color: inherit; text-decoration: none; min-width: 0; }
+.ledgerLink::after { content: ''; position: absolute; inset: 0; z-index: 0; }
+.ledgerLink:focus-visible { outline: none; }
+.ledgerLink:focus-visible::after { outline: 2px solid var(--sw-accent); outline-offset: -2px; }
+.ledgerRow [data-identity-reference] { position: relative; z-index: 1; }
 .ledgerAmount { grid-column: 2; grid-row: 1 / 3; align-self: center; text-align: end; }
 .ledgerHeader .ledgerAmount { grid-row: 1; }
 .ledgerMetadata {
