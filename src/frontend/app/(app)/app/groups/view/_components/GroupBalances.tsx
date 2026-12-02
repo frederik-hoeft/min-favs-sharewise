@@ -1,7 +1,10 @@
 'use client';
 import { assertUniqueBy } from '@/lib/collections';
-import { Alert, Card, Divider, Group, SimpleGrid, Stack, Text, Title, VisuallyHidden } from '@mantine/core';
+import { Alert, Button, Card, Divider, Group, SimpleGrid, Stack, Text, Title, VisuallyHidden } from '@mantine/core';
 import { useCallback } from 'react';
+import Link from 'next/link';
+import { writeEligibility } from '@/core/finance/financial-capabilities';
+import { financeSectionHref, settlementCreateHref } from '@/lib/navigation/group-routes';
 import { useFinanceApi } from '@/app/use-finance-api';
 import type { BalanceView } from '@/core/finance/models';
 import type { Money } from '@/core/finance/money';
@@ -38,6 +41,7 @@ export function GroupBalances() {
     </Stack>;
 }
 function BalanceContent({ data }: { data: BalanceView }) {
+    const context = useFinancialReadContext();
     const caller = useFinanceCaller();
     const identities = useFinanceIdentities(data.items.map(item => item.userId), caller);
     assertUniqueBy(data.items, item => item.userId, 'Group balances');
@@ -53,7 +57,10 @@ function BalanceContent({ data }: { data: BalanceView }) {
         <SimpleGrid minColWidth="min(100%, 12rem)" autoFlow="auto-fit" spacing="sm">
             <Stack component="section" aria-label="Total group expenses" gap={2}><Text c="dimmed" size="sm">Total group expenses</Text><Text fw={700} size="xl" className={styles.amount}>{data.totalExpenses.toString()}</Text></Stack>
             <Stack component="section" aria-label="Remaining to settle" gap={2}><Text c="dimmed" size="sm">Remaining to settle</Text><Text fw={700} size="xl" className={styles.amount}>{data.remaining.toString()}</Text></Stack>
-        </SimpleGrid></Card>
+        </SimpleGrid><Divider my="md" /><Group justify="flex-end" wrap="wrap">
+            <Button component={Link} href={financeSectionHref('settlements', context.groupId, context.maxRevision)} variant="default">View settlements</Button>
+            {writeEligibility(context, data.state, data.items, caller, 'settlement') === 'eligible' && <Button component={Link} href={settlementCreateHref(context.groupId)}>Add settlement</Button>}
+        </Group></Card>
         <Stack gap="md">
             <Title order={3} size="h4" mt="md">Group balances</Title>
             <Text size="sm" c="dimmed">Net positions within the group, not amounts payable to particular participants.</Text>

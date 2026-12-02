@@ -1,7 +1,8 @@
 'use client';
+import { writeEligibility } from '@/core/finance/financial-capabilities';
 import { assertUniqueBy } from '@/lib/collections';
 import { Button, Card, Group, Paper, Stack, Text, TextInput, Title, VisuallyHidden } from '@mantine/core';
-import { MagnifyingGlassIcon, CaretRightIcon, PlusIcon } from '@phosphor-icons/react';
+import { MagnifyingGlassIcon, PlusIcon } from '@phosphor-icons/react';
 import Link from 'next/link';
 import { useCallback, useState } from 'react';
 import { useFinanceApi } from '@/app/use-finance-api';
@@ -9,11 +10,13 @@ import { expenseCreateHref, expenseDetailHref } from '@/lib/navigation/group-rou
 import type { ExpenseList } from '@/core/finance/models';
 import { useFinanceIdentities } from './FinanceIdentity';
 import { useFinanceCaller, useFinancialReadContext } from './finance-context';
-import { FinanceFailure, FinanceLoading, writeEligibility, WriteEligibilityNotice } from './FinanceResourceState';
+import { FinanceFailure, FinanceLoading, WriteEligibilityNotice } from './FinanceResourceState';
 import { useFinanceResource } from './use-finance-resource';
 import { CompactUserIdentity } from '@/components/participants/CompactUserIdentity';
 import styles from './finance.module.scss';
+import { FinancialTimestamp } from './FinancialTimestamp';
 import listStyles from '@/components/LinkedRecordList.module.scss';
+import { FinancialLedgerRow } from './FinancialLedgerRow';
 
 export function ExpenseLedger() {
     const context = useFinancialReadContext();
@@ -48,16 +51,13 @@ function LedgerContent({ data, reload }: { data: ExpenseList; reload: () => void
             : <Paper withBorder radius="md" className={`${listStyles.results} ${styles.ledger}`}>
                 <div className={`${listStyles.header} ${styles.ledgerHeader}`} aria-hidden="true"><span>Expense</span><span className={styles.ledgerAmount}>Amount</span></div>
                 <ul role="list" aria-label="Expenses" className={listStyles.list}>
-                    {items.map(item => <li key={item.key}><Link href={expenseDetailHref(context.groupId, item.key)} className={`${listStyles.row} ${styles.ledgerRow}`}>
-                        <Text fw={600} className={`${styles.wrap} ${styles.ledgerName}`}>{item.name}</Text>
-                        <Text fw={700} className={`${styles.amount} ${styles.ledgerAmount}`}>{item.total.toString()}</Text>
-                        <div className={styles.ledgerMetadata}>
+                    {items.map(item => <FinancialLedgerRow key={item.key} href={expenseDetailHref(context.groupId, item.key, context.maxRevision)}
+                        name={<Text fw={600} className={styles.wrap}>{item.name}</Text>} amount={item.total.toString()} metadata={<>
                             <Text component="span" size="xs" className={styles.ledgerPayerLabel}>Paid by</Text>
                             <CompactUserIdentity userId={item.payerId} profile={identities.values.get(item.payerId)} secondaryId={identities.secondaryIds.get(item.payerId)} own={item.payerId === caller} status={status.get(item.payerId) === 'inactive' ? 'Left' : undefined} />
                             <Text component="span" size="xs" c="dimmed"><span aria-hidden="true">· </span>{item.participantCount} {item.participantCount === 1 ? 'participant' : 'participants'}</Text>
-                        </div>
-                        <CaretRightIcon aria-hidden className={`${listStyles.chevron} ${styles.ledgerChevron}`} />
-                    </Link></li>)}
+                            <Text component="span" size="xs" c="dimmed">· Last modified</Text><FinancialTimestamp value={item.change.createdAt} />
+                        </>} />)}
                 </ul>
             </Paper>}
         {identities.unavailable && <Text c="dimmed" size="xs">Some names are unavailable. Financial amounts are unaffected.</Text>}

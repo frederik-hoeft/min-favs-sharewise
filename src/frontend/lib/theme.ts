@@ -1,4 +1,5 @@
 import {
+  ActionIcon,
   Alert,
   Burger,
   Button,
@@ -17,12 +18,21 @@ import {
 // defined per navigation link or menu instance.
 const variantColorResolver: VariantColorsResolver = (input) => {
   const resolved = defaultVariantColorsResolver(input);
-  if (input.variant === "subtle" && input.color === "gray") {
+  const neutral = input.color === input.theme.primaryColor || input.color === "gray";
+  // Neutral secondary buttons use Mantine default; dark default surfaces already
+  // match the tertiary hover, so use a distinct raised hover for this variant.
+  if (input.variant === "default") {
+    return { ...resolved, hover: "var(--sw-secondary-hover)" };
+  }
+  if (input.variant === "light" && neutral) {
+    return { ...resolved, background: "var(--sw-secondary-surface)", hover: "var(--sw-secondary-hover)", color: "var(--sw-ink)" };
+  }
+  if (input.variant === "subtle" && neutral) {
     return { ...resolved, hover: "var(--mantine-color-default-hover)", color: "var(--mantine-color-text)" };
   }
   if (input.variant === "filled" && input.color === "indigoBrand") {
     // The accessible primary foreground is shared by Buttons and active NavLinks.
-    return { ...resolved, color: "var(--sw-action-ink)" };
+    return { ...resolved, color: "var(--sw-action-ink)", hover: "var(--sw-primary-hover)" };
   }
   return resolved;
 };
@@ -72,17 +82,33 @@ export const theme = createTheme({
     }),
     Alert: Alert.extend({
       defaultProps: { variant: "light", radius: "md" },
-      // Apply shared semantic danger colors to all error alerts, leaving
-      // neutral/informational alerts on their corresponding Mantine palettes.
-      styles: (_theme, props) => props.color === "red" ? {
-        root: { backgroundColor: "var(--sw-danger-surface)", border: "1px solid var(--sw-danger-border)" },
-        icon: { color: "var(--sw-danger-ink)" },
-        title: { color: "var(--sw-danger-ink)" },
-        message: { color: "var(--sw-ink)" },
-      } : {},
+      styles: (_theme, props) => {
+        if (props.color === "red") return {
+          root: { backgroundColor: "var(--sw-danger-surface)", border: "1px solid var(--sw-danger-border)" },
+          icon: { color: "var(--sw-danger-ink)" },
+          title: { color: "var(--sw-danger-ink)" },
+          message: { color: "var(--sw-ink)" },
+        };
+        if (props.color === "yellow") return {
+          root: { backgroundColor: "var(--sw-warning-surface)", border: "1px solid var(--sw-warning-border)" },
+          icon: { color: "var(--sw-warning-ink)" },
+          title: { color: "var(--sw-warning-ink)" },
+          message: { color: "var(--sw-ink)" },
+        };
+        if (props.variant === "light" && (!props.color || props.color === "gray" || props.color === _theme.primaryColor)) return {
+          root: { backgroundColor: "var(--sw-notice-surface)", border: "1px solid var(--sw-notice-border)" },
+          icon: { color: "var(--sw-ink)" },
+          title: { color: "var(--sw-ink)" },
+          message: { color: "var(--sw-ink)" },
+        };
+        return {};
+      },
     }),
     Button: Button.extend({
-      defaultProps: { radius: "xl" },
+      defaultProps: { radius: "xl", variant: "filled" },
+    }),
+    ActionIcon: ActionIcon.extend({
+      defaultProps: { radius: "xl", variant: "filled" },
     }),
     Burger: Burger.extend({
       defaultProps: { color: "var(--mantine-color-text)" },
@@ -116,7 +142,7 @@ export const theme = createTheme({
       // A selected route is the same primary action as a filled Button.
       // Inactive hover uses our gray-0/dark-6 palette shades automatically.
       defaultProps: { variant: "filled", autoContrast: true },
-      styles: { root: { fontWeight: 600, borderRadius: "var(--mantine-radius-md)", whiteSpace: "nowrap" } },
+      styles: (_theme, props) => ({ root: { fontWeight: props.active ? 650 : 600, borderRadius: "var(--mantine-radius-md)", whiteSpace: "nowrap" } }),
     }),
   },
 });
@@ -157,6 +183,14 @@ export const cssVariablesResolver: CSSVariablesResolver = () => ({
     "--sw-surface-subtle": "#f2f3f7",
     "--sw-surface-accent": "#eeefff",
     "--sw-interactive-hover": "#e8eafe",
+    "--sw-secondary-surface": "#e5e7f2",
+    "--sw-secondary-hover": "#d8dced",
+    "--sw-primary-hover": "#3c43bf",
+    "--sw-notice-surface": "#eef0f8",
+    "--sw-notice-border": "#c5cadd",
+    "--sw-warning-surface": "#fff6df",
+    "--sw-warning-border": "#d6bd7f",
+    "--sw-warning-ink": "#74510a",
     "--sw-ink": "#191b2b",
     "--sw-muted": "#60657a",
     "--sw-border": "#e3e5ed",
@@ -175,6 +209,14 @@ export const cssVariablesResolver: CSSVariablesResolver = () => ({
     "--sw-surface-subtle": "#262a3a",
     "--sw-surface-accent": "#292c53",
     "--sw-interactive-hover": "#303654",
+    "--sw-secondary-surface": "#343a53",
+    "--sw-secondary-hover": "#414963",
+    "--sw-primary-hover": "#a7adff",
+    "--sw-notice-surface": "#282d40",
+    "--sw-notice-border": "#626983",
+    "--sw-warning-surface": "#3a3225",
+    "--sw-warning-border": "#806b45",
+    "--sw-warning-ink": "#ffd594",
     "--sw-ink": "#f2f2fb",
     "--sw-muted": "#aeb3c9",
     "--sw-border": "#35394e",

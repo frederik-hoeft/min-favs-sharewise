@@ -52,7 +52,7 @@ describe("GI-FT17 invitation continuation", () => {
     expect(screen.getByText("Mallorca 2027")).toBeVisible();
     expect(fake.requests).toEqual([{ method: "POST", path: PREVIEW, body: { token: TOKEN } }]);
     await userEvent.setup().click(button);
-    await waitFor(() => expect(replace).toHaveBeenCalledWith(`/app/groups/view?id=${GROUP_ID}`));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(`/app/groups/view?id=${GROUP_ID}&entry=1`));
     expect(fake.requests).toEqual([{ method: "POST", path: PREVIEW, body: { token: TOKEN } }, { method: "POST", path: REDEEM, body: { token: TOKEN } }]);
     expect(screen.queryByRole("button", { name: "Join group" })).not.toBeInTheDocument();
   });
@@ -89,7 +89,7 @@ describe("GI-FT17 invitation continuation", () => {
     expect(screen.getByText("Mallorca 2027")).toBeVisible();
     expect(fake.requests).toEqual([{ method: "POST", path: PREVIEW, body: { token: TOKEN } }]);
     await user.click(screen.getByRole("button", { name: "Join group" }));
-    await waitFor(() => expect(replace).toHaveBeenCalledWith(`/app/groups/view?id=${GROUP_ID}`));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(`/app/groups/view?id=${GROUP_ID}&entry=1`));
     expect(fake.requests.at(-1)).toEqual({ method: "POST", path: REDEEM, body: { token: TOKEN } });
   });
 

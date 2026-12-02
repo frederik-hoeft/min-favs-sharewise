@@ -1,6 +1,6 @@
 import type { FinancialRevision } from '../identifiers.ts';
 
-export interface ExpenseMutationResult {
+export interface EntityMutationResult {
     readonly groupId: string;
     readonly key: string;
     readonly revision: FinancialRevision;

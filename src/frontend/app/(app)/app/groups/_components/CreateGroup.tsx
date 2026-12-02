@@ -12,7 +12,7 @@ import {
 import { useExclusiveOperation } from "@/lib/hooks/use-exclusive-operation";
 import { useGroupDirectory } from "../../_components/group-directory-context";
 import { useGroupsApi } from "@/app/use-groups-api";
-import { groupRoutes, groupViewHref } from "../../_components/app-routes";
+import { groupRoutes, groupEntryHref } from "../../_components/app-routes";
 import {
   clientFieldMessages,
   GroupMetadataForm,
@@ -60,7 +60,7 @@ export function CreateGroup() {
         created.current = true;
         setOpening(true);
         void refreshDirectory();
-        router.push(groupViewHref(outcome.value.id));
+        router.push(groupEntryHref(outcome.value.id));
         return;
       }
       const problem = classifyGroupProblem(outcome.error);

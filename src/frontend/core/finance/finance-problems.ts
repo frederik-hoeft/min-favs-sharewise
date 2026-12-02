@@ -10,6 +10,14 @@ const domainProblems = {
     finance_expense_version_conflict: 409,
     finance_payer_required: 403,
     finance_aggregate_out_of_range: 500,
+    finance_settlement_not_found: 404,
+    finance_settlement_version_conflict: 409,
+    finance_settlement_party_required: 403,
+    finance_group_archived: 409,
+    finance_group_revision_conflict: 409,
+    finance_invalid_transition: 409,
+    finance_group_unsettled: 409,
+    finance_authority_unavailable: 503,
 } as const;
 
 type DomainProblem = keyof typeof domainProblems;
@@ -28,5 +36,5 @@ export function classifyFinanceProblem(error: unknown): FinanceProblem {
 
 /** Known domain rejection: the current financial admission/lifecycle must be refreshed before a new command. */
 export function isFinanceEligibilityProblem(problem: FinanceProblem): boolean {
-    return problem.kind === 'finance_actor_not_ready' || problem.kind === 'finance_actor_inactive' || problem.kind === 'finance_group_not_open' || problem.kind === 'finance_group_not_ready';
+    return problem.kind === 'finance_actor_not_ready' || problem.kind === 'finance_actor_inactive' || problem.kind === 'finance_group_not_open' || problem.kind === 'finance_group_not_ready' || problem.kind === 'finance_group_archived';
 }

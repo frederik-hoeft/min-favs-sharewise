@@ -1,7 +1,7 @@
 "use client";
 
 import { ActionIcon, Anchor, Group, Stack, Text, Title } from "@mantine/core";
-import { InfoIcon } from "@phosphor-icons/react";
+import { UsersThreeIcon, PencilSimpleIcon } from "@phosphor-icons/react";
 import { useEffect, useId, useRef, useState } from "react";
 import { useShellAsideControls } from "../../_components/shell-aside-context";
 import styles from "./GroupWorkspaceHeader.module.scss";
@@ -9,15 +9,18 @@ import styles from "./GroupWorkspaceHeader.module.scss";
 const DESCRIPTION_LINES = 3;
 
 /** Group context is available independently of the active financial resource. */
-export function GroupWorkspaceHeader({ name, description }: { name: string; description: string | null }) {
+export function GroupWorkspaceHeader({ name, description, onEdit, busy = false }: { name: string; description: string | null; onEdit?: () => void; busy?: boolean }) {
   const { registerTrigger, expanded, panelId, modal, toggle } = useShellAsideControls();
   return <Stack gap="xs">
     <Group justify="space-between" align="flex-start" wrap="nowrap">
       <Title order={1} className={styles.name}>{name}</Title>
+      <Group gap={4} wrap="nowrap" flex="0 0 auto">
+        {onEdit && <ActionIcon variant="subtle" size="lg" aria-label="Edit details" title="Edit details" disabled={busy} onClick={onEdit}><PencilSimpleIcon size="1.25rem" aria-hidden /></ActionIcon>}
       <ActionIcon ref={registerTrigger} variant="subtle" size="lg" flex="0 0 auto"
         aria-label="Group information" title="Group information" aria-expanded={expanded}
         aria-controls={expanded ? panelId : undefined} aria-haspopup={modal ? "dialog" : undefined}
-        onClick={toggle}><InfoIcon size="1.25rem" aria-hidden="true" /></ActionIcon>
+        onClick={toggle}><UsersThreeIcon size="1.25rem" aria-hidden="true" /></ActionIcon>
+      </Group>
     </Group>
     {description && <GroupDescription key={description} text={description} />}
   </Stack>;

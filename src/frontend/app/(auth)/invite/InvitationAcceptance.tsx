@@ -11,7 +11,7 @@ import { useGroupsApi } from "@/app/use-groups-api";
 import { useGroupResource } from "@/app/use-group-resource";
 import { classifyGroupProblem, isGroupId } from "@/core/groups";
 import { useExclusiveOperation } from "@/lib/hooks/use-exclusive-operation";
-import { groupRoutes, groupViewHref } from "@/lib/navigation/group-routes";
+import { groupRoutes, groupEntryHref } from "@/lib/navigation/group-routes";
 import styles from "../_components/AuthenticationForm.module.scss";
 
 export function InvitationAcceptance() {
@@ -61,7 +61,7 @@ export function InvitationAcceptance() {
         <Title order={1}>Join a group</Title>
         {revision === 0 && continuation ? <Group role="status"><Loader size="sm" /><Text>Checking invitation…</Text></Group> : !pending || !continuation ? <>
           <Text c="dimmed">This invitation is unavailable. Open the original invitation link again, or ask a group admin for a new one.</Text>
-          <Button component={Link} href={groupRoutes.list} variant="light">Go to your groups</Button>
+          <Button component={Link} href={groupRoutes.list} variant="default">Go to your groups</Button>
         </> : state.status === "authenticated" ? <AuthenticatedApisProvider key={lifetime} sessionId={state.sessionId}>
           <JoinGroup key={revision} revision={revision} continuation={continuation} lifetime={lifetime} />
         </AuthenticatedApisProvider> : <>
@@ -72,7 +72,7 @@ export function InvitationAcceptance() {
             </> : <>
               <Text c="dimmed">Sign in or create an account to accept this invitation. You will be asked to confirm before joining.</Text>
               <Button component={Link} href={`/auth/login${INVITE_RETURN_QUERY}`}>Sign in</Button>
-              <Button component={Link} href={`/auth/register${INVITE_RETURN_QUERY}`} variant="light">Create account</Button>
+              <Button component={Link} href={`/auth/register${INVITE_RETURN_QUERY}`} variant="default">Create account</Button>
             </>}
           <Button component={Link} href="/" variant="subtle" onClick={() => continuation.clear()}>Cancel</Button>
         </>}
@@ -115,7 +115,7 @@ function JoinGroup({ continuation, lifetime, revision }: { continuation: Invitat
       if (session.getAuthenticatedLifetime() !== lifetime || continuation.getSnapshot() !== revision || continuation.forSession(lifetime) !== token) return;
       if (outcome.status === "fulfilled" && isGroupId(outcome.value?.groupId) && (outcome.value.outcome === "joined" || outcome.value.outcome === "already_member")) {
         continuation.clear();
-        router.replace(groupViewHref(outcome.value.groupId));
+        router.replace(groupEntryHref(outcome.value.groupId));
         return;
       }
       const problem = outcome.status === "rejected" ? classifyGroupProblem(outcome.error) : { kind: "unavailable" };
