@@ -21,6 +21,8 @@ import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
 import de.hsh.favs.sharewise.finance.internal.persistence.FinanceTestFixture;
 import de.hsh.favs.sharewise.finance.internal.persistence.FinanceTestFixture.CommittedState;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.ChangeRecordsRecord;
+import de.hsh.favs.sharewise.finance.internal.projection.MembershipOutcome;
+import de.hsh.favs.sharewise.finance.internal.projection.ProjectionDispatch;
 import de.hsh.favs.sharewise.shared.infra.di.OperationDispatcher;
 import de.hsh.favs.sharewise.shared.result.Result;
 import de.hsh.favs.sharewise.testsupport.e2e.E2ETestBase;
@@ -157,6 +159,33 @@ class ExpenseCorrectionAndRemovalE2E extends E2ETestBase {
                 assertEquals(Result.err(expected.get(index)), remove(fixture, group, keys.get(index), SEEDED));
             }
             assertEquals(before, FinanceTestFixture.committedState(fixture));
+        });
+    }
+
+    /**
+     * The payer leaves and rejoins through the real projection service (decision F2): while
+     * removed, their correction is rejected without effect; once the rejoin is committed, the same
+     * correction succeeds against the unchanged expense.
+     */
+    @Test
+    void aPayerWhoRejoinsThroughTheProjectionMayCorrectTheirExpenseAgain() {
+        runExpenseTest(fixture -> {
+            Group group = Group.open(fixture);
+            UUID key = group.expense(SplitStrategy.FIXED, List.of(share(group.payer, 10))).key();
+            ExpenseInput correction = equal("Corrected", null, 10, List.of(group.payer));
+
+            assertEquals(MembershipOutcome.SUPERSEDED,
+                    ProjectionDispatch.apply(fixture, group.id, group.payer, 2, MembershipState.REMOVED));
+            CommittedState removed = FinanceTestFixture.committedState(fixture);
+            assertEquals(Result.err(new ExpenseFailure.ActorInactive()),
+                    correct(fixture, group, key, SEEDED, correction));
+            assertEquals(removed, FinanceTestFixture.committedState(fixture));
+
+            assertEquals(MembershipOutcome.SUPERSEDED,
+                    ProjectionDispatch.apply(fixture, group.id, group.payer, 3, MembershipState.ACTIVE));
+            assertEquals(new CommittedExpense(group.id, key, new FinancialRevision(SEEDED + 1)),
+                    success(correct(fixture, group, key, SEEDED, correction)));
+            assertJournal(fixture, group, List.of("create", "update"));
         });
     }
 

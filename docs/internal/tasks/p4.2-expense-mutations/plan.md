@@ -1,6 +1,6 @@
 # P4.2 - Expense mutation operations and HTTP API: implementation plan
 
-**Status:** Approved by the maintainer (2026-11-30). Phases A to D are complete and approved; see the [phase records](#phase-records). The [P4.1b gate](#gate---p41b-available) was passed against the complete but unmerged P4.1b branch on the maintainer's instruction, Phases E to G are complete and approved (2026-12-02). Follows the approved [specification](specification.md). Checkboxes denote verified and human-approved work, not merely written code. The [AI development workflow](../../../development/ai-development-workflow.md) applies in its default human-gated form; no autonomous execution is authorized.
+**Status:** Approved by the maintainer (2026-11-30). Phases A to D are complete and approved; see the [phase records](#phase-records). The [P4.1b gate](#gate---p41b-available) was passed against the complete but unmerged P4.1b branch on the maintainer's instruction, Phases E to H are complete and approved (2026-12-02). Follows the approved [specification](specification.md). Checkboxes denote verified and human-approved work, not merely written code. The [AI development workflow](../../../development/ai-development-workflow.md) applies in its default human-gated form; no autonomous execution is authorized.
 
 ## Approach
 
@@ -170,11 +170,11 @@ The maintainer replaced the first condition on 2026-12-02: P4.1b is complete but
 
 **Covers:** Concurrency and consistency; EXM-T15 to T19.
 
-- [ ] Concurrency E2E with observed lock waits (`PostgresLockWaits`) instead of sleeps: same-expense corrections, correction against removal, two expenses of one group, two groups, and creation against membership removal in both orders through the real projection service.
-- [ ] E2E through the real projection service ([F2](#decisions)): the payer of an expense is removed, a correction is rejected as inactive, the payer is added again, and the same correction succeeds.
-- [ ] Failure E2E: test-only triggers, created by the migration role in the disposable database, fail the insert into each of the three tables; a further case fails directly after `advanceRevision`. Each case checks the complete committed state and that the next success uses the same revision. No production test hook is added.
-- [ ] Commit failure E2E at the service boundary with `CommitFailures`, which affects only the thread that arms it: no success result and exactly one attempt. A deferred constraint trigger in the disposable database fails a real commit behind the HTTP route: generic `500` without internal detail.
-- [ ] Run the new classes with several workers to expose fixture races.
+- [x] Concurrency E2E with observed lock waits (`PostgresLockWaits`) instead of sleeps: same-expense corrections, correction against removal, two expenses of one group, two groups, and creation against membership removal in both orders through the real projection service.
+- [x] E2E through the real projection service ([F2](#decisions)): the payer of an expense is removed, a correction is rejected as inactive, the payer is added again, and the same correction succeeds.
+- [x] Failure E2E: test-only triggers, created by the migration role in the disposable database, fail the insert into each of the three tables; a further case fails directly after `advanceRevision`. Each case checks the complete committed state and that the next success uses the same revision. No production test hook is added.
+- [x] Commit failure E2E at the service boundary with `CommitFailures`, which affects only the thread that arms it: no success result and exactly one attempt. A deferred constraint trigger in the disposable database fails a real commit behind the HTTP route: generic `500` without internal detail.
+- [x] Run the new classes with several workers to expose fixture races.
 
 **Suggested commit:** `P4.2-H: Verify expense mutation concurrency and atomicity`
 
@@ -263,6 +263,7 @@ The maintainer replaced the first condition on 2026-12-02: P4.1b is complete but
 | F2 | Is EXM-T11's rejoin also tested as a committed sequence through the projection service? | Yes (2026-12-02, Gate F), as an additional E2E case in Phase H. |
 | G1 | Are a body on `DELETE` and unknown query parameters rejected? | No (2026-12-02, Gate G): they are ignored, as on the Group routes. |
 | G2 | Must every response of the routes send exactly `Cache-Control: no-store`? | No (2026-12-02, Gate G): any non-cacheable header suffices; problem responses keep the security chain's defaults. |
+| H1 | May the fault "after advancing the revision" be a trigger inside the update statement? | Yes (2026-12-02, Gate H): later fault points cover the rollback of a completed advance. |
 
 ## Phase records
 
@@ -558,5 +559,43 @@ Beyond WRT-01 to WRT-05, `newExpenseKey` provides D6, bounded allocation inserts
 
 - **G1 (2026-12-02):** A body on `DELETE` and unknown query parameters are ignored, not rejected, as on the Group routes.
 - **G2 (2026-12-02):** Successes send `Cache-Control: no-store`; problem responses keep the challenge's `no-store` or the security chain's default headers.
+
+**Outstanding:** the full Unit, Integration and E2E suites (Phase I, maintainer) and the pipeline result.
+
+### Phase H - Concurrency and failure evidence
+
+**Status:** Implemented and approved at Gate H by the maintainer (2026-12-02), including the [decision H1](#decisions). **Baseline:** `0dfe7a2`.
+
+**Result**
+
+- `ExpenseConcurrencyE2E` (EXM-T15 to T17): a fixture transaction holds the root lock, and the operations are queued behind it one at a time, each only after `PostgresLockWaits` reports it waiting. The cases cover:
+  - Two corrections with the same expected revision: one success, one conflict.
+  - A correction and a removal in both orders: one success, then a conflict or not found.
+  - Two expenses and a creation of one group: consecutive revisions.
+  - Another group, which commits while the first root is locked.
+  - A creation and a participant's removal through the real projection service, in both orders. The later one decides on the committed state of the earlier one, and the removal never advances the head.
+- `ExpenseCorrectionAndRemovalE2E` gained the committed removal and rejoin of the payer through the projection service ([F2](#decisions)). The correction is rejected as inactive without effect, then succeeds once the rejoin is committed.
+- `ExpenseFailureE2E` (EXM-T18, T19 at the service boundary): for creation, correction and removal, a fault after the root was advanced, after the version, after a share and after the journal entry. Each failure propagates, the complete committed Finance state is unchanged, and the next success uses the same revision. `CommitFailures` fails the physical commit: no success result, exactly one attempt.
+- `ExpenseHttpE2E` (EXM-T19 over HTTP): a deferred constraint trigger fails the real commit behind the route. The client gets the generic `500 internal_error` body, nothing is committed, the server makes exactly one attempt, and the next request succeeds at the same revision.
+- `FinanceFaultTriggers` installs the fault points as the migration role after migration: `AFTER` row triggers on the four tables and a deferred constraint trigger, armed through a test table. A sequence counts journal inserts across rollbacks, because sequences are not transactional. No production code changed in this phase.
+- `ProjectionDispatch` is public, so expense tests change membership through the real projection service.
+
+| Check, run in a copy of the staged files | Outcome |
+| --- | --- |
+| `./mvnw -B -ntp -Pe2e-tests -DtestParallelism=4 -Dit.test='ExpenseConcurrencyE2E,ExpenseFailureE2E,ExpenseCorrectionAndRemovalE2E,ExpenseHttpE2E,ExpenseCreationE2E,FinanceProjectionConcurrencyE2E,FinanceProjectionServiceE2E,GroupAttestationE2E' verify` | 44 tests, no failures, before the failure cases were extended to correction and removal |
+| The four new or changed classes, with four workers, repeated twice; `ExpenseFailureE2E` again after the extension | No failures; 13 failure cases |
+| `./mvnw -B -ntp -Punit-tests -Dtest='TestSelectionConventionsTests,ApplicationModuleStructureTests,ModuleVerificationFixtureTests' test` | 28 tests, no failures |
+| Two temporary mutations: no row lock in `lockExisting`; history append failures swallowed | 4 of 5 concurrency tests fail (the other-group case blocks on the revision update and passes); 9 of 13 failure cases fail (every fault inside the append) |
+
+**Self-review**
+
+- The fault "after advancing the revision" is an `AFTER UPDATE` trigger on `finance.groups`, not a Java wrapper. The failing statement undoes its own update, so this case shows that a failure of the advance leaves nothing. The rollback of an advance that had completed is shown by every later fault point, starting with the version.
+- Queue order behind a held row lock is PostgreSQL's grant order, which the projection concurrency tests already rely on. Each operation is queued only after the previous one is observed waiting.
+- Every scenario owns a disposable database. The fault table and sequence exist only there; the attempt counter is compared relative to seeding, because seeding inserts journal entries too.
+- In EXM-T15 the second operation waits on the fixture's held lock, and after its release on the first operation's lock. Both waits are observed through `pg_blocking_pids`.
+
+**Decided at Gate H**
+
+- **H1 (2026-12-02):** The fault after advancing the revision stays a trigger inside the update statement; no store wrapper is added.
 
 **Outstanding:** the full Unit, Integration and E2E suites (Phase I, maintainer) and the pipeline result.

@@ -13,6 +13,7 @@ import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupState;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
 import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
+import de.hsh.favs.sharewise.finance.internal.persistence.FinanceFaultTriggers;
 import de.hsh.favs.sharewise.finance.internal.persistence.FinanceTestFixture;
 import de.hsh.favs.sharewise.groups.GroupRole;
 import de.hsh.favs.sharewise.groups.internal.persistence.GroupTestFixture;
@@ -45,9 +46,10 @@ import org.springframework.context.annotation.Primary;
 
 /**
  * The expense routes over real HTTP, with primary bearers, attestations acquired from the production
- * Group issuer, and PostgreSQL (EXM-T20, T21, EXM-A01 to A03). Group membership and Finance state are
- * committed directly, so no asynchronous projection runs. Every rejected request is shown to leave the
- * complete committed Finance state unchanged; each scenario owns a disposable database.
+ * Group issuer, and PostgreSQL (EXM-T20, T21, the HTTP part of T19, EXM-A01 to A03). Group membership
+ * and Finance state are committed directly, so no asynchronous projection runs. Every rejected request
+ * is shown to leave the complete committed Finance state unchanged; each scenario owns a disposable
+ * database.
  */
 @Tag("e2e")
 class ExpenseHttpE2E {
@@ -217,6 +219,36 @@ class ExpenseHttpE2E {
         });
     }
 
+    /**
+     * A deferred constraint trigger fails the real commit behind the route (EXM-T19): the client
+     * receives the generic internal error without internal detail, the server does not retry, and
+     * nothing is committed.
+     */
+    @Test
+    void aFailedCommitIsAGenericInternalErrorWithoutRetryOrEffect() throws Exception {
+        withServer(FinanceFaultTriggers::install, server -> {
+            UUID group = server.openGroup(ALICE);
+            String evidence = server.acquire(ALICE, group);
+            String input = """
+                {"name":"Rent","totalAmountMinor":5,"splitStrategy":"equal","participantIds":["%s"]}""".formatted(ALICE);
+            FinanceTestFixture.CommittedState before = server.committed();
+
+            FinanceFaultTriggers.arm(server.fixture(), FinanceFaultTriggers.Point.COMMIT);
+            HttpResponse<String> failed = server.send("POST", expenses(group), ALICE, input, evidence);
+            assertProblem(failed, 500, "internal_error");
+            assertEquals(Map.of("type", "about:blank", "title", "Internal Server Error", "status", 500,
+                "detail", "An unexpected error occurred.", "code", "internal_error"), JsonPath.read(failed.body(), "$"));
+            assertEquals(Optional.empty(), failed.headers().firstValue("Location"));
+            assertEquals(1, FinanceFaultTriggers.journalAttempts(server.fixture()), "exactly one attempt");
+            assertEquals(before, server.committed());
+
+            FinanceFaultTriggers.disarm(server.fixture(), FinanceFaultTriggers.Point.COMMIT);
+            HttpResponse<String> created = server.send("POST", expenses(group), ALICE, input, evidence);
+            assertEquals(201, created.statusCode(), created.body());
+            assertEquals("0000000000000001", JsonPath.read(created.body(), "$.revision"));
+        });
+    }
+
     private static String expenses(UUID group) {
         return "/api/finance/v1/groups/" + group + "/expenses";
     }
@@ -247,8 +279,13 @@ class ExpenseHttpE2E {
     }
 
     private static void withServer(ServerTest test) throws Exception {
+        withServer(database -> { }, test);
+    }
+
+    private static void withServer(IntegrationTestContext.DatabasePreparation preparation, ServerTest test)
+            throws Exception {
         try (IntegrationTestContext fixture = IntegrationTestContext.startServlet(
-                PostgresTestDatabase.ConnectionSettings.fromEnvironment(), database -> { },
+                PostgresTestDatabase.ConnectionSettings.fromEnvironment(), preparation,
                 GroupAttestationTestKeys.settings(), ShareWiseApplication.class,
                 ProductionEntityScanConfiguration.class, TestAccessTokenConfiguration.class, AttestationClock.class);
              HttpClient client = HttpClient.newHttpClient()) {
