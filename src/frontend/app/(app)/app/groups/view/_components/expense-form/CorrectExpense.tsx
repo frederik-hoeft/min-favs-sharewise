@@ -1,22 +1,22 @@
 'use client';
+import { writeEligibility } from '@/core/finance/financial-capabilities';
 import { Alert, Anchor, Button, Card, Group, Stack, Text, Title } from '@mantine/core';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useState } from 'react';
 import { useFinanceApi } from '@/app/use-finance-api';
-import { isCanonicalUuid } from '@/core/finance/identifiers';
 import { classifyFinanceProblem, isFinanceEligibilityProblem } from '@/core/finance/finance-problems';
 import type { ActorList, ExpenseDetail, ExpenseInput } from '@/core/finance/models';
-import { expenseDetailHref, groupViewHref } from '@/lib/navigation/group-routes';
+import { expenseDetailHref, groupViewHref, parseEntityHistory } from '@/lib/navigation/group-routes';
 import { useGroupAdmissionRevalidation } from '../../../_components/group-workspace-context';
 import { useFinanceCaller, useFinancialReadContext } from '../finance-context';
-import { FinanceFailure, FinanceLoading, WriteEligibilityNotice, writeEligibility } from '../FinanceResourceState';
+import { FinanceFailure, FinanceLoading, WriteEligibilityNotice } from '../FinanceResourceState';
 import { FinanceIdentity, useFinanceIdentities } from '../FinanceIdentity';
 import { useFinanceResource } from '../use-finance-resource';
 import { ExpenseForm } from './ExpenseForm';
 import { FinanceAllocationList } from '../FinanceAllocationList';
 import { expenseDraft, serverDraftErrors, type DraftErrors, type ExpenseDraft } from './expense-draft';
-import { useExpenseWrite } from '../use-expense-write';
+import { useFinancialEntityWrite } from '../use-financial-entity-write';
 import styles from '../finance.module.scss';
 
 interface CorrectionSource { detail: ExpenseDetail; actors: ActorList }
@@ -36,8 +36,9 @@ function useCorrectionEligibility(source: CorrectionSource) {
     return writeEligibility(context, source.detail.state === 'open' ? source.actors.state : source.detail.state, source.actors.items, caller);
 }
 export function CorrectExpense() {
-    const key = useSearchParams().get('expenseKey');
-    return isCanonicalUuid(key) ? <CorrectionResource key={key} expenseKey={key} /> : <FinanceFailure problem={{ kind: 'finance_expense_not_found' }} onRetry={() => {}} />;
+    const selection = parseEntityHistory(useSearchParams());
+    const key = selection?.subject === 'expense' ? selection.key : undefined;
+    return key ? <CorrectionResource key={key} expenseKey={key} /> : <FinanceFailure problem={{ kind: 'finance_expense_not_found' }} onRetry={() => {}} />;
 }
 function CorrectionResource({ expenseKey }: { expenseKey: string }) {
     const context = useFinancialReadContext();
@@ -78,7 +79,7 @@ function CorrectionOwner({ source }: { source: CorrectionSource }) {
     const [errors, setErrors] = useState<DraftErrors>();
     const [recovery, setRecovery] = useState<Recovery>();
     const [denied, setDenied] = useState(false);
-    const write = useExpenseWrite();
+    const write = useFinancialEntityWrite('expense');
     const load = useCorrectionLoader(source.detail.expense.key);
     const eligibility = useCorrectionEligibility(current);
     const payer = current.detail.expense.payerId;
@@ -96,14 +97,14 @@ function CorrectionOwner({ source }: { source: CorrectionSource }) {
             }
             const latest = outcome.value;
             if (kind === 'payer' || latest.detail.expense.payerId !== caller) { setCurrent(latest); setRecovery({ kind: 'payer', message: 'Only the original payer may correct this expense.' }); return; }
-            if (kind === 'unknown' || kind === 'conflict' || latest.detail.expense.revision.toString() !== current.detail.expense.revision.toString()) {
+            if (kind === 'unknown' || kind === 'conflict' || latest.detail.expense.change.revision.toString() !== current.detail.expense.change.revision.toString()) {
                 setRecovery({ kind: kind === 'unknown' ? 'unknown' : 'conflict', message: 'Review the current committed version before deciding how to continue. Your draft has not been replaced.', latest });
             } else { setCurrent(latest); setRecovery(undefined); }
         });
     }
     function submit(input: ExpenseInput, draft: ExpenseDraft) {
         if (write.completed.current || recovery || eligibility !== 'eligible' || caller !== payer) return;
-        write.operation.start('submit', () => api.correctExpense(context.groupId, current.detail.expense.key, { ...input, expectedRevision: current.detail.expense.revision }), outcome => {
+        write.operation.start('submit', () => api.correctExpense(context.groupId, current.detail.expense.key, { ...input, expectedRevision: current.detail.expense.change.revision }), outcome => {
             if (outcome.status === 'fulfilled') { write.commit(outcome.value, 'corrected'); return; }
             const problem = classifyFinanceProblem(outcome.error);
             if (problem.kind === 'denied') terminalDenial();
@@ -130,7 +131,7 @@ function CorrectionOwner({ source }: { source: CorrectionSource }) {
             {latest ? <>
                 <VersionComparison original={current.detail} latest={latest.detail} />
                 <Group gap="xs"><Button type="button" variant="outline" disabled={busy} onClick={() => accept(latest, false)}>Rebase my draft</Button><Button type="button" variant="default" disabled={busy} onClick={() => accept(latest, true)}>Discard draft and load current</Button></Group>
-            </> : recovery.kind === 'missing' || recovery.kind === 'payer' ? <Anchor component={Link} href={groupViewHref(context.groupId)}>Return to expenses</Anchor> : <Button type="button" variant="light" loading={write.operation.pending === 'reload'} onClick={() => reload(recovery.kind)}>Load current expense</Button>}
+            </> : recovery.kind === 'missing' || recovery.kind === 'payer' ? <Anchor component={Link} href={groupViewHref(context.groupId)}>Return to expenses</Anchor> : <Button type="button" variant="default" loading={write.operation.pending === 'reload'} onClick={() => reload(recovery.kind)}>Load current expense</Button>}
         </Stack></Alert>}
     </Stack>;
     return <ExpenseForm key={formKey} title="Correct expense" submitLabel="Save changes" initial={initial} actors={current.actors.items} payer={payer} preceding={current.detail} reconcileEpoch={reconcileEpoch}
@@ -141,11 +142,11 @@ function VersionComparison({ original, latest }: { original: ExpenseDetail; late
     const caller = useFinanceCaller();
     const identities = useFinanceIdentities([...original.actors, ...latest.actors].map(a => a.userId), caller);
     return <Stack gap="xs" aria-label="Committed expense versions">{[original, latest].map((data, i) => <Card key={i} padding="sm"><Stack gap="xs">
-        <Text fw={600}>{i === 0 ? 'Originally loaded' : 'Current committed'} · revision {data.expense.revision.toDecimalString()}</Text>
+        <Text fw={600}>{i === 0 ? 'Originally loaded' : 'Current committed'} · revision {data.expense.change.revision.toDecimalString()}</Text>
         <Text className={styles.wrap}>{data.expense.name}</Text>
         {data.expense.description && <Text size="sm" className={styles.description}>{data.expense.description}</Text>}
-        <Group justify="space-between"><FinanceIdentity userId={data.expense.payerId} identities={identities} /><Text fw={600} className={styles.amount}>{data.expense.total.toString()}</Text></Group>
+        <Group justify="space-between"><FinanceIdentity userId={data.expense.payerId} identities={identities} distinguish /><Text fw={600} className={styles.amount}>{data.expense.total.toString()}</Text></Group>
         <Text size="sm">{data.expense.splitStrategy === 'equal' ? 'Equal split' : 'Fixed amounts'}</Text>
-        <FinanceAllocationList label="Committed allocations" allocations={data.expense.allocations} actors={data.actors} identities={identities} />
+        <FinanceAllocationList distinguish label="Committed allocations" allocations={data.expense.allocations} actors={data.actors} identities={identities} />
     </Stack></Card>)}</Stack>;
 }

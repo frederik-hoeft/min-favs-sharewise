@@ -19,6 +19,11 @@ export class FinancialRevision {
     /** Canonical token for wire serialization and identity comparisons. */
     toString(): string { return this.value; }
 
-    /** Decimal label only; no revision arithmetic in the consumer. */
+    /** Exact successor for correlating group-head transition acknowledgments. */
+    successor(): FinancialRevision {
+        return FinancialRevision.parse((BigInt(`0x${this.value}`) + BigInt(1)).toString(16).padStart(16, '0'));
+    }
+
+    /** Decimal label; never convert a revision to a JS number. */
     toDecimalString(): string { return BigInt(`0x${this.value}`).toString(); }
 }

@@ -141,8 +141,8 @@ export function AccountPasswordForm() {
               notice.kind === "uncertain" ? "Password change unconfirmed" : "Password change unsuccessful"}>
             <Stack gap="sm" align="flex-start">
               <Text size="sm">{notice.message}</Text>
-              {notice.kind === "uncertain" && <Button component="a" href="/app/account" variant="light">Reload account</Button>}
-              {notice.signIn && <Button component={Link} href="/auth/login" variant="light">Sign in</Button>}
+              {notice.kind === "uncertain" && <Button component="a" href="/app/account" variant="default">Reload account</Button>}
+              {notice.signIn && <Button component={Link} href="/auth/login" variant="default">Sign in</Button>}
               {notice.kind === "uncertain" && <Button component={Link} href="/auth/login" variant="subtle">Sign in instead</Button>}
             </Stack>
           </Alert>

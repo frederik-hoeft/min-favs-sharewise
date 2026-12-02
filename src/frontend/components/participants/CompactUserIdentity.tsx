@@ -1,21 +1,22 @@
-import { Text } from '@mantine/core';
+import { Text, VisuallyHidden } from '@mantine/core';
 import type { ProfileResolution } from '@/core/identity';
 import { UserAvatar } from './UserAvatar';
-import { memberIdentityLabel, shortUserId, userDisplayLabel } from './user-presentation';
+import { UserIdentityReference } from './UserIdentityReference';
+import { shortUserId } from './user-presentation';
 import styles from './CompactUserIdentity.module.scss';
 
-/** Inline identity for compact metadata and participant chips; never a mutation target. */
-export function CompactUserIdentity({ userId, profile, secondaryId = shortUserId(userId), own = false, status }: {
-    userId: string; profile?: ProfileResolution; secondaryId?: string; own?: boolean; status?: string;
+/** Compact avatar and inspectable name; commands still use the authoritative UUID. */
+export function CompactUserIdentity({ userId, profile, secondaryId = shortUserId(userId), own = false, status, distinguish = false }: {
+    userId: string; profile?: ProfileResolution; secondaryId?: string; own?: boolean; status?: string; distinguish?: boolean;
 }) {
-    const displayName = userDisplayLabel(profile);
     const avatarName = profile?.status === 'resolved' || profile?.status === 'unavailable' ? profile.displayName : undefined;
     const outdated = profile?.status === 'unavailable' && avatarName !== undefined;
     const detail = [status, outdated ? 'Name may be outdated' : undefined].filter(Boolean).join(' · ');
-    return <span className={styles.identity} title={`${memberIdentityLabel(profile, secondaryId)}${own ? ' (You)' : ''}${detail ? ` · ${detail}` : ''}`}>
+    const showCollision = distinguish && secondaryId !== shortUserId(userId);
+    return <span className={`${styles.identity}${showCollision ? ` ${styles.collision}` : ''}`}>
         <UserAvatar userId={userId} displayName={avatarName} size="xs" />
-        <Text component="span" size="xs" className={styles.name}><bdi>{displayName}</bdi>{own && <span className={styles.own}> (You)</span>}</Text>
-        <Text component="span" size="xs" className={styles.identifier} title={userId}><bdi dir="ltr">{secondaryId}</bdi></Text>
+        <UserIdentityReference userId={userId} profile={profile} own={own} compact />
+        {showCollision ? <Text component="span" size="xs" className={styles.identifier} title={userId}><bdi dir="ltr">{secondaryId}</bdi></Text> : <VisuallyHidden component="span"><bdi dir="ltr">{secondaryId}</bdi></VisuallyHidden>}
         {detail && <Text component="span" size="xs" className={styles.detail}>{detail}</Text>}
     </span>;
 }

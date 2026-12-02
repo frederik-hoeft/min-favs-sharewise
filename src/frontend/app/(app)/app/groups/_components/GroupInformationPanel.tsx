@@ -1,7 +1,7 @@
 "use client";
 
 import { ActionIcon, Badge, Button, Divider, Group, Menu, Stack, Text, Title, VisuallyHidden } from "@mantine/core";
-import { DotsThreeIcon, LinkSimpleIcon, PencilSimpleIcon, SignOutIcon } from "@phosphor-icons/react";
+import { DotsThreeIcon, LinkSimpleIcon, SignOutIcon } from "@phosphor-icons/react";
 import { useRef } from "react";
 import type { GroupWorkspace } from "@/core/groups";
 import { GroupAvatar } from "./GroupAvatar";
@@ -15,14 +15,13 @@ interface GroupInformationPanelProps {
   workspace: GroupWorkspace;
   profiles: { values: ReadonlyMap<string, ProfileResolution>; loading: boolean; unavailable: boolean; retry: () => void };
   secondaryIds: ReadonlyMap<string, string>;
-  onEdit: () => void;
   onInvitations: () => void;
   onMemberAction: (action: MembershipAction, origin: HTMLElement | null) => void;
   editing: boolean;
   busy: boolean;
 }
 
-export function GroupInformationPanel({ workspace, profiles, secondaryIds, onEdit, onInvitations, onMemberAction, editing, busy }: GroupInformationPanelProps) {
+export function GroupInformationPanel({ workspace, profiles, secondaryIds, onInvitations, onMemberAction, editing, busy }: GroupInformationPanelProps) {
   const { group, members, callerMembershipId } = workspace;
   const administratorCount = members.filter(member => member.role === "admin").length;
   const caller = members.find(member => member.id === callerMembershipId);
@@ -33,7 +32,6 @@ export function GroupInformationPanel({ workspace, profiles, secondaryIds, onEdi
       <Stack align="center" gap="sm">
         <GroupAvatar size="4rem" />
         <Title order={2} size="h3" ta="center" className={styles.wrap}>{group.name}</Title>
-        {group.callerRole === "admin" && !editing ? <Button variant="subtle" size="xs" disabled={busy} leftSection={<PencilSimpleIcon aria-hidden="true" />} onClick={onEdit}>Edit details</Button> : null}
       </Stack>
       <Divider />
       <Title order={2} size="h4">Members ({members.length})</Title>
@@ -62,7 +60,7 @@ export function GroupInformationPanel({ workspace, profiles, secondaryIds, onEdi
         })}
       </ul>
       <Divider />
-      {group.callerRole === "admin" ? <Button variant="light" fullWidth disabled={controlsDisabled} leftSection={<LinkSimpleIcon aria-hidden="true" />} onClick={onInvitations}>Manage invitation links</Button> : null}
+      {group.callerRole === "admin" ? <Button variant="default" fullWidth disabled={controlsDisabled} leftSection={<LinkSimpleIcon aria-hidden="true" />} onClick={onInvitations}>Manage invitation links</Button> : null}
       {leaveBlocked ? <Text size="xs" c="dimmed">{members.length <= 1 ? "You cannot leave as the only member. Invite another member first." : "You cannot leave as the only admin. Promote another member first."}</Text> : null}
       <Button variant="subtle" color="red" fullWidth disabled={controlsDisabled || leaveBlocked || !caller} leftSection={<SignOutIcon aria-hidden="true" />} onClick={event => { if (caller) onMemberAction({ kind: "leave", member: caller }, event.currentTarget); }}>Leave group</Button>
     </Stack>

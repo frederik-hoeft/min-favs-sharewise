@@ -3,7 +3,7 @@
 import { assertUniqueBy } from '@/lib/collections';
 import { Alert, Stack } from "@mantine/core";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { classifyGroupProblem, isGroupId, type GroupProblem, type GroupWorkspace } from "@/core/groups";
 import { ApplicationShell } from "../../_components/ApplicationShell";
 import { useShellAsideControls } from "../../_components/shell-aside-context";
@@ -21,13 +21,15 @@ import { useGroupDirectory } from "../../_components/group-directory-context";
 import { useGroupResource } from "@/app/use-group-resource";
 import { GroupWorkspaceHeader } from "./GroupWorkspaceHeader";
 import { useUserProfiles } from "@/app/use-user-profiles";
-import { FinanceSectionNavigation } from "../view/_components/FinanceSectionNavigation";
+import { FinancialWorkspace } from "../view/_components/FinancialWorkspace";
+import { financialHref, parseFinancialBound } from "@/lib/navigation/group-routes";
 import { disambiguateUserIds } from "@/components/participants/user-presentation";
 
 /** Route composition owns the group resource; the shell has no Group Management dependency. */
 export function GroupWorkspaceLayout({ children }: { children: ReactNode }) {
-  const id = useSearchParams().get("id");
-  if (!isGroupId(id)) return <ApplicationShell><GroupProblemState problem={{ kind: "not_found" }} /></ApplicationShell>;
+  const ids = useSearchParams().getAll("id");
+  const id = ids[0];
+  if (ids.length !== 1 || !isGroupId(id)) return <ApplicationShell><GroupProblemState problem={{ kind: "not_found" }} /></ApplicationShell>;
   return <GroupWorkspaceOwner key={id.toLowerCase()} groupId={id.toLowerCase()}>{children}</GroupWorkspaceOwner>;
 }
 
@@ -72,20 +74,22 @@ function GroupWorkspaceOwner({ groupId, children }: { groupId: string; children:
   const canceledFocus = useRef<(() => void) | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [left, setLeft] = useState(false);
-  const route = `${path}?${useSearchParams().toString()}`;
+  const query = useSearchParams().toString();
+  const route = `${path}?${query}`;
+  const maxRevision = useMemo(() => parseFinancialBound(new URLSearchParams(query)), [query]);
   const [noticeRoute, setNoticeRoute] = useState(route);
   const [financialNotice, setFinancialNotice] = useState<FinancialSuccessNotice | null>(null);
   // Retain feedback only for the intended destination, never for a later unrelated visit.
   if (route !== noticeRoute) {
     setNoticeRoute(route);
-    if (financialNotice?.href !== route) setFinancialNotice(null);
+    if (maxRevision !== undefined || financialNotice?.href !== route) setFinancialNotice(null);
   }
-  const draftGuard = useRef<(() => boolean) | null>(null);
+  const draftGuards = useRef(new Set<() => boolean>());
   const registerDraftGuard = useCallback((guard: () => boolean) => {
-    draftGuard.current = guard;
-    return () => { if (draftGuard.current === guard) draftGuard.current = null; };
+    draftGuards.current.add(guard);
+    return () => { draftGuards.current.delete(guard); };
   }, []);
-  const mayLeaveDraft = () => draftGuard.current?.() ?? true;
+  const mayLeaveDraft = () => [...draftGuards.current].every(guard => guard());
   useEffect(() => {
     const click = (event: MouseEvent) => {
       if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || !(event.target instanceof Element)) return;
@@ -93,7 +97,7 @@ function GroupWorkspaceOwner({ groupId, children }: { groupId: string; children:
       if (!(link instanceof HTMLAnchorElement) || (link.target && link.target !== "_self") || link.hasAttribute("download")) return;
       const next = new URL(link.href);
       if (next.pathname === location.pathname && next.search === location.search && next.origin === location.origin) return;
-      if (draftGuard.current && !draftGuard.current()) { event.preventDefault(); event.stopPropagation(); }
+      if (![...draftGuards.current].every(guard => guard())) { event.preventDefault(); event.stopPropagation(); }
     };
     document.addEventListener("click", click, true);
     return () => document.removeEventListener("click", click, true);
@@ -118,8 +122,8 @@ function GroupWorkspaceOwner({ groupId, children }: { groupId: string; children:
   assertUniqueBy(workspace.members, member => member.id, 'Group membership controls');
   const group = workspace.group;
   const breadcrumbs = appBreadcrumbs(path).map(crumb => crumb.href === groupRoutes.view
-    ? { label: group.name, href: groupViewHref(groupId) }
-    : crumb.href.startsWith(`${groupRoutes.view}/`) ? { ...crumb, href: `${crumb.href}?id=${encodeURIComponent(groupId)}` } : crumb);
+    ? { label: group.name, href: groupViewHref(groupId, maxRevision ?? undefined) }
+    : crumb.href.startsWith(`${groupRoutes.view}/`) ? { ...crumb, href: financialHref(crumb.href, groupId, maxRevision ?? undefined) } : crumb);
 
   function handleMetadataProblem(problem: GroupProblem) {
     setView("overview");
@@ -170,12 +174,6 @@ function GroupWorkspaceOwner({ groupId, children }: { groupId: string; children:
           secondaryIds={secondaryIds}
           editing={view !== "overview"}
           busy={confirmation !== null || operation.pending !== null}
-          onEdit={() => {
-            if (view !== "overview" || confirmation || operation.isRunning() || !mayLeaveDraft()) return;
-            setNotice(null);
-            setFinancialNotice(null);
-            setView("edit");
-          }}
           onInvitations={() => {
             if (view !== "overview" || confirmation || operation.isRunning() || !mayLeaveDraft()) return;
             setNotice(null);
@@ -190,9 +188,16 @@ function GroupWorkspaceOwner({ groupId, children }: { groupId: string; children:
         />,
       }}>
         <Stack gap="xl">
-          <GroupWorkspaceHeader name={group.name} description={group.description} />
+          <GroupWorkspaceHeader name={group.name} description={group.description}
+            busy={confirmation !== null || operation.pending !== null}
+            onEdit={group.callerRole === "admin" && view === "overview" ? () => {
+              if (confirmation || operation.isRunning() || !mayLeaveDraft()) return;
+              setNotice(null);
+              setFinancialNotice(null);
+              setView("edit");
+            } : undefined} />
           {status}
-          {view === "overview" && financialNotice?.href === route && <Alert variant="light" role="status">{financialNotice.message}</Alert>}
+          {view === "overview" && maxRevision === undefined && financialNotice?.href === route && <Alert variant="light" role="status">{financialNotice.message}</Alert>}
           {editing && group.callerRole === "admin" ? <GroupEditor
             group={group}
             onCancel={() => setView("overview")}
@@ -209,7 +214,7 @@ function GroupWorkspaceOwner({ groupId, children }: { groupId: string; children:
                 void reload();
               } else { setPageProblem(problem); void refreshDirectory(); }
             }}
-          /> : <><FinanceSectionNavigation groupId={groupId} pathname={path} />{children}</>}
+          /> : <FinancialWorkspace groupId={groupId} pathname={path} query={query} maxRevision={maxRevision}>{children}</FinancialWorkspace>}
         </Stack>
         {confirmation ? <MemberActionConfirmation
           action={confirmation.action}
@@ -233,19 +238,17 @@ function GroupWorkspaceOwner({ groupId, children }: { groupId: string; children:
 }
 
 /** Integrates a shell-independent information panel with the shell's responsive disclosure. */
-function GroupWorkspaceAside({ workspace, profiles, secondaryIds, editing, busy, onEdit, onInvitations, onMemberAction }: {
+function GroupWorkspaceAside({ workspace, profiles, secondaryIds, editing, busy, onInvitations, onMemberAction }: {
   workspace: GroupWorkspace;
   profiles: ReturnType<typeof useUserProfiles>;
   secondaryIds: ReadonlyMap<string, string>;
   editing: boolean;
   busy: boolean;
-  onEdit: () => void;
   onInvitations: () => void;
   onMemberAction: (action: MembershipAction, restoreFocus: () => void) => void;
 }) {
   const { dismiss, restoreFocus } = useShellAsideControls();
   return <GroupInformationPanel workspace={workspace} profiles={profiles} secondaryIds={secondaryIds} editing={editing} busy={busy}
-    onEdit={() => { dismiss(); onEdit(); }}
     onInvitations={() => { dismiss(); onInvitations(); }}
     onMemberAction={(action, origin) => { dismiss(); onMemberAction(action, () => restoreFocus(origin)); }}
   />;

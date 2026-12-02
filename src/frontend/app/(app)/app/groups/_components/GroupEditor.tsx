@@ -114,7 +114,7 @@ export function GroupEditor({ group, onCancel, onSaved, onRefreshed, onProblem }
               </Text>
               <Button
                 size="xs"
-                variant="light"
+                variant="default"
                 leftSection={<ArrowClockwiseIcon aria-hidden="true" />}
                 loading={pending === "reload"}
                 disabled={pending !== null}

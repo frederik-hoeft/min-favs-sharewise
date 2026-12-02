@@ -189,6 +189,31 @@ describe("authenticated workspace layout", () => {
     expect(replace).not.toHaveBeenCalled();
   });
 
+  it("reloads the complete bounded financial deep link without retaining the old workspace", async () => {
+    pathname = "/app/groups/view/expenses/detail";
+    const route = `${pathname}?id=30000000-0000-4000-8000-000000000001&expenseKey=40000000-0000-4000-8000-000000000001&maxRevision=0000000000000001#revision-1`;
+    window.history.replaceState({}, "", route);
+    function Draft() {
+      const [draft, setDraft] = useState("");
+      return <input aria-label="Workspace draft" value={draft} onChange={(event) => setDraft(event.target.value)} />;
+    }
+    const runtime = createIdentityRuntime({ fetchImpl: withDirectory(vi.fn()) });
+    runtime.session.accept(authenticationResponse("current"));
+    mount(runtime, <Draft />);
+    const old = screen.getByRole("textbox", { name: "Workspace draft" });
+    fireEvent.change(old, { target: { value: "Private unsaved draft" } });
+    await act(async () => runtime.session.markContextChanged());
+    expect(old).not.toBeInTheDocument();
+    const reload = screen.getByRole("button", { name: "Reload page" });
+    // jsdom reports the native reload attempt but cannot perform document navigation.
+    fireEvent.click(reload);
+    expect(window.location.pathname + window.location.search + window.location.hash).toBe(route);
+    expect(replace).not.toHaveBeenCalled();
+    expect(screen.queryByRole("textbox", { name: "Workspace draft" })).not.toBeInTheDocument();
+    await act(async () => runtime.session.accept(authenticationResponse("replacement", undefined, SESSION_TWO)));
+    expect(screen.getByRole("textbox", { name: "Workspace draft" })).toHaveValue("");
+  });
+
   it("redirects after shared HTTP recovery confirms an expired bearer cannot refresh", async () => {
     const fetchImpl = vi.fn(async (path: RequestInfo | URL) => {
       if (String(path).endsWith("/csrf")) return jsonResponse({ token: "csrf" });

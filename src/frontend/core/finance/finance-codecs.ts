@@ -4,8 +4,8 @@ import { Money, parseInteger } from './money.ts';
 import { ExpenseAmount } from './expense-amount.ts';
 import { calculateSplit } from './splitting.ts';
 import { validateExpenseMetadata } from './metadata-validation.ts';
-import type { Allocation, ActorList, ActorRef, BalanceView, ExpenseDetail, ExpenseInput, ExpenseList, ExpenseMutationResult,
-    ExpenseSummary, FinancialReadContext, FinancialState, JournalEntry, JournalView, Snapshot } from './models/index.ts';
+import type { Allocation, ActorList, ActorRef, BalanceView, ExpenseDetail, ExpenseInput, ExpenseList, EntityMutationResult,
+    ChangeMetadata, EntityHistorySelection, Settlement, SettlementDetail, SettlementList, ExpenseSummary, FinancialReadContext, FinancialState, JournalEntry, JournalView, Snapshot, LifecycleInput, SettlementInput } from './models/index.ts';
 
 // Decode the wire representation and correlate the response; the provider owns business invariants.
 function requireThat(condition: unknown, message: string): asserts condition {
@@ -37,6 +37,11 @@ function expenseAmount(value: unknown): ExpenseAmount {
     requireThat(typeof value === 'number' && Number.isSafeInteger(value), 'Expected safe integer expense amount');
     return new ExpenseAmount(BigInt(value));
 }
+function positiveAmount(value: unknown): ExpenseAmount {
+    const amount = expenseAmount(value);
+    requireThat(amount.amountMinor > BigInt(0), 'Expected positive amount');
+    return amount;
+}
 function state(value: unknown): FinancialState { return oneOf(value, ['open', 'closed', 'archived']); }
 function snapshot(value: Record<string, unknown>, context: FinancialReadContext): Snapshot {
     const groupId = uuid(value.groupId);
@@ -58,12 +63,12 @@ function allocation(value: unknown): Allocation {
 }
 function expense(value: unknown): ExpenseSummary {
     const v = record(value);
-    const revision = FinancialRevision.parse(v.revision, true);
+    const change = changeMetadata(v.change);
     requireThat(typeof v.participantCount === 'number' && Number.isSafeInteger(v.participantCount), 'Invalid participant count');
     const name = text(v.name);
     const description = v.description === null ? null : text(v.description);
-    return { key: uuid(v.key), revision, payerId: uuid(v.payerId), name, description,
-        total: expenseAmount(v.totalAmountMinor), splitStrategy: oneOf(v.splitStrategy, ['equal', 'fixed']), participantCount: v.participantCount };
+    return { key: uuid(v.key), change, payerId: uuid(v.payerId), name, description,
+        total: positiveAmount(v.totalAmountMinor), splitStrategy: oneOf(v.splitStrategy, ['equal', 'fixed']), participantCount: v.participantCount };
 }
 /** Convert malformed successful responses to the shared transport's unavailable-result class. */
 export function decode<T>(value: unknown, decoder: (value: Record<string, unknown>) => T): T {
@@ -105,7 +110,7 @@ export function decodeBalances(value: unknown, context: FinancialReadContext): B
 }
 // Date.parse alone accepts normalized impossible dates and offset-free local times.
 function isInstant(value: string): boolean {
-    const match = /^(\d{4})-(\d{2})-(\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-]\d{2}:[0-5]\d)$/.exec(value);
+    const match = /^(\d{4})-(\d{2})-(\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?Z$/.exec(value);
     if (!match || !Number.isFinite(Date.parse(value))) return false;
     const year = Number(match[1]);
     const month = Number(match[2]);
@@ -114,27 +119,59 @@ function isInstant(value: string): boolean {
     const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
     return month >= 1 && month <= 12 && day >= 1 && day <= days[month - 1];
 }
-function journalEntry(value: unknown): JournalEntry {
+function changeMetadata(value: unknown): ChangeMetadata {
     const v = record(value);
     const revision = FinancialRevision.parse(v.revision, true);
     const createdAt = text(v.createdAt);
-    requireThat(isInstant(createdAt), 'Invalid journal instant');
-    const base = { revision, actorId: uuid(v.actorId), createdAt };
+    requireThat(isInstant(createdAt), 'Invalid change instant');
+    return { revision, actorId: uuid(v.actorId), createdAt };
+}
+function settlementPayload(value: unknown) {
+    const v = record(value);
+    return { key: uuid(v.key), senderId: uuid(v.senderId), recipientId: uuid(v.recipientId), amount: positiveAmount(v.amountMinor) };
+}
+function settlement(value: unknown): Settlement {
+    const v = record(value);
+    return { ...settlementPayload(v), change: changeMetadata(v.change) };
+}
+export function decodeSettlements(value: unknown, context: FinancialReadContext): SettlementList {
+    return decode(value, v => ({ ...snapshot(v, context), items: list(v.items, settlement), actors: actors(v.actors) }));
+}
+export function decodeSettlement(value: unknown, context: FinancialReadContext, key: string): SettlementDetail {
+    return decode(value, v => {
+        const head = snapshot(v, context);
+        const item = settlement(v.settlement);
+        requireThat(item.key === key, 'Unexpected settlement key');
+        return { ...head, settlement: item, actors: actors(v.actors) };
+    });
+}
+function journalEntry(value: unknown): JournalEntry {
+    const v = record(value);
+    const base = changeMetadata(v);
     switch (v.subject) {
-        case 'expense': return { ...base, subject: 'expense', kind: oneOf(v.kind, ['create', 'update', 'delete']),
-            expenseKey: uuid(v.expenseKey), expenseName: text(v.expenseName) };
+        case 'expense': {
+            const expense = record(v.expense);
+            return { ...base, subject: 'expense', kind: oneOf(v.kind, ['create', 'update', 'delete']),
+                expense: { key: uuid(expense.key), name: text(expense.name), payerId: uuid(expense.payerId), total: positiveAmount(expense.totalAmountMinor) } };
+        }
+        case 'settlement': return { ...base, subject: 'settlement', kind: oneOf(v.kind, ['create', 'update', 'delete']), settlement: settlementPayload(v.settlement) };
         case 'group': return { ...base, subject: 'group', kind: oneOf(v.kind, ['update']), newState: state(v.newState) };
         default: throw new RangeError('Unknown journal subject');
     }
 }
-export function decodeHistory(value: unknown, context: FinancialReadContext): JournalView {
+export function decodeHistory(value: unknown, context: FinancialReadContext, selection?: EntityHistorySelection): JournalView {
     return decode(value, v => {
         const head = snapshot(v, context);
         const items = list(v.items, journalEntry);
+        if (selection) {
+            requireThat(items.length > 0 && items.every(entry => entry.revision.compareTo(head.revision) <= 0 && (
+                entry.subject === 'expense' && selection.subject === 'expense' && entry.expense.key === selection.key ||
+                entry.subject === 'settlement' && selection.subject === 'settlement' && entry.settlement.key === selection.key)), 'Unexpected entity history');
+        }
         return { ...head, items };
     });
 }
-export function decodeMutation(value: unknown, groupId: string, key?: string, expected?: FinancialRevision): ExpenseMutationResult {
+export function decodeMutation(value: unknown, groupId: string, key?: string, expected?: FinancialRevision): EntityMutationResult {
     return decode(value, v => {
         const result = { groupId: uuid(v.groupId), key: uuid(v.key), revision: FinancialRevision.parse(v.revision, true) };
         requireThat(result.groupId === groupId && (key === undefined || key === result.key), 'Unexpected mutation identity');
@@ -151,4 +188,25 @@ export function encodeExpense(input: ExpenseInput) {
     return input.split.strategy === 'equal'
         ? { ...base, splitStrategy: 'equal' as const, participantIds: [...input.participantIds] }
         : { ...base, splitStrategy: 'fixed' as const, allocations: result.allocations.map(a => ({ participantId: a.participantId, amountMinor: Number(a.amount.amountMinor) })) };
+}
+
+export function decodeLifecycle(value: unknown, groupId: string, input: LifecycleInput): Snapshot {
+    return decode(value, v => {
+        const result = snapshot(v, { groupId, maxRevision: input.expectedRevision.successor() });
+        requireThat(result.state === input.newState, 'Unexpected lifecycle state');
+        return result;
+    });
+}
+
+export function encodeSettlementAmount(amount: Money): number {
+    if (amount.amountMinor <= BigInt(0) || !ExpenseAmount.tryFromMoney(amount)) {
+        throw new ApiError({ status: 400, code: 'validation_failed', title: 'Invalid settlement amount', detail: 'Expected a positive bounded EUR amount.' });
+    }
+    return Number(amount.amountMinor);
+}
+export function encodeSettlement(input: SettlementInput) {
+    if (!isCanonicalUuid(input.senderId) || !isCanonicalUuid(input.recipientId) || input.senderId === input.recipientId) {
+        throw new ApiError({ status: 400, code: 'validation_failed', title: 'Invalid settlement parties', detail: 'Expected two distinct canonical actor IDs.' });
+    }
+    return { senderId: input.senderId, recipientId: input.recipientId, amountMinor: encodeSettlementAmount(input.amount) };
 }

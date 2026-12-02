@@ -1,13 +1,37 @@
 @use "@/styles/breakpoints";
 
-.navigation {
+.navigationBar {
+  container-type: inline-size;
+  min-width: 0;
   border-bottom: 1px solid var(--sw-border);
-  padding-bottom: 0;
-
-  > * {
-    width: auto;
-  }
 }
+
+.navigationRow {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-sm);
+  min-width: 0;
+}
+
+.navigation {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.navigationStatus { flex: 0 0 auto; min-width: 0; max-width: 100%; }
+
+@container (max-width: 40rem) {
+  .navigationRow { flex-direction: column; align-items: stretch; gap: 0.25rem; }
+  .navigationStatus { order: -1; align-self: flex-start; }
+}
+
+.historyControls { flex-shrink: 0; }
+.historyNarrative { min-width: 0; flex: 1 1 16rem; overflow-wrap: anywhere; }
+.historyAmount { margin-inline-start: auto; text-align: end; font-variant-numeric: tabular-nums; max-width: 100%; overflow-wrap: anywhere; }
 
 .wrap {
   min-width: 0;
@@ -41,7 +65,7 @@
 
 .participantPill {
   flex: 0 0 auto;
-  width: min-content;
+  width: max-content;
   max-width: 26rem;
   height: auto;
   min-height: var(--pill-height);
@@ -56,9 +80,10 @@
 }
 
 .shareInput {
-  flex: 1 1 9rem;
-  min-width: 0;
-  max-width: 15rem;
+  flex: 0 1 10rem;
+  min-width: min(100%, 10rem);
+  max-width: 10rem;
+  margin-inline-start: auto;
 }
 
 .wizardSteps {
@@ -135,11 +160,20 @@
   --record-header-end: 1rem;
 }
 .ledger .ledgerRow {
+  position: relative;
+  isolation: isolate;
   row-gap: 0.5rem;
   padding-block: 0.75rem;
   align-items: start;
 }
-.ledgerName { grid-column: 1; grid-row: 1; }
+.ledgerName { grid-column: 1; grid-row: 1; min-width: 0; }
+// Stretch the real link over the record; identity previews remain independent
+// focus/touch targets above it instead of interactive descendants of a link.
+.ledgerLink { color: inherit; text-decoration: none; min-width: 0; }
+.ledgerLink::after { content: ''; position: absolute; inset: 0; z-index: 0; }
+.ledgerLink:focus-visible { outline: none; }
+.ledgerLink:focus-visible::after { outline: 2px solid var(--sw-accent); outline-offset: -2px; }
+.ledgerRow [data-identity-reference] { position: relative; z-index: 1; }
 .ledgerAmount { grid-column: 2; grid-row: 1 / 3; align-self: center; text-align: end; }
 .ledgerHeader .ledgerAmount { grid-row: 1; }
 .ledgerMetadata {
@@ -214,7 +248,8 @@
   font-size: var(--mantine-font-size-sm);
   text-decoration: none;
   border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 .navigationLink:hover { background: var(--sw-interactive-hover); color: var(--sw-ink); }
 .navigationLink[aria-current='page'] { color: var(--sw-ink); border-bottom-color: var(--sw-accent); font-weight: 600; }

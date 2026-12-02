@@ -19,7 +19,7 @@ function confirmationOf(action: MembershipAction) {
 export function MemberActionConfirmation({ action, own, profile, secondaryId, pending, onConfirm, onCancel }: { action: MembershipAction; own: boolean; profile?: ProfileResolution; secondaryId?: string; pending: boolean; onConfirm: () => void; onCancel: () => void }) {
   const confirmation = confirmationOf(action);
   return <ConfirmationDialog title={confirmation.title} confirmLabel={confirmation.label} danger={confirmation.danger} pending={pending} onConfirm={onConfirm} onCancel={onCancel}>
-    <UserIdentity userId={action.member.userId} profile={profile} secondaryId={secondaryId} own={own} wrapName />
+    <UserIdentity userId={action.member.userId} profile={profile} own={own} wrapName secondaryId={secondaryId} />
     <Text size="sm">{confirmation.message}</Text>
   </ConfirmationDialog>;
 }

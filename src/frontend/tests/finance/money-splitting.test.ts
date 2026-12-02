@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { Currency, EUR, Money, parseInteger } from '@/core/finance/money';
+import { parseAmount } from '@/app/(app)/app/groups/view/_components/amount-input';
 import { ExpenseAmount, MAX_EXPENSE_MINOR } from '@/core/finance/expense-amount';
 import { FinancialRevision, isCanonicalUuid } from '@/core/finance/identifiers';
 import { calculateSplit } from '@/core/finance/splitting';
@@ -31,6 +32,12 @@ function execute(v: Vector): SplitResult {
     return calculateSplit(total, v.participantIds, { strategy: 'fixed', allocations });
 }
 describe('exact money', () => {
+    it('accepts properly grouped financial inputs without relaxing the wire or amount bounds', () => {
+        expect(parseAmount('21,474,836.47', true)?.amountMinor).toBe(MAX_EXPENSE_MINOR);
+        expect(parseAmount('1,234.5')?.amountMinor).toBe(BigInt(123450));
+        expect(parseAmount('0')?.amountMinor).toBe(BigInt(0));
+        for (const invalid of ['21,474,836.48', '1,00', '1,,000', '1.234,56', '1,234.567', '1,234\n', '-1,234', '1e3']) expect(parseAmount(invalid)).toBeNull();
+    });
     it('formats all minor digits and sign without floating-point rounding', () => {
         expect(new Money(BigInt(-1)).toString()).toBe('-€0.01');
         expect(new Money(BigInt(0)).toString()).toBe('€0.00');

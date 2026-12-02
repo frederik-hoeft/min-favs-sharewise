@@ -1,4 +1,5 @@
 'use client';
+import { parseAmount } from '../amount-input';
 import { Alert, Button, Card, Group, Select, Stack, Stepper, Text, Textarea, TextInput, Title } from '@mantine/core';
 import { useEffect, useState, type ReactNode } from 'react';
 import type { ActorRef, ExpenseDetail, ExpenseInput } from '@/core/finance/models';
@@ -11,7 +12,7 @@ import { useGroupWorkspace, useGroupDraftGuard } from '../../../_components/grou
 import { EqualSplitEditor, FixedSplitEditor, SplitTotals } from './SplitEditors';
 import { ParticipantPicker } from './ParticipantPicker';
 import { FinanceAllocationList } from '../FinanceAllocationList';
-import { changeParticipants, eligibleParticipants, errorStep, parseAmount, previewDraft, validateDraft, type DraftErrors, type ExpenseDraft } from './expense-draft';
+import { changeParticipants, eligibleParticipants, errorStep, previewDraft, validateDraft, type DraftErrors, type ExpenseDraft } from './expense-draft';
 import styles from '../finance.module.scss';
 
 export interface ExpenseFormProps {
@@ -79,7 +80,7 @@ export function ExpenseForm({ title, submitLabel, initial, actors, payer, preced
     const metadataLocked = busy || step === 2;
     const primaryDisabled = busy || blocked || (step > 0 && !preview);
     return <Stack gap="md">
-        <Group justify="space-between" align="center" gap="sm"><Title order={2} size="h3">{title}</Title><Group gap="xs" wrap="nowrap" className={styles.formPayer}><Text c="dimmed" size="sm" className={styles.payerLabel}>Paid by</Text><FinanceIdentity userId={payer} identities={identities} /></Group></Group>
+        <Group justify="space-between" align="center" gap="sm"><Title order={2} size="h3">{title}</Title><Group gap="xs" wrap="nowrap" className={styles.formPayer}><Text c="dimmed" size="sm" className={styles.payerLabel}>Paid by</Text><FinanceIdentity userId={payer} identities={identities} distinguish /></Group></Group>
         {recovery}
         <form className={styles.expenseFormLayout} noValidate onSubmit={event => event.preventDefault()} aria-busy={busy}>
             <Stack gap="md">
@@ -88,7 +89,7 @@ export function ExpenseForm({ title, submitLabel, initial, actors, payer, preced
                     <Stack gap="md">
                         <div className={styles.expenseFields}>
                             <TextInput id="expense-name" label="Name" required value={draft.name} readOnly={metadataLocked} error={errors.name} autoComplete="off" onChange={e => update({ ...draft, name: e.currentTarget.value })} />
-                            <TextInput id="expense-total" label={`Total amount (${EUR.code})`} placeholder="0.00" aria-description="Use digits and a decimal point, without grouping." inputMode="decimal" rightSection={EUR.symbol} rightSectionPointerEvents="none" required value={draft.total} readOnly={busy || step !== 0} error={errors.total} onChange={e => update({ ...draft, total: e.currentTarget.value })} />
+                            <TextInput id="expense-total" label={`Total amount (${EUR.code})`} placeholder="0.00" aria-description="Use digits, a decimal point and optional comma thousands separators." inputMode="decimal" rightSection={EUR.symbol} rightSectionPointerEvents="none" required value={draft.total} readOnly={busy || step !== 0} error={errors.total} onChange={e => update({ ...draft, total: e.currentTarget.value })} />
                         </div>
                         <Textarea id="expense-description" label="Note" description={`Optional. ${codePointCount(stripJavaWhitespace(draft.description))} of ${EXPENSE_DESCRIPTION_MAX_CODE_POINTS} characters.`} autosize minRows={2} maxRows={12} classNames={{ input: styles.expenseNoteInput }} value={draft.description} readOnly={metadataLocked} error={errors.description} onChange={e => update({ ...draft, description: e.currentTarget.value })} />
                     </Stack>
@@ -109,7 +110,7 @@ export function ExpenseForm({ title, submitLabel, initial, actors, payer, preced
                             {errors.split && <Alert id="expense-split-error" tabIndex={-1} role="alert" color="red">{errors.split}</Alert>}
                         </Stack> : <Stack gap="sm">
                             <Group justify="space-between"><Text c="dimmed">Split strategy</Text><Text fw={600}>{draft.strategy === 'equal' ? 'Equal split' : 'Fixed amounts'}</Text></Group>
-                            {preview && <><FinanceAllocationList label="Allocation preview" allocations={preview.allocations} actors={actors} identities={identities} /><SplitTotals total={preview.input.total} allocated={sumAllocations(preview.allocations, preview.input.total.currency)} /></>}
+                            {preview && <><FinanceAllocationList distinguish label="Allocation preview" allocations={preview.allocations} actors={actors} identities={identities} /><SplitTotals total={preview.input.total} allocated={sumAllocations(preview.allocations, preview.input.total.currency)} /></>}
                             <Text size="sm" c="dimmed">Review the expense before submitting. The committed allocations are confirmed by Finance.</Text>
                         </Stack>}
                         <Group justify="space-between" wrap="wrap" gap="xs">

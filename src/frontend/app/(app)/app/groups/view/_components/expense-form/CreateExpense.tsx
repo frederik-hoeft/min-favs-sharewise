@@ -1,4 +1,5 @@
 'use client';
+import { writeEligibility } from '@/core/finance/financial-capabilities';
 import { assertUniqueBy } from '@/lib/collections';
 import { Alert, Button, Card, Group, Stack, Text, Title } from '@mantine/core';
 import { useRouter } from 'next/navigation';
@@ -9,10 +10,10 @@ import type { ActorList, ExpenseInput, ExpenseList } from '@/core/finance/models
 import { groupViewHref } from '@/lib/navigation/group-routes';
 import { useGroupAdmissionRevalidation } from '../../../_components/group-workspace-context';
 import { useFinanceCaller, useFinancialReadContext } from '../finance-context';
-import { FinanceFailure, FinanceLoading, WriteEligibilityNotice, writeEligibility } from '../FinanceResourceState';
+import { FinanceFailure, FinanceLoading, WriteEligibilityNotice } from '../FinanceResourceState';
 import { useFinanceResource } from '../use-finance-resource';
 import { ExpenseForm } from './ExpenseForm';
-import { useExpenseWrite } from '../use-expense-write';
+import { useFinancialEntityWrite } from '../use-financial-entity-write';
 import { newDraft, serverDraftErrors, type DraftErrors, type ExpenseDraft } from './expense-draft';
 import styles from '../finance.module.scss';
 
@@ -41,7 +42,7 @@ function CreateExpenseOwner({ initialActors, payer }: { initialActors: ActorList
     const [errors, setErrors] = useState<DraftErrors>();
     const [recovery, setRecovery] = useState<Recovery>();
     const [denied, setDenied] = useState(false);
-    const write = useExpenseWrite();
+    const write = useFinancialEntityWrite('expense');
     const { completed, navigating, operation } = write;
     const eligibility = writeEligibility(context, actors.state, actors.items, payer);
     function terminalDenial() { setDenied(true); setRecovery(undefined); revalidate(); }
@@ -85,7 +86,7 @@ function CreateExpenseOwner({ initialActors, payer }: { initialActors: ActorList
         <WriteEligibilityNotice eligibility={eligibility} onRetry={() => reload(recovery?.kind ?? 'eligibility')} />
         {recovery && <Alert role="alert" title={recovery.kind === 'unknown' ? 'Creation outcome unknown' : 'Financial eligibility changed'} variant="light"><Stack gap="sm" align="flex-start">
             <Text size="sm">{recovery.message}</Text>
-            {!recovery.ledger ? <Button type="button" variant="light" loading={operation.pending === 'reload'} onClick={() => reload(recovery.kind)}>Refresh {recovery.kind === 'unknown' ? 'ledger' : 'financial actors'}</Button> : <>
+            {!recovery.ledger ? <Button type="button" variant="default" loading={operation.pending === 'reload'} onClick={() => reload(recovery.kind)}>Refresh {recovery.kind === 'unknown' ? 'ledger' : 'financial actors'}</Button> : <>
                 <Card padding="sm" w="100%"><Stack gap="xs"><Text fw={600}>Current expenses · revision {recovery.ledger.revision.toDecimalString()}</Text>
                     {recovery.ledger.items.length === 0 ? <Text size="sm">No expenses recorded.</Text> : recovery.ledger.items.map(item => <Group key={item.key} justify="space-between" wrap="wrap"><Text size="sm" className={styles.wrap}>{item.name}</Text><Text size="sm" fw={600}>{item.total.toString()}</Text></Group>)}</Stack></Card>
                 <Button type="button" variant="outline" disabled={eligibility !== 'eligible'} onClick={() => { if (window.confirm('The previous request may have committed. Continue editing and allow a new expense submission?')) setRecovery(undefined); }}>Continue editing after review</Button>
