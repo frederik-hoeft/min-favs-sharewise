@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import de.hsh.favs.sharewise.finance.internal.accounting.Allocation;
 import de.hsh.favs.sharewise.finance.internal.accounting.ExpenseAmount;
 import de.hsh.favs.sharewise.finance.internal.actor.FinancialActor;
 import de.hsh.favs.sharewise.finance.internal.actor.MembershipState;
@@ -16,7 +17,6 @@ import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupState;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupStore;
 import de.hsh.favs.sharewise.finance.internal.history.ChangeKind;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseChange;
-import de.hsh.favs.sharewise.finance.internal.history.ExpenseShare;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
 import de.hsh.favs.sharewise.finance.internal.history.FinancialHistoryStore;
 import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
@@ -33,6 +33,7 @@ import de.hsh.favs.sharewise.testsupport.postgres.JooqStatementCapture.Captured;
 import de.hsh.favs.sharewise.testsupport.postgres.ProductionEntityScanConfiguration;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.BiFunction;
@@ -79,6 +80,40 @@ class JooqFinancialHistoryStoreE2E extends E2ETestBase {
                 return TransactionOutcome.commit(null);
             });
             assertEquals(new Committed(1, 1, 2, 1), committed(fixture, group.id()));
+        }, ProductionEntityScanConfiguration.class, JooqStatementCapture.CaptureConfiguration.class);
+    }
+
+    @Test
+    void allocationsAreWrittenInBoundedStatements() {
+        runTest(fixture -> {
+            JooqStatementCapture capture = fixture.context().getBean(JooqStatementCapture.class);
+            Seeded group = seed(fixture);
+            int count = JooqFinancialHistoryStore.ALLOCATION_ROWS_PER_STATEMENT + 1;
+            List<UUID> participants = new ArrayList<>();
+            IntegrationTestContext.seedCommitted(fixture.database(), connection -> participants.addAll(
+                    DSL.using(connection, SQLDialect.POSTGRES).fetch("""
+                            insert into finance.actors (group_id, user_id, deleted, upstream_revision)
+                            select ?::uuid, gen_random_uuid(), false, 1 from generate_series(1, ?::int)
+                            returning user_id""", group.id(), count).getValues(0, UUID.class)));
+            List<Allocation> shares = participants.stream().map(participant -> share(participant, 1)).toList();
+            inSegment(fixture, (stores, db) -> {
+                FinancialGroup advanced = advance(stores, group);
+                ExpenseVersion version = new ExpenseVersion(group.id(), UUID.randomUUID(), advanced.currentRevision(),
+                        group.payer(), "Festival", null, new ExpenseAmount(count), SplitStrategy.EQUAL, false, shares);
+                Captured<Void> append = capture.run(() -> {
+                    stores.history().append(advanced, group.payer(), new ExpenseChange(version, ChangeKind.CREATE));
+                    return null;
+                });
+                List<String> sql = append.sql();
+                assertEquals(5, sql.size(), "One allocation insert per started block of rows");
+                assertTrue(sql.get(0).startsWith("select "), sql::toString);
+                assertTrue(sql.get(1).startsWith("insert into \"finance\".\"expenses\""), sql::toString);
+                assertTrue(sql.get(2).startsWith("insert into \"finance\".\"allocations\""), sql::toString);
+                assertTrue(sql.get(3).startsWith("insert into \"finance\".\"allocations\""), sql::toString);
+                assertTrue(sql.get(4).startsWith("insert into \"finance\".\"change_records\""), sql::toString);
+                return TransactionOutcome.commit(null);
+            });
+            assertEquals(new Committed(1, 1, count, 1), committed(fixture, group.id()));
         }, ProductionEntityScanConfiguration.class, JooqStatementCapture.CaptureConfiguration.class);
     }
 
@@ -192,13 +227,14 @@ class JooqFinancialHistoryStoreE2E extends E2ETestBase {
                 List.of(share(group.payer(), 5), share(group.participant(), 5)));
     }
 
-    private static ExpenseShare share(UUID participant, int amount) {
-        return new ExpenseShare(participant, new ExpenseAmount(amount));
+    private static Allocation share(UUID participant, int amount) {
+        return new Allocation(participant, new ExpenseAmount(amount));
     }
 
     private static void assertHistoryStatements(List<String> statements) {
         assertEquals(4, statements.size(), statements::toString);
         assertTrue(statements.get(0).startsWith("select "), statements::toString);
+        assertTrue(statements.get(0).contains("from \"finance\".\"groups\""), statements::toString);
         assertTrue(statements.get(0).contains("from \"finance\".\"expenses\""), statements::toString);
         assertTrue(statements.get(1).startsWith("insert into \"finance\".\"expenses\""), statements::toString);
         assertTrue(statements.get(2).startsWith("insert into \"finance\".\"allocations\""), statements::toString);

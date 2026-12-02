@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import de.hsh.favs.sharewise.finance.internal.accounting.Allocation;
 import de.hsh.favs.sharewise.finance.internal.accounting.ExpenseAmount;
 import de.hsh.favs.sharewise.finance.internal.actor.FinancialActor;
 import de.hsh.favs.sharewise.finance.internal.actor.FinancialActorStore;
@@ -19,7 +20,6 @@ import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupStore;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
 import de.hsh.favs.sharewise.finance.internal.history.ChangeKind;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseChange;
-import de.hsh.favs.sharewise.finance.internal.history.ExpenseShare;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
 import de.hsh.favs.sharewise.finance.internal.history.FinancialHistoryStore;
 import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
@@ -144,7 +144,7 @@ class JooqFinancialHistoryStoreIT extends IntegrationTestBase {
             assertLifecycleRejected(() -> history.append(r2, payer, new ExpenseChange(live(r2, unknown, payer),
                     ChangeKind.UPDATE)));
             assertLifecycleRejected(() -> history.append(r2, payer, new ExpenseChange(
-                    live(r2, unknown, payer).tombstoneAt(r2.currentRevision()), ChangeKind.DELETE)));
+                    deleted(r2, unknown, payer), ChangeKind.DELETE)));
             assertHistorySize(db, root.id(), 1);
 
             history.append(r2, payer, new ExpenseChange(created.tombstoneAt(r2.currentRevision()), ChangeKind.DELETE));
@@ -187,6 +187,27 @@ class JooqFinancialHistoryStoreIT extends IntegrationTestBase {
     }
 
     @Test
+    void rejectsAFabricatedSnapshotWhoseRevisionTheRootHasNotAllocated() {
+        runServiceTest(FinancialHistoryStore.class, (history, scope) -> inSegment(scope, db -> {
+            FinancialGroup root = openRoot(scope);
+            UUID payer = actor(scope, root.id());
+            // Skips advanceRevision: the root stays at revision 0 while the snapshot claims revision 1.
+            FinancialGroup fabricated = new FinancialGroup(root.id(), root.state(), root.currentRevision().next());
+            ExpenseChange change = new ExpenseChange(live(fabricated, history.newExpenseKey(), payer), ChangeKind.CREATE);
+            assertTranslated(IllegalArgumentException.class, () -> history.append(fabricated, payer, change));
+            assertHistorySize(db, root.id(), 0);
+            FinancialGroup advanced = advance(scope, root);
+            FinancialGroup ahead = new FinancialGroup(root.id(), root.state(), advanced.currentRevision().next());
+            ExpenseChange aheadChange = new ExpenseChange(live(ahead, history.newExpenseKey(), payer), ChangeKind.CREATE);
+            assertTranslated(IllegalArgumentException.class, () -> history.append(ahead, payer, aheadChange));
+            assertHistorySize(db, root.id(), 0);
+            history.append(advanced, payer, new ExpenseChange(live(advanced, history.newExpenseKey(), payer),
+                    ChangeKind.CREATE));
+            assertHistorySize(db, root.id(), 1);
+        }));
+    }
+
+    @Test
     void writesSharesBeyondTheBindParameterLimitOfOneStatement() {
         runServiceTest(FinancialHistoryStore.class, (history, scope) -> inSegment(scope, db -> {
             FinancialGroup root = openRoot(scope);
@@ -196,7 +217,7 @@ class JooqFinancialHistoryStoreIT extends IntegrationTestBase {
                     insert into finance.actors (group_id, user_id, deleted, upstream_revision)
                     select ?::uuid, gen_random_uuid(), false, 1 from generate_series(1, ?::int)
                     returning user_id""", root.id(), count).getValues(0, UUID.class);
-            List<ExpenseShare> shares = new ArrayList<>(count);
+            List<Allocation> shares = new ArrayList<>(count);
             for (UUID participant : participants) {
                 shares.add(share(participant, 1));
             }
@@ -254,8 +275,13 @@ class JooqFinancialHistoryStoreIT extends IntegrationTestBase {
                 new ExpenseAmount(1), SplitStrategy.EQUAL, false, List.of(share(payer, 1)));
     }
 
-    private static ExpenseShare share(UUID participant, int amount) {
-        return new ExpenseShare(participant, new ExpenseAmount(amount));
+    private static ExpenseVersion deleted(FinancialGroup advanced, UUID key, UUID payer) {
+        return new ExpenseVersion(advanced.id(), key, advanced.currentRevision(), payer, "Pizza", null,
+                new ExpenseAmount(1), SplitStrategy.EQUAL, true, List.of(share(payer, 1)));
+    }
+
+    private static Allocation share(UUID participant, int amount) {
+        return new Allocation(participant, new ExpenseAmount(amount));
     }
 
     private static FinancialGroup openRoot(IntegrationTestScope scope) {

@@ -39,13 +39,15 @@ public interface FinancialHistoryStore {
     /**
      * Append one change at the revision just allocated for it, together with its single journal entry
      * recorded for {@code actorId}. {@code advanced} must be the snapshot returned by
-     * {@code advanceRevision} in this segment; the change's group and revision must match it.
+     * {@code advanceRevision} in this segment; the change's group and revision must match it, and the
+     * stored root must still be at that revision, so history is never written at a coordinate the
+     * root has not allocated. The store does not verify the lock itself.
      *
      * <p>For an {@link ExpenseChange}, one call persists the complete version, all its shares and
      * the journal entry, or fails. The store also enforces the key lifecycle under the caller's root
      * lock: {@code CREATE} requires that the key has no version yet, while {@code UPDATE} and
      * {@code DELETE} require that its latest version is live and older. A violated precondition throws
-     * {@code IllegalArgumentException} (mismatched snapshot) or {@code IllegalStateException} (key
+     * {@code IllegalArgumentException} (mismatched snapshot or root revision) or {@code IllegalStateException} (key
      * lifecycle) before anything is written; a database failure after a partial write leaves the
      * segment for the caller to roll back.
      */

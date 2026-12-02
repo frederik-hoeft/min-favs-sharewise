@@ -1,5 +1,6 @@
 package de.hsh.favs.sharewise.finance.internal.history;
 
+import de.hsh.favs.sharewise.finance.internal.accounting.Allocation;
 import de.hsh.favs.sharewise.finance.internal.accounting.ExpenseAmount;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
 import java.util.ArrayList;
@@ -22,9 +23,9 @@ import java.util.UUID;
  */
 public record ExpenseVersion(UUID groupId, UUID key, FinancialRevision revision, UUID payerId, String name,
         String description, ExpenseAmount total, SplitStrategy splitStrategy, boolean deleted,
-        List<ExpenseShare> shares) {
+        List<Allocation> shares) {
 
-    private static final Comparator<ExpenseShare> BY_PARTICIPANT = Comparator.comparing(ExpenseShare::participantId);
+    private static final Comparator<Allocation> BY_PARTICIPANT = Comparator.comparing(Allocation::participantId);
 
     public ExpenseVersion {
         Objects.requireNonNull(groupId, "groupId");
@@ -42,29 +43,33 @@ public record ExpenseVersion(UUID groupId, UUID key, FinancialRevision revision,
 
     /**
      * The terminal deleted version at the given revision: a complete copy of this live version,
-     * including payer, texts, total and shares, marked as deleted.
+     * including payer, texts, total and shares, marked as deleted. The deletion revision must be
+     * greater than this version's revision.
      */
     public ExpenseVersion tombstoneAt(FinancialRevision deletionRevision) {
         if (deleted) {
             throw new IllegalStateException("Expense version is already deleted: " + key);
         }
+        if (Objects.requireNonNull(deletionRevision, "deletionRevision").compareTo(revision) <= 0) {
+            throw new IllegalArgumentException("Deletion revision must follow revision " + revision.value());
+        }
         return new ExpenseVersion(groupId, key, deletionRevision, payerId, name, description, total, splitStrategy,
                 true, shares);
     }
 
-    private static List<ExpenseShare> canonicalShares(List<ExpenseShare> shares, ExpenseAmount total) {
+    private static List<Allocation> canonicalShares(List<Allocation> shares, ExpenseAmount total) {
         Objects.requireNonNull(shares, "shares");
         if (shares.isEmpty()) {
             throw new IllegalArgumentException("Expense version needs at least one share");
         }
-        List<ExpenseShare> sorted = new ArrayList<>(shares.size());
-        for (ExpenseShare share : shares) {
+        List<Allocation> sorted = new ArrayList<>(shares.size());
+        for (Allocation share : shares) {
             sorted.add(Objects.requireNonNull(share, "share"));
         }
         sorted.sort(BY_PARTICIPANT);
         long sum = 0;
         for (int index = 0; index < sorted.size(); index++) {
-            ExpenseShare share = sorted.get(index);
+            Allocation share = sorted.get(index);
             if (index > 0 && sorted.get(index - 1).participantId().equals(share.participantId())) {
                 throw new IllegalArgumentException("Duplicate expense participant: " + share.participantId());
             }

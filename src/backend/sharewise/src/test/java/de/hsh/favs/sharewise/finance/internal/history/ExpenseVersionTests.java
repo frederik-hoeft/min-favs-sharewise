@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import de.hsh.favs.sharewise.finance.internal.accounting.Allocation;
 import de.hsh.favs.sharewise.finance.internal.accounting.ExpenseAmount;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
 import java.util.ArrayList;
@@ -25,9 +26,9 @@ class ExpenseVersionTests {
 
     @Test
     void keepsSharesInCanonicalParticipantOrderAndImmutable() {
-        List<ExpenseShare> input = new ArrayList<>(List.of(share(THIRD, 0), share(FIRST, 7), share(SECOND, 3)));
+        List<Allocation> input = new ArrayList<>(List.of(share(THIRD, 0), share(FIRST, 7), share(SECOND, 3)));
         ExpenseVersion version = version(10, false, input);
-        List<ExpenseShare> canonical = List.of(share(FIRST, 7), share(SECOND, 3), share(THIRD, 0));
+        List<Allocation> canonical = List.of(share(FIRST, 7), share(SECOND, 3), share(THIRD, 0));
         assertEquals(canonical, version.shares());
         assertEquals(version, version(10, false, List.of(share(SECOND, 3), share(THIRD, 0), share(FIRST, 7))));
         input.clear();
@@ -38,10 +39,10 @@ class ExpenseVersionTests {
     @Test
     void acceptsZeroSharesMaximumAmountsAndUnvalidatedStoredTexts() {
         ExpenseVersion version = new ExpenseVersion(GROUP, KEY, new FinancialRevision(Long.MAX_VALUE), FIRST,
-                " \u0000legacy‮ ", null, new ExpenseAmount(ExpenseAmount.MAX_VALUE), SplitStrategy.FIXED, false,
+                " \u0000legacy\u202e ", null, new ExpenseAmount(ExpenseAmount.MAX_VALUE), SplitStrategy.FIXED, false,
                 List.of(share(FIRST, ExpenseAmount.MAX_VALUE), share(SECOND, 0)));
         assertNull(version.description());
-        assertEquals(" \u0000legacy‮ ", version.name(), "Stored texts are not normalized or re-validated");
+        assertEquals(" \u0000legacy\u202e ", version.name(), "Stored texts are not normalized or re-validated");
     }
 
     @Test
@@ -66,7 +67,7 @@ class ExpenseVersionTests {
     @Test
     void rejectsMissingRequiredValues() {
         ExpenseAmount total = new ExpenseAmount(1);
-        List<ExpenseShare> shares = List.of(share(FIRST, 1));
+        List<Allocation> shares = List.of(share(FIRST, 1));
         FinancialRevision revision = new FinancialRevision(1);
         assertThrows(NullPointerException.class, () -> new ExpenseVersion(null, KEY, revision, FIRST, "n", null,
                 total, SplitStrategy.EQUAL, false, shares));
@@ -86,8 +87,8 @@ class ExpenseVersionTests {
                 total, SplitStrategy.EQUAL, false, null));
         assertThrows(NullPointerException.class, () -> new ExpenseVersion(GROUP, KEY, revision, FIRST, "n", null,
                 total, SplitStrategy.EQUAL, false, Arrays.asList(share(FIRST, 1), null)));
-        assertThrows(NullPointerException.class, () -> new ExpenseShare(null, total));
-        assertThrows(NullPointerException.class, () -> new ExpenseShare(FIRST, null));
+        assertThrows(NullPointerException.class, () -> new Allocation(null, total));
+        assertThrows(NullPointerException.class, () -> new Allocation(FIRST, null));
     }
 
     @Test
@@ -98,6 +99,8 @@ class ExpenseVersionTests {
         assertEquals(new ExpenseVersion(GROUP, KEY, new FinancialRevision(8), FIRST, "Pizza", "Friday",
                 new ExpenseAmount(10), SplitStrategy.EQUAL, true, live.shares()), tombstone);
         assertThrows(IllegalStateException.class, () -> tombstone.tombstoneAt(new FinancialRevision(9)));
+        assertThrows(IllegalArgumentException.class, () -> live.tombstoneAt(new FinancialRevision(3)));
+        assertThrows(IllegalArgumentException.class, () -> live.tombstoneAt(new FinancialRevision(2)));
     }
 
     @Test
@@ -118,12 +121,12 @@ class ExpenseVersionTests {
         assertTrue(FinancialChange.class.isSealed());
     }
 
-    private static ExpenseVersion version(int total, boolean deleted, List<ExpenseShare> shares) {
+    private static ExpenseVersion version(int total, boolean deleted, List<Allocation> shares) {
         return new ExpenseVersion(GROUP, KEY, new FinancialRevision(1), FIRST, "Pizza", null, new ExpenseAmount(total),
                 SplitStrategy.EQUAL, deleted, shares);
     }
 
-    private static ExpenseShare share(UUID participant, int amount) {
-        return new ExpenseShare(participant, new ExpenseAmount(amount));
+    private static Allocation share(UUID participant, int amount) {
+        return new Allocation(participant, new ExpenseAmount(amount));
     }
 }
