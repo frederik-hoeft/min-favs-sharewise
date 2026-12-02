@@ -1,10 +1,13 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { afterEach } from "vitest";
 
 // UI tests use jsdom; API-client tests use the Node environment.
 // The shared setup must not access browser globals in Node workers.
 if (typeof window !== "undefined") {
+  // Async DOM queries have their own deadline, independent of Vitest's whole-test budget.
+  configure({ asyncUtilTimeout: 5_000 });
+
   // jsdom does not implement matchMedia; Mantine uses it for system color schemes.
   Object.defineProperty(window, "matchMedia", {
     writable: true,

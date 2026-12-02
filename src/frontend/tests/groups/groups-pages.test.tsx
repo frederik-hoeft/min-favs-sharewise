@@ -189,9 +189,14 @@ describe("GM-FT02 group creation", () => {
     await user.click(screen.getByRole("button", { name: "Create group" }));
     expectFieldError(name, "Enter a group name.");
 
-    await user.type(name, "\u{1F3D4}".repeat(65));
+    // Paste the boundary value as a whole; per-code-unit keyboard simulation is not needed here.
+    const oversizedName = "\u{1F3D4}".repeat(65);
+    await user.click(name);
+    await user.paste(oversizedName);
+    expect(name).toHaveValue(oversizedName);
     await user.click(description);
     await user.paste("a\tb");
+    expect(description).toHaveValue("a\tb");
     await user.click(screen.getByRole("button", { name: "Create group" }));
     expectFieldError(name, "Use at most 64 characters.");
     expectFieldError(description, "Line breaks are allowed; remove tabs and other control characters.");
@@ -205,14 +210,20 @@ describe("GM-FT02 group creation", () => {
     }));
     renderPage(<NewGroupPage />);
 
-    await user.type(screen.getByRole("textbox", { name: /Name/ }), "Flat share");
+    const name = screen.getByRole("textbox", { name: /Name/ });
+    const description = screen.getByRole("textbox", { name: /Description/ });
+    expect(name).toHaveValue("");
+    expect(description).toHaveValue("");
+    await user.type(name, "Flat share");
+    expect(name).toHaveValue("Flat share");
+    expect(description).toHaveValue("");
     await user.click(screen.getByRole("button", { name: "Create group" }));
     expect(await screen.findByText("Name is too long.")).toBeInTheDocument();
-    expectFieldError(screen.getByRole("textbox", { name: /Name/ }), "Name is too long.");
+    expect(fake.requests).toEqual([{ method: "POST", path: LIST, body: { name: "Flat share", description: null } }]);
+    expectFieldError(name, "Name is too long.");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(push).not.toHaveBeenCalled();
 
-    const name = screen.getByRole("textbox", { name: /Name/ });
     expect(name).not.toHaveAttribute("readonly");
     expect(screen.getByRole("button", { name: "Create group" })).toBeEnabled();
     expect(screen.getByRole("link", { name: "Cancel" })).not.toHaveAttribute("aria-disabled");
