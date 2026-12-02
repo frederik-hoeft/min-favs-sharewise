@@ -11,6 +11,7 @@ import de.hsh.favs.sharewise.finance.internal.accounting.Money;
 import de.hsh.favs.sharewise.finance.internal.accounting.SplitCalculator;
 import de.hsh.favs.sharewise.finance.internal.accounting.SplitConfiguration;
 import de.hsh.favs.sharewise.finance.internal.accounting.SplitVectors;
+import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
 import de.hsh.favs.sharewise.shared.result.Result;
 import de.hsh.favs.sharewise.shared.validation.ValidationErrors;
 import java.math.BigInteger;

@@ -270,7 +270,7 @@ class FinanceProjectionServiceE2E extends E2ETestBase {
             failure.arm();
             assertSame(failure.injected(), assertThrows(IllegalStateException.class,
                     () -> apply(fixture, group, user, 1, MembershipState.ACTIVE)));
-            assertEquals(new CommittedState(List.of(), List.of()), FinanceTestFixture.committedState(fixture));
+            assertEquals(CommittedState.empty(), FinanceTestFixture.committedState(fixture));
 
             assertEquals(MembershipOutcome.INSERTED, apply(fixture, group, user, 1, MembershipState.ACTIVE));
             assertEquals(MembershipOutcome.DUPLICATE, apply(fixture, group, user, 1, MembershipState.ACTIVE));

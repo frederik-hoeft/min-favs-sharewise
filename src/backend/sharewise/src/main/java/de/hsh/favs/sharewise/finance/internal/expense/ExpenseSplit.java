@@ -6,6 +6,7 @@ import de.hsh.favs.sharewise.finance.internal.accounting.Money;
 import de.hsh.favs.sharewise.finance.internal.accounting.SplitCalculator;
 import de.hsh.favs.sharewise.finance.internal.accounting.SplitConfiguration;
 import de.hsh.favs.sharewise.finance.internal.accounting.SplitIssue;
+import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
 import de.hsh.favs.sharewise.shared.result.Result;
 import java.util.HashMap;
 import java.util.List;

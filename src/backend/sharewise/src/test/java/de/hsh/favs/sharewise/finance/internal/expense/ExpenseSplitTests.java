@@ -9,6 +9,7 @@ import de.hsh.favs.sharewise.finance.internal.accounting.AllocationCandidate;
 import de.hsh.favs.sharewise.finance.internal.accounting.ExpenseAmount;
 import de.hsh.favs.sharewise.finance.internal.accounting.SplitConfiguration;
 import de.hsh.favs.sharewise.finance.internal.accounting.SplitIssue;
+import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
 import de.hsh.favs.sharewise.shared.result.Result;
 import java.util.List;
 import java.util.UUID;

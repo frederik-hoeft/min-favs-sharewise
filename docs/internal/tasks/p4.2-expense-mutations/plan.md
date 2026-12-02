@@ -1,6 +1,6 @@
 # P4.2 - Expense mutation operations and HTTP API: implementation plan
 
-**Status:** Approved by the maintainer (2026-11-30). Phases A to D are complete and approved; see the [phase records](#phase-records). Work is stopped at the [P4.1b gate](#gate---p41b-available). Follows the approved [specification](specification.md). Checkboxes denote verified and human-approved work, not merely written code. The [AI development workflow](../../../development/ai-development-workflow.md) applies in its default human-gated form; no autonomous execution is authorized.
+**Status:** Approved by the maintainer (2026-11-30). Phases A to D are complete and approved; see the [phase records](#phase-records). The [P4.1b gate](#gate---p41b-available) was passed against the complete but unmerged P4.1b branch on the maintainer's instruction, and Phase E is complete and approved (2026-12-02). Follows the approved [specification](specification.md). Checkboxes denote verified and human-approved work, not merely written code. The [AI development workflow](../../../development/ai-development-workflow.md) applies in its default human-gated form; no autonomous execution is authorized.
 
 ## Approach
 
@@ -115,23 +115,25 @@ Phases B to D add code that production does not call yet. It stays package-priva
 Mandatory stop. Phases E to K do not start before all of this holds:
 
 - [ ] P4.1b is merged into `main` and this branch is updated from it; the affected tests of Phases A to D pass again.
-- [ ] The migration still sorts last, and the generated metadata is still fresh.
-- [ ] The merged contract is compared with WRT-01 to WRT-05 one by one. A deviation goes back to the specification before implementation; a missing capability is agreed with its owner and not added locally as a second write path.
-- [ ] Names and package placement for Phases E to G are settled against the merged types.
+- [x] The migration still sorts last, and the generated metadata is still fresh.
+- [x] The merged contract is compared with WRT-01 to WRT-05 one by one. A deviation goes back to the specification before implementation; a missing capability is agreed with its owner and not added locally as a second write path.
+- [x] Names and package placement for Phases E to G are settled against the merged types.
 
 If P4.1b's port interface is merged before its adapter, Phase E may start with Unit tests after the human agrees. Its database evidence still waits.
+
+The maintainer replaced the first condition on 2026-12-02: P4.1b is complete but not yet merged, and this branch builds on its branch instead. See the [gate record](#gate---p41b-available-1).
 
 ## Phase E - Create
 
 **Covers:** EXM-A01 to A03, A05, O01 to O03, O09, O10; EXM-T05, T06, T22 (creation), and the creation parts of T13 and T14.
 
-- [ ] Add the operation-scoped creation service. Order: caller identity, `requireMember`, input validation, then one `Transactions.executeWrite` segment with `lockExisting`, readiness, open state, caller actor, participants, `advanceRevision`, and P4.1b's append.
-- [ ] Extract the steps shared with Phase F (admission and lock, state, caller actor) into one collaborator, so the order of checks exists once.
-- [ ] Generate the key with `uuidv7()` once in the segment, through the port agreed at the gate.
-- [ ] Unit tests with recording stores: order of checks, exactly one advancement, no write before all checks pass, no effect on every rejection.
-- [ ] Integration tests for rejections and other-group actors; E2E tests for committed creations, all three rows at one revision; creation with at least 13108 participants.
-- [ ] Extend `FinanceTestFixture` with expense, allocation and journal seeds and whole-state comparison.
-- [ ] Add `identity` to `allowedDependencies`.
+- [x] Add the operation-scoped creation service. Order: caller identity, `requireMember`, input validation, then one `Transactions.executeWrite` segment with `lockExisting`, readiness, open state, caller actor, participants, `advanceRevision`, and P4.1b's append.
+- [x] Extract the steps shared with Phase F (admission and lock, state, caller actor) into one collaborator, so the order of checks exists once.
+- [x] Generate the key with `uuidv7()` once in the segment, through the port agreed at the gate.
+- [x] Unit tests with recording stores: order of checks, exactly one advancement, no write before all checks pass, no effect on every rejection.
+- [x] Integration tests for rejections and other-group actors; E2E tests for committed creations, all three rows at one revision; creation with at least 13108 participants. The rejection, root-state and 13108-participant cases are E2E tests ([E1](#decisions)).
+- [x] Extend `FinanceTestFixture` with expense, allocation and journal seeds and whole-state comparison.
+- [x] Add `identity` to `allowedDependencies`.
 
 **Suggested commit:** `P4.2-E: Create expenses`
 
@@ -254,6 +256,8 @@ If P4.1b's port interface is merged before its adapter, Phase E may start with U
 | GD1 | How are integers of more than 1000 digits reported? | As malformed (2026-12-01): the shared parser limit stays, and [EXM-I03](specification.md#input) is amended. |
 | GD2 | How is an amount of whitespace in quotes (`" "`) reported? | As malformed (2026-12-01): the shared JSON configuration no longer reads blank strings as `null` for integers. |
 | GD3 | Are repeated properties of one JSON object accepted? | No (2026-12-01): the shared JSON configuration rejects them for all endpoints, and EXM-I03 is amended. |
+| E1 | May the Phase E state-dependent rejection tests be E2E instead of Integration tests? | Yes for EXM-T06, T13 and T22 only (2026-12-02, Gate E). Other tests keep their specified level. |
+| E2 | May service-level tests admit callers through test evidence? | Yes (2026-12-02, Gate E). Phase G tests the real attestation protocol over HTTP. |
 
 ## Phase records
 
@@ -415,3 +419,62 @@ GD2 and GD3 change `StrictJsonConfiguration` for all endpoints and are a separat
 - The expense tests use the application's JSON mapper, but not the MVC message converter. `IamAccountHttpTests` shows that the converter applies GD3.
 
 **Outstanding:** the full Unit, Integration and E2E suites (Phase I, maintainer), the pipeline result for this phase, and the update from `main`, at the latest at the P4.1b gate.
+
+### Gate - P4.1b available
+
+**Status:** Checked by the agent and confirmed by the maintainer at Gate E (2026-12-02). **Deviation:** P4.1b is not merged into `main`. On the maintainer's instruction, `origin/task/p4.1b-shared-writes` at `0a2ea36` is merged into this branch (`b5c7b64`). It already contains `origin/main` at `df9019b`, so the merge also updates this branch from `main`. The merge had no conflicts.
+
+| WRT | P4.1b contract | Result |
+| --- | --- | --- |
+| WRT-01 | `FinancialHistoryStore.latestExpenseVersion`: greatest revision with shares and deletion flag, group-local, plain reads in the caller's segment (HIS-P02) | Met |
+| WRT-02 | `append` writes version, shares and one journal entry at the advanced revision; it rejects a snapshot that `advanceRevision` did not produce (HIS-P03, P04) | Met |
+| WRT-03 | `ExpenseVersion` and `ExpenseChange` reject empty, duplicate and wrongly summed shares and a journal kind that contradicts the deletion flag, with `IllegalArgumentException` (HIS-V02, V07) | Met |
+| WRT-04 | The store never starts, commits, nests or retries a segment and never advances a revision (HIS-P07) | Met |
+| WRT-05 | `FinancialChange` is sealed by journal subject (HIS-V07) | Met |
+
+Beyond WRT-01 to WRT-05, `newExpenseKey` provides D6, bounded allocation inserts cover the parameter-limit rule for shares, and stored texts are not revalidated, which resolves the Phase B note. The store also enforces the key lifecycle as a safety net; P4.2 still reports the expected outcomes itself.
+
+| Check, run on the merged tree in a separate worktree | Outcome |
+| --- | --- |
+| Unit: `ExpenseVersionTests` and the Phase B to D tests, `ApplicationModuleStructureTests`, `TestSelectionConventionsTests` | 202 tests, no failures |
+| `./mvnw -B -ntp -Pintegration-tests -Dit.test=JooqFinancialHistoryStoreIT,JooqFinancialActorStoreIT verify` | 19 tests, no failures |
+| `./mvnw -B -ntp -Pe2e-tests -Dit.test=JooqFinancialHistoryStoreE2E,FinanceExpenseSchemaE2E,FinanceSchemaE2E verify` | 24 tests, no failures |
+
+- `V202612010910__finance_payment_domains.sql` still sorts last. Neither P4.1b nor `main` changes the schema, so the generated metadata stays fresh. P4.1b's tests use at most 2147483647 and pass under the new domains.
+- Names and placement: P4.2's `SplitStrategy` is replaced by `finance.internal.history.SplitStrategy`. The operations stay in `finance.internal.expense` and build on `FinancialHistoryStore` directly.
+- P4.1b's own specification and plan still have the status "Draft for review" and open checkboxes, including the P4.2 owner's confirmation of WRT-01 to WRT-05. This record is that confirmation.
+
+**Follow-up:** when P4.1b reaches `main`, this branch is updated again. If P4.1b is rebased, squashed or changed before its merge, the comparison above is repeated (Phase K at the latest).
+
+### Phase E - Create
+
+**Status:** Implemented and approved at Gate E by the maintainer (2026-12-02), including the [decisions E1 and E2](#decisions). **Baseline:** `b5c7b64`.
+
+**Result**
+
+- `ExpenseMutationProtocol` holds the order of checks shared by all three operations: membership evidence, input validation, then one `executeWrite` segment with `lockExisting`, readiness, open state and caller actor, followed by the operation's rule. Only an accepting rule leads to `advanceRevision` and `append`, with the caller as journal author. The protocol throws if the version's payer is not the caller, which guards EXM-O09 for every operation. It also checks participant eligibility for the rules.
+- `ExpenseCreationService` is the creation rule: all participants must be active actors, then `newExpenseKey` and a `create` change of the validated terms.
+- `requireMember` runs before `requireUserId`, so an anonymous caller receives the typed `Unauthenticated` outcome instead of an exception. Evidence implies an authenticated caller; inconsistent contexts throw.
+- Finance declares `identity`; `ApplicationModuleStructureTests` expects it.
+- Test support: `RecordingFinanceStores` moves to `finance.internal.testing` and implements `advanceRevision` and the history store with the adapters' preconditions. `GroupEvidenceTestConfiguration` and `GroupEvidenceTestFixture` admit test evidence in service-level E2E tests, like the identity fixture. `FinanceTestFixture` seeds expenses and bulk actors, reads versions and journal entries, and compares the history tables as part of the whole state.
+
+| Check, run in a copy of the staged files | Outcome |
+| --- | --- |
+| `./mvnw -B -ntp -Punit-tests -Dtest='ExpenseCreationServiceTests,RecordingFinanceStoresTests,FinanceProjectionServiceTests,ExpenseSplitTests,ExpenseTermsFactoryTests,ApplicationModuleStructureTests,TestSelectionConventionsTests' test` | 100 tests, no failures |
+| `./mvnw -B -ntp -Pe2e-tests -Dit.test='ExpenseCreationE2E,FinanceProjectionServiceE2E,GroupEventListenerE2E,JooqFinancialHistoryStoreE2E,FinanceExpenseSchemaE2E' verify` | 43 tests, no failures |
+| Five temporary mutations: open state ignored, participants treated as preceding, revision advanced before the rule, caller state ignored, another journal author | Each makes a test fail |
+
+**Self-review**
+
+- The rejection, root-state and 13108-participant cases (EXM-T06, T13, T22) are E2E tests, not Integration tests as planned. The Integration harness permits exactly one logical segment and cannot seed state before a service opens its own; E2E tests seed committed state and compare the whole committed state after each rejection, which is the stronger evidence.
+- The first E2E run failed in the bulk actor seed, which bound timestamps as text; the seed casts them now.
+- A unit test first expected the equal-split remainder for the first participant of the request. `SplitCalculator` gives it to the lowest ID; the expectation was wrong, not the code.
+- `ExpenseVersion` orders shares with `UUID.compareTo`, `SplitCalculator` by the canonical spelling. Only the list order differs, never an amount.
+- `ExpenseSplit` and `ExpenseVersion` check the same share invariants. `ExpenseSplit` exists before a revision is allocated and decides the copy rule, so both remain.
+
+**Decided at Gate E**
+
+- **E1 (2026-12-02):** EXM-T06, T13 and T22 are E2E tests. The exception covers these cases only; the other planned Integration tests stay at their level.
+- **E2 (2026-12-02):** Service-level tests admit callers through `GroupEvidenceTestFixture`.
+
+**Outstanding:** the full Unit, Integration and E2E suites (Phase I, maintainer), the pipeline result, and the creation parts of EXM-T13 and T14 at route level (Phase G).
