@@ -1,6 +1,6 @@
 # P5.1a - Settlement and journal schema: specification
 
-**Status:** Draft for human review; no implementation acceptance implied. **Scope:** [P5.1a](../backlog.md#phase-5---settlements-and-financial-lifecycle-vertical-slice). **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md); see the [implementation plan](plan.md).
+**Status:** Approved by the task owner on 2026-12-03; implementation and database acceptance pending. **Scope:** [P5.1a](../backlog.md#phase-5---settlements-and-financial-lifecycle-vertical-slice). **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md); see the [implementation plan](plan.md).
 
 ## Architectural solution and prerequisites
 
