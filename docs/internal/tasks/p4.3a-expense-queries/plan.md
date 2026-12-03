@@ -1,6 +1,6 @@
 # P4.3a - Expense and journal queries: implementation plan
 
-**Status:** Draft for maintainer review (2026-12-03). Follows the approved [specification](specification.md). Checkboxes denote verified and human-approved work, not merely written code. The [AI development workflow](../../../development/ai-development-workflow.md) applies in its default human-gated form; no autonomous execution is authorized.
+**Status:** Approved by the maintainer (2026-12-03), including the [decisions on PQ1 and PQ2](#decisions). Follows the approved [specification](specification.md). Checkboxes denote verified and human-approved work, not merely written code. The [AI development workflow](../../../development/ai-development-workflow.md) applies in its default human-gated form; no autonomous execution is authorized.
 
 ## Approach
 
@@ -40,8 +40,7 @@ Class names are working names. The read port's shape is settled in Phase A and r
 
 - [x] Maintainer approves the specification, including D1 to D8 and Q1 to Q3 (2026-12-03).
 - [x] Create `task/p4.3a-expense-queries` from `main` at `207684a`; commit the specification and the backlog changes.
-- [ ] Push the branch.
-- [ ] Maintainer approves this plan, including the [open questions](#open-questions); it is committed and pushed before implementation.
+- [x] Maintainer approves this plan, including PQ1 and PQ2 (2026-12-03); it is committed and pushed before implementation.
 - [ ] Confirm a green pipeline on the baseline, or record the failing jobs.
 - [ ] Tell the P5.1c owner that P4.3a now delivers the Expense read migration and the Expense history route (Q1, Q2).
 
@@ -131,7 +130,8 @@ Class names are working names. The read port's shape is settled in Phase A and r
 - [ ] Agent reviews the complete branch against the specification and the [review checklist](../../../../.agents/skills/engineering-quality/references/review-checklist.md), resolves findings and records them here.
 - [ ] Maintainer runs the full Unit, Integration and E2E suites, or accepts the CI results on the branch head, and records which.
 - [ ] Maintainer runs `cd deploy && ./scripts/test-compose.sh` on the integrated revision and records revision and result. The smoke does not exercise Finance reads; P4.4c extends it.
-- [ ] Maintainer performs the four manual scenarios of the [acceptance gate](specification.md#acceptance-gate). The agent prepares them beforehand as a runbook in this directory, extending the P4.2 acceptance script with the read requests.
+- [ ] Agent writes the acceptance script and a short runbook in this directory, at this point and not earlier (PQ2). The script reuses the P4.2 script's helpers by import and leaves that script unchanged.
+- [ ] Maintainer performs the four manual scenarios of the [acceptance gate](specification.md#acceptance-gate) with them.
 - [ ] Maintainer accepts the implementation behavior.
 
 ## Phase H - Documentation
@@ -191,12 +191,12 @@ Class names are working names. The read port's shape is settled in Phase A and r
 | P5.1c starts in parallel on the same journal code | Informed at the baseline; the sealed type and the shared query parts are the agreed extension points. |
 | Moving the challenge mapping changes a mutation response | Existing mutation HTTP tests run in Phase E. |
 
-## Open questions
+## Decisions
 
-| ID | Question | Proposal |
+| ID | Question | Decision (2026-12-03) |
 | --- | --- | --- |
 | PQ1 | Do the Phase F consistency tests drive the real P4.2 mutations, or seed rows concurrently? | Real mutations: they produce the actual commit pattern the reads must tolerate, and P4.2 is merged. |
-| PQ2 | Is the manual acceptance runbook a new script or an extension of the P4.2 acceptance script? | An extension, so mutation and read steps run in one session with the same accounts and attestations. |
+| PQ2 | How is the manual acceptance prepared? | A new script and short runbook in this task's directory, written in Phase G when they are needed, not earlier. The script imports the P4.2 script's helpers (accounts, login, attestations, Compose requests, database state); P4.2's accepted script stays unchanged. If importing would require changing it, that is raised with the maintainer instead of copying code. |
 
 ## Phase records
 
