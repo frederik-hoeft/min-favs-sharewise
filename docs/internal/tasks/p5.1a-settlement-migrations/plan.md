@@ -1,0 +1,129 @@
+# P5.1a - Settlement and journal schema: implementation plan
+
+**Status:** Draft for review with the [specification](specification.md). Checkboxes distinguish prepared work from verified and human-approved gates. **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md).
+
+## Baseline and prerequisites
+
+- [x] Supplied rebased task archive `min-favs-sharewise-task-p5.1a-settlement-migrations.zip` identifies source snapshot `2bff7c7df0c2f68fc6b91bdd03acfb70493f00b0`. Inspect the authoritative [ERD](../../../assets/er-data-model.pdf), [P5 foundation](../../integration/phase-5-foundation.md), [P4 foundation](../../integration/phase-4-foundation.md), existing migrations, generated metadata and `FinanceExpenseSchemaE2E`. P4.2's monetary migration `V202612010910__finance_payment_domains.sql`, domain metadata and pinned upgrade tests are already included. No Settlement migration or application implementation is included.
+- [ ] Human approves the specification and this plan (including D1–D6) and commits the artifacts to the authoritative task branch. Default human-gated implementation applies; any autonomous implementation or isolated-workspace synchronization exception requires explicit task-specific authorization recorded here before dependent phases.
+- [ ] Coordinate the stacked baseline with the P4.2 owner. Use the actual P4.2 merge result and current `main` before final integration; do not incorporate a separate copy of the payment-domain migration, lose P4.2 review fixes or merge P4.2 through P5.1a. Check all globally ordered migrations, including parallel branches, before assigning versions and again before merge.
+- [ ] Before executable work, verify source identity, supplied Maven cache and JDK/Maven archives against their manifests, descriptor compatibility and strict offline baseline Unit build (see [offline handoff](../../../development.md#portable-offline-dependency-handoff)). Record exact commands, counts and limitations. PostgreSQL and the opt-in code-generation plugins are separate prerequisites, not supplied by the normal Maven cache; locate a suitable disposable PostgreSQL 18 environment and arrange the generation handoff if unavailable locally. Do not bypass missing dependencies or use handwritten generated sources.
+
+Each increment starts from an identified Git tree and follows root `AGENTS.md`, the [engineering-quality](../../../../.agents/skills/engineering-quality/SKILL.md) and [documentation](../../../../.agents/skills/documentation/SKILL.md) skills. Read them before each phase and use the [review checklist](../../../../.agents/skills/engineering-quality/references/review-checklist.md) after implementation. Java local variables and loop variables use explicit types. Record findings/severity, fixes and exact evidence; publish an incremental binary-capable Git patch with predecessor/result tree, commit message and SHA-256, verify forward/reverse replay and `git diff --check`. No known substantive defect is carried into a dependent phase. A human accepts the migration/test checkpoint before external generation; aggregate implementation acceptance and independent final review remain mandatory.
+
+```mermaid
+flowchart LR
+    A0["A0: Spec / plan"] --> A1["A1: Migrations"]
+    A1 --> A2["A2: Schema tests"]
+    A2 --> G["External PostgreSQL / codegen gate"]
+    G --> A3["A3: Generated metadata + verification"]
+    A3 --> H["Human implementation acceptance"]
+    H --> A4["A4: Docs / independent review / merge"]
+```
+
+## A0 - Specification and plan
+
+**Requirements:** D1–D6, SET-S01–S08, SET-T01–T10.
+
+- [x] Reconcile the physical schema against the supplied ERD and foundations, including existing payment domains, enum ordering, exact journal reference and append-only privilege contract. Record the versioned schema requirements, ownership boundaries, complete test obligations and P4.2 dependency.
+- [ ] Review the task artifacts and the proposed two-migration structure. Approve both documents; record any revised requirements before implementation. This checkpoint makes no executable, schema or generated-source changes.
+
+**Suggested commit:** `P5.1a-A0: Specify Settlement schema and migration verification`
+
+**A0 evidence (2026-12-03):** The restored Git tree `4f41032f17548e2501d4c913500b7fb034e10547` matches the upstream commit tree exactly. The supplied snapshot includes P4.2's monetary domain migration and generated `Domains`, `Expenses` and `Allocations` metadata. The ERD was rendered and inspected. The latest migration in the supplied tree is `V202612010910`. Existing `FinanceExpenseSchemaE2E` asserts the 60-case journal matrix and version-pinned P4.1a/payment-domain upgrades; SET-T06 expands it to 180, and SET-T08 adds explicit old-column comparisons rather than comparing composite row text with different column counts. Existing writer and read/mutation ownership remain unchanged. No builds, database tests, code generation or deployment checks were run for this documentation-only checkpoint. Approval and executable baseline validation remain pending.
+
+**A0 self-review:** P3 (test compatibility): full composite journal row text changes when a nullable column is added, even if original fields are preserved; SET-T08 requires explicit old-column projection and separate NULL assertions. P3 (historical fixture scope): a broad `amount_minor` lookup or expanded insert could inadvertently include Settlement or target a column absent in pinned migrations; A2 preserves old-schema helpers and scopes current-schema assertions. Both are planning corrections, not implemented tests. No other material design issue identified. Source encoding, relative links and whitespace checks passed.
+
+## A1 - Add Settlement schema and extend the journal
+
+**Requirements:** SET-S01–S07. **Prerequisite:** approved A0 and verified executable baseline.
+
+- [ ] Choose two unused chronological Flyway versions after `V202612010910` and the latest globally integrated/planned migration; use `finance/V<yyyyMMddHHmm>__finance_settlement_subject.sql` and `finance/V<yyyyMMddHHmm>__finance_settlements_and_journal.sql`. Coordinate parallel migration owners. Reset disposable databases if an unpublished WIP version must change; never renumber or modify an applied/published migration.
+- [ ] First migration: add `settlement` before `group` in the existing subject enum, retaining ownership and type ACLs. Verify migration configuration keeps separate transactional migrations (`group` not enabled, `outOfOrder=false`). No `executeInTransaction=false` workaround.
+- [ ] Second migration: create `finance.settlements` using existing `payment_minor1`, the specified composite PK, named unique/check constraints, direct and composite FKs and default deletion flag. Revoke UPDATE and DELETE from the runtime role. Add the nullable journal key and exact MATCH SIMPLE FK, and replace the two existing named CHECKs atomically with the specified positive branches. No historical migration edits, no data manipulation, no new indexes or triggers.
+- [ ] Review SQL against SET-S01–S07 and existing schema; prove by inspection that the enum-only state rejects the new subject and that previous valid payloads remain valid. Run applicable source checks and offline Unit build; SQL execution against PostgreSQL is not established by compilation. If local PostgreSQL is available, migrate a fresh disposable database and the enum-only stage before A2; otherwise carry the explicit unexecuted migration/freshness gate to the external verification. The existing generated metadata is temporarily stale in A1/A2; no final merge at this boundary.
+
+**Suggested commit:** `P5.1a-A1: Add immutable Settlement schema and extend financial journal`
+
+**Gate A1:** Human reviews SQL, migration order and privileges. No claim of database correctness until actual execution.
+
+## A2 - Extend real PostgreSQL schema regressions
+
+**Requirements:** SET-T01–T08. **Prerequisite:** A1 reviewed.
+
+- [ ] Extend the current-schema catalog assertions in `FinanceExpenseSchemaE2E` for the new table, enum, column, keys, FKs, checks, ownership and privilege set. Keep earlier assertions and use explicit table/column scope for nested payment-domain checks. Verify existing Expense, Allocation and root/actor contracts remain unchanged.
+- [ ] Add targeted valid version-history and negative constraint scenarios for SET-T02–T05, including retained inactive parties, exact-version journal reference, cross-group isolation, amount and revision boundaries, explicit NULL checks, default flag, no cascades and group-local uniqueness across subjects. Isolate negative checks with valid remaining fields, assert exact SQLSTATE and named constraint when useful. Retain the real shared-writer cross-subject rollback regression rather than reimplement the transaction protocol.
+- [ ] Expand `journalChecksAcceptExactlyTheSixValidSubjectKindPayloadCombinations` into a named nine-combination test over 180 cases. Seed both referenced versions for cases where both keys are present, including intentionally inconsistent application-level fixtures; require `23514` and the expected CHECK, not merely an exception. Keep existing explicit NULL payload regressions. Reuse the current fixture/SQL helpers, adapting `journal(...)` without breaking pinned old-schema tests (e.g. retain old-column insert for those tests and add an explicit expanded insert for new cases).
+- [ ] Extend `runtimeRoleCanOnlyReadAndAppendHistory` to Settlement history, catalog effective privileges, PUBLIC ACL and no grant options. Check actual UPDATE/DELETE/TRUNCATE/ALTER denials as application role, and unchanged old history rows/privileges.
+- [ ] Add a migration upgrade test from the immediate predecessor, using the existing `Flyway.configure`/`PostgresTestDatabase.createBootstrapped` pattern, version-targeted enum-only state and final schema. Use actual committed rows and exact old-column comparisons with deterministic order; assert existing `settlement_key` NULL, unchanged root revision/actor state, all expected migrations executed, Flyway validation and successful Settlement insert. Keep P4.1a and payment-domain upgrade targets, success/failure checks and original assertions. Existing `history(...)` uses full composite row text; do not reuse it across the added-column boundary without explicit projection. Scope domain assertions to the intended columns.
+- [ ] Compile tests using supplied offline Maven, run the Unit suite and `git diff --check`. Run the focused PostgreSQL E2E command below if available. If absent, record compiled-not-executed status, publish A1/A2 and stop at the external generation/database gate. Do not introduce a dependency on generated Settlement classes in these schema tests; they test real SQL constraints independently of jOOQ generation.
+
+```bash
+cd src/backend/sharewise
+./mvnw -B -ntp -Pe2e-tests -Dit.test=FinanceExpenseSchemaE2E,FinanceSchemaE2E clean verify
+```
+
+**Suggested commit:** `P5.1a-A2: Verify Settlement constraints, journal matrix and schema upgrades`
+
+**Gate A2 / external generation:** Review the SQL and tests, provide the exact migration/test patch and source tree to the maintainer. On a disposable bootstrapped PostgreSQL 18 instance, apply Flyway and execute focused E2E tests. Return the actual generator diff against this checkpoint and the migration/test/generation logs. Resolve substantive failures before dependent work; if code generation is performed in the same local environment, retain a distinct reviewed checkpoint. No production mock, handwritten metadata or disabled freshness check.
+
+## A3 - Integrate actual jOOQ generation and verify
+
+**Requirements:** SET-S08, SET-T09. **Prerequisite:** reviewed A2 and actual migrated schema/generator artifact.
+
+Use the existing [database development procedure](../../../development.md#database), including bootstrap roles, a disposable database and `JOOQ_CODEGEN_PASSWORD` supplied outside source control:
+
+```bash
+cd src/backend/sharewise
+./mvnw -Pjooq-codegen \
+  -Djooq.codegen.jdbc.url=jdbc:postgresql://postgres:5432/sharewise \
+  -Djooq.codegen.jdbc.user=sharewise_migrator \
+  org.flywaydb:flyway-maven-plugin:migrate \
+  org.jooq:jooq-codegen-maven:generate@finance
+```
+
+Adjust the JDBC URL to the actual disposable bootstrapped instance. No secrets in patches or logs.
+
+- [ ] Integrate the exact generated Finance diff; check schema provenance, new `Settlements` table/record, `ChangeRecords` field and relation paths, `ChangeSubject` label, generated keys, tables and schema references. Generated output may update inverse navigation paths in existing tables. Keep only actual generated changes, no manual repairs. Verify byte-identical regeneration after deleting generated Finance output in a disposable checkout, with a migrated database. Check no unrelated context/schema drift.
+- [ ] Inspect existing consumers of `ChangeSubject`, generated records and key navigation; retain production behavior. The current source uses the existing enum values for Expense writes and Group fixtures, not an exhaustive generated-enum read switch. Fix only actual additive-schema compatibility issues; do not extend the sealed business change hierarchy here.
+- [ ] Run complete Unit, Integration and E2E suites on the integrated tree, including focused schema, history store, Expense creation/correction/removal and fault/rollback regressions. Compare against recorded baseline. Use the supplied tools/caches strictly offline for ordinary Maven checks; real database runs require the documented PostgreSQL fixture setup. For example, on the PostgreSQL-enabled dev environment:
+
+```bash
+./mvnw -B -ntp -Punit-tests clean verify
+./mvnw -B -ntp -Pintegration-tests clean verify
+./mvnw -B -ntp -Pe2e-tests clean verify
+```
+
+Run CI with actual configured parallelism and the mandatory `verify-backend-jooq-codegen` job. If tests fail, diagnose against logs and real schema; do not relax existing assertions or interpret expected negative-path exceptions as suite failures.
+- [ ] Reconcile the branch with the actual merged P4.2 and latest `main`, check version ordering, repeat generation and affected tests if schema changed. Record exact generated tree, tools, database version, test counts and checks, patch replay and outstanding acceptance requirements.
+- [ ] Human performs operational acceptance on the integrated revision: fresh and incremental migration, existing history/privilege checks, representative authenticated Expense behavior and `cd deploy && ./scripts/test-compose.sh` (extend smoke if required to exercise meaningful changed behavior). Record commands, commit, environment and results. An unavailable meaningful smoke requires explicit human exception with alternative evidence, not a green CI substitution; database migration/constraint and codegen freshness evidence remain mandatory. No Settlement endpoint acceptance until its provider exists.
+
+**Suggested commit:** `P5.1a-A3: Regenerate Finance jOOQ metadata for Settlement history`
+
+**Gate A3:** Aggregate implementation review and human acceptance of schema/test/generated behavior. Publish all incremental patches and validation evidence before steady-state documentation reconciliation.
+
+## A4 - Documentation, handoff and final review
+
+**Requirements:** SET-T10 and final workflow gates. **Prerequisite:** A3 implementation acceptance.
+
+- [ ] Reconcile [persistence architecture](../../../architecture/persistence.md) (append-only tables, version/journal schema, monetary domains, tested behavior, writer remains Expense-only) and [P5 foundation](../../integration/phase-5-foundation.md) status against accepted implementation. Review [P4 foundation](../../integration/phase-4-foundation.md), domain/development docs and backlog for conflicting current-schema statements; keep earlier phase contracts as historical or clearly superseded where appropriate. ERD already matches target; do not duplicate or redraw it unless an approved model change requires it.
+- [ ] Notify P4.2/P4.3, P5.1b/P5.1c, P5.2 and P5.3 owners of final migration ordering, exact schema and generated metadata, constraints, privilege guarantees and verified limitations. No change to their business task ownership or their acceptance gates. Record P4.2 prerequisite merge and compatible baseline.
+- [ ] Independently review full branch diff including original P4 regression coverage and actual generation evidence. Resolve findings in incremental patches; rerun affected database tests, generation/freshness and smoke where behavior changed. Verify final CI and source/replay checks, record human operational acceptance and explicit merge authorization. Only then mark P5.1a complete in the backlog; leave P5.1b/c, P5.2/3 and P5.4d open.
+
+**Suggested commit:** `P5.1a-A4: Reconcile Settlement schema documentation and handoff`
+
+## Risks and mitigations
+
+| Risk | Mitigation |
+| --- | --- |
+| P4.2 is still under review | Stacked development on exact supplied snapshot; P4.2 merges first, reconcile actual resulting tree and repeat affected gates. |
+| Concurrent migrations alter global ordering | Coordinate owners, recheck latest versions and Flyway history before merge; no out-of-order mode or changes to applied files. |
+| Enum value used before commit | Two transactional migrations with real Flyway commit boundary; test enum-only and final stages. Old checks keep intermediate state safe. |
+| SQL UNKNOWN or FK masks journal-check defect | Positive guarded branches and exhaustive matrix with matching referenced versions; verify CHECK-specific SQLSTATE and constraint. |
+| Old data comparison fails on changed row shape | Compare original fields explicitly and assert new nullable column separately. Preserve pinned older upgrade regressions. |
+| Schema and generated metadata drift | Actual PostgreSQL/Maven generation, clean regeneration and mandatory CI freshness; stop at external handoff if unavailable. |
+| Schema mistaken for provider completeness | Document actual Expense-only writer; P5.1b/c and all live vertical gates remain open. |
+
+## Evidence record
+
+For each implementation phase retain exact source tree/commit, patch digest, command and exit status, test counts, applicable PostgreSQL version, schema generation inputs and output, findings/disposition, and outstanding checks. Track human approvals, operational smoke and independent final review separately from local verification. Do not infer completion from a prepared patch or from compilation of PostgreSQL test sources.
