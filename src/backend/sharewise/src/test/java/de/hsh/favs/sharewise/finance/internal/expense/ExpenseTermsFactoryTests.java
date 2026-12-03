@@ -201,6 +201,19 @@ class ExpenseTermsFactoryTests {
             "participantIds:not_allowed", "allocations:required");
     }
 
+    /** The other strategy's list is an error of the request, but it does not hide a mismatched sum (EXM-I08). */
+    @Test
+    void aListOfTheOtherStrategyDoesNotPreventCheckingTheSum() {
+        assertErrors(new ExpenseInput("Lunch", null, integer(100), "fixed", List.of(A), List.of(share(A, 60))),
+            "participantIds:not_allowed", "allocations:sum_mismatch");
+        assertErrors(new ExpenseInput(" ", "\t", integer(100), "fixed", List.of("x"),
+                List.of(share(A, 60), share(B, 41))),
+            "name:required", "description:control_character", "participantIds:not_allowed", "allocations:sum_mismatch");
+        assertErrors(new ExpenseInput("Lunch", null, integer(100), "fixed", List.of(A),
+                List.of(share(A, 60), share("x", 40))),
+            "participantIds:not_allowed", "allocations[1].participantId:invalid");
+    }
+
     @ParameterizedTest
     @NullSource
     @ValueSource(strings = {"", "EQUAL", "Equal", " equal", "percentage"})

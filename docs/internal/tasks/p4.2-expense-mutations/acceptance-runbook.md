@@ -171,7 +171,7 @@ finance_state; finance_checks
 
 **Expect over HTTP:** both requests return `201` with `Cache-Control: no-store` and a `Location` of `/api/finance/v1/groups/<group>/expenses/<key>`. The bodies contain the group, the new key and the revisions `0000000000000001` and `0000000000000002`. The REST API encodes a revision as 16 hexadecimal digits, and SQL shows the same value as a number.
 
-**Expect in the database:** the head is 2. Groceries has version 1 with `equal`, total 1001 and the shares 501 and 500, whichever participant receives the remainder. Tickets has version 2 with `fixed`, total 1000 and the shares 300 for Alice and 700 for Bob; its description is empty. The journal contains `expense create` at revisions 1 and 2 by Alice, each with the key of its expense. Both keys are UUIDv7: the 13th hexadecimal digit is `7`.
+**Expect in the database:** the head is 2. Groceries has version 1 with `equal`, total 1001 and the shares 501 and 500. The remainder goes to the participant whose ID sorts first in canonical lowercase form, as in [SPL-03](../p3.3-fixed-unit-accounting/specification.md), so compare `$ALICE_ID` and `$BOB_ID` to tell who receives 501. Tickets has version 2 with `fixed`, total 1000 and the shares 300 for Alice and 700 for Bob; its description is empty. The journal contains `expense create` at revisions 1 and 2 by Alice, each with the key of its expense. Both keys are UUIDv7: the 13th hexadecimal digit is `7`.
 
 ## Scenario 2: correct an expense, then repeat with the old revision
 

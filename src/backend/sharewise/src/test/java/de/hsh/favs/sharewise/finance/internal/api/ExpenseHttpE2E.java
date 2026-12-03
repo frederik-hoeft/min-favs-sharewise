@@ -55,6 +55,8 @@ import org.springframework.context.annotation.Primary;
 class ExpenseHttpE2E {
 
     private static final String ATTESTATIONS = "/api/groups/v1/domain-principal/attestations";
+    private static final String JSON = "application/json";
+    private static final String FORM = "application/x-www-form-urlencoded";
     private static final UUID ALICE = UUID.fromString("018f8706-7b6e-7acc-9061-c3e78a1be401");
     private static final UUID BOB = UUID.fromString("018f8706-7b6e-7acc-9061-c3e78a1be402");
     private static final UUID CAROL = UUID.fromString("018f8706-7b6e-7acc-9061-c3e78a1be403");
@@ -220,6 +222,36 @@ class ExpenseHttpE2E {
     }
 
     /**
+     * The removal's expected revision is a query parameter only (EXM-I07). A form-encoded DELETE body
+     * is not a second source: it neither supplies a missing revision nor makes a single query value a
+     * repeated one, while Tomcat still decodes the query.
+     */
+    @Test
+    void aRemovalTakesItsExpectedRevisionFromTheQueryOnly() throws Exception {
+        withServer(server -> {
+            UUID group = server.openGroup(ALICE, BOB);
+            String alice = server.acquire(ALICE, group);
+            HttpResponse<String> created = server.send("POST", expenses(group), ALICE, """
+                {"name":"Lunch","totalAmountMinor":30,"splitStrategy":"equal","participantIds":["%s"]}"""
+                .formatted(BOB), alice);
+            assertEquals(201, created.statusCode(), created.body());
+            String expense = expenses(group) + "/" + JsonPath.read(created.body(), "$.key");
+            FinanceTestFixture.CommittedState before = server.committed();
+
+            HttpResponse<String> bodyOnly = assertProblem(server.send("DELETE", expense, ALICE, FORM,
+                "expectedRevision=0000000000000001", alice), 400, "validation_failed");
+            assertEquals(List.of("expectedRevision"), fieldNames(bodyOnly));
+            assertEquals(List.of("required"), JsonPath.read(bodyOnly.body(), "$.fieldErrors[*].code"));
+            assertEquals(before, server.committed());
+
+            HttpResponse<String> removed = server.send("DELETE", expense
+                + "?expected%52evision=000000000000000%31", ALICE, FORM, "expectedRevision=0000000000000002", alice);
+            assertEquals(200, removed.statusCode(), removed.body());
+            assertEquals("0000000000000002", JsonPath.read(removed.body(), "$.revision"));
+        });
+    }
+
+    /**
      * A deferred constraint trigger fails the real commit behind the route (EXM-T19): the client
      * receives the generic internal error without internal detail, the server does not retry, and
      * nothing is committed.
@@ -345,16 +377,27 @@ class ExpenseHttpE2E {
 
         HttpResponse<String> send(String method, String path, UUID caller, String json, String attestation)
                 throws Exception {
-            return send(method, path, Optional.of(TestAccessTokens.bearer(caller)), json, attestation);
+            return send(method, path, caller, JSON, json, attestation);
+        }
+
+        HttpResponse<String> send(String method, String path, UUID caller, String contentType, String body,
+                String attestation) throws Exception {
+            return send(method, path, Optional.of(TestAccessTokens.bearer(caller)), contentType, body, attestation);
         }
 
         HttpResponse<String> send(String method, String path, Optional<String> authorization, String json,
                 String attestation) throws Exception {
+            return send(method, path, authorization, JSON, json, attestation);
+        }
+
+        /** Sends the body, if any, with the content type; without a body, no content type is sent. */
+        private HttpResponse<String> send(String method, String path, Optional<String> authorization,
+                String contentType, String body, String attestation) throws Exception {
             HttpRequest.Builder request = HttpRequest.newBuilder(base.resolve(path)).timeout(Duration.ofSeconds(20))
-                .method(method, json == null
-                    ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(json));
-            if (json != null) {
-                request.header("Content-Type", "application/json");
+                .method(method, body == null
+                    ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body));
+            if (body != null) {
+                request.header("Content-Type", contentType);
             }
             authorization.ifPresent(value -> request.header("Authorization", value));
             if (attestation != null) {

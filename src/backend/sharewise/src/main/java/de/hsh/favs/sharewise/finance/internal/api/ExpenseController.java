@@ -73,7 +73,9 @@ final class ExpenseController {
 
     /**
      * Reads the raw query values: a list-typed parameter would split a single value at commas, so a
-     * repeated parameter could not be told apart from one containing a comma.
+     * repeated parameter could not be told apart from one containing a comma. The parameters of a
+     * DELETE are its query parameters only, because the application disables Spring's form content
+     * filter ({@code spring.mvc.formcontent.filter.enabled}); a form-encoded body is ignored.
      */
     @DeleteMapping("/{expenseKey}")
     ResponseEntity<?> remove(@PathVariable String groupId, @PathVariable String expenseKey,

@@ -129,19 +129,20 @@ final class ExpenseTermsFactory implements DomainObjectFactory<ExpenseTerms, Exp
     }
 
     /**
-     * The split the request asks for, or empty if any part of it is invalid. An unknown strategy
-     * does not say which list is meant, but malformed elements of the given lists are still errors.
+     * The split the request asks for, or empty if its strategy or the list of that strategy is invalid.
+     * A list of the other strategy is an error of the request, but it does not prevent calculating the
+     * requested split, so a mismatched sum is still reported. An unknown strategy does not say which
+     * list is meant, but malformed elements of the given lists are still errors.
      */
     private static Optional<RequestedSplit> requestedSplit(ExpenseInput input, FieldErrors errors) {
-        int before = errors.count();
-        Optional<RequestedSplit> requested = switch (input.splitStrategy()) {
+        return switch (input.splitStrategy()) {
             case "equal" -> {
                 rejectForeignList(ALLOCATIONS, input.allocations(), errors);
-                yield Optional.of(equal(input.participantIds(), errors));
+                yield equal(input.participantIds(), errors);
             }
             case "fixed" -> {
                 rejectForeignList(PARTICIPANTS, input.participantIds(), errors);
-                yield Optional.of(fixed(input.allocations(), errors));
+                yield fixed(input.allocations(), errors);
             }
             case null, default -> {
                 errors.add(input.splitStrategy() == null
@@ -156,7 +157,6 @@ final class ExpenseTermsFactory implements DomainObjectFactory<ExpenseTerms, Exp
                 yield Optional.empty();
             }
         };
-        return errors.count() == before ? requested : Optional.empty();
     }
 
     private static void rejectForeignList(String field, List<?> list, FieldErrors errors) {
@@ -165,24 +165,32 @@ final class ExpenseTermsFactory implements DomainObjectFactory<ExpenseTerms, Exp
         }
     }
 
-    private static RequestedSplit equal(List<String> raw, FieldErrors errors) {
+    /** The equal split, or empty if the list is missing or any participant is invalid. */
+    private static Optional<RequestedSplit> equal(List<String> raw, FieldErrors errors) {
         if (raw == null || raw.isEmpty()) {
             errors.add(required(PARTICIPANTS, "Select at least one participant."));
-            return new RequestedSplit(List.of(), new SplitConfiguration.Equal());
+            return Optional.empty();
         }
-        return new RequestedSplit(participantIds(raw, errors), new SplitConfiguration.Equal());
+        List<UUID> participants = participantIds(raw, errors);
+        return participants.size() == raw.size()
+            ? Optional.of(new RequestedSplit(participants, new SplitConfiguration.Equal()))
+            : Optional.empty();
     }
 
-    private static RequestedSplit fixed(List<ExpenseInput.Share> raw, FieldErrors errors) {
+    /** The fixed split, or empty if the list is missing or any share is invalid. */
+    private static Optional<RequestedSplit> fixed(List<ExpenseInput.Share> raw, FieldErrors errors) {
         if (raw == null || raw.isEmpty()) {
             errors.add(required(ALLOCATIONS, "Enter at least one share."));
-            return new RequestedSplit(List.of(), new SplitConfiguration.Fixed(List.of()));
+            return Optional.empty();
         }
         List<AllocationCandidate> candidates = allocations(raw, errors);
-        return new RequestedSplit(candidates.stream().map(AllocationCandidate::participantId).toList(),
-            new SplitConfiguration.Fixed(candidates));
+        return candidates.size() == raw.size()
+            ? Optional.of(new RequestedSplit(candidates.stream().map(AllocationCandidate::participantId).toList(),
+                new SplitConfiguration.Fixed(candidates)))
+            : Optional.empty();
     }
 
+    /** The valid participants; every other element adds an error. */
     private static List<UUID> participantIds(List<String> raw, FieldErrors errors) {
         Set<UUID> seen = new HashSet<>();
         List<UUID> participants = new ArrayList<>(raw.size());
@@ -192,6 +200,7 @@ final class ExpenseTermsFactory implements DomainObjectFactory<ExpenseTerms, Exp
         return participants;
     }
 
+    /** The valid shares; every other element adds at least one error. */
     private static List<AllocationCandidate> allocations(List<ExpenseInput.Share> raw, FieldErrors errors) {
         Set<UUID> seen = new HashSet<>();
         List<AllocationCandidate> candidates = new ArrayList<>(raw.size());

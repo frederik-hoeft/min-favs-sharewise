@@ -236,27 +236,13 @@ SELECT 'head' FROM finance.groups g
 """)
 
 
-def shares_match(actual: State, expected: State) -> bool:
-    if set(actual.shares) != set(expected.shares):
-        return False
-    for rev, shares in expected.shares.items():
-        found = actual.shares[rev]
-        if expected.versions[rev][5] == "equal":
-            # Who receives the remainder is the shared split rule, covered by its unit tests.
-            if set(found) != set(shares) or sorted(found.values()) != sorted(shares.values()):
-                return False
-        elif found != shares:
-            return False
-    return True
-
-
 def verify(report: Report, db: Database, expected: State, label: str, show: bool) -> State:
     actual = db.state()
     report.check(f"{label}: root state and head", actual.root == expected.root, actual.root, expected.root)
     report.check(f"{label}: actors", actual.actors == expected.actors, actual.actors, expected.actors)
     report.check(f"{label}: expense versions", actual.versions == expected.versions,
                  actual.versions, expected.versions)
-    report.check(f"{label}: shares", shares_match(actual, expected), actual.shares, expected.shares)
+    report.check(f"{label}: shares", actual.shares == expected.shares, actual.shares, expected.shares)
     report.check(f"{label}: journal", actual.journal == expected.journal, actual.journal, expected.journal)
     violations = db.invariants()
     report.check(f"{label}: invariants (shares sum, journal per version, head)", not violations, violations, "[]")
@@ -272,6 +258,14 @@ class Account:
     name: str
     token: str
     id: str
+
+
+def equal_shares(total: int, *participants: Account) -> dict[str, int]:
+    """The shared equal split (SPL-03): participants in ascending order of their canonical lowercase
+    UUID, the first `total mod n` of them receiving one minor unit more than the others."""
+    ordered = sorted(participants, key=lambda participant: participant.id)
+    quotient, remainder = divmod(total, len(ordered))
+    return {participant.name: quotient + (1 if index < remainder else 0) for index, participant in enumerate(ordered)}
 
 
 class Acceptance:
@@ -379,7 +373,7 @@ class Acceptance:
             "name": "Concert tickets", "totalAmountMinor": 1000, "splitStrategy": "fixed",
             "allocations": [{"participantId": alice.id, "amountMinor": 300},
                             {"participantId": bob.id, "amountMinor": 700}]}), 2)
-        add(1, groceries, ("Groceries", "Weekly shop", 1001, "equal", False), {"Alice": 501, "Bob": 500}, "create")
+        add(1, groceries, ("Groceries", "Weekly shop", 1001, "equal", False), equal_shares(1001, alice, bob), "create")
         add(2, tickets, ("Concert tickets", None, 1000, "fixed", False), {"Alice": 300, "Bob": 700}, "create")
         verify(report, db, expected, "Scenario 1", self.show)
 
@@ -390,7 +384,7 @@ class Acceptance:
                      groceries, 3)
         report.response("Alice repeats the correction with the old revision",
                         self.expense(alice, "PUT", f"/{groceries}", correction), 409, "finance_expense_version_conflict")
-        add(3, groceries, ("Groceries", "Weekly shop and drinks", 1200, "equal", False), {"Alice": 600, "Bob": 600},
+        add(3, groceries, ("Groceries", "Weekly shop and drinks", 1200, "equal", False), equal_shares(1200, alice, bob),
             "update")
         verify(report, db, expected, "Scenario 2", self.show)
 
@@ -411,7 +405,7 @@ class Acceptance:
         report.response("Alice tries to remove it again",
                         self.expense(alice, "DELETE", f"/{groceries}?expectedRevision={revision(4)}"),
                         404, "finance_expense_not_found")
-        add(4, groceries, ("Groceries", "Weekly shop and drinks", 1200, "equal", True), {"Alice": 600, "Bob": 600},
+        add(4, groceries, ("Groceries", "Weekly shop and drinks", 1200, "equal", True), dict(expected.shares[3]),
             "delete")
         actual = verify(report, db, expected, "Scenario 4", self.show)
         report.check("Scenario 4: the removal copies the shares of version 3 exactly",
