@@ -97,7 +97,7 @@ The schema enforces local shape, amounts, same-group references and uniqueness. 
 
 ## Verification and acceptance
 
-Extend `FinanceExpenseSchemaE2E` using the existing disposable `PostgresTestDatabase`, connection helpers and SQLSTATE assertions. Keep all P4.1a/P4.2 regressions, including their historical pinned migration targets. Use additional focused methods in the same class where this keeps fixtures and assertions clear. Do not weaken existing expectations simply because the new schema is additive.
+Organize the history schema regressions into focused E2E classes: `FinanceHistorySchemaE2E` (catalog and privileges), `FinanceExpenseSchemaE2E` (Expense/Allocation), `FinanceSettlementSchemaE2E` (Settlement), `FinanceJournalSchemaE2E` (journal payload and kind), and `FinanceHistoryMigrationE2E` (pinned upgrades). Share fixed SQL fixtures and assertions through `FinanceHistorySchemaTestBase`; each concrete test still owns its disposable `PostgresTestDatabase` and connections. Keep all P4.1a/P4.2 regressions, including their historical pinned migration targets. Do not weaken existing expectations simply because the new schema is additive.
 
 | ID | Scenario | Required evidence |
 | --- | --- | --- |

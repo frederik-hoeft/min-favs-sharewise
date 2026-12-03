@@ -62,7 +62,7 @@ flowchart LR
 
 ```bash
 cd src/backend/sharewise
-./mvnw -B -ntp -Pe2e-tests -Dit.test=FinanceExpenseSchemaE2E,FinanceSchemaE2E clean verify
+./mvnw -B -ntp -Pe2e-tests -Dit.test='Finance*SchemaE2E,FinanceHistoryMigrationE2E' clean verify
 ```
 
 **Suggested commit:** `P5.1a-A2: Verify Settlement constraints, journal matrix and schema upgrades`
@@ -72,6 +72,8 @@ cd src/backend/sharewise
 **A2 self-review:** P3 (migration snapshots): project the eight original journal fields explicitly and preserve deterministic group/key/revision ordering; separately assert the added key is NULL and snapshot all root/actor fields. P3 (constraint isolation): seed both exact-version FK targets for matrix cells, check SQLSTATE and structured PostgreSQL constraint names, and use an unjournaled Settlement to isolate the sender deletion FK. P3 (privileges): verify effective grant options, PUBLIC ACLs and PostgreSQL MAINTAIN denial; compare complete history before and after denied operations. P3 (historical helpers): preserve the old-column journal insert and scope payment-domain lookup to Expense/Allocation. No known unresolved static defect; real PostgreSQL and code generation remain mandatory.
 
 **Gate A2 / external generation (STOP; awaiting human review):** Review the SQL and tests, provide the exact migration/test patch and source tree to the maintainer. On a disposable bootstrapped PostgreSQL 18 instance, apply Flyway and execute focused E2E tests. Return the actual generator diff against this checkpoint and the migration/test/generation logs. Resolve substantive failures before dependent work; if code generation is performed in the same local environment, retain a distinct reviewed checkpoint. No production mock, handwritten metadata or disabled freshness check.
+
+**A2.1 review follow-up (2026-12-03):** Split the 19 existing history schema tests into five focused E2E classes, preserving the method bodies and SQL assertions. `FinanceHistorySchemaTestBase` owns shared SQL fixtures and assertions only; concrete methods retain their original per-test database and connection ownership. Migration-specific helpers and version constants stay with `FinanceHistoryMigrationE2E`. The focused command above includes all five classes and the unchanged root/actor `FinanceSchemaE2E`. The external database/generation gate remains unchanged. Exact comparison of all 19 test method bodies against A2 passed. Strict offline Maven Unit `clean verify` passed 802/802 with production/test compilation and packaging; JUnit 6.1.3 launcher discovery found all 24 tagged tests across the five history classes and `FinanceSchemaE2E`, without executing database tests. Source/cache/toolchain checksums and patch replay verified. Self-review: P3 (test selection): update the focused command and current schema references so moved cases cannot be omitted from the handoff; historical P4.1a/P4.2 evidence retains its original class names. P3 (helper ownership): retain catalog-only and pinned-upgrade helpers with their concrete owners, exposing only shared fixture and assertion helpers through the base.
 
 ## A3 - Integrate actual jOOQ generation and verify
 
