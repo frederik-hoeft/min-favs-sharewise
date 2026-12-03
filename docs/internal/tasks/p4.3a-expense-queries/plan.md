@@ -1,0 +1,203 @@
+# P4.3a - Expense and journal queries: implementation plan
+
+**Status:** Draft for maintainer review (2026-12-03). Follows the approved [specification](specification.md). Checkboxes denote verified and human-approved work, not merely written code. The [AI development workflow](../../../development/ai-development-workflow.md) applies in its default human-gated form; no autonomous execution is authorized.
+
+## Approach
+
+The read side is built from the database outward. The single-statement projections come first, because they carry the specification's hardest guarantees (snapshot consistency, effective selection, exact provenance) and the building blocks that P4.3b/P5.2 and P5.1c reuse. The operations and routes on top of them are thin. Nothing in this task needs another team's work, so there is no external gate.
+
+```mermaid
+flowchart LR
+    A["A: Read port and snapshot"] --> B["B: Expense projections"]
+    B --> C["C: Journal projections"]
+    C --> D["D: Read operations"]
+    D --> E["E: Routes"]
+    E --> F["F: Consistency evidence"]
+    F --> G["G: Acceptance"]
+    G --> H["H: Documentation"]
+    H --> I["I: Review and merge"]
+```
+
+### Structure
+
+| Package | Content |
+| --- | --- |
+| `finance.internal.query` | Read model values (snapshot, change metadata, actor reference, Expense projections, the sealed journal entry), the read port, the read operations and their typed failures. Separate from `history`, which stays the write side. |
+| `finance.internal.persistence` | jOOQ adapter of the read port, with the shared building blocks QRY-B01 to B04 as named, package-private query parts. |
+| `finance.internal.api` | Bound parsing, response DTOs, the shared membership-challenge mapping (D8), problem mapping and the GET routes. Expense routes join the existing `ExpenseController`; journal and actor routes get their own controller. |
+
+Class names are working names. The read port's shape is settled in Phase A and reviewed at Gate A, under one rule from the specification: **the adapter returns facts, the operation decides.** One port call returns whether a ready root exists, its head, and the projection at the resolved revision; readiness, bound range and not-found are decided in the operation, not in SQL.
+
+### Working rules
+
+- Each phase is one focused change set, staged for human review with a self-review record and a review guide. The next phase starts after approval.
+- During the phases, the agent runs the affected Unit, Integration and E2E classes against the development PostgreSQL. **The maintainer runs the full Unit, Integration and E2E suites in Phase G**; CI runs them on every push. The plan records any suite that has not run as outstanding.
+- The engineering-quality skill is reread at the start of every phase; the documentation skill before Phase H.
+- Java code uses explicit local types. No migration, generated-source change, new dependency, POM change or frontend change is expected; if one becomes necessary, it returns to review first.
+- Every projection test seeds committed rows with `FinanceTestFixture` or drives the real P4.2 operations, and asserts the single statement with `JooqStatementCapture`.
+
+## Baseline and prerequisites
+
+- [x] Maintainer approves the specification, including D1 to D8 and Q1 to Q3 (2026-12-03).
+- [x] Create `task/p4.3a-expense-queries` from `main` at `207684a`; commit the specification and the backlog changes.
+- [ ] Push the branch.
+- [ ] Maintainer approves this plan, including the [open questions](#open-questions); it is committed and pushed before implementation.
+- [ ] Confirm a green pipeline on the baseline, or record the failing jobs.
+- [ ] Tell the P5.1c owner that P4.3a now delivers the Expense read migration and the Expense history route (Q1, Q2).
+
+## Phase A - Read port and snapshot
+
+**Covers:** QRY-B01, B02, R01 to R04 (store level), C01; QRY-T03 and T04 at store level, T09 at store level.
+
+- [ ] Add the read model values: snapshot (group, resolved revision, lifecycle state), actor reference with current status, and the actor list. Lifecycle state at a revision is `open`, `closed` or `archived`; `provisioning` cannot occur in a snapshot.
+- [ ] Define the read port with its first method, the current actor list, and its result shape for every later method: absent or provisioning root, ready root with head, and the projection at the resolved revision. Document the segment precondition and the exception translation in the style of the existing Finance ports.
+- [ ] Implement revision resolution (QRY-B01) and lifecycle at a revision (QRY-B02) as reusable query parts, and the actor list on top of them in one statement. When a bound exceeds the head, the statement returns the head without computing the projection.
+- [ ] Add a recording fake of the port to `RecordingFinanceStores`.
+- [ ] Integration tests: missing, provisioning, activated revision zero, `closed` and `archived` roots; bounds omitted, `0`, intermediate, head, head + 1; seeded lifecycle entries (`closed`, then `open`) and the lifecycle at each bound, equal to the root state at the head; actor list with active and inactive actors in canonical order. One statement in every case.
+
+**Suggested commit:** `P4.3a-A: Resolve financial read snapshots`
+
+**Gate A:** Human reviews the port's result shape, the lifecycle rule (D2) and the reusable query parts that P4.3b/P5.2 and P5.1c will build on.
+
+## Phase B - Expense projections
+
+**Covers:** QRY-B03, B04, E01 to E05; QRY-T05 to T08 at store level.
+
+- [ ] Add the read values for an Expense summary with change metadata and for the detail with its stored shares.
+- [ ] Implement effective selection (QRY-B03) as a reusable query part: greatest revision per key at or before the resolved revision, then the deletion filter. Implement exact change metadata (QRY-B04) by joining the selected version's journal entry on `(group_id, revision)`.
+- [ ] Add the list and detail methods to the port, each in one statement: items, `participantCount`, shares in canonical participant order, and the actor set of QRY-E05 including the caller if Finance has an actor for them. Amounts use the checked bounded conversion; names and descriptions are returned as stored.
+- [ ] Integration tests for T05 (create at 1, correct at 3, remove at 5 with unrelated expenses between; every bound from 0 to 5), T06 (metadata of the selected version, timestamps compared to the microsecond), T07 (zero shares, a stored remainder distribution the algorithm would not produce, an inactive former participant) and T08 (every caller situation, current status at a historical bound).
+- [ ] Measure the list statement's plan on a seeded group with several thousand expenses (U2) and record it; restructure within one statement if the plan is poor. No index without a recorded plan (D7).
+
+**Suggested commit:** `P4.3a-B: Project effective expenses`
+
+**Gate B:** Human reviews effective selection, the provenance join, the actor sets and the recorded plan.
+
+## Phase C - Journal projections
+
+**Covers:** QRY-J01 to J06; QRY-T10 to T12 at store level.
+
+- [ ] Add the journal entry as a sealed type with the variants `expense` (kind, key, name, payer, total) and `group` (`update`, new state), with common metadata. The adapter maps the stored subject exhaustively and fails on an unknown one (D4).
+- [ ] Add the general journal and the Expense history to the port, both on one shared query part: entries at or before the resolved revision in descending order, Expense payloads from the exact referenced version including tombstones. The Expense history adds the key restriction in the database through the `expenses` primary key.
+- [ ] Add the completeness check (QRY-J03, D5): a general journal whose entry count differs from the resolved revision is an unexpected failure. It belongs to the port's result, not to the HTTP adapter, so P5.1c inherits it.
+- [ ] Integration tests for T10 (creation, rename, share change, removal and lifecycle entries at every bound; old name at old entries; empty at zero), T11 (the key of T05, another key, an unknown key and another group's key, before creation, between versions, at and after removal) and T12 (seeded gap).
+
+**Suggested commit:** `P4.3a-C: Project the financial journal`
+
+**Gate C:** Human reviews the sealed journal type as the extension point for P5.1c, payload provenance and the completeness check.
+
+## Phase D - Read operations
+
+**Covers:** QRY-A01 to A03, A06 (from admission onward), R02, R03, E03, J05; the order of the [failure table](specification.md#failures).
+
+- [ ] Add the operation-scoped read services and their typed failures (not admitted, group not ready, invalid revision, expense not found). Order: `requireMember`, caller identity, then one `Transactions.executeRead` segment with one port call, then readiness, bound range and not-found decided from its result.
+- [ ] Extract the shared steps of the five operations into one collaborator, so the order of checks exists once, as `ExpenseMutationProtocol` does for writes.
+- [ ] Unit tests with the recording fake: no port call before admission, exactly one port call after it, precedence of not ready over an out-of-range bound over not found, and a reader without an actor admitted.
+
+**Suggested commit:** `P4.3a-D: Add financial read operations`
+
+**Gate D:** Human reviews the order of checks against the failure table.
+
+## Phase E - Routes
+
+**Covers:** QRY-A01, A04 to A06, W01 to W03, the HTTP contract; QRY-T01, T02, T09 (HTTP), T16, T17.
+
+- [ ] Move the membership-challenge mapping out of `ExpenseProblems` into one Finance-wide place used by the mutation and read routes (D8); the mutation routes' responses stay byte-identical, which their existing tests confirm.
+- [ ] Add bound parsing from the raw query values, so a repeated `maxRevision` is detected; reuse `FinancialRevisionCodec` and the canonical UUID parsing of the mutation routes.
+- [ ] Add the response DTOs per QRY-W01 and W02: `change` metadata, journal variants with their nested payloads, `createdAt` as UTC with `Z`, revision tokens, `null` description.
+- [ ] Add the GET routes for list, detail and Expense history to `ExpenseController`, and a controller for `/history` and `/actors`; every success sends `Cache-Control: no-store`.
+- [ ] Component tests against the application's JSON mapper for every DTO, including the field names the frontend codec requires, and for malformed bounds and identifiers before admission (T02).
+- [ ] HTTP E2E with real credentials, reusing the `ExpenseHttpE2E` fixtures: every route without bearer, without evidence, with evidence for another group, user or session, and expired; responses identical for existing, missing and provisioning groups; no SQL statement executed before admission (T01). `/actors` for a reader without an actor and with an ignored `maxRevision` (T09).
+- [ ] Run the module structure tests (T17).
+
+**Suggested commit:** `P4.3a-E: Expose financial reads over HTTP`
+
+**Gate E:** Human reviews non-disclosure, the wire format against the frontend codec and the shared challenge mapping.
+
+## Phase F - Consistency and statement evidence
+
+**Covers:** Consistency and performance; QRY-T13 to T15.
+
+- [ ] Concurrency E2E (T13): readers of all five routes run while writers commit creations, corrections and removals through the real P4.2 operations. Every response is checked for internal consistency: journal count equals its revision, no `change.revision` above it, detail shares sum to the total. Run with several workers.
+- [ ] Read-after-write E2E (T14): after each acknowledged creation, correction and removal, an unbounded read of list, detail, journal and Expense history reflects it; after removal, detail is not found and the history ends with the `delete` entry.
+- [ ] Statement and lock E2E (T15): exactly one statement per route on success, not ready, out-of-range bound and not found; a read completes while another transaction holds the root lock, observed with `PostgresLockWaits` rather than timing.
+
+**Suggested commit:** `P4.3a-F: Verify read consistency`
+
+**Gate F:** Human reviews whether each test would fail if its guarantee were broken, in particular whether T13 would detect a two-statement projection.
+
+## Phase G - Aggregate acceptance
+
+- [ ] Agent reviews the complete branch against the specification and the [review checklist](../../../../.agents/skills/engineering-quality/references/review-checklist.md), resolves findings and records them here.
+- [ ] Maintainer runs the full Unit, Integration and E2E suites, or accepts the CI results on the branch head, and records which.
+- [ ] Maintainer runs `cd deploy && ./scripts/test-compose.sh` on the integrated revision and records revision and result. The smoke does not exercise Finance reads; P4.4c extends it.
+- [ ] Maintainer performs the four manual scenarios of the [acceptance gate](specification.md#acceptance-gate). The agent prepares them beforehand as a runbook in this directory, extending the P4.2 acceptance script with the read requests.
+- [ ] Maintainer accepts the implementation behavior.
+
+## Phase H - Documentation
+
+- [ ] [Persistence architecture](../../../architecture/persistence.md): the Finance read port, single-statement snapshots, effective selection, provenance and journal completeness, next to the write-side description.
+- [ ] [Phase 4 foundation](../../integration/phase-4-foundation.md): provider status of the read routes, and that they serve the P5 Expense and journal shapes. [Phase 5 foundation](../../integration/phase-5-foundation.md): P4.3a delivered the Expense part of the read migration and the Expense history route; P5.1c extends the same provider (Q1, Q2).
+- [ ] [Domain model](../../../data-model-design.md) and other documents that describe Finance reads or the journal as future work; search for paraphrases, not just route names.
+- [ ] Validate links, headings and whitespace; record the self-review.
+
+**Suggested commit:** `P4.3a-H: Document financial reads`
+
+**Gate H:** Human reviews the documentation against the implemented behavior.
+
+## Phase I - Independent review and merge
+
+- [ ] Independent agent review of the complete merge request; findings resolved or justified, affected checks repeated.
+- [ ] Update from `main`; check CI and jOOQ freshness again.
+- [ ] Hand over to the P4.3b/P5.2, P5.1c, P4.4c and P4.5 owners as listed under [Coordination](specification.md#coordination).
+- [ ] Maintainer authorizes the merge. Only then mark P4.3a complete in a final backlog commit; P4.3 stays open until P4.3b is delivered with P5.2.
+
+## Coverage
+
+| Requirement | Phase |
+| --- | --- |
+| QRY-B01, B02 | A |
+| QRY-B03, B04 | B |
+| QRY-A01 to A03 | D, E |
+| QRY-A04, A05 | E |
+| QRY-A06 | D, E |
+| QRY-R01, R04 | A, B, C |
+| QRY-R02, R03 | A, D |
+| QRY-R05 | F |
+| QRY-E01, E02, E04, E05 | B |
+| QRY-E03 | B, D |
+| QRY-C01 | A, E |
+| QRY-J01 to J04, J06 | C |
+| QRY-J05 | C, D |
+| QRY-W01 to W03 | E |
+
+| Test | Phase |
+| --- | --- |
+| QRY-T01, T02, T16, T17 | E |
+| QRY-T03, T04 | A |
+| QRY-T05 to T08 | B |
+| QRY-T09 | A, E |
+| QRY-T10 to T12 | C |
+| QRY-T13 to T15 | F |
+
+## Risks
+
+| Risk | Handling |
+| --- | --- |
+| jOOQ's multiset emulation through JSON loses `timestamptz` precision or offset | T06 compares timestamps to the microsecond in Phase B; if it fails, the timestamp is projected in a form that round-trips exactly. |
+| The single statement performs poorly for large groups (U2) | Plan measured and recorded in Phase B; restructured within one statement; an index only with a recorded plan. |
+| Phases B and C reveal that the port's result shape from Phase A does not fit | Gate A reviews the shape with all five projections in view; a change after Gate A is reviewed before it spreads. |
+| The merged frontend expects a detail the specification does not state (for example field order or an empty `actors` set) | Phase E checks every DTO against `finance-codecs.ts`; a real mismatch goes back to the specification, not into the provider silently. |
+| P5.1c starts in parallel on the same journal code | Informed at the baseline; the sealed type and the shared query parts are the agreed extension points. |
+| Moving the challenge mapping changes a mutation response | Existing mutation HTTP tests run in Phase E. |
+
+## Open questions
+
+| ID | Question | Proposal |
+| --- | --- | --- |
+| PQ1 | Do the Phase F consistency tests drive the real P4.2 mutations, or seed rows concurrently? | Real mutations: they produce the actual commit pattern the reads must tolerate, and P4.2 is merged. |
+| PQ2 | Is the manual acceptance runbook a new script or an extension of the P4.2 acceptance script? | An extension, so mutation and read steps run in one session with the same accounts and attestations. |
+
+## Phase records
+
+Self-review findings, check results and gate decisions are recorded here per phase.
