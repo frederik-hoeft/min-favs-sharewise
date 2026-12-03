@@ -14,6 +14,9 @@ import de.hsh.favs.sharewise.finance.internal.history.ChangeKind;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseChange;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
 import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
+import de.hsh.favs.sharewise.finance.internal.query.ActorReference;
+import de.hsh.favs.sharewise.finance.internal.query.FinancialSnapshot;
+import de.hsh.favs.sharewise.finance.internal.query.SnapshotRead;
 import de.hsh.favs.sharewise.shared.infra.transactions.TransactionOutcome;
 import java.util.List;
 import java.util.Map;
@@ -73,6 +76,31 @@ class RecordingFinanceStoresTests {
                     return TransactionOutcome.abstain(stores.actors().findStates(GROUP, users));
                 }));
         assertEquals(List.of("begin", "groups.lockExisting", "actors.findStates", "ABSTAIN"), stores.journal());
+    }
+
+    @Test
+    void currentActorsNeedsASegmentButNoLockAndResolvesOnlyReadyRoots() {
+        UUID provisioning = UUID.fromString("10000000-0000-0000-0000-000000000002");
+        UUID removed = UUID.fromString("00000000-0000-0000-0000-000000000002");
+        FinancialGroup closed = new FinancialGroup(GROUP, FinancialGroupState.CLOSED, new FinancialRevision(3));
+        stores.seedRoot(closed);
+        stores.seedRoot(new FinancialGroup(provisioning, FinancialGroupState.PROVISIONING, new FinancialRevision(0)));
+        stores.seedActor(new FinancialActor(GROUP, USER, MembershipState.ACTIVE, 1));
+        stores.seedActor(new FinancialActor(GROUP, removed, MembershipState.REMOVED, 2));
+
+        assertThrows(IllegalStateException.class, () -> stores.reads().currentActors(GROUP));
+        SnapshotRead<List<ActorReference>> read = stores.transactions().execute(() ->
+                TransactionOutcome.abstain(stores.reads().currentActors(GROUP)));
+
+        assertEquals(Optional.of(closed), read.root().group());
+        assertEquals(Optional.of(new SnapshotRead.Resolved<>(
+                new FinancialSnapshot(GROUP, new FinancialRevision(3), FinancialGroupState.CLOSED),
+                List.of(new ActorReference(removed, MembershipState.REMOVED),
+                        new ActorReference(USER, MembershipState.ACTIVE)))), read.resolved());
+        assertEquals(Optional.empty(), stores.transactions().execute(() ->
+                TransactionOutcome.abstain(stores.reads().currentActors(provisioning))).resolved());
+        assertEquals(Optional.empty(), stores.transactions().execute(() -> TransactionOutcome.abstain(
+                stores.reads().currentActors(UUID.randomUUID()))).root().group());
     }
 
     @Test

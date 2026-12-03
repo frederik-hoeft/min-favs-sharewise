@@ -31,7 +31,7 @@ Class names are working names. The read port's shape is settled in Phase A and r
 ### Working rules
 
 - Each phase is one focused change set, staged for human review with a self-review record and a review guide. The next phase starts after approval.
-- During the phases, the agent runs the affected Unit, Integration and E2E classes against the development PostgreSQL. **The maintainer runs the full Unit, Integration and E2E suites in Phase G**; CI runs them on every push. The plan records any suite that has not run as outstanding.
+- During the phases, the agent runs only the test classes the phase's change affects, against the development PostgreSQL, never the full suites. **The maintainer runs the full Unit, Integration and E2E suites in Phase G**; CI runs them on every push. The plan records any suite that has not run as outstanding.
 - The engineering-quality skill is reread at the start of every phase; the documentation skill before Phase H.
 - Java code uses explicit local types. No migration, generated-source change, new dependency, POM change or frontend change is expected; if one becomes necessary, it returns to review first.
 - Every projection test seeds committed rows with `FinanceTestFixture` or drives the real P4.2 operations, and asserts the single statement with `JooqStatementCapture`.
@@ -48,11 +48,11 @@ Class names are working names. The read port's shape is settled in Phase A and r
 
 **Covers:** QRY-B01, B02, R01 to R04 (store level), C01; QRY-T03 and T04 at store level, T09 at store level.
 
-- [ ] Add the read model values: snapshot (group, resolved revision, lifecycle state), actor reference with current status, and the actor list. Lifecycle state at a revision is `open`, `closed` or `archived`; `provisioning` cannot occur in a snapshot.
-- [ ] Define the read port with its first method, the current actor list, and its result shape for every later method: absent or provisioning root, ready root with head, and the projection at the resolved revision. Document the segment precondition and the exception translation in the style of the existing Finance ports.
-- [ ] Implement revision resolution (QRY-B01) and lifecycle at a revision (QRY-B02) as reusable query parts, and the actor list on top of them in one statement. When a bound exceeds the head, the statement returns the head without computing the projection.
-- [ ] Add a recording fake of the port to `RecordingFinanceStores`.
-- [ ] Integration tests: missing, provisioning, activated revision zero, `closed` and `archived` roots; bounds omitted, `0`, intermediate, head, head + 1; seeded lifecycle entries (`closed`, then `open`) and the lifecycle at each bound, equal to the root state at the head; actor list with active and inactive actors in canonical order. One statement in every case.
+- [x] Add the read model values: snapshot (group, resolved revision, lifecycle state), actor reference with current status, and the actor list. Lifecycle state at a revision is `open`, `closed` or `archived`; `provisioning` cannot occur in a snapshot.
+- [x] Define the read port with its first method, the current actor list, and its result shape for every later method: absent or provisioning root, ready root with head, and the projection at the resolved revision. Document the segment precondition and the exception translation in the style of the existing Finance ports.
+- [x] Implement revision resolution (QRY-B01) and lifecycle at a revision (QRY-B02) as reusable query parts, and the actor list on top of them in one statement. When a bound exceeds the head, the statement returns the head without computing the projection.
+- [x] Add a recording fake of the port to `RecordingFinanceStores`.
+- [x] Integration tests: missing, provisioning, activated revision zero, `closed` and `archived` roots; bounds omitted, `0`, intermediate, head, head + 1; seeded lifecycle entries (`closed`, then `open`) and the lifecycle at each bound, equal to the root state at the head; actor list with active and inactive actors in canonical order. One statement in every case.
 
 **Suggested commit:** `P4.3a-A: Resolve financial read snapshots`
 
@@ -201,3 +201,30 @@ Class names are working names. The read port's shape is settled in Phase A and r
 ## Phase records
 
 Self-review findings, check results and gate decisions are recorded here per phase.
+
+### Phase A - Read port and snapshot
+
+**State:** Complete. Gate A approved by the maintainer (2026-12-03).
+
+**Changes.**
+
+- `finance.internal.query`: `RevisionBound`, `FinancialSnapshot` (never provisioning), `ActorReference` (current `MembershipState`), `SnapshotRead` and the port `FinancialReadStore` with `currentActors`. `SnapshotRead` carries the root as the existing `FinancialGroupLookup`, so the operation reuses the shared readiness check, plus the snapshot and projection only for a ready root and a bound within its head. Its constructor rejects a resolution that contradicts the root.
+- `finance.internal.persistence`: `SnapshotQuery` implements QRY-B01 and B02 as the shared first part of every read statement. It contributes the resolved revision, the lifecycle and a `readable()` condition that keeps projections from being computed for a provisioning root or an exceeded bound. `JooqFinancialReadStore` builds `currentActors` on it as one statement and applies canonical UUID order after the fetch.
+- `PersistedStates` replaces the private state mappings of the group and actor adapters, so the three adapters share one mapping. This is behavior-preserving.
+- `RecordingFinanceStores` gains the read port for the Phase D Unit tests. It needs an active segment but no root lock, and takes the lifecycle from the root, because the fake has no lifecycle journal.
+
+**Self-review.**
+
+| Severity | Finding | Disposition |
+| --- | --- | --- |
+| Medium | The lifecycle test would not have detected a missing `subject = group` filter, because every seeded expense entry followed an `open` state. | Fixed: an expense entry now follows a `closed` transition. Verified by removing the filter: the test fails at bound 3; restored, it passes. |
+| Low | The lifecycle subquery scans the journal backwards from the bound until it finds a group entry, so it reads most of the journal of a group with many expense entries and no transition. | Recorded for the U2 plan measurement in Phase B; an index only with a recorded plan (D7). |
+| Low | The refactored adapter lines exceeded the surrounding code's width. | Wrapped. |
+
+**Checks.**
+
+- Unit: `ReadValueTests` (3) and `RecordingFinanceStoresTests` (5) pass.
+- Integration: `JooqFinancialReadStoreIT` (8) passes on the development PostgreSQL. It covers missing, provisioning and revision-zero roots, the actor order and group isolation, the lifecycle at every bound from 0 to 6 including archived, a bound above the head, one statement without `FOR UPDATE` for each case, and the segment and null preconditions.
+- Integration, for the state-mapping refactor: `JooqFinancialActorStoreIT` (10) and `JooqFinancialGroupStoreIT` (7) pass.
+- Unit: `ApplicationModuleStructureTests` (12) passes with the new `query` package.
+- Not run, because Phase A does not affect them: the remaining Integration and E2E classes and the full suites (Phase G).

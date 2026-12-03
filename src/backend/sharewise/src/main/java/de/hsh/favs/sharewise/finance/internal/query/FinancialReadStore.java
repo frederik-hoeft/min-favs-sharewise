@@ -1,0 +1,31 @@
+package de.hsh.favs.sharewise.finance.internal.query;
+
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * Revision-aware reads of a Finance group's committed state. Every method requires an active
+ * caller-owned transaction segment and participates in it; it never starts, commits or nests one.
+ *
+ * <p>Each call executes exactly one SQL statement, which reads the root, resolves the revision and
+ * the lifecycle at it, and projects the requested facts. The response therefore describes one
+ * committed snapshot even under {@code READ COMMITTED}, where separate statements could observe
+ * different commits. Reads take no row lock and do not wait for writers holding the root lock. The
+ * projection is resolved only for a ready root and a bound within its head; the caller decides the
+ * outcome from the returned {@link SnapshotRead}, after it has admitted the caller.
+ *
+ * <p>Failures propagate through Spring's repository exception translation as
+ * {@code DataAccessException} subtypes; a stored value that violates the Finance data contract
+ * reaches callers as {@code InvalidDataAccessApiUsageException} with the original as its cause.
+ * Null arguments fail with an untranslated {@code NullPointerException}. None of them is an expected
+ * business outcome.
+ */
+public interface FinancialReadStore {
+
+    /**
+     * Every retained actor of the group, active or removed, with its current state, in canonical
+     * lowercase UUID order, at the group's current revision. Actor state is never versioned by a
+     * financial revision, so this read takes no bound.
+     */
+    SnapshotRead<List<ActorReference>> currentActors(UUID groupId);
+}

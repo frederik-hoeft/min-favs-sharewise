@@ -13,10 +13,16 @@ import de.hsh.favs.sharewise.finance.internal.history.ExpenseChange;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
 import de.hsh.favs.sharewise.finance.internal.history.FinancialChange;
 import de.hsh.favs.sharewise.finance.internal.history.FinancialHistoryStore;
+import de.hsh.favs.sharewise.finance.internal.query.ActorReference;
+import de.hsh.favs.sharewise.finance.internal.query.FinancialReadStore;
+import de.hsh.favs.sharewise.finance.internal.query.FinancialSnapshot;
+import de.hsh.favs.sharewise.finance.internal.query.SnapshotRead;
+import de.hsh.favs.sharewise.shared.infra.identifiers.UuidComparators;
 import de.hsh.favs.sharewise.shared.infra.transactions.TransactionDecision;
 import de.hsh.favs.sharewise.shared.infra.transactions.TransactionOutcome;
 import de.hsh.favs.sharewise.shared.infra.transactions.Transactions;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -35,8 +41,10 @@ import java.util.function.Supplier;
  * the segment back. The stores enforce the root-lock protocol: they require an active segment,
  * and actor, revision and history access requires the group's root lock from the same segment.
  * Revision advancement and history appends reject the same snapshots and key lifecycle
- * violations as their adapters, with untranslated exceptions. PostgreSQL locking and constraint
- * semantics are covered by the E2E and Integration suites.
+ * violations as their adapters, with untranslated exceptions. Reads require an active segment but
+ * no root lock, like their adapter; the fake has no lifecycle journal, so a snapshot carries the root's
+ * current state. PostgreSQL locking, snapshot and constraint semantics are covered by the E2E and
+ * Integration suites.
  */
 public final class RecordingFinanceStores {
 
@@ -233,6 +241,20 @@ public final class RecordingFinanceStores {
         }
     };
 
+    private final FinancialReadStore reads = new FinancialReadStore() {
+        @Override
+        public SnapshotRead<List<ActorReference>> currentActors(UUID groupId) {
+            call("reads.currentActors");
+            Objects.requireNonNull(groupId, "groupId");
+            FinancialGroupLookup root = new FinancialGroupLookup(Optional.ofNullable(roots.get(groupId)));
+            return new SnapshotRead<>(root, root.group()
+                    .filter(group -> group.state() != FinancialGroupState.PROVISIONING)
+                    .map(group -> new SnapshotRead.Resolved<>(
+                            new FinancialSnapshot(group.id(), group.currentRevision(), group.state()),
+                            actorsOf(groupId))));
+        }
+    };
+
     public Transactions transactions() {
         return transactions;
     }
@@ -247,6 +269,10 @@ public final class RecordingFinanceStores {
 
     public FinancialHistoryStore history() {
         return history;
+    }
+
+    public FinancialReadStore reads() {
+        return reads;
     }
 
     /** Calls and segment dispositions in order since construction or the last reset. */
@@ -316,6 +342,17 @@ public final class RecordingFinanceStores {
             }
         }
         return latest;
+    }
+
+    private List<ActorReference> actorsOf(UUID groupId) {
+        List<ActorReference> references = new ArrayList<>();
+        for (FinancialActor actor : actors.values()) {
+            if (actor.groupId().equals(groupId)) {
+                references.add(new ActorReference(actor.userId(), actor.state()));
+            }
+        }
+        references.sort(Comparator.comparing(ActorReference::userId, UuidComparators.CANONICAL));
+        return List.copyOf(references);
     }
 
     private void call(String name) {
