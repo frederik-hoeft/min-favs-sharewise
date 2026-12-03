@@ -13,6 +13,7 @@ import de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.GroupS
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Actors.ActorsPath;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Expenses.ExpensesPath;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Groups.GroupsPath;
+import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Settlements.SettlementsPath;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.ChangeRecordsRecord;
 
 import java.time.OffsetDateTime;
@@ -106,6 +107,11 @@ public class ChangeRecords extends TableImpl<ChangeRecordsRecord> {
      */
     public final TableField<ChangeRecordsRecord, GroupState> NEW_STATE = createField(DSL.name("new_state"), SQLDataType.VARCHAR.asEnumDataType(GroupState.class), this, "");
 
+    /**
+     * The column <code>finance.change_records.settlement_key</code>.
+     */
+    public final TableField<ChangeRecordsRecord, UUID> SETTLEMENT_KEY = createField(DSL.name("settlement_key"), SQLDataType.UUID, this, "");
+
     private ChangeRecords(Name alias, Table<ChangeRecordsRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }
@@ -180,7 +186,7 @@ public class ChangeRecords extends TableImpl<ChangeRecordsRecord> {
 
     @Override
     public List<ForeignKey<ChangeRecordsRecord, ?>> getReferences() {
-        return Arrays.asList(Keys.CHANGE_RECORDS__CHANGE_RECORDS_GROUP_ID_ACTOR_ID_FKEY, Keys.CHANGE_RECORDS__CHANGE_RECORDS_GROUP_ID_EXPENSE_KEY_REVISION_FKEY, Keys.CHANGE_RECORDS__CHANGE_RECORDS_GROUP_ID_FKEY);
+        return Arrays.asList(Keys.CHANGE_RECORDS__CHANGE_RECORDS_GROUP_ID_ACTOR_ID_FKEY, Keys.CHANGE_RECORDS__CHANGE_RECORDS_GROUP_ID_EXPENSE_KEY_REVISION_FKEY, Keys.CHANGE_RECORDS__CHANGE_RECORDS_GROUP_ID_FKEY, Keys.CHANGE_RECORDS__CHANGE_RECORDS_GROUP_ID_SETTLEMENT_KEY_REVISION_FKEY);
     }
 
     private transient ActorsPath _actors;
@@ -219,11 +225,23 @@ public class ChangeRecords extends TableImpl<ChangeRecordsRecord> {
         return _groups;
     }
 
+    private transient SettlementsPath _settlements;
+
+    /**
+     * Get the implicit join path to the <code>finance.settlements</code> table.
+     */
+    public SettlementsPath settlements() {
+        if (_settlements == null)
+            _settlements = new SettlementsPath(this, Keys.CHANGE_RECORDS__CHANGE_RECORDS_GROUP_ID_SETTLEMENT_KEY_REVISION_FKEY, null);
+
+        return _settlements;
+    }
+
     @Override
     public List<Check<ChangeRecordsRecord>> getChecks() {
         return Arrays.asList(
-            Internal.createCheck(this, DSL.name("finance_change_records_subject_kind_check"), "(((subject = 'expense'::finance.change_subject) OR ((subject = 'group'::finance.change_subject) AND (kind = 'update'::finance.change_kind))))", true),
-            Internal.createCheck(this, DSL.name("finance_change_records_subject_payload_check"), "((((subject = 'expense'::finance.change_subject) AND (expense_key IS NOT NULL) AND (new_state IS NULL)) OR ((subject = 'group'::finance.change_subject) AND (expense_key IS NULL) AND (new_state IS NOT NULL) AND (new_state = ANY (ARRAY['open'::finance.group_state, 'closed'::finance.group_state, 'archived'::finance.group_state])))))", true)
+            Internal.createCheck(this, DSL.name("finance_change_records_subject_kind_check"), "(((subject = ANY (ARRAY['expense'::finance.change_subject, 'settlement'::finance.change_subject])) OR ((subject = 'group'::finance.change_subject) AND (kind = 'update'::finance.change_kind))))", true),
+            Internal.createCheck(this, DSL.name("finance_change_records_subject_payload_check"), "((((subject = 'expense'::finance.change_subject) AND (expense_key IS NOT NULL) AND (settlement_key IS NULL) AND (new_state IS NULL)) OR ((subject = 'settlement'::finance.change_subject) AND (expense_key IS NULL) AND (settlement_key IS NOT NULL) AND (new_state IS NULL)) OR ((subject = 'group'::finance.change_subject) AND (expense_key IS NULL) AND (settlement_key IS NULL) AND (new_state IS NOT NULL) AND (new_state = ANY (ARRAY['open'::finance.group_state, 'closed'::finance.group_state, 'archived'::finance.group_state])))))", true)
         );
     }
 

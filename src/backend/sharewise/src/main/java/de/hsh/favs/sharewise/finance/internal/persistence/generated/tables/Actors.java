@@ -11,6 +11,7 @@ import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Alloc
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.ChangeRecords.ChangeRecordsPath;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Expenses.ExpensesPath;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Groups.GroupsPath;
+import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Settlements.SettlementsPath;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.ActorsRecord;
 
 import java.time.OffsetDateTime;
@@ -219,6 +220,34 @@ public class Actors extends TableImpl<ActorsRecord> {
             _expenses = new ExpensesPath(this, null, Keys.EXPENSES__EXPENSES_GROUP_ID_PAYER_ID_FKEY.getInverseKey());
 
         return _expenses;
+    }
+
+    private transient SettlementsPath _settlementsGroupIdRecipientIdFkey;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>finance.settlements</code> table, via the
+     * <code>settlements_group_id_recipient_id_fkey</code> key
+     */
+    public SettlementsPath settlementsGroupIdRecipientIdFkey() {
+        if (_settlementsGroupIdRecipientIdFkey == null)
+            _settlementsGroupIdRecipientIdFkey = new SettlementsPath(this, null, Keys.SETTLEMENTS__SETTLEMENTS_GROUP_ID_RECIPIENT_ID_FKEY.getInverseKey());
+
+        return _settlementsGroupIdRecipientIdFkey;
+    }
+
+    private transient SettlementsPath _settlementsGroupIdSenderIdFkey;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>finance.settlements</code> table, via the
+     * <code>settlements_group_id_sender_id_fkey</code> key
+     */
+    public SettlementsPath settlementsGroupIdSenderIdFkey() {
+        if (_settlementsGroupIdSenderIdFkey == null)
+            _settlementsGroupIdSenderIdFkey = new SettlementsPath(this, null, Keys.SETTLEMENTS__SETTLEMENTS_GROUP_ID_SENDER_ID_FKEY.getInverseKey());
+
+        return _settlementsGroupIdSenderIdFkey;
     }
 
     @Override

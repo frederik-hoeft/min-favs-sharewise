@@ -136,6 +136,20 @@ public class ChangeRecordsRecord extends UpdatableRecordImpl<ChangeRecordsRecord
         return (GroupState) get(7);
     }
 
+    /**
+     * Setter for <code>finance.change_records.settlement_key</code>.
+     */
+    public void setSettlementKey(UUID value) {
+        set(8, value);
+    }
+
+    /**
+     * Getter for <code>finance.change_records.settlement_key</code>.
+     */
+    public UUID getSettlementKey() {
+        return (UUID) get(8);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -159,7 +173,7 @@ public class ChangeRecordsRecord extends UpdatableRecordImpl<ChangeRecordsRecord
     /**
      * Create a detached, initialised ChangeRecordsRecord
      */
-    public ChangeRecordsRecord(UUID groupId, Long revision, ChangeSubject subject, ChangeKind kind, UUID actorId, OffsetDateTime createdAt, UUID expenseKey, GroupState newState) {
+    public ChangeRecordsRecord(UUID groupId, Long revision, ChangeSubject subject, ChangeKind kind, UUID actorId, OffsetDateTime createdAt, UUID expenseKey, GroupState newState, UUID settlementKey) {
         super(ChangeRecords.CHANGE_RECORDS);
 
         setGroupId(groupId);
@@ -170,6 +184,7 @@ public class ChangeRecordsRecord extends UpdatableRecordImpl<ChangeRecordsRecord
         setCreatedAt(createdAt);
         setExpenseKey(expenseKey);
         setNewState(newState);
+        setSettlementKey(settlementKey);
         resetTouchedOnNotNull();
     }
 }
