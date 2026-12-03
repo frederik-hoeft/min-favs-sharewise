@@ -9,6 +9,7 @@ import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Alloc
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.ChangeRecords;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Expenses;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Groups;
+import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Settlements;
 
 
 /**
@@ -41,4 +42,9 @@ public class Tables {
      * The table <code>finance.groups</code>.
      */
     public static final Groups GROUPS = Groups.GROUPS;
+
+    /**
+     * The table <code>finance.settlements</code>.
+     */
+    public static final Settlements SETTLEMENTS = Settlements.SETTLEMENTS;
 }

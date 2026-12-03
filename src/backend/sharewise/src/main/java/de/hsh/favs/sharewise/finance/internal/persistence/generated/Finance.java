@@ -9,6 +9,7 @@ import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Alloc
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.ChangeRecords;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Expenses;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Groups;
+import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Settlements;
 
 import java.util.Arrays;
 import java.util.List;
@@ -59,6 +60,11 @@ public class Finance extends SchemaImpl {
     public final Groups GROUPS = Groups.GROUPS;
 
     /**
+     * The table <code>finance.settlements</code>.
+     */
+    public final Settlements SETTLEMENTS = Settlements.SETTLEMENTS;
+
+    /**
      * No further instances allowed
      */
     private Finance() {
@@ -88,7 +94,8 @@ public class Finance extends SchemaImpl {
             Allocations.ALLOCATIONS,
             ChangeRecords.CHANGE_RECORDS,
             Expenses.EXPENSES,
-            Groups.GROUPS
+            Groups.GROUPS,
+            Settlements.SETTLEMENTS
         );
     }
 }

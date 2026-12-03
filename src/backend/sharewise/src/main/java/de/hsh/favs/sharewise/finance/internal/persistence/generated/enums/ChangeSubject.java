@@ -19,6 +19,8 @@ public enum ChangeSubject implements EnumType {
 
     expense("expense"),
 
+    settlement("settlement"),
+
     group("group");
 
     private final String literal;

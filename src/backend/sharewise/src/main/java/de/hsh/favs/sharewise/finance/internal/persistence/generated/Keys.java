@@ -9,11 +9,13 @@ import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Alloc
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.ChangeRecords;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Expenses;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Groups;
+import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Settlements;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.ActorsRecord;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.AllocationsRecord;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.ChangeRecordsRecord;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.ExpensesRecord;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.GroupsRecord;
+import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.SettlementsRecord;
 
 import org.jooq.ForeignKey;
 import org.jooq.TableField;
@@ -40,6 +42,8 @@ public class Keys {
     public static final UniqueKey<ExpensesRecord> EXPENSES_PKEY = Internal.createUniqueKey(Expenses.EXPENSES, DSL.name("expenses_pkey"), new TableField[] { Expenses.EXPENSES.GROUP_ID, Expenses.EXPENSES.KEY, Expenses.EXPENSES.REVISION }, true);
     public static final UniqueKey<ExpensesRecord> FINANCE_EXPENSES_GROUP_REVISION_UNIQUE = Internal.createUniqueKey(Expenses.EXPENSES, DSL.name("finance_expenses_group_revision_unique"), new TableField[] { Expenses.EXPENSES.GROUP_ID, Expenses.EXPENSES.REVISION }, true);
     public static final UniqueKey<GroupsRecord> GROUPS_PKEY = Internal.createUniqueKey(Groups.GROUPS, DSL.name("groups_pkey"), new TableField[] { Groups.GROUPS.ID }, true);
+    public static final UniqueKey<SettlementsRecord> FINANCE_SETTLEMENTS_GROUP_REVISION_UNIQUE = Internal.createUniqueKey(Settlements.SETTLEMENTS, DSL.name("finance_settlements_group_revision_unique"), new TableField[] { Settlements.SETTLEMENTS.GROUP_ID, Settlements.SETTLEMENTS.REVISION }, true);
+    public static final UniqueKey<SettlementsRecord> SETTLEMENTS_PKEY = Internal.createUniqueKey(Settlements.SETTLEMENTS, DSL.name("settlements_pkey"), new TableField[] { Settlements.SETTLEMENTS.GROUP_ID, Settlements.SETTLEMENTS.KEY, Settlements.SETTLEMENTS.REVISION }, true);
 
     // -------------------------------------------------------------------------
     // FOREIGN KEY definitions
@@ -51,6 +55,10 @@ public class Keys {
     public static final ForeignKey<ChangeRecordsRecord, ActorsRecord> CHANGE_RECORDS__CHANGE_RECORDS_GROUP_ID_ACTOR_ID_FKEY = Internal.createForeignKey(ChangeRecords.CHANGE_RECORDS, DSL.name("change_records_group_id_actor_id_fkey"), new TableField[] { ChangeRecords.CHANGE_RECORDS.GROUP_ID, ChangeRecords.CHANGE_RECORDS.ACTOR_ID }, Keys.ACTORS_PKEY, new TableField[] { Actors.ACTORS.GROUP_ID, Actors.ACTORS.USER_ID }, true, ForeignKeyRule.NO_ACTION, ForeignKeyRule.NO_ACTION);
     public static final ForeignKey<ChangeRecordsRecord, ExpensesRecord> CHANGE_RECORDS__CHANGE_RECORDS_GROUP_ID_EXPENSE_KEY_REVISION_FKEY = Internal.createForeignKey(ChangeRecords.CHANGE_RECORDS, DSL.name("change_records_group_id_expense_key_revision_fkey"), new TableField[] { ChangeRecords.CHANGE_RECORDS.GROUP_ID, ChangeRecords.CHANGE_RECORDS.EXPENSE_KEY, ChangeRecords.CHANGE_RECORDS.REVISION }, Keys.EXPENSES_PKEY, new TableField[] { Expenses.EXPENSES.GROUP_ID, Expenses.EXPENSES.KEY, Expenses.EXPENSES.REVISION }, true, ForeignKeyRule.NO_ACTION, ForeignKeyRule.NO_ACTION);
     public static final ForeignKey<ChangeRecordsRecord, GroupsRecord> CHANGE_RECORDS__CHANGE_RECORDS_GROUP_ID_FKEY = Internal.createForeignKey(ChangeRecords.CHANGE_RECORDS, DSL.name("change_records_group_id_fkey"), new TableField[] { ChangeRecords.CHANGE_RECORDS.GROUP_ID }, Keys.GROUPS_PKEY, new TableField[] { Groups.GROUPS.ID }, true, ForeignKeyRule.NO_ACTION, ForeignKeyRule.NO_ACTION);
+    public static final ForeignKey<ChangeRecordsRecord, SettlementsRecord> CHANGE_RECORDS__CHANGE_RECORDS_GROUP_ID_SETTLEMENT_KEY_REVISION_FKEY = Internal.createForeignKey(ChangeRecords.CHANGE_RECORDS, DSL.name("change_records_group_id_settlement_key_revision_fkey"), new TableField[] { ChangeRecords.CHANGE_RECORDS.GROUP_ID, ChangeRecords.CHANGE_RECORDS.SETTLEMENT_KEY, ChangeRecords.CHANGE_RECORDS.REVISION }, Keys.SETTLEMENTS_PKEY, new TableField[] { Settlements.SETTLEMENTS.GROUP_ID, Settlements.SETTLEMENTS.KEY, Settlements.SETTLEMENTS.REVISION }, true, ForeignKeyRule.NO_ACTION, ForeignKeyRule.NO_ACTION);
     public static final ForeignKey<ExpensesRecord, GroupsRecord> EXPENSES__EXPENSES_GROUP_ID_FKEY = Internal.createForeignKey(Expenses.EXPENSES, DSL.name("expenses_group_id_fkey"), new TableField[] { Expenses.EXPENSES.GROUP_ID }, Keys.GROUPS_PKEY, new TableField[] { Groups.GROUPS.ID }, true, ForeignKeyRule.NO_ACTION, ForeignKeyRule.NO_ACTION);
     public static final ForeignKey<ExpensesRecord, ActorsRecord> EXPENSES__EXPENSES_GROUP_ID_PAYER_ID_FKEY = Internal.createForeignKey(Expenses.EXPENSES, DSL.name("expenses_group_id_payer_id_fkey"), new TableField[] { Expenses.EXPENSES.GROUP_ID, Expenses.EXPENSES.PAYER_ID }, Keys.ACTORS_PKEY, new TableField[] { Actors.ACTORS.GROUP_ID, Actors.ACTORS.USER_ID }, true, ForeignKeyRule.NO_ACTION, ForeignKeyRule.NO_ACTION);
+    public static final ForeignKey<SettlementsRecord, GroupsRecord> SETTLEMENTS__SETTLEMENTS_GROUP_ID_FKEY = Internal.createForeignKey(Settlements.SETTLEMENTS, DSL.name("settlements_group_id_fkey"), new TableField[] { Settlements.SETTLEMENTS.GROUP_ID }, Keys.GROUPS_PKEY, new TableField[] { Groups.GROUPS.ID }, true, ForeignKeyRule.NO_ACTION, ForeignKeyRule.NO_ACTION);
+    public static final ForeignKey<SettlementsRecord, ActorsRecord> SETTLEMENTS__SETTLEMENTS_GROUP_ID_RECIPIENT_ID_FKEY = Internal.createForeignKey(Settlements.SETTLEMENTS, DSL.name("settlements_group_id_recipient_id_fkey"), new TableField[] { Settlements.SETTLEMENTS.GROUP_ID, Settlements.SETTLEMENTS.RECIPIENT_ID }, Keys.ACTORS_PKEY, new TableField[] { Actors.ACTORS.GROUP_ID, Actors.ACTORS.USER_ID }, true, ForeignKeyRule.NO_ACTION, ForeignKeyRule.NO_ACTION);
+    public static final ForeignKey<SettlementsRecord, ActorsRecord> SETTLEMENTS__SETTLEMENTS_GROUP_ID_SENDER_ID_FKEY = Internal.createForeignKey(Settlements.SETTLEMENTS, DSL.name("settlements_group_id_sender_id_fkey"), new TableField[] { Settlements.SETTLEMENTS.GROUP_ID, Settlements.SETTLEMENTS.SENDER_ID }, Keys.ACTORS_PKEY, new TableField[] { Actors.ACTORS.GROUP_ID, Actors.ACTORS.USER_ID }, true, ForeignKeyRule.NO_ACTION, ForeignKeyRule.NO_ACTION);
 }
