@@ -18,6 +18,7 @@ import de.hsh.favs.sharewise.groups.GroupAuthorizationVerificationFailure;
 import de.hsh.favs.sharewise.groups.VerifiedGroupMembership;
 import de.hsh.favs.sharewise.identity.IdentityContext;
 import de.hsh.favs.sharewise.testsupport.configuration.DatabaseFreeContext;
+import de.hsh.favs.sharewise.testsupport.groups.GroupAttestationTestKeys;
 import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
 import com.jayway.jsonpath.JsonPath;
@@ -40,15 +41,10 @@ import de.hsh.favs.sharewise.shared.result.Result;
 import de.hsh.favs.sharewise.shared.test.ComponentTest;
 import de.hsh.favs.sharewise.testsupport.identity.TestAccessTokenConfiguration;
 import de.hsh.favs.sharewise.testsupport.identity.TestAccessTokens;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.security.KeyPair;
-import java.security.KeyPairGenerator;
-import java.security.spec.ECGenParameterSpec;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -91,27 +87,19 @@ class GroupAuthorizationHttpTests {
     private static final UUID X = UUID.fromString("40000000-4000-7000-8000-000000000001");
     private static final UUID Y = UUID.fromString("40000000-4000-7000-8000-000000000002");
     private static final UUID Z = UUID.fromString("40000000-4000-7000-8000-000000000003");
-    private static final String ISSUER = "https://groups.sharewise.test";
+    private static final String ISSUER = GroupAttestationTestKeys.ISSUER;
     private static final String AUDIENCE = "sw-api-v1";
     private static final String ENDPOINT = "/api/__test/distributed-authorization/transfer/{source}";
     private static final String HEADER = AttestationTransport.HEADER;
-    private static final KeyPair GROUP_KEY = newKey();
-    private static final String KEY_ID = "groups-test";
-    private static final Path GROUP_PUBLIC = pem(GROUP_KEY, false);
-    private static final Path GROUP_PRIVATE = pem(GROUP_KEY, true);
+    private static final KeyPair GROUP_KEY = GroupAttestationTestKeys.KEY;
+    private static final String KEY_ID = GroupAttestationTestKeys.KEY_ID;
     private static final JwtCredentialProfile PROFILE = GroupMembershipTrust.profile(
             ISSUER, AUDIENCE, TestAccessTokens.PROFILE.issuer(), Duration.ofSeconds(15));
     private static final JwtCredentialCodec SIGNER = signer(PROFILE, GROUP_KEY);
 
     @DynamicPropertySource
     static void trust(DynamicPropertyRegistry registry) {
-        registry.add("sharewise.groups.attestation.enabled", () -> "true");
-        registry.add("sharewise.groups.attestation.issuer", () -> ISSUER);
-        registry.add("sharewise.groups.attestation.trusted-primary-issuer", TestAccessTokens.PROFILE::issuer);
-        registry.add("sharewise.groups.attestation.keys[0].id", () -> KEY_ID);
-        registry.add("sharewise.groups.attestation.keys[0].public-key-file", GROUP_PUBLIC::toString);
-        registry.add("sharewise.groups.attestation.active-key-id", () -> KEY_ID);
-        registry.add("sharewise.groups.attestation.keys[0].private-key-file", GROUP_PRIVATE::toString);
+        GroupAttestationTestKeys.settings().forEach((key, value) -> registry.add(key, () -> value));
     }
 
     @Autowired MockMvc mvc;
@@ -227,7 +215,7 @@ class GroupAuthorizationHttpTests {
             PROFILE.kind(), PROFILE.trustedPrimaryProfiles(), PROFILE.maximumLifetime(), PROFILE.clockSkew(), PROFILE.maximumTokenLength());
         List<String> rejected = List.of(signed(signer(wrongAudience, GROUP_KEY), USER, SESSION, claims),
             signed(signer(wrongIssuer, GROUP_KEY), USER, SESSION, claims), signed(signer(wrongType, GROUP_KEY), USER, SESSION, claims),
-            signed(signer(PROFILE, newKey()), USER, SESSION, claims),
+            signed(signer(PROFILE, GroupAttestationTestKeys.newKey()), USER, SESSION, claims),
             signed(TestAccessTokens.codec(PROFILE, KEY_ID, Clock.systemUTC()), USER, SESSION, claims),
             signed(SIGNER, UUID.randomUUID(), SESSION, claims), signed(SIGNER, USER, UUID.randomUUID(), claims),
             rawSigned(Y.toString(), "MEMBER", "https://untrusted-iam.example", Instant.now()),
@@ -287,40 +275,8 @@ class GroupAuthorizationHttpTests {
             Optional.of(KEY_ID)), Clock.systemUTC());
     }
 
-    private static KeyPair newKey() {
-        try {
-            KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
-            generator.initialize(new ECGenParameterSpec("secp256r1"));
-            return generator.generateKeyPair();
-        } catch (Exception failure) {
-            throw new IllegalStateException("Test key generation failed", failure);
-        }
-    }
 
-    static Map<String, Object> signingSettings() {
-        return Map.of("sharewise.groups.attestation.enabled", "true",
-            "sharewise.groups.attestation.issuer", ISSUER,
-            "sharewise.groups.attestation.trusted-primary-issuer", TestAccessTokens.PROFILE.issuer(),
-            "sharewise.groups.attestation.keys[0].id", KEY_ID,
-            "sharewise.groups.attestation.keys[0].public-key-file", GROUP_PUBLIC.toString(),
-            "sharewise.groups.attestation.active-key-id", KEY_ID,
-            "sharewise.groups.attestation.keys[0].private-key-file", GROUP_PRIVATE.toString());
-    }
 
-    private static Path pem(KeyPair key, boolean privateKey) {
-        try {
-            Path path = Files.createTempFile("group-credential-test-", ".pem");
-            path.toFile().deleteOnExit();
-            String kind = privateKey ? "PRIVATE KEY" : "PUBLIC KEY";
-            byte[] encoded = privateKey ? key.getPrivate().getEncoded() : key.getPublic().getEncoded();
-            Files.writeString(path, "-----BEGIN " + kind + "-----\n"
-                + Base64.getMimeEncoder(64, new byte[] {'\n'}).encodeToString(encoded)
-                + "\n-----END " + kind + "-----\n");
-            return path;
-        } catch (Exception failure) {
-            throw new IllegalStateException("Test key fixture failed", failure);
-        }
-    }
 
     @Test
     void realIssuerSignsLiveRoleAndConsumerAcceptsItWithSameSession() throws Exception {

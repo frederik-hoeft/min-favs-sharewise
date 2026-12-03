@@ -1,13 +1,16 @@
 package de.hsh.favs.sharewise.finance.internal.persistence;
 
 import static de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Actors.ACTORS;
+import static org.jooq.impl.DSL.any;
 
 import de.hsh.favs.sharewise.finance.internal.actor.FinancialActor;
 import de.hsh.favs.sharewise.finance.internal.actor.FinancialActorStore;
 import de.hsh.favs.sharewise.finance.internal.actor.MembershipState;
 import de.hsh.favs.sharewise.shared.infra.persistence.jooq.JooqAccess;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.context.annotation.Scope;
 import org.springframework.stereotype.Repository;
@@ -34,6 +37,16 @@ class JooqFinancialActorStore implements FinancialActorStore {
         return database.dsl().select(ACTORS.DELETED, ACTORS.UPSTREAM_REVISION)
                 .from(ACTORS).where(ACTORS.GROUP_ID.eq(groupId).and(ACTORS.USER_ID.eq(userId)))
                 .fetchOptional(row -> new FinancialActor(groupId, userId, state(row.value1()), row.value2()));
+    }
+
+    @Override
+    public Map<UUID, MembershipState> findStates(UUID groupId, Set<UUID> userIds) {
+        Objects.requireNonNull(groupId, "groupId");
+        UUID[] ids = Set.copyOf(userIds).toArray(UUID[]::new);
+        // One array parameter keeps the statement independent of the number of users; an IN list grows with it.
+        return Map.copyOf(database.dsl().select(ACTORS.USER_ID, ACTORS.DELETED)
+                .from(ACTORS).where(ACTORS.GROUP_ID.eq(groupId).and(ACTORS.USER_ID.eq(any(ids))))
+                .fetchMap(ACTORS.USER_ID, row -> state(row.value2())));
     }
 
     @Override

@@ -1,12 +1,18 @@
-package de.hsh.favs.sharewise.finance.internal.projection;
+package de.hsh.favs.sharewise.finance.internal.testing;
 
 import de.hsh.favs.sharewise.finance.internal.actor.FinancialActor;
 import de.hsh.favs.sharewise.finance.internal.actor.FinancialActorStore;
+import de.hsh.favs.sharewise.finance.internal.actor.MembershipState;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroup;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupLookup;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupState;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupStore;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
+import de.hsh.favs.sharewise.finance.internal.history.ChangeKind;
+import de.hsh.favs.sharewise.finance.internal.history.ExpenseChange;
+import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
+import de.hsh.favs.sharewise.finance.internal.history.FinancialChange;
+import de.hsh.favs.sharewise.finance.internal.history.FinancialHistoryStore;
 import de.hsh.favs.sharewise.shared.infra.transactions.TransactionDecision;
 import de.hsh.favs.sharewise.shared.infra.transactions.TransactionOutcome;
 import de.hsh.favs.sharewise.shared.infra.transactions.Transactions;
@@ -26,16 +32,23 @@ import java.util.function.Supplier;
  * its changes only if it commits; any other disposition or a callback failure restores the state
  * at segment start, like a physical rollback. As in {@code SpringTransactions}, requesting a
  * commit of a segment marked rollback-only fails with {@link IllegalStateException} and rolls
- * the segment back. The stores enforce the root-lock protocol: they
- * require an active segment, and actor access requires the group's root lock from the same
- * segment. PostgreSQL locking and constraint semantics are covered by the E2E and Integration
- * suites.
+ * the segment back. The stores enforce the root-lock protocol: they require an active segment,
+ * and actor, revision and history access requires the group's root lock from the same segment.
+ * Revision advancement and history appends reject the same snapshots and key lifecycle
+ * violations as their adapters, with untranslated exceptions. PostgreSQL locking and constraint
+ * semantics are covered by the E2E and Integration suites.
  */
-final class RecordingFinanceStores {
+public final class RecordingFinanceStores {
+
+    /** A journal entry of the history store, recorded for every appended change. */
+    public record ChangeRecord(UUID groupId, FinancialRevision revision, ChangeKind kind, UUID actorId, UUID key) {
+    }
 
     private final List<String> journal = new ArrayList<>();
     private final Map<UUID, FinancialGroup> roots = new HashMap<>();
     private final Map<ActorKey, FinancialActor> actors = new HashMap<>();
+    private final List<ExpenseVersion> versions = new ArrayList<>();
+    private final List<ChangeRecord> changeRecords = new ArrayList<>();
     private final Set<UUID> locked = new HashSet<>();
     private boolean active;
     private boolean rollbackOnly;
@@ -51,6 +64,8 @@ final class RecordingFinanceStores {
             }
             Map<UUID, FinancialGroup> rootsAtStart = Map.copyOf(roots);
             Map<ActorKey, FinancialActor> actorsAtStart = Map.copyOf(actors);
+            List<ExpenseVersion> versionsAtStart = List.copyOf(versions);
+            List<ChangeRecord> changeRecordsAtStart = List.copyOf(changeRecords);
             active = true;
             rollbackOnly = false;
             journal.add("begin");
@@ -73,6 +88,10 @@ final class RecordingFinanceStores {
                     roots.putAll(rootsAtStart);
                     actors.clear();
                     actors.putAll(actorsAtStart);
+                    versions.clear();
+                    versions.addAll(versionsAtStart);
+                    changeRecords.clear();
+                    changeRecords.addAll(changeRecordsAtStart);
                 }
                 locked.clear();
                 active = false;
@@ -124,7 +143,15 @@ final class RecordingFinanceStores {
 
         @Override
         public FinancialGroup advanceRevision(FinancialGroup snapshot) {
-            throw new AssertionError("Membership projection must not allocate a financial revision");
+            call("groups.advanceRevision");
+            requireLocked(snapshot.id());
+            if (snapshot.state() == FinancialGroupState.PROVISIONING || !snapshot.equals(roots.get(snapshot.id()))) {
+                throw new IllegalArgumentException("provisioning or mismatched snapshot");
+            }
+            FinancialGroup advanced = new FinancialGroup(snapshot.id(), snapshot.state(),
+                    snapshot.currentRevision().next());
+            roots.put(advanced.id(), advanced);
+            return advanced;
         }
     };
 
@@ -134,6 +161,17 @@ final class RecordingFinanceStores {
             call("actors.find");
             requireLocked(groupId);
             return Optional.ofNullable(actors.get(new ActorKey(groupId, userId)));
+        }
+
+        @Override
+        public Map<UUID, MembershipState> findStates(UUID groupId, Set<UUID> userIds) {
+            call("actors.findStates");
+            requireLocked(groupId);
+            Map<UUID, MembershipState> states = new HashMap<>();
+            for (UUID userId : Set.copyOf(userIds)) {
+                actor(groupId, userId).ifPresent(actor -> states.put(userId, actor.state()));
+            }
+            return Map.copyOf(states);
         }
 
         @Override
@@ -161,54 +199,123 @@ final class RecordingFinanceStores {
         }
     };
 
-    Transactions transactions() {
+    private final FinancialHistoryStore history = new FinancialHistoryStore() {
+        @Override
+        public Optional<ExpenseVersion> latestExpenseVersion(UUID groupId, UUID key) {
+            call("history.latestExpenseVersion");
+            requireLocked(groupId);
+            return latest(groupId, key);
+        }
+
+        @Override
+        public void append(FinancialGroup advanced, UUID actorId, FinancialChange change) {
+            call("history.append");
+            Objects.requireNonNull(actorId, "actorId");
+            requireLocked(advanced.id());
+            switch (change) {
+                case ExpenseChange(ExpenseVersion version, ChangeKind kind) -> {
+                    if (advanced.state() == FinancialGroupState.PROVISIONING
+                            || !version.groupId().equals(advanced.id())
+                            || !version.revision().equals(advanced.currentRevision())
+                            || !advanced.equals(roots.get(advanced.id()))) {
+                        throw new IllegalArgumentException("change does not match the advanced root");
+                    }
+                    Optional<ExpenseVersion> latest = latest(version.groupId(), version.key());
+                    boolean follows = latest.isPresent() && !latest.get().deleted();
+                    if (kind == ChangeKind.CREATE ? latest.isPresent() : !follows) {
+                        throw new IllegalStateException("key lifecycle violated: " + kind + " " + version.key());
+                    }
+                    versions.add(version);
+                    changeRecords.add(new ChangeRecord(version.groupId(), version.revision(), kind, actorId,
+                            version.key()));
+                }
+            }
+        }
+    };
+
+    public Transactions transactions() {
         return transactions;
     }
 
-    FinancialGroupStore groups() {
+    public FinancialGroupStore groups() {
         return groups;
     }
 
-    FinancialActorStore actors() {
+    public FinancialActorStore actors() {
         return actorStore;
     }
 
+    public FinancialHistoryStore history() {
+        return history;
+    }
+
     /** Calls and segment dispositions in order since construction or the last reset. */
-    List<String> journal() {
+    public List<String> journal() {
         return List.copyOf(journal);
     }
 
-    void resetJournal() {
+    public void resetJournal() {
         journal.clear();
     }
 
     /** Fails the next invocation of the named store call after recording it, then disarms. */
-    void failOn(String call, RuntimeException toThrow) {
+    public void failOn(String call, RuntimeException toThrow) {
         failingCall = Objects.requireNonNull(call, "call");
         failure = Objects.requireNonNull(toThrow, "toThrow");
     }
 
-    void seedRoot(FinancialGroup root) {
+    public void seedRoot(FinancialGroup root) {
         roots.put(root.id(), root);
     }
 
-    void seedActor(FinancialActor actor) {
+    public void seedActor(FinancialActor actor) {
         if (!roots.containsKey(actor.groupId())) {
             throw new IllegalStateException("missing root");
         }
         actors.put(ActorKey.of(actor), actor);
     }
 
-    Optional<FinancialGroup> root(UUID groupId) {
+    /** Seeds a committed version and its journal entry, recorded for the payer; the root is not changed. */
+    public void seedVersion(ExpenseVersion version, ChangeKind kind) {
+        if (!roots.containsKey(version.groupId())) {
+            throw new IllegalStateException("missing root");
+        }
+        versions.add(new ExpenseChange(version, kind).version());
+        changeRecords.add(new ChangeRecord(version.groupId(), version.revision(), kind, version.payerId(),
+                version.key()));
+    }
+
+    public Optional<FinancialGroup> root(UUID groupId) {
         return Optional.ofNullable(roots.get(groupId));
     }
 
-    Optional<FinancialActor> actor(UUID groupId, UUID userId) {
+    public Optional<FinancialActor> actor(UUID groupId, UUID userId) {
         return Optional.ofNullable(actors.get(new ActorKey(groupId, userId)));
     }
 
-    int actorCount() {
+    public int actorCount() {
         return actors.size();
+    }
+
+    /** All committed expense versions in append order. */
+    public List<ExpenseVersion> versions() {
+        return List.copyOf(versions);
+    }
+
+    /** All committed journal entries in append order. */
+    public List<ChangeRecord> changeRecords() {
+        return List.copyOf(changeRecords);
+    }
+
+    private Optional<ExpenseVersion> latest(UUID groupId, UUID key) {
+        Optional<ExpenseVersion> latest = Optional.empty();
+        for (ExpenseVersion version : versions) {
+            if (version.groupId().equals(groupId) && version.key().equals(key)
+                    && latest.map(found -> found.revision().compareTo(version.revision()) < 0).orElse(true)) {
+                latest = Optional.of(version);
+            }
+        }
+        return latest;
     }
 
     private void call(String name) {

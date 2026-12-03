@@ -25,6 +25,8 @@ import de.hsh.favs.sharewise.testsupport.transactions.RollbackProbe;
 import de.hsh.favs.sharewise.testsupport.transactions.TransactionObservation;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.Query;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
 import java.util.Arrays;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.atomic.AtomicReference;
@@ -218,6 +220,34 @@ class RollbackTransactionsIT extends IntegrationTestBase {
                 return null;
             });
         }
+    }
+
+    @Test
+    void seededStateIsVisibleToTheSegmentRolledBackAndRefusedOnceTheSegmentStarted() {
+        int rowId = 900;
+        inPhysicalTestTransaction(scope -> {
+            try {
+                scope.seed(connection -> {
+                    try (PreparedStatement insert = connection.prepareStatement(
+                            "insert into test_probes.rollback_tx_probe (id, label) values (?, 'seeded')")) {
+                        insert.setInt(1, rowId);
+                        insert.executeUpdate();
+                    }
+                });
+            } catch (SQLException failure) {
+                throw new AssertionError(failure);
+            }
+            RollbackTransactions transactions = scope.resolve(RollbackTransactions.class);
+            assertEquals("seeded", transactions.execute(() -> {
+                assertThrows(IllegalStateException.class, () -> scope.seed(connection -> { }));
+                return TransactionOutcome.abstain(scope.resolve(JooqAccess.class).dsl().fetchValue(
+                    "select label from test_probes.rollback_tx_probe where id = ?", rowId).toString());
+            }));
+            assertThrows(IllegalStateException.class, () -> scope.seed(connection -> { }));
+            return null;
+        });
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from test_probes.rollback_tx_probe where id = ?", Integer.class, rowId));
     }
 
     @Test

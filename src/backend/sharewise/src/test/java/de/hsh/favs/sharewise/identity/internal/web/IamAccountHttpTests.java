@@ -149,6 +149,8 @@ class IamAccountHttpTests {
                 "{\"displayName\":false}",
                 "{\"displayName\":[]}",
                 "{\"displayName\":{}}",
+                "{\"displayName\":\"Alice\",\"displayName\":\"Alice\"}",
+                "{\"displayName\":\"Alice\",\"displayName\":\"Bob\"}",
                 "{\"displayName\":\"Alice\",\"clear\":\"false\"}",
                 "{\"displayName\":\"Alice\",\"clear\":1}",
                 "{\"displayName\":\"Alice\",\"clear\":null}"}) {
@@ -166,6 +168,7 @@ class IamAccountHttpTests {
         for (String body : new String[]{
                 "{\"email\":\"alice@example.org\",\"password\":\"test\",\"extra\":1}",
                 "{\"email\":42,\"password\":\"test\"}",
+                "{\"email\":\"alice@example.org\",\"email\":\"bob@example.org\",\"password\":\"test\"}",
                 "{\"email\":\"alice@example.org\",\"password\":false}"}) {
             assertThrows(JacksonException.class,
                     () -> json.readValue(body, AuthCredentialsRequest.class), body);

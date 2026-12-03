@@ -40,6 +40,28 @@ public class Domains {
         , Internal.createCheck(null, null, "CHECK ((VALUE > 0))")
     );
 
+    /**
+     * The domain <code>finance.payment_minor0</code>.
+     */
+    public static final Domain<Long> PAYMENT_MINOR0 = Internal.createDomain(
+          schema()
+        , DSL.name("payment_minor0")
+        , DSL.comment("")
+        , SQLDataType.BIGINT
+        , Internal.createCheck(null, null, "CHECK (((VALUE)::bigint <= 2147483647))")
+    );
+
+    /**
+     * The domain <code>finance.payment_minor1</code>.
+     */
+    public static final Domain<Long> PAYMENT_MINOR1 = Internal.createDomain(
+          schema()
+        , DSL.name("payment_minor1")
+        , DSL.comment("")
+        , SQLDataType.BIGINT
+        , Internal.createCheck(null, null, "CHECK (((VALUE)::bigint <= 2147483647))")
+    );
+
     private static final Schema schema() {
         return new LazySchema(DSL.name("finance"), DSL.comment(""), () -> Finance.FINANCE);
     }
