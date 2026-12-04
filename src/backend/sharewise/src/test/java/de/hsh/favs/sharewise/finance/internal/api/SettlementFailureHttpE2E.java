@@ -17,7 +17,12 @@ import java.util.UUID;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-/** Faults after each physical write and at commit, through real HTTP and PostgreSQL. */
+/**
+ * Database rejection after each physical write or during commit, through real HTTP and PostgreSQL.
+ * Post-durable-commit completion failure is covered compositionally by
+ * RelationalTransactionE2E.afterCommitFailurePropagatesEvenThoughRowsAreDurable and the deployed
+ * Settlement client's lost-acknowledgment reconciliation scenario; no production fault hook.
+ */
 @Tag("e2e")
 class SettlementFailureHttpE2E {
     @Test

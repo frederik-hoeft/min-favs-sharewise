@@ -44,6 +44,7 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -219,9 +220,7 @@ class JooqFinancialLedgerStoreE2E extends E2ETestBase {
                                 new ExpenseChange(version(group, occupied, attemptedKey), ChangeKind.CREATE));
                         return TransactionOutcome.commit(null);
                     }));
-            PSQLException sql = assertInstanceOf(PSQLException.class, failure.getMostSpecificCause());
-            assertEquals("23505", sql.getSQLState());
-            assertEquals("change_records_pkey", sql.getServerErrorMessage().getConstraint());
+            assertJournalCoordinateCollision(failure);
             assertEquals(new Committed(2, 0, 0, 2), committed(fixture, group.id()));
             assertEquals(originalRoot, FinanceTestFixture.rootRow(fixture, group.id()).orElseThrow());
             assertEquals(originalJournal, journal(fixture, group.id()));
@@ -391,12 +390,33 @@ class JooqFinancialLedgerStoreE2E extends E2ETestBase {
             }));
             assertEquals(before, FinanceTestFixture.committedState(fixture));
             // Deliberately append a different subject at an occupied group revision: the journal PK rejects it.
-            assertThrows(DataIntegrityViolationException.class, () -> inSegment(fixture, (stores, db) -> {
+            assertJournalCoordinateCollision(assertThrows(DataIntegrityViolationException.class, () -> inSegment(fixture, (stores, db) -> {
                 FinancialGroup occupied = stores.roots().lockExisting(group.id()).group().orElseThrow();
                 stores.history().append(occupied, group.payer(), new ExpenseChange(version(group, occupied, UUID.randomUUID()), ChangeKind.CREATE));
                 return TransactionOutcome.commit(null);
-            }));
+            })));
             assertEquals(before, FinanceTestFixture.committedState(fixture));
+            inSegment(fixture, (stores, db) -> TransactionOutcome.commit(appendCreate(stores, group)));
+            FinanceTestFixture.CommittedState expenseHead = FinanceTestFixture.committedState(fixture);
+            UUID nextKey = IDENTIFIERS.generate();
+            assertJournalCoordinateCollision(assertThrows(DataIntegrityViolationException.class, () -> inSegment(fixture, (stores, db) -> {
+                FinancialGroup occupied = stores.roots().lockExisting(group.id()).group().orElseThrow();
+                stores.history().append(occupied, group.participant(), new SettlementChange(settlement(group, occupied, nextKey), ChangeKind.CREATE));
+                return TransactionOutcome.commit(null);
+            })));
+            assertEquals(expenseHead, FinanceTestFixture.committedState(fixture));
+            SettlementVersion next = inSegment(fixture, (stores, db) -> {
+                FinancialGroup advanced = advance(stores, group);
+                SettlementVersion version = settlement(group, advanced, nextKey);
+                stores.history().append(advanced, group.participant(), new SettlementChange(version, ChangeKind.CREATE));
+                return TransactionOutcome.commit(version);
+            });
+            assertEquals(5L, next.revision().value());
+            assertEquals(List.of(created, corrected, removed, next), FinanceTestFixture.settlementVersions(fixture, group.id())
+                .stream().sorted(Comparator.comparingLong(version -> version.revision().value())).toList());
+            ChangeRecordsRecord newest = journal(fixture, group.id()).getLast();
+            assertEquals(nextKey, newest.getSettlementKey());
+            assertEquals(5L, newest.getRevision());
         }, ProductionEntityScanConfiguration.class, JooqStatementCapture.CaptureConfiguration.class);
     }
 
@@ -421,6 +441,12 @@ class JooqFinancialLedgerStoreE2E extends E2ETestBase {
             }));
             assertEquals(before, FinanceTestFixture.committedState(fixture));
         });
+    }
+
+    private static void assertJournalCoordinateCollision(DataIntegrityViolationException failure) {
+        PSQLException sql = assertInstanceOf(PSQLException.class, failure.getMostSpecificCause());
+        assertEquals("23505", sql.getSQLState());
+        assertEquals("change_records_pkey", sql.getServerErrorMessage().getConstraint());
     }
 
     private static SettlementVersion settlement(Seeded group, FinancialGroup advanced, UUID key) {
