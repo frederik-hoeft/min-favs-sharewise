@@ -245,7 +245,7 @@ if grep -q -- '-----BEGIN .*PRIVATE KEY-----' "$ca_file"; then
     echo 'Refusing to send private key material to the frontend E2E runner' >&2; exit 1
 fi
 "${smoke_compose[@]}" run --build --no-deps -T frontend-e2e < "$ca_file"
-printf 'Deployed frontend authorization E2E passed.\n'
+printf 'Deployed frontend authorization and Settlement E2E passed.\n'
 if [[ "$browser" == true ]]; then
     # The automated tests above always use an unpublished fixture. Re-expose
     # only the proxy, only after success, with an explicit manual-test image.

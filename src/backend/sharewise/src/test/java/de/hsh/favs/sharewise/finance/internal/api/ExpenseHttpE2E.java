@@ -7,6 +7,7 @@ import static de.hsh.favs.sharewise.finance.internal.api.FinanceHttpFixture.CARO
 import static de.hsh.favs.sharewise.finance.internal.api.FinanceHttpFixture.answer;
 import static de.hsh.favs.sharewise.finance.internal.api.FinanceHttpFixture.assertNonCacheable;
 import static de.hsh.favs.sharewise.finance.internal.api.FinanceHttpFixture.assertProblem;
+import static de.hsh.favs.sharewise.finance.internal.api.FinanceHttpFixture.assertStatements;
 import static de.hsh.favs.sharewise.finance.internal.api.FinanceHttpFixture.expenses;
 import static de.hsh.favs.sharewise.finance.internal.api.FinanceHttpFixture.fieldNames;
 import static de.hsh.favs.sharewise.finance.internal.api.FinanceHttpFixture.withServer;
@@ -65,8 +66,10 @@ class ExpenseHttpE2E {
             assertEquals(before, server.committed());
 
             String evidence = server.acquire(ALICE, group);
+            server.statements().clear();
             HttpResponse<String> created = server.send("POST", expenses, ALICE, input, evidence);
             assertEquals(201, created.statusCode(), created.body());
+            assertStatements(server, 7);
             assertNonCacheable(created);
             String key = JsonPath.read(created.body(), "$.key");
             assertEquals(expenses + "/" + key, created.headers().firstValue("Location").orElseThrow());
@@ -80,17 +83,21 @@ class ExpenseHttpE2E {
 
             // Correction and removal admit the same evidence; the removal names the corrected version.
             String expense = expenses + "/" + key;
+            server.statements().clear();
             HttpResponse<String> corrected = server.send("PUT", expense, ALICE,
                 input.replace("\"Dinner\"", "\"Lunch\"").replaceFirst("\\{", "{\"expectedRevision\":\"0000000000000001\","),
                 evidence);
             assertEquals(200, corrected.statusCode(), corrected.body());
+            assertStatements(server, 8);
             assertNonCacheable(corrected);
             assertEquals(Optional.empty(), corrected.headers().firstValue("Location"));
             assertEquals(Map.of("groupId", group.toString(), "key", key, "revision", "0000000000000002"),
                 JsonPath.read(corrected.body(), "$"));
+            server.statements().clear();
             HttpResponse<String> removed = server.send("DELETE", expense + "?expectedRevision=0000000000000002", ALICE,
                 null, evidence);
             assertEquals(200, removed.statusCode(), removed.body());
+            assertStatements(server, 8);
             assertNonCacheable(removed);
             assertEquals(Map.of("groupId", group.toString(), "key", key, "revision", "0000000000000003"),
                 JsonPath.read(removed.body(), "$"));

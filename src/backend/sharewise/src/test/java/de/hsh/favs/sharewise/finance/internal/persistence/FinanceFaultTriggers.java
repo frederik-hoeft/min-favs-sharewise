@@ -25,6 +25,8 @@ public final class FinanceFaultTriggers {
         ADVANCED_REVISION("groups"),
         /** After the expense version was inserted. */
         VERSION("expenses"),
+        /** After a Settlement version was inserted. */
+        SETTLEMENT_VERSION("settlements"),
         /** After a share was inserted. */
         SHARES("allocations"),
         /** After the journal entry was inserted. */
@@ -59,6 +61,8 @@ public final class FinanceFaultTriggers {
             FOR EACH ROW EXECUTE FUNCTION finance_test.fail_if_armed('groups');
         CREATE TRIGGER test_fault AFTER INSERT ON finance.expenses
             FOR EACH ROW EXECUTE FUNCTION finance_test.fail_if_armed('expenses');
+        CREATE TRIGGER test_fault AFTER INSERT ON finance.settlements
+            FOR EACH ROW EXECUTE FUNCTION finance_test.fail_if_armed('settlements');
         CREATE TRIGGER test_fault AFTER INSERT ON finance.allocations
             FOR EACH ROW EXECUTE FUNCTION finance_test.fail_if_armed('allocations');
         CREATE TRIGGER test_fault AFTER INSERT ON finance.change_records

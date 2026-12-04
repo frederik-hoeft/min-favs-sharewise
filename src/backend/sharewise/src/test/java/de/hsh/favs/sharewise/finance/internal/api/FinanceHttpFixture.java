@@ -44,6 +44,12 @@ import org.springframework.context.annotation.Primary;
  */
 final class FinanceHttpFixture {
 
+    static void assertStatements(Server server, int count) {
+        List<String> sql = server.statements().statementsOn("finance");
+        assertEquals(count, sql.size(), sql::toString);
+        assertTrue(sql.getFirst().contains("for update"), sql::toString);
+    }
+
     static final UUID ALICE = UUID.fromString("018f8706-7b6e-7acc-9061-c3e78a1be401");
     static final UUID BOB = UUID.fromString("018f8706-7b6e-7acc-9061-c3e78a1be402");
     static final UUID CAROL = UUID.fromString("018f8706-7b6e-7acc-9061-c3e78a1be403");

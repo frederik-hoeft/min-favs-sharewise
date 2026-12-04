@@ -5,6 +5,7 @@ import static de.hsh.favs.sharewise.finance.internal.api.FinanceHttpFixture.BOB;
 import static de.hsh.favs.sharewise.finance.internal.api.FinanceHttpFixture.CAROL;
 import static de.hsh.favs.sharewise.finance.internal.api.FinanceHttpFixture.assertNonCacheable;
 import static de.hsh.favs.sharewise.finance.internal.api.FinanceHttpFixture.assertProblem;
+import static de.hsh.favs.sharewise.finance.internal.api.FinanceHttpFixture.assertStatements;
 import static de.hsh.favs.sharewise.finance.internal.api.FinanceHttpFixture.fieldNames;
 import static de.hsh.favs.sharewise.finance.internal.api.FinanceHttpFixture.withServer;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -49,11 +50,21 @@ class SettlementHttpE2E {
             assertNonCacheable(created);
             String key = JsonPath.read(created.body(), "$.key");
             String path = base + "/" + key;
+            String otherEvidence = server.acquire(ALICE, other);
+            for (String route : List.of(base, path, path + "/history")) {
+                server.statements().clear();
+                assertProblem(server.get(route, ALICE, null), 401, "attestation_required");
+                assertProblem(server.get(route, ALICE, otherEvidence), 401, "attestation_required");
+                assertEquals(List.of(), server.statements().statementsOn("finance"));
+            }
+            assertEquals("0000000000000001", JsonPath.read(server.get(path, ALICE, alice).body(), "$.revision"));
             assertEquals(path, created.headers().firstValue("Location").orElseThrow());
             assertEquals(Map.of("groupId", group.toString(), "key", key, "revision", "0000000000000001"), JsonPath.read(created.body(), "$"));
             String correction = "{\"amountMinor\":12,\"expectedRevision\":\"0000000000000001\"}";
             FinanceTestFixture.CommittedState one = server.committed();
+            server.statements().clear();
             assertProblem(server.send("PUT", path, CAROL, correction, carol), 403, "finance_settlement_party_required");
+            assertStatements(server, 3);
             assertProblem(server.send("PUT", path, ALICE, correction, null), 401, "attestation_required");
             assertEquals(one, server.committed());
             server.statements().clear();
@@ -63,7 +74,9 @@ class SettlementHttpE2E {
             assertNonCacheable(corrected);
             assertEquals("0000000000000002", JsonPath.read(corrected.body(), "$.revision"));
             FinanceTestFixture.CommittedState two = server.committed();
+            server.statements().clear();
             assertProblem(server.send("DELETE", path + "?expectedRevision=0000000000000001", BOB, null, bob), 409, "finance_settlement_version_conflict");
+            assertStatements(server, 3);
             assertProblem(server.send("DELETE", path + "?expectedRevision=0000000000000002", BOB, null, null), 401, "attestation_required");
             assertEquals(two, server.committed());
             server.statements().clear();
@@ -99,12 +112,6 @@ class SettlementHttpE2E {
             assertEquals(400, server.send("PUT", key, ALICE, "{\"recipientId\":\"" + BOB + "\"}", alice).statusCode());
             assertEquals(before, server.committed());
         });
-    }
-
-    private static void assertStatements(FinanceHttpFixture.Server server, int count) {
-        List<String> sql = server.statements().statementsOn("finance");
-        assertEquals(count, sql.size(), sql::toString);
-        assertTrue(sql.getFirst().contains("for update"), sql::toString);
     }
 
     static String settlements(UUID group) {
