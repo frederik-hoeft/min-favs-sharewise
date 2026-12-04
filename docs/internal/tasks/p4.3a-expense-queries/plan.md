@@ -101,13 +101,13 @@ Class names are working names. The read port's shape is settled in Phase A and r
 
 **Covers:** QRY-A01, A04 to A06, W01 to W03, the HTTP contract; QRY-T01, T02, T09 (HTTP), T16, T17.
 
-- [ ] Move the membership-challenge mapping out of `ExpenseProblems` into one Finance-wide place used by the mutation and read routes (D8); the mutation routes' responses stay byte-identical, which their existing tests confirm.
-- [ ] Add bound parsing from the raw query values, so a repeated `maxRevision` is detected; reuse `FinancialRevisionCodec` and the canonical UUID parsing of the mutation routes.
-- [ ] Add the response DTOs per QRY-W01 and W02: `change` metadata, journal variants with their nested payloads, `createdAt` as UTC with `Z`, revision tokens, `null` description.
-- [ ] Add the GET routes for list, detail and Expense history to `ExpenseController`, and a controller for `/history` and `/actors`; every success sends `Cache-Control: no-store`.
-- [ ] Component tests against the application's JSON mapper for every DTO, including the field names the frontend codec requires, and for malformed bounds and identifiers before admission (T02).
-- [ ] HTTP E2E with real credentials, reusing the `ExpenseHttpE2E` fixtures: every route without bearer, without evidence, with evidence for another group, user or session, and expired; responses identical for existing, missing and provisioning groups; no SQL statement executed before admission (T01). `/actors` for a reader without an actor and with an ignored `maxRevision` (T09).
-- [ ] Run the module structure tests (T17).
+- [x] Move the membership-challenge mapping out of `ExpenseProblems` into one Finance-wide place used by the mutation and read routes (D8); the mutation routes' responses stay byte-identical, which their existing tests confirm.
+- [x] Add bound parsing from the raw query values, so a repeated `maxRevision` is detected; reuse `FinancialRevisionCodec` and the canonical UUID parsing of the mutation routes.
+- [x] Add the response DTOs per QRY-W01 and W02: `change` metadata, journal variants with their nested payloads, `createdAt` as UTC with `Z`, revision tokens, `null` description.
+- [x] Add the GET routes for list, detail and Expense history to `ExpenseController`, and a controller for `/history` and `/actors`; every success sends `Cache-Control: no-store`.
+- [x] Component tests against the application's JSON mapper for every DTO, including the field names the frontend codec requires, and for malformed bounds and identifiers before admission (T02).
+- [x] HTTP E2E with real credentials, reusing the `ExpenseHttpE2E` fixtures: every route without bearer, without evidence, with evidence for another group, user or session, and expired; responses identical for existing, missing and provisioning groups; no SQL statement executed before admission (T01). `/actors` for a reader without an actor and with an ignored `maxRevision` (T09).
+- [x] Run the module structure tests (T17).
 
 **Suggested commit:** `P4.3a-E: Expose financial reads over HTTP`
 
@@ -348,3 +348,41 @@ Mutation checks against the Unit tests, each reverted afterwards: deciding the b
 - Integration on the development PostgreSQL: `FinancialReadServiceIT` (2) resolves both services in the operation scope, reads a detail as an admitted member without an actor, and rejects a caller without evidence.
 - After the `FinancialView` promotion, repeated: Unit `FinancialReadOperationTests` (27), `ReadValueTests` (3), `ExpenseReadValueTests` (5), `JournalValueTests` (3), `JournalQueryTests` (2), `RecordingFinanceStoresTests` (7) and `ApplicationModuleStructureTests` (12); Integration `JooqFinancialReadStoreIT` (8), `JooqFinancialExpenseReadsIT` (13), `JooqFinancialJournalReadsIT` (6) and `FinancialReadServiceIT` (2). All pass.
 - Not run, because Phase D does not affect them: the remaining Integration and E2E classes and the full suites (Phase G).
+
+### Phase E - Routes
+
+**State:** Complete. Gate E approved by the maintainer (2026-12-04), including this decision:
+
+| ID | Question | Decision |
+| --- | --- | --- |
+| D-E1 | What shows that no SQL statement runs before admission (T01)? | No statement on the `finance` schema in a server-wide jOOQ log, with a positive control in the same test. Finance reaches PostgreSQL only through jOOQ, so this covers all Finance state (QRY-A03); statements of admission itself belong to other modules. |
+
+**Changes.**
+
+- D8: `FinanceProblems` is the one definition of the membership challenge (requirement ID `group-membership`, path-affine caching) and of the problems both route families report: not ready and expense not found. `ExpenseProblems` delegates to it; its remaining codes are unchanged. The only text that changed is the message of the defect raised for an unexpected role denial, which never reaches a client.
+- `PathIdentifiers` holds the canonical UUID check that `ExpenseCommands` had privately; mutation and read routes share it.
+- `FinancialReadRequests` converts a read request before its operation runs: path identifiers first (`validation_failed`), then the bound (`finance_invalid_revision`). The bound is read from all raw values of `maxRevision`, so a repeated parameter and a single value containing a comma are both rejected; a single value is decoded by `FinancialRevisionCodec`, zero included. `/actors` ignores `maxRevision` like any unknown parameter.
+- `FinancialReadBodies` holds the wire records named after the contract DTOs (`ActorListDto`, `ExpenseListDto`, `ExpenseDetailDto`, `JournalViewDto` and their parts). The snapshot fields are explicit record components rather than an unwrapped object, so each record reads like its TypeScript declaration. `createdAt` is formatted with `DateTimeFormatter.ISO_INSTANT` (UTC, `Z`, fraction only when present). Membership states map `active` and `removed` to `active` and `inactive`. The journal entry is a sealed interface whose switch over the sealed `JournalEntry` fails to compile when P5.1c adds `settlement` (D4).
+- `FinancialReadResponses` answers in the failure table's order: a rejected request, then the operation's outcome. A bound above the head and a malformed bound get the same problem. Successes send `Cache-Control: no-store`.
+- Routes: `ExpenseController` gains `GET /expenses`, `/expenses/{expenseKey}` and `/expenses/{expenseKey}/history`; the new `GroupFinanceController` serves `GET /history` and `/actors`. Each handler dispatches exactly one read operation through the request's ingress.
+- Tests: `FinanceHttpFixture` holds the server, attestation acquisition, clock and assertions that `ExpenseHttpE2E` had privately; both HTTP E2E classes use it, and the `ExpenseHttpE2E` scenarios are unchanged. `JooqStatementLog` records every jOOQ statement of a context on any thread, because the lexically scoped `JooqStatementCapture` cannot observe requests handled on the server's threads.
+
+**Wire check against the frontend codec.** A throwaway harness, not committed, captured the nine success bodies of `FinancialReadHttpE2E` from PostgreSQL and passed each through the frontend's own `decodeExpenses`, `decodeExpense`, `decodeHistory` (with the entity selection for the Expense history) and `decodeActors`, with the request's group and bound as context. All nine decoded. Lifecycle entries cannot be produced over HTTP before P5.3, so the `group` variant is checked by the exact JSON in `FinancialReadControllerTests` against the codec's structure (`subject`, `kind: "update"`, `newState`).
+
+**Self-review.**
+
+| Severity | Finding | Disposition |
+| --- | --- | --- |
+| Medium | T01 asks for "no SQL statement executed" before admission, but the log sees only jOOQ statements, and the application also reaches PostgreSQL outside jOOQ (its transactions run through Hibernate). Whether admission itself issues statements was not examined. | Measured as no statement on the `finance` schema, which covers all Finance state: Finance accesses PostgreSQL only through jOOQ and has no JPA entities. A positive control in the same test shows the log observes an admitted read's statement. Decision D-E1. |
+| Low | Two of my test expectations were wrong at first: a group ID without hex letters is unchanged by uppercasing, and the list's actors exclude a participant who is neither payer nor author (QRY-E05). | Fixed in the tests; production code was unaffected. |
+| Low | The fixture extraction touches `ExpenseHttpE2E`. | Only its private helpers moved; its six scenarios pass unchanged. |
+
+Mutation checks against the Unit and component tests, each reverted afterwards: accepting the first of repeated bounds, omitting `Cache-Control: no-store` on successes, and spelling a former member's status `removed` each make `FinancialReadControllerTests` fail, together with `FinancialReadRequestsTests` or `FinancialReadResponsesTests` where they cover the unit.
+
+**Checks.**
+
+- Unit and component: `FinancialReadControllerTests` (7) runs every route through the production servlet stack, security chain and JSON mapper: exact bodies of all five routes, including a historical detail, a former participant shown as `inactive`, an empty journal at revision zero and ignored unknown parameters; the `group` journal variant and sub-second instants through the application mapper; not ready, a bound above the head and not found for admitted members; nine malformed bounds on four routes and noncanonical identifiers, with and without evidence and for an unknown group, before any transaction (T02); for existing, provisioning and missing groups a challenge byte-identical to the mutation route's, and evidence for another group rejected; no bearer, expired and wrong-profile bearers. `FinancialReadRequestsTests` (4) and `FinancialReadResponsesTests` (4) cover the conversion and the mapping offline, including that reads and mutations answer shared failures identically (D8).
+- Unit, for the moved helpers and the shared mapping: `ExpenseControllerTests` (8), `ExpenseProblemsTests` (4), `ExpenseCommandsTests` (5), `ExpenseRequestJsonTests` (7), `FinancialRevisionCodecTests` (2) and `FinancialReadOperationTests` (27) pass.
+- Module structure (T17): `ApplicationModuleStructureTests` (12) and `ModuleVerificationFixtureTests` (14) pass; no module dependency was added.
+- E2E with real credentials and PostgreSQL: `FinancialReadHttpE2E` (4) reads all five routes after real creations and corrections, with `createdAt` equal to the stored timestamps, exact shares and actor sets, and one Finance statement per read (T16); without a bearer, with an expired bearer, without evidence, with evidence for another group, user or session and with expired evidence, every route is rejected without a Finance statement, and existing, provisioning, rootless and missing groups answer identically for a member and an outsider (T01); a member without an actor reads `/actors` with ignored bounds and the empty expense list (T09); Tomcat-parsed empty, noncanonical, out-of-domain and repeated bounds and noncanonical identifiers are rejected without a Finance statement, and the failure table reaches admitted members (T02). `ExpenseHttpE2E` (6) passes with the extracted fixture.
+- Not run, because Phase E does not affect them: the Integration classes, the remaining E2E classes and the full suites (Phase G). The frontend's own test suite was not run; its decoders were exercised only by the throwaway harness.
