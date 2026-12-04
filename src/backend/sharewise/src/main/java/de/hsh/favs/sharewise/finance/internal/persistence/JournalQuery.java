@@ -32,8 +32,9 @@ import org.jooq.Table;
  *
  * <p>Subjects and kinds are read as their stored labels and mapped exhaustively after the fetch: an
  * unknown subject, a kind or payload that contradicts its subject, or an expense entry without its
- * version is a data-contract error ({@code IllegalStateException}) rather than a misread entry. A new
- * subject such as Settlements adds its version join and its case here.
+ * version is a data-contract error ({@code IllegalStateException}) rather than a misread entry. So is
+ * a Settlement entry: the schema admits them, but the read model has no Settlement variant yet. That
+ * variant adds its version join and replaces the failing case here.
  */
 final class JournalQuery {
 
@@ -84,6 +85,9 @@ final class JournalQuery {
         return switch (known) {
             case expense -> expenseEntry(change, row);
             case group -> groupEntry(change, row);
+            // The schema admits Settlements; their read-model variant and version join come with P5.1c.
+            case settlement -> throw contract(change, "records a Settlement, which the read model does not "
+                    + "present yet");
         };
     }
 

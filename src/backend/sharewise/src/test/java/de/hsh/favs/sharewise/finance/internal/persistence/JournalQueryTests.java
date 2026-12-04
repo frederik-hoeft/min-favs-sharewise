@@ -48,7 +48,8 @@ class JournalQueryTests {
 
     @Test
     void rejectsRowsThatCannotBeMappedFaithfully() {
-        assertContract("unknown subject settlement", row("settlement", "create", null, null, null, null));
+        assertContract("unknown subject payment", row("payment", "create", null, null, null, null));
+        assertContract("records a Settlement", row("settlement", "create", null, null, null, null));
         assertContract("unknown kind", row("expense", "merge", null, KEY, KEY, false));
         assertContract("references no expense version", row("expense", "create", null, KEY, null, null));
         assertContract("contradicts deleted=true", row("expense", "update", null, KEY, KEY, true));
