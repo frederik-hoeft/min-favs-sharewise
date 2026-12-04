@@ -15,7 +15,6 @@ import de.hsh.favs.sharewise.finance.internal.history.ExpenseChange;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
 import de.hsh.favs.sharewise.finance.internal.history.FinancialChange;
 import de.hsh.favs.sharewise.finance.internal.history.FinancialHistoryStore;
-import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.ChangeSubject;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Allocations.AllocationsPath;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.AllocationsRecord;
@@ -78,8 +77,8 @@ class JooqFinancialHistoryStore implements FinancialHistoryStore {
     private static ExpenseVersion mapExpenseVersion(ExpensesRecord row, List<Allocation> shares) {
         return new ExpenseVersion(row.getGroupId(), row.getKey(), new FinancialRevision(row.getRevision()),
                 row.getPayerId(), row.getName(), row.getDescription(),
-                ExpenseAmount.fromStored(row.getTotalAmountMinor()), splitStrategy(row.getSplitStrategy()),
-                row.getDeleted(), shares);
+                ExpenseAmount.fromStored(row.getTotalAmountMinor()),
+                PersistedStates.splitStrategy(row.getSplitStrategy()), row.getDeleted(), shares);
     }
 
     @Override
@@ -112,7 +111,7 @@ class JooqFinancialHistoryStore implements FinancialHistoryStore {
                 .set(EXPENSES.NAME, version.name())
                 .set(EXPENSES.DESCRIPTION, version.description())
                 .set(EXPENSES.TOTAL_AMOUNT_MINOR, (long) version.total().value())
-                .set(EXPENSES.SPLIT_STRATEGY, databaseSplitStrategy(version.splitStrategy()))
+                .set(EXPENSES.SPLIT_STRATEGY, PersistedStates.databaseSplitStrategy(version.splitStrategy()))
                 .set(EXPENSES.DELETED, version.deleted())
                 .execute();
         List<Allocation> shares = version.shares();
@@ -130,7 +129,7 @@ class JooqFinancialHistoryStore implements FinancialHistoryStore {
                 .set(CHANGE_RECORDS.GROUP_ID, version.groupId())
                 .set(CHANGE_RECORDS.REVISION, revision)
                 .set(CHANGE_RECORDS.SUBJECT, ChangeSubject.expense)
-                .set(CHANGE_RECORDS.KIND, databaseKind(change.kind()))
+                .set(CHANGE_RECORDS.KIND, PersistedStates.databaseKind(change.kind()))
                 .set(CHANGE_RECORDS.ACTOR_ID, actorId)
                 .set(CHANGE_RECORDS.EXPENSE_KEY, version.key())
                 .execute();
@@ -169,30 +168,5 @@ class JooqFinancialHistoryStore implements FinancialHistoryStore {
         if (latest >= version.revision().value()) {
             throw new IllegalStateException("Expense key " + version.key() + " already has revision " + latest);
         }
-    }
-
-    private static SplitStrategy splitStrategy(
-            de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.SplitStrategy strategy) {
-        return switch (strategy) {
-            case equal -> SplitStrategy.EQUAL;
-            case fixed -> SplitStrategy.FIXED;
-        };
-    }
-
-    private static de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.SplitStrategy
-            databaseSplitStrategy(SplitStrategy strategy) {
-        return switch (strategy) {
-            case EQUAL -> de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.SplitStrategy.equal;
-            case FIXED -> de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.SplitStrategy.fixed;
-        };
-    }
-
-    private static de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.ChangeKind databaseKind(
-            ChangeKind kind) {
-        return switch (kind) {
-            case CREATE -> de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.ChangeKind.create;
-            case UPDATE -> de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.ChangeKind.update;
-            case DELETE -> de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.ChangeKind.delete;
-        };
     }
 }

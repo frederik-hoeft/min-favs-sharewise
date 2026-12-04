@@ -19,6 +19,7 @@ import de.hsh.favs.sharewise.finance.internal.history.ChangeKind;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
 import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
 import de.hsh.favs.sharewise.finance.internal.testing.RecordingFinanceStores;
+import de.hsh.favs.sharewise.finance.internal.testing.TestCaller;
 import de.hsh.favs.sharewise.groups.GroupAuthorizationFailure;
 import de.hsh.favs.sharewise.groups.GroupRole;
 import de.hsh.favs.sharewise.identity.UnauthenticatedCallerException;

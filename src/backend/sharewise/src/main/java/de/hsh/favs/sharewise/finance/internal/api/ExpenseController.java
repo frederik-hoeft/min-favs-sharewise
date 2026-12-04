@@ -8,6 +8,7 @@ import de.hsh.favs.sharewise.finance.internal.expense.ExpenseCreationService;
 import de.hsh.favs.sharewise.finance.internal.expense.ExpenseFailure;
 import de.hsh.favs.sharewise.finance.internal.expense.ExpenseRemovalService;
 import de.hsh.favs.sharewise.finance.internal.expense.RemoveExpenseCommand;
+import de.hsh.favs.sharewise.finance.internal.query.ExpenseReadService;
 import de.hsh.favs.sharewise.shared.infra.di.OperationIngressDispatcher;
 import de.hsh.favs.sharewise.shared.infra.web.ApiAccess;
 import de.hsh.favs.sharewise.shared.infra.web.RequestValidationException;
@@ -21,6 +22,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -31,14 +33,15 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.util.UriComponentsBuilder;
 
 /**
- * Creation, correction and removal of expenses.
+ * Reads, creation, correction and removal of expenses.
  *
  * <p>Route admission requires a verified primary IAM bearer before a handler runs. Each handler
- * rejects a noncanonical path identifier, then dispatches exactly one operation through the request's
- * ingress; membership evidence, input validation and every state-dependent decision belong to that
- * operation, in the order of the failure table. The controller only converts requests and maps
- * results. Every response of these routes is non-cacheable: successes say so here, and problem
- * responses through the API security chain's default headers or their own protocol writers.
+ * rejects a noncanonical path identifier, and a read also a malformed revision bound, then dispatches
+ * exactly one operation through the request's ingress; membership evidence, input validation and
+ * every state-dependent decision belong to that operation, in the order of the failure table. The
+ * controller only converts requests and maps results. Every response of these routes is
+ * non-cacheable: successes say so here, and problem responses through the API security chain's
+ * default headers or their own protocol writers.
  */
 @RestController
 @ApiAccess
@@ -53,6 +56,35 @@ final class ExpenseController {
 
     ExpenseController(OperationIngressDispatcher ingress) {
         this.ingress = Objects.requireNonNull(ingress, "ingress");
+    }
+
+    /** The effective expenses at the bound, newest change first. */
+    @GetMapping
+    ResponseEntity<?> list(@PathVariable String groupId, @RequestParam MultiValueMap<String, String> parameters) {
+        return FinancialReadResponses.answer(
+            FinancialReadRequests.group(groupId, FinancialReadRequests.maxRevision(parameters)),
+            query -> ingress.dispatch(ExpenseReadService.class, service -> service.list(query)),
+            FinancialReadBodies.ExpenseListDto::of);
+    }
+
+    /** The effective version of one expense at the bound, with its shares. */
+    @GetMapping("/{expenseKey}")
+    ResponseEntity<?> detail(@PathVariable String groupId, @PathVariable String expenseKey,
+            @RequestParam MultiValueMap<String, String> parameters) {
+        return FinancialReadResponses.answer(
+            FinancialReadRequests.expense(groupId, expenseKey, FinancialReadRequests.maxRevision(parameters)),
+            query -> ingress.dispatch(ExpenseReadService.class, service -> service.detail(query)),
+            FinancialReadBodies.ExpenseDetailDto::of);
+    }
+
+    /** The journal entries of one expense at or before the bound, newest first. */
+    @GetMapping("/{expenseKey}/history")
+    ResponseEntity<?> history(@PathVariable String groupId, @PathVariable String expenseKey,
+            @RequestParam MultiValueMap<String, String> parameters) {
+        return FinancialReadResponses.answer(
+            FinancialReadRequests.expense(groupId, expenseKey, FinancialReadRequests.maxRevision(parameters)),
+            query -> ingress.dispatch(ExpenseReadService.class, service -> service.history(query)),
+            FinancialReadBodies.JournalViewDto::of);
     }
 
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -90,7 +122,7 @@ final class ExpenseController {
             .body(ExpenseMutationResult.of(expense)), ExpenseProblems::response);
     }
 
-    /** The expense resource that P4.3a makes readable, derived from this controller's route. */
+    /** The created expense's detail resource, derived from this controller's route. */
     private static URI location(CommittedExpense expense) {
         return UriComponentsBuilder.fromPath(EXPENSES).pathSegment("{expenseKey}")
             .buildAndExpand(expense.groupId(), expense.key()).toUri();

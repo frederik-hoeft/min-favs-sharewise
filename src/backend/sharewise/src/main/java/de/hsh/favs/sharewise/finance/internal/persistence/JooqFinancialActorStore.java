@@ -36,7 +36,8 @@ class JooqFinancialActorStore implements FinancialActorStore {
         Objects.requireNonNull(userId, "userId");
         return database.dsl().select(ACTORS.DELETED, ACTORS.UPSTREAM_REVISION)
                 .from(ACTORS).where(ACTORS.GROUP_ID.eq(groupId).and(ACTORS.USER_ID.eq(userId)))
-                .fetchOptional(row -> new FinancialActor(groupId, userId, state(row.value1()), row.value2()));
+                .fetchOptional(row -> new FinancialActor(groupId, userId,
+                        PersistedStates.membershipState(row.value1()), row.value2()));
     }
 
     @Override
@@ -46,7 +47,7 @@ class JooqFinancialActorStore implements FinancialActorStore {
         // One array parameter keeps the statement independent of the number of users; an IN list grows with it.
         return Map.copyOf(database.dsl().select(ACTORS.USER_ID, ACTORS.DELETED)
                 .from(ACTORS).where(ACTORS.GROUP_ID.eq(groupId).and(ACTORS.USER_ID.eq(any(ids))))
-                .fetchMap(ACTORS.USER_ID, row -> state(row.value2())));
+                .fetchMap(ACTORS.USER_ID, row -> PersistedStates.membershipState(row.value2())));
     }
 
     @Override
@@ -55,7 +56,8 @@ class JooqFinancialActorStore implements FinancialActorStore {
         // Timestamps come from the column defaults; a duplicate key or missing root fails.
         database.dsl().insertInto(ACTORS)
                 .columns(ACTORS.GROUP_ID, ACTORS.USER_ID, ACTORS.DELETED, ACTORS.UPSTREAM_REVISION)
-                .values(actor.groupId(), actor.userId(), deleted(actor.state()), actor.upstreamRevision())
+                .values(actor.groupId(), actor.userId(), PersistedStates.deleted(actor.state()),
+                        actor.upstreamRevision())
                 .execute();
     }
 
@@ -73,27 +75,16 @@ class JooqFinancialActorStore implements FinancialActorStore {
         // impossible, so one is a protocol violation rather than an expected outcome. A match does
         // not prove that the caller holds the root lock.
         int updated = database.dsl().update(ACTORS)
-                .set(ACTORS.DELETED, deleted(next.state()))
+                .set(ACTORS.DELETED, PersistedStates.deleted(next.state()))
                 .set(ACTORS.UPSTREAM_REVISION, next.upstreamRevision())
                 .where(ACTORS.GROUP_ID.eq(current.groupId())
                         .and(ACTORS.USER_ID.eq(current.userId()))
                         .and(ACTORS.UPSTREAM_REVISION.eq(current.upstreamRevision()))
-                        .and(ACTORS.DELETED.eq(deleted(current.state()))))
+                        .and(ACTORS.DELETED.eq(PersistedStates.deleted(current.state()))))
                 .execute();
         if (updated != 1) {
             throw new IllegalStateException("Finance actor changed concurrently or is missing: group "
                     + current.groupId() + ", user " + current.userId());
         }
-    }
-
-    private static boolean deleted(MembershipState state) {
-        return switch (state) {
-            case ACTIVE -> false;
-            case REMOVED -> true;
-        };
-    }
-
-    private static MembershipState state(boolean deleted) {
-        return deleted ? MembershipState.REMOVED : MembershipState.ACTIVE;
     }
 }

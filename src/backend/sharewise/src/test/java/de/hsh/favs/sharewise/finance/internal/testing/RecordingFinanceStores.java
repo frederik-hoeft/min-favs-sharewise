@@ -1,5 +1,6 @@
 package de.hsh.favs.sharewise.finance.internal.testing;
 
+import de.hsh.favs.sharewise.finance.internal.accounting.Allocation;
 import de.hsh.favs.sharewise.finance.internal.actor.FinancialActor;
 import de.hsh.favs.sharewise.finance.internal.actor.FinancialActorStore;
 import de.hsh.favs.sharewise.finance.internal.actor.MembershipState;
@@ -13,10 +14,27 @@ import de.hsh.favs.sharewise.finance.internal.history.ExpenseChange;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
 import de.hsh.favs.sharewise.finance.internal.history.FinancialChange;
 import de.hsh.favs.sharewise.finance.internal.history.FinancialHistoryStore;
+import de.hsh.favs.sharewise.finance.internal.query.ActorReference;
+import de.hsh.favs.sharewise.finance.internal.query.ActorSets;
+import de.hsh.favs.sharewise.finance.internal.query.ChangeMetadata;
+import de.hsh.favs.sharewise.finance.internal.query.ExpenseDetail;
+import de.hsh.favs.sharewise.finance.internal.query.ExpenseJournalEntry;
+import de.hsh.favs.sharewise.finance.internal.query.ExpenseList;
+import de.hsh.favs.sharewise.finance.internal.query.ExpenseSummary;
+import de.hsh.favs.sharewise.finance.internal.query.FinancialReadStore;
+import de.hsh.favs.sharewise.finance.internal.query.FinancialSnapshot;
+import de.hsh.favs.sharewise.finance.internal.query.FinancialView;
+import de.hsh.favs.sharewise.finance.internal.query.Journal;
+import de.hsh.favs.sharewise.finance.internal.query.JournalEntry;
+import de.hsh.favs.sharewise.finance.internal.query.RevisionBound;
+import de.hsh.favs.sharewise.finance.internal.query.SnapshotRead;
+import de.hsh.favs.sharewise.shared.infra.identifiers.UuidComparators;
 import de.hsh.favs.sharewise.shared.infra.transactions.TransactionDecision;
 import de.hsh.favs.sharewise.shared.infra.transactions.TransactionOutcome;
 import de.hsh.favs.sharewise.shared.infra.transactions.Transactions;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -25,6 +43,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -35,14 +54,21 @@ import java.util.function.Supplier;
  * the segment back. The stores enforce the root-lock protocol: they require an active segment,
  * and actor, revision and history access requires the group's root lock from the same segment.
  * Revision advancement and history appends reject the same snapshots and key lifecycle
- * violations as their adapters, with untranslated exceptions. PostgreSQL locking and constraint
- * semantics are covered by the E2E and Integration suites.
+ * violations as their adapters, with untranslated exceptions. Reads require an active segment but
+ * no root lock, like their adapter, and select effective versions by the same rule; the fake has no
+ * lifecycle journal, so a snapshot carries the root's current state and the journal holds expense
+ * entries only, which must still form the complete prefix; it has no clock, so every journal entry is
+ * recorded at {@link #RECORDED_AT}. PostgreSQL locking, snapshot and constraint semantics are covered
+ * by the E2E and Integration suites.
  */
 public final class RecordingFinanceStores {
 
     /** A journal entry of the history store, recorded for every appended change. */
     public record ChangeRecord(UUID groupId, FinancialRevision revision, ChangeKind kind, UUID actorId, UUID key) {
     }
+
+    /** The recording time of every journal entry; the fake has no clock. */
+    public static final Instant RECORDED_AT = Instant.parse("2026-01-01T00:00:00Z");
 
     private final List<String> journal = new ArrayList<>();
     private final Map<UUID, FinancialGroup> roots = new HashMap<>();
@@ -233,6 +259,71 @@ public final class RecordingFinanceStores {
         }
     };
 
+    private final FinancialReadStore reads = new FinancialReadStore() {
+        @Override
+        public SnapshotRead<List<ActorReference>> currentActors(UUID groupId) {
+            call("reads.currentActors");
+            Objects.requireNonNull(groupId, "groupId");
+            return resolve(groupId, RevisionBound.current(), snapshot -> actorsOf(groupId));
+        }
+
+        @Override
+        public SnapshotRead<ExpenseList> expenses(UUID groupId, RevisionBound bound, UUID callerId) {
+            call("reads.expenses");
+            Objects.requireNonNull(groupId, "groupId");
+            Objects.requireNonNull(callerId, "callerId");
+            return resolve(groupId, bound, snapshot -> {
+                List<ExpenseSummary> items = new ArrayList<>();
+                List<UUID> referenced = new ArrayList<>();
+                for (ExpenseVersion version : effective(groupId, snapshot.revision())) {
+                    ExpenseSummary summary = summary(version);
+                    items.add(summary);
+                    referenced.add(summary.payerId());
+                    referenced.add(summary.change().actorId());
+                }
+                items.sort(Comparator.comparing((ExpenseSummary item) -> item.change().revision()).reversed());
+                return new ExpenseList(items, ActorSets.select(actorsOf(groupId), referenced, callerId));
+            });
+        }
+
+        @Override
+        public SnapshotRead<Optional<ExpenseDetail>> expense(UUID groupId, UUID key, RevisionBound bound,
+                UUID callerId) {
+            call("reads.expense");
+            Objects.requireNonNull(groupId, "groupId");
+            Objects.requireNonNull(key, "key");
+            Objects.requireNonNull(callerId, "callerId");
+            return resolve(groupId, bound, snapshot -> effective(groupId, snapshot.revision()).stream()
+                    .filter(version -> version.key().equals(key))
+                    .findFirst()
+                    .map(version -> {
+                        ExpenseSummary summary = summary(version);
+                        List<UUID> referenced = new ArrayList<>(List.of(summary.payerId(), summary.change().actorId()));
+                        for (Allocation share : version.shares()) {
+                            referenced.add(share.participantId());
+                        }
+                        return new ExpenseDetail(summary, version.shares(),
+                                ActorSets.select(actorsOf(groupId), referenced, callerId));
+                    }));
+        }
+
+        @Override
+        public SnapshotRead<Journal> journal(UUID groupId, RevisionBound bound) {
+            call("reads.journal");
+            Objects.requireNonNull(groupId, "groupId");
+            return resolve(groupId, bound, snapshot ->
+                    journalOf(groupId, snapshot.revision(), null).requireCompleteAt(snapshot.revision()));
+        }
+
+        @Override
+        public SnapshotRead<Journal> expenseHistory(UUID groupId, UUID key, RevisionBound bound) {
+            call("reads.expenseHistory");
+            Objects.requireNonNull(groupId, "groupId");
+            Objects.requireNonNull(key, "key");
+            return resolve(groupId, bound, snapshot -> journalOf(groupId, snapshot.revision(), key));
+        }
+    };
+
     public Transactions transactions() {
         return transactions;
     }
@@ -247,6 +338,10 @@ public final class RecordingFinanceStores {
 
     public FinancialHistoryStore history() {
         return history;
+    }
+
+    public FinancialReadStore reads() {
+        return reads;
     }
 
     /** Calls and segment dispositions in order since construction or the last reset. */
@@ -316,6 +411,82 @@ public final class RecordingFinanceStores {
             }
         }
         return latest;
+    }
+
+    /** Resolves like the adapter: a projection only for a ready root and a bound within its head. */
+    private <T> SnapshotRead<T> resolve(UUID groupId, RevisionBound bound, Function<FinancialSnapshot, T> projection) {
+        Objects.requireNonNull(bound, "bound");
+        FinancialGroupLookup root = new FinancialGroupLookup(Optional.ofNullable(roots.get(groupId)));
+        return new SnapshotRead<>(root, root.group()
+                .filter(group -> group.state() != FinancialGroupState.PROVISIONING)
+                .filter(group -> !bound.exceeds(group.currentRevision()))
+                .map(group -> {
+                    FinancialSnapshot snapshot = new FinancialSnapshot(group.id(),
+                            bound.maximum().orElse(group.currentRevision()), group.state());
+                    return new FinancialView<>(snapshot, projection.apply(snapshot));
+                }));
+    }
+
+    /** Per key the version with the greatest revision at or before the given one, unless it is a removal. */
+    private List<ExpenseVersion> effective(UUID groupId, FinancialRevision revision) {
+        Map<UUID, ExpenseVersion> selected = new HashMap<>();
+        for (ExpenseVersion version : versions) {
+            if (version.groupId().equals(groupId) && version.revision().compareTo(revision) <= 0) {
+                selected.merge(version.key(), version,
+                        (left, right) -> left.revision().compareTo(right.revision()) >= 0 ? left : right);
+            }
+        }
+        List<ExpenseVersion> effective = new ArrayList<>();
+        for (ExpenseVersion version : selected.values()) {
+            if (!version.deleted()) {
+                effective.add(version);
+            }
+        }
+        return effective;
+    }
+
+    /** The summary of a version with the provenance of its journal entry, recorded at {@link #RECORDED_AT}. */
+    private ExpenseSummary summary(ExpenseVersion version) {
+        ChangeRecord entry = changeRecords.stream()
+                .filter(change -> change.groupId().equals(version.groupId())
+                        && change.revision().equals(version.revision()))
+                .findFirst()
+                .orElseThrow(() -> new IllegalStateException("No journal entry for " + version.key()));
+        return new ExpenseSummary(version.key(), new ChangeMetadata(entry.actorId(), entry.revision(), RECORDED_AT),
+                version.payerId(), version.name(), version.description(), version.total(), version.splitStrategy(),
+                version.shares().size());
+    }
+
+    /** The group's entries at or before the revision, of one key if given, newest first, with exact payloads. */
+    private Journal journalOf(UUID groupId, FinancialRevision revision, UUID key) {
+        List<JournalEntry> entries = new ArrayList<>();
+        for (ChangeRecord record : changeRecords) {
+            if (record.groupId().equals(groupId) && record.revision().compareTo(revision) <= 0
+                    && (key == null || record.key().equals(key))) {
+                ExpenseVersion version = versions.stream()
+                        .filter(candidate -> candidate.groupId().equals(groupId)
+                                && candidate.revision().equals(record.revision()))
+                        .findFirst()
+                        .orElseThrow();
+                entries.add(new ExpenseJournalEntry(
+                        new ChangeMetadata(record.actorId(), record.revision(), RECORDED_AT), record.kind(),
+                        new ExpenseJournalEntry.Payload(version.key(), version.name(), version.payerId(),
+                                version.total())));
+            }
+        }
+        entries.sort(Comparator.comparing((JournalEntry entry) -> entry.change().revision()).reversed());
+        return new Journal(entries);
+    }
+
+    private List<ActorReference> actorsOf(UUID groupId) {
+        List<ActorReference> references = new ArrayList<>();
+        for (FinancialActor actor : actors.values()) {
+            if (actor.groupId().equals(groupId)) {
+                references.add(new ActorReference(actor.userId(), actor.state()));
+            }
+        }
+        references.sort(Comparator.comparing(ActorReference::userId, UuidComparators.CANONICAL));
+        return List.copyOf(references);
     }
 
     private void call(String name) {

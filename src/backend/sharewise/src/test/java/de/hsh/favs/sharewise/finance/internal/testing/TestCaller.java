@@ -1,4 +1,4 @@
-package de.hsh.favs.sharewise.finance.internal.expense;
+package de.hsh.favs.sharewise.finance.internal.testing;
 
 import de.hsh.favs.sharewise.groups.GroupAuthorizationContext;
 import de.hsh.favs.sharewise.groups.GroupAuthorizationFailure;
@@ -12,34 +12,35 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * The caller of one unit-tested operation and the Group evidence admitted for them, interpreted like
- * the production authorization context: evidence exists only for an authenticated caller.
+ * The caller of one unit-tested Finance operation and the Group evidence admitted for them,
+ * interpreted like the production authorization context: evidence exists only for an authenticated
+ * caller. Finance operations require membership only, so administrator checks fail the test.
  */
-record TestCaller(Optional<UUID> userId, Map<UUID, GroupRole> roles) {
+public record TestCaller(Optional<UUID> userId, Map<UUID, GroupRole> roles) {
 
-    TestCaller {
+    public TestCaller {
         Objects.requireNonNull(userId, "userId");
         roles = Map.copyOf(roles);
     }
 
-    static TestCaller member(UUID userId, UUID groupId) {
+    public static TestCaller member(UUID userId, UUID groupId) {
         return new TestCaller(Optional.of(userId), Map.of(groupId, GroupRole.MEMBER));
     }
 
-    static TestCaller withoutEvidence(UUID userId) {
+    public static TestCaller withoutEvidence(UUID userId) {
         return new TestCaller(Optional.of(userId), Map.of());
     }
 
-    static TestCaller anonymous() {
+    public static TestCaller anonymous() {
         return new TestCaller(Optional.empty(), Map.of());
     }
 
     /** The requirement the unit tests expect in a challenge for the group. */
-    static CredentialRequirement requirement(UUID groupId) {
+    public static CredentialRequirement requirement(UUID groupId) {
         return new CredentialRequirement("groups", "membership", groupId.toString());
     }
 
-    IdentityContext identity() {
+    public IdentityContext identity() {
         return new IdentityContext() {
             @Override
             public Optional<UUID> userId() {
@@ -53,7 +54,7 @@ record TestCaller(Optional<UUID> userId, Map<UUID, GroupRole> roles) {
         };
     }
 
-    GroupAuthorizationContext authorization() {
+    public GroupAuthorizationContext authorization() {
         return new GroupAuthorizationContext() {
             @Override
             public Optional<GroupRole> role(UUID groupId) {
@@ -72,7 +73,7 @@ record TestCaller(Optional<UUID> userId, Map<UUID, GroupRole> roles) {
 
             @Override
             public Result<GroupRole, GroupAuthorizationFailure> requireAdministrator(UUID groupId) {
-                throw new AssertionError("Expense operations require membership only");
+                throw new AssertionError("Finance operations require membership only");
             }
         };
     }
