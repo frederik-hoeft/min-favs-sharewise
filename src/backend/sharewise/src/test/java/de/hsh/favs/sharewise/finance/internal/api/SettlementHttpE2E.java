@@ -99,8 +99,11 @@ class SettlementHttpE2E {
             FinanceTestFixture.CommittedState before = server.committed();
             for (MutationRequest route : routes) {
                 server.statements().clear();
-                assertProblem(server.send(route.method(), route.path(), Optional.empty(), route.body(), own),
+                assertProblem(server.send(route.method(), route.path(), Optional.empty(), route.body(), null),
                     401, "authentication_required");
+                HttpResponse<String> unbound = assertProblem(server.send(route.method(), route.path(), Optional.empty(),
+                    route.body(), own), 401, "invalid_attestation");
+                assertEquals(0, JsonPath.<Integer>read(unbound.body(), "$.authorization.rejectedIndex"));
                 assertProblem(server.send(route.method(), route.path(), Optional.of("Bearer invalid"), route.body(), own),
                     401, "invalid_credential");
                 assertProblem(server.send(route.method(), route.path(), Optional.of("Bearer "

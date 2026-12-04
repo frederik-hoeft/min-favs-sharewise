@@ -134,7 +134,10 @@ class FinancialReadHttpE2E {
 
             for (FinanceReadRoute readRoute : FinanceReadRoute.values()) {
                 String route = readRoute.path(group, "settlement".equals(readRoute.subject()) ? settlementKey : key);
-                assertProblem(server.send("GET", route, Optional.empty(), null, own), 401, "authentication_required");
+                assertProblem(server.send("GET", route, Optional.empty(), null, null), 401, "authentication_required");
+                HttpResponse<String> unbound = assertProblem(server.send("GET", route, Optional.empty(), null, own),
+                    401, "invalid_attestation");
+                assertEquals(0, JsonPath.<Integer>read(unbound.body(), "$.authorization.rejectedIndex"));
                 assertProblem(server.send("GET", route, Optional.of("Bearer invalid"), null, own), 401, "invalid_credential");
                 assertProblem(server.send("GET", route, Optional.of("Bearer "
                     + TestAccessTokens.expiredAccessToken(ALICE)), null, own), 401, "invalid_credential");
