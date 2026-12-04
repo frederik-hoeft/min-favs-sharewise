@@ -9,6 +9,7 @@ import static de.hsh.favs.sharewise.testsupport.identity.IdentityTestFixture.wit
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import de.hsh.favs.sharewise.finance.internal.accounting.Allocation;
 import de.hsh.favs.sharewise.finance.internal.accounting.ExpenseAmount;
@@ -19,8 +20,10 @@ import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
 import de.hsh.favs.sharewise.finance.internal.history.ChangeKind;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
 import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
-import de.hsh.favs.sharewise.finance.internal.persistence.FinanceTestFixture;
+import de.hsh.favs.sharewise.finance.internal.mutation.CommittedMutation;
+import de.hsh.favs.sharewise.finance.internal.mutation.MonetaryFailure;
 import de.hsh.favs.sharewise.finance.internal.persistence.FinanceTestFixture.CommittedState;
+import de.hsh.favs.sharewise.finance.internal.persistence.FinanceTestFixture;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.ChangeSubject;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.ChangeRecordsRecord;
 import de.hsh.favs.sharewise.groups.GroupAuthorizationFailure;
@@ -31,6 +34,8 @@ import de.hsh.favs.sharewise.testsupport.groups.GroupEvidenceTestConfiguration;
 import de.hsh.favs.sharewise.testsupport.groups.GroupEvidenceTestFixture;
 import de.hsh.favs.sharewise.testsupport.identity.IdentityTestConfiguration;
 import de.hsh.favs.sharewise.testsupport.integration.IntegrationTestContext;
+import de.hsh.favs.sharewise.testsupport.postgres.JooqStatementCapture.Captured;
+import de.hsh.favs.sharewise.testsupport.postgres.JooqStatementCapture;
 import de.hsh.favs.sharewise.testsupport.postgres.ProductionEntityScanConfiguration;
 import java.sql.SQLException;
 import java.util.ArrayList;
@@ -66,7 +71,7 @@ class ExpenseCreationE2E extends E2ETestBase {
             FinanceTestFixture.seedExpense(fixture, seeded, ChangeKind.CREATE);
 
             // Equal split; the payer does not participate.
-            CommittedExpense equal = success(create(fixture, payer, group, new ExpenseInput(" Groceries ", null,
+            CommittedMutation equal = success(create(fixture, payer, group, new ExpenseInput(" Groceries ", null,
                     integer(1001), "equal", List.of(alice.toString(), bob.toString()), null)));
             assertEquals(group, equal.groupId());
             assertEquals(new FinancialRevision(SEEDED_HEAD + 1), equal.revision());
@@ -77,7 +82,7 @@ class ExpenseCreationE2E extends E2ETestBase {
                     new ExpenseAmount(1001), SplitStrategy.EQUAL, false, equalShares);
 
             // Fixed split; the payer participates with a zero share.
-            CommittedExpense fixed = success(create(fixture, payer, group, new ExpenseInput("Rent", "December\n",
+            CommittedMutation fixed = success(create(fixture, payer, group, new ExpenseInput("Rent", "December\n",
                     integer(ExpenseAmount.MAX_VALUE), "fixed", null, List.of(
                             new ExpenseInput.Share(payer.toString(), integer(0)),
                             new ExpenseInput.Share(alice.toString(), integer(ExpenseAmount.MAX_VALUE))))));
@@ -107,20 +112,20 @@ class ExpenseCreationE2E extends E2ETestBase {
             UUID elsewhere = actor(fixture, otherGroup, MembershipState.ACTIVE);
             CommittedState before = FinanceTestFixture.committedState(fixture);
 
-            assertEquals(Result.err(new ExpenseFailure.ActorNotReady()),
+            assertEquals(Result.err(new MonetaryFailure.ActorNotReady()),
                     create(fixture, payer, group, equal(alice, UUID.randomUUID())));
-            assertEquals(Result.err(new ExpenseFailure.ActorInactive()), create(fixture, payer, group, equal(alice, left)));
-            assertEquals(Result.err(new ExpenseFailure.ActorNotReady()), create(fixture, payer, group, equal(elsewhere)),
+            assertEquals(Result.err(new MonetaryFailure.ActorInactive()), create(fixture, payer, group, equal(alice, left)));
+            assertEquals(Result.err(new MonetaryFailure.ActorNotReady()), create(fixture, payer, group, equal(elsewhere)),
                     "an actor of another group is unknown in this one");
-            assertEquals(Result.err(new ExpenseFailure.ActorNotReady()),
+            assertEquals(Result.err(new MonetaryFailure.ActorNotReady()),
                     create(fixture, UUID.randomUUID(), group, equal(alice)));
-            assertEquals(Result.err(new ExpenseFailure.ActorInactive()), create(fixture, left, group, equal(alice)));
-            assertEquals(Result.err(new ExpenseFailure.ActorNotReady()), create(fixture, elsewhere, group, equal(alice)));
-            assertEquals(Result.err(new ExpenseFailure.NotAdmitted(new GroupAuthorizationFailure.AttestationRequired(
+            assertEquals(Result.err(new MonetaryFailure.ActorInactive()), create(fixture, left, group, equal(alice)));
+            assertEquals(Result.err(new MonetaryFailure.ActorNotReady()), create(fixture, elsewhere, group, equal(alice)));
+            assertEquals(Result.err(new MonetaryFailure.NotAdmitted(new GroupAuthorizationFailure.AttestationRequired(
                     GroupEvidenceTestFixture.requirement(group)))),
                     withUser(payer, () -> withEvidence(Map.of(),
                             () -> ExpenseDispatch.create(fixture, group, equal(alice)))));
-            assertInstanceOf(ExpenseFailure.InvalidInput.class, failure(create(fixture, payer, group,
+            assertInstanceOf(MonetaryFailure.InvalidInput.class, failure(create(fixture, payer, group,
                     new ExpenseInput("", null, integer(1), "equal", List.of(alice.toString()), null))));
 
             assertEquals(before, FinanceTestFixture.committedState(fixture));
@@ -141,14 +146,14 @@ class ExpenseCreationE2E extends E2ETestBase {
             }
             CommittedState before = FinanceTestFixture.committedState(fixture);
 
-            assertEquals(Result.err(new ExpenseFailure.GroupNotReady()),
+            assertEquals(Result.err(new MonetaryFailure.GroupNotReady()),
                     create(fixture, UUID.randomUUID(), missing, equal(UUID.randomUUID())));
             UUID provisioning = groups.get(FinancialGroupState.PROVISIONING);
-            assertEquals(Result.err(new ExpenseFailure.GroupNotReady()),
+            assertEquals(Result.err(new MonetaryFailure.GroupNotReady()),
                     create(fixture, payers.get(provisioning), provisioning, equal(payers.get(provisioning))));
             for (FinancialGroupState state : List.of(FinancialGroupState.CLOSED, FinancialGroupState.ARCHIVED)) {
                 UUID group = groups.get(state);
-                assertEquals(Result.err(new ExpenseFailure.GroupNotOpen()),
+                assertEquals(Result.err(new MonetaryFailure.GroupNotOpen()),
                         create(fixture, payers.get(group), group, equal(payers.get(group))), state.name());
             }
 
@@ -166,7 +171,7 @@ class ExpenseCreationE2E extends E2ETestBase {
             UUID payer = actor(fixture, group, MembershipState.ACTIVE);
             List<UUID> participants = FinanceTestFixture.seedActiveActors(fixture, group, count);
 
-            CommittedExpense committed = success(create(fixture, payer, group, equal(participants)));
+            CommittedMutation committed = success(create(fixture, payer, group, equal(participants)));
 
             ExpenseVersion stored = FinanceTestFixture.expenseVersions(fixture, group).getFirst();
             assertEquals(committed.key(), stored.key());
@@ -179,9 +184,46 @@ class ExpenseCreationE2E extends E2ETestBase {
                 unknown.add(UUID.randomUUID());
             }
             CommittedState before = FinanceTestFixture.committedState(fixture);
-            assertEquals(Result.err(new ExpenseFailure.ActorNotReady()), create(fixture, payer, group, equal(unknown)));
+            assertEquals(Result.err(new MonetaryFailure.ActorNotReady()), create(fixture, payer, group, equal(unknown)));
             assertEquals(before, FinanceTestFixture.committedState(fixture));
         });
+    }
+
+    @Test
+    void monetaryOperationsReadNarrowActorFactsAfterLockWithoutRecheckingTheCaller() {
+        runTest(fixture -> {
+            JooqStatementCapture capture = fixture.context().getBean(JooqStatementCapture.class);
+            UUID group = openGroup(fixture);
+            UUID payer = actor(fixture, group, MembershipState.ACTIVE);
+            UUID participant = actor(fixture, group, MembershipState.ACTIVE);
+            Captured<Result<CommittedMutation, MonetaryFailure>> creation = capture.run(() ->
+                    create(fixture, payer, group, equal(participant)));
+            CommittedMutation created = success(creation.value());
+            assertActorReads(creation.sql(), 1);
+            Captured<Result<CommittedMutation, MonetaryFailure>> correction = capture.run(() ->
+                    ExpenseDispatch.correctAs(fixture, payer, group, created.key(), created.revision().value(),
+                            equal(participant, payer)));
+            CommittedMutation corrected = success(correction.value());
+            assertActorReads(correction.sql(), 1);
+            Captured<Result<CommittedMutation, MonetaryFailure>> removal = capture.run(() ->
+                    ExpenseDispatch.removeAs(fixture, payer, group, created.key(), corrected.revision().value()));
+            success(removal.value());
+            assertActorReads(removal.sql(), 1);
+            UUID inactive = actor(fixture, group, MembershipState.REMOVED);
+            Captured<Result<CommittedMutation, MonetaryFailure>> rejected = capture.run(() ->
+                    create(fixture, inactive, group, equal(UUID.randomUUID())));
+            assertEquals(Result.err(new MonetaryFailure.ActorInactive()), rejected.value());
+            assertActorReads(rejected.sql(), 1);
+            assertEquals(2, rejected.sql().size(), rejected.sql()::toString);
+        }, ProductionEntityScanConfiguration.class, IdentityTestConfiguration.class,
+                GroupEvidenceTestConfiguration.class, JooqStatementCapture.CaptureConfiguration.class);
+    }
+
+    private static void assertActorReads(List<String> sql, long expected) {
+        assertTrue(sql.getFirst().contains("for update"), sql::toString);
+        List<String> actorReads = sql.stream().filter(statement -> statement.contains("from \"finance\".\"actors\"")).toList();
+        assertEquals(expected, actorReads.size(), sql::toString);
+        assertTrue(actorReads.stream().noneMatch(statement -> statement.contains("upstream_revision")), sql::toString);
     }
 
     private void runCreationTest(TestCallbacks.Action<IntegrationTestContext> test) {
@@ -189,7 +231,7 @@ class ExpenseCreationE2E extends E2ETestBase {
                 GroupEvidenceTestConfiguration.class);
     }
 
-    private static Result<CommittedExpense, ExpenseFailure> create(IntegrationTestContext fixture, UUID caller,
+    private static Result<CommittedMutation, MonetaryFailure> create(IntegrationTestContext fixture, UUID caller,
             UUID group, ExpenseInput input) {
         return ExpenseDispatch.createAs(fixture, caller, group, input);
     }
@@ -210,7 +252,7 @@ class ExpenseCreationE2E extends E2ETestBase {
         return user;
     }
 
-    private static void assertJournalEntry(ChangeRecordsRecord entry, CommittedExpense expense, UUID author) {
+    private static void assertJournalEntry(ChangeRecordsRecord entry, CommittedMutation expense, UUID author) {
         assertEquals(expense.revision().value(), entry.getRevision());
         assertEquals(ChangeSubject.expense, entry.getSubject());
         assertEquals(de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.ChangeKind.create,

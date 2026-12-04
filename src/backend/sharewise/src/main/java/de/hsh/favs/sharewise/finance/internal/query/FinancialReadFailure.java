@@ -28,4 +28,6 @@ public sealed interface FinancialReadFailure {
      * or before it (history): unknown in the group, created later, or, for the detail, removed.
      */
     record ExpenseNotFound() implements FinancialReadFailure { }
+    /** No effective Settlement at the bound, or no entry in its restricted history. */
+    record SettlementNotFound() implements FinancialReadFailure { }
 }

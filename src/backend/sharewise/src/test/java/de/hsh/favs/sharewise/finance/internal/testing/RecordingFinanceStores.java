@@ -13,20 +13,31 @@ import de.hsh.favs.sharewise.finance.internal.history.ChangeKind;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseChange;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
 import de.hsh.favs.sharewise.finance.internal.history.FinancialChange;
-import de.hsh.favs.sharewise.finance.internal.history.FinancialHistoryStore;
+import de.hsh.favs.sharewise.finance.internal.history.FinancialLedgerStore;
+import de.hsh.favs.sharewise.finance.internal.history.MonetaryChange;
+import de.hsh.favs.sharewise.finance.internal.history.SettlementChange;
+import de.hsh.favs.sharewise.finance.internal.history.SettlementVersion;
 import de.hsh.favs.sharewise.finance.internal.query.ActorReference;
 import de.hsh.favs.sharewise.finance.internal.query.ActorSets;
 import de.hsh.favs.sharewise.finance.internal.query.ChangeMetadata;
 import de.hsh.favs.sharewise.finance.internal.query.ExpenseDetail;
 import de.hsh.favs.sharewise.finance.internal.query.ExpenseJournalEntry;
 import de.hsh.favs.sharewise.finance.internal.query.ExpenseList;
+import de.hsh.favs.sharewise.finance.internal.query.ExpenseReader;
 import de.hsh.favs.sharewise.finance.internal.query.ExpenseSummary;
-import de.hsh.favs.sharewise.finance.internal.query.FinancialReadStore;
+import de.hsh.favs.sharewise.finance.internal.query.FinancialActorReader;
 import de.hsh.favs.sharewise.finance.internal.query.FinancialSnapshot;
 import de.hsh.favs.sharewise.finance.internal.query.FinancialView;
 import de.hsh.favs.sharewise.finance.internal.query.Journal;
 import de.hsh.favs.sharewise.finance.internal.query.JournalEntry;
+import de.hsh.favs.sharewise.finance.internal.query.JournalReader;
 import de.hsh.favs.sharewise.finance.internal.query.RevisionBound;
+import de.hsh.favs.sharewise.finance.internal.query.SettlementDetail;
+import de.hsh.favs.sharewise.finance.internal.query.SettlementJournalEntry;
+import de.hsh.favs.sharewise.finance.internal.query.SettlementList;
+import de.hsh.favs.sharewise.finance.internal.query.SettlementPayload;
+import de.hsh.favs.sharewise.finance.internal.query.SettlementReader;
+import de.hsh.favs.sharewise.finance.internal.query.SettlementSummary;
 import de.hsh.favs.sharewise.finance.internal.query.SnapshotRead;
 import de.hsh.favs.sharewise.shared.infra.identifiers.UuidComparators;
 import de.hsh.favs.sharewise.shared.infra.transactions.TransactionDecision;
@@ -44,6 +55,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 /**
@@ -64,7 +76,11 @@ import java.util.function.Supplier;
 public final class RecordingFinanceStores {
 
     /** A journal entry of the history store, recorded for every appended change. */
-    public record ChangeRecord(UUID groupId, FinancialRevision revision, ChangeKind kind, UUID actorId, UUID key) {
+    public record ChangeRecord(UUID groupId, FinancialRevision revision, ChangeKind kind, UUID actorId, UUID key,
+            boolean settlement) {
+        public ChangeRecord(UUID groupId, FinancialRevision revision, ChangeKind kind, UUID actorId, UUID key) {
+            this(groupId, revision, kind, actorId, key, false);
+        }
     }
 
     /** The recording time of every journal entry; the fake has no clock. */
@@ -74,6 +90,7 @@ public final class RecordingFinanceStores {
     private final Map<UUID, FinancialGroup> roots = new HashMap<>();
     private final Map<ActorKey, FinancialActor> actors = new HashMap<>();
     private final List<ExpenseVersion> versions = new ArrayList<>();
+    private final List<SettlementVersion> settlements = new ArrayList<>();
     private final List<ChangeRecord> changeRecords = new ArrayList<>();
     private final Set<UUID> locked = new HashSet<>();
     private boolean active;
@@ -91,6 +108,7 @@ public final class RecordingFinanceStores {
             Map<UUID, FinancialGroup> rootsAtStart = Map.copyOf(roots);
             Map<ActorKey, FinancialActor> actorsAtStart = Map.copyOf(actors);
             List<ExpenseVersion> versionsAtStart = List.copyOf(versions);
+            List<SettlementVersion> settlementsAtStart = List.copyOf(settlements);
             List<ChangeRecord> changeRecordsAtStart = List.copyOf(changeRecords);
             active = true;
             rollbackOnly = false;
@@ -116,6 +134,8 @@ public final class RecordingFinanceStores {
                     actors.putAll(actorsAtStart);
                     versions.clear();
                     versions.addAll(versionsAtStart);
+                    settlements.clear();
+                    settlements.addAll(settlementsAtStart);
                     changeRecords.clear();
                     changeRecords.addAll(changeRecordsAtStart);
                 }
@@ -225,7 +245,7 @@ public final class RecordingFinanceStores {
         }
     };
 
-    private final FinancialHistoryStore history = new FinancialHistoryStore() {
+    private final FinancialLedgerStore history = new FinancialLedgerStore() {
         @Override
         public Optional<ExpenseVersion> latestExpenseVersion(UUID groupId, UUID key) {
             call("history.latestExpenseVersion");
@@ -234,39 +254,68 @@ public final class RecordingFinanceStores {
         }
 
         @Override
+        public Optional<SettlementVersion> latestSettlementVersion(UUID groupId, UUID key) {
+            call("history.latestSettlementVersion");
+            requireLocked(groupId);
+            return latestSettlement(groupId, key);
+        }
+
+        @Override
         public void append(FinancialGroup advanced, UUID actorId, FinancialChange change) {
             call("history.append");
             Objects.requireNonNull(actorId, "actorId");
             requireLocked(advanced.id());
             switch (change) {
-                case ExpenseChange(ExpenseVersion version, ChangeKind kind) -> {
-                    if (advanced.state() == FinancialGroupState.PROVISIONING
-                            || !version.groupId().equals(advanced.id())
-                            || !version.revision().equals(advanced.currentRevision())
-                            || !advanced.equals(roots.get(advanced.id()))) {
-                        throw new IllegalArgumentException("change does not match the advanced root");
-                    }
-                    Optional<ExpenseVersion> latest = latest(version.groupId(), version.key());
-                    boolean follows = latest.isPresent() && !latest.get().deleted();
-                    if (kind == ChangeKind.CREATE ? latest.isPresent() : !follows) {
-                        throw new IllegalStateException("key lifecycle violated: " + kind + " " + version.key());
-                    }
-                    versions.add(version);
-                    changeRecords.add(new ChangeRecord(version.groupId(), version.revision(), kind, actorId,
-                            version.key()));
-                }
+                case MonetaryChange monetary -> appendMonetary(advanced, actorId, monetary);
             }
         }
     };
 
-    private final FinancialReadStore reads = new FinancialReadStore() {
+    private void appendMonetary(FinancialGroup advanced, UUID actorId, MonetaryChange change) {
+        if (advanced.state() == FinancialGroupState.PROVISIONING
+                || !change.groupId().equals(advanced.id())
+                || !change.revision().equals(advanced.currentRevision())
+                || !advanced.equals(roots.get(advanced.id()))) {
+            throw new IllegalArgumentException("change does not match the advanced root");
+        }
+        if (changeRecords.stream().anyMatch(record -> record.groupId().equals(change.groupId())
+                && record.revision().equals(change.revision()))) {
+            throw new IllegalStateException("revision already occupied");
+        }
+        switch (change) {
+            case ExpenseChange(ExpenseVersion version, ChangeKind kind) -> {
+                Optional<ExpenseVersion> latest = latest(version.groupId(), version.key());
+                requireLifecycle(change, latest.map(ExpenseVersion::revision), latest.map(ExpenseVersion::deleted));
+                versions.add(version);
+                changeRecords.add(new ChangeRecord(version.groupId(), version.revision(), kind, actorId, version.key()));
+            }
+            case SettlementChange(SettlementVersion version, ChangeKind kind) -> {
+                Optional<SettlementVersion> latest = latestSettlement(version.groupId(), version.key());
+                requireLifecycle(change, latest.map(SettlementVersion::revision), latest.map(SettlementVersion::deleted));
+                settlements.add(version);
+                changeRecords.add(new ChangeRecord(version.groupId(), version.revision(), kind, actorId, version.key(), true));
+            }
+        }
+    }
+
+    private static void requireLifecycle(MonetaryChange change, Optional<FinancialRevision> latest,
+            Optional<Boolean> deleted) {
+        boolean follows = latest.isPresent() && !deleted.orElseThrow() && latest.get().compareTo(change.revision()) < 0;
+        if (change.kind() == ChangeKind.CREATE ? latest.isPresent() : !follows) {
+            throw new IllegalStateException("key lifecycle violated: " + change.kind() + " " + change.key());
+        }
+    }
+
+    private final FinancialActorReader actorReader = new FinancialActorReader() {
         @Override
         public SnapshotRead<List<ActorReference>> currentActors(UUID groupId) {
             call("reads.currentActors");
             Objects.requireNonNull(groupId, "groupId");
             return resolve(groupId, RevisionBound.current(), snapshot -> actorsOf(groupId));
         }
+    };
 
+    private final ExpenseReader expenseReader = new ExpenseReader() {
         @Override
         public SnapshotRead<ExpenseList> expenses(UUID groupId, RevisionBound bound, UUID callerId) {
             call("reads.expenses");
@@ -306,13 +355,32 @@ public final class RecordingFinanceStores {
                                 ActorSets.select(actorsOf(groupId), referenced, callerId));
                     }));
         }
+    };
 
+    private final SettlementReader settlementReader = new SettlementReader() {
+        @Override
+        public SnapshotRead<SettlementList> settlements(UUID groupId, RevisionBound bound, UUID callerId) {
+            call("reads.settlements");
+            return resolve(groupId, bound, snapshot -> settlementList(groupId, snapshot.revision(), callerId, Optional.empty()));
+        }
+
+        @Override
+        public SnapshotRead<Optional<SettlementDetail>> settlement(UUID groupId, UUID key, RevisionBound bound, UUID callerId) {
+            call("reads.settlement");
+            return resolve(groupId, bound, snapshot -> {
+                SettlementList list = settlementList(groupId, snapshot.revision(), callerId, Optional.of(key));
+                return list.items().stream().findFirst().map(item -> new SettlementDetail(item, list.actors()));
+            });
+        }
+    };
+
+    private final JournalReader journalReader = new JournalReader() {
         @Override
         public SnapshotRead<Journal> journal(UUID groupId, RevisionBound bound) {
             call("reads.journal");
             Objects.requireNonNull(groupId, "groupId");
             return resolve(groupId, bound, snapshot ->
-                    journalOf(groupId, snapshot.revision(), null).requireCompleteAt(snapshot.revision()));
+                    journalOf(groupId, snapshot.revision(), record -> true).requireCompleteAt(snapshot.revision()));
         }
 
         @Override
@@ -320,7 +388,17 @@ public final class RecordingFinanceStores {
             call("reads.expenseHistory");
             Objects.requireNonNull(groupId, "groupId");
             Objects.requireNonNull(key, "key");
-            return resolve(groupId, bound, snapshot -> journalOf(groupId, snapshot.revision(), key));
+            return resolve(groupId, bound, snapshot -> journalOf(groupId, snapshot.revision(),
+                record -> !record.settlement() && record.key().equals(key)));
+        }
+
+        @Override
+        public SnapshotRead<Journal> settlementHistory(UUID groupId, UUID key, RevisionBound bound) {
+            call("reads.settlementHistory");
+            Objects.requireNonNull(groupId, "groupId");
+            Objects.requireNonNull(key, "key");
+            return resolve(groupId, bound, snapshot -> journalOf(groupId, snapshot.revision(),
+                record -> record.settlement() && record.key().equals(key)));
         }
     };
 
@@ -336,12 +414,24 @@ public final class RecordingFinanceStores {
         return actorStore;
     }
 
-    public FinancialHistoryStore history() {
+    public FinancialLedgerStore history() {
         return history;
     }
 
-    public FinancialReadStore reads() {
-        return reads;
+    public FinancialActorReader actorReader() {
+        return actorReader;
+    }
+
+    public ExpenseReader expenseReader() {
+        return expenseReader;
+    }
+
+    public SettlementReader settlementReader() {
+        return settlementReader;
+    }
+
+    public JournalReader journalReader() {
+        return journalReader;
     }
 
     /** Calls and segment dispositions in order since construction or the last reset. */
@@ -413,6 +503,23 @@ public final class RecordingFinanceStores {
         return latest;
     }
 
+    public List<SettlementVersion> settlements() {
+        return List.copyOf(settlements);
+    }
+
+    public void seedSettlement(SettlementVersion version, ChangeKind kind, UUID actorId) {
+        if (!roots.containsKey(version.groupId())) {
+            throw new IllegalStateException("missing root");
+        }
+        settlements.add(new SettlementChange(version, kind).version());
+        changeRecords.add(new ChangeRecord(version.groupId(), version.revision(), kind, actorId, version.key(), true));
+    }
+
+    private Optional<SettlementVersion> latestSettlement(UUID groupId, UUID key) {
+        return settlements.stream().filter(version -> version.groupId().equals(groupId) && version.key().equals(key))
+                .max(Comparator.comparing(SettlementVersion::revision));
+    }
+
     /** Resolves like the adapter: a projection only for a ready root and a bound within its head. */
     private <T> SnapshotRead<T> resolve(UUID groupId, RevisionBound bound, Function<FinancialSnapshot, T> projection) {
         Objects.requireNonNull(bound, "bound");
@@ -457,14 +564,45 @@ public final class RecordingFinanceStores {
                 version.shares().size());
     }
 
+    private SettlementList settlementList(UUID groupId, FinancialRevision revision, UUID callerId, Optional<UUID> key) {
+        Map<UUID, SettlementVersion> selected = new HashMap<>();
+        for (SettlementVersion version : settlements) {
+            if (version.groupId().equals(groupId) && version.revision().compareTo(revision) <= 0
+                    && (key.isEmpty() || key.get().equals(version.key()))) {
+                selected.merge(version.key(), version,
+                    (left, right) -> left.revision().compareTo(right.revision()) >= 0 ? left : right);
+            }
+        }
+        List<SettlementSummary> items = selected.values().stream().filter(version -> !version.deleted())
+            .map(this::settlementSummary).sorted(Comparator.comparing((SettlementSummary item) -> item.change().revision()).reversed()).toList();
+        List<UUID> referenced = items.stream().flatMap(item -> item.referencedActors().stream()).toList();
+        return new SettlementList(items, ActorSets.select(actorsOf(groupId), referenced, callerId));
+    }
+
+    private SettlementSummary settlementSummary(SettlementVersion version) {
+        ChangeRecord entry = changeRecords.stream().filter(record -> record.settlement()
+            && record.groupId().equals(version.groupId()) && record.key().equals(version.key())
+            && record.revision().equals(version.revision())).findFirst().orElseThrow();
+        return new SettlementSummary(new SettlementPayload(version.key(), version.senderId(), version.recipientId(), version.amount()),
+            new ChangeMetadata(entry.actorId(), entry.revision(), RECORDED_AT));
+    }
+
     /** The group's entries at or before the revision, of one key if given, newest first, with exact payloads. */
-    private Journal journalOf(UUID groupId, FinancialRevision revision, UUID key) {
+    private Journal journalOf(UUID groupId, FinancialRevision revision, Predicate<ChangeRecord> restriction) {
         List<JournalEntry> entries = new ArrayList<>();
         for (ChangeRecord record : changeRecords) {
             if (record.groupId().equals(groupId) && record.revision().compareTo(revision) <= 0
-                    && (key == null || record.key().equals(key))) {
+                    && restriction.test(record)) {
+                if (record.settlement()) {
+                    SettlementVersion version = settlements.stream().filter(candidate -> candidate.groupId().equals(groupId)
+                            && candidate.key().equals(record.key()) && candidate.revision().equals(record.revision()))
+                            .findFirst().orElseThrow();
+                    entries.add(new SettlementJournalEntry(new ChangeMetadata(record.actorId(), record.revision(), RECORDED_AT),
+                        record.kind(), new SettlementPayload(version.key(), version.senderId(), version.recipientId(), version.amount())));
+                    continue;
+                }
                 ExpenseVersion version = versions.stream()
-                        .filter(candidate -> candidate.groupId().equals(groupId)
+                        .filter(candidate -> candidate.groupId().equals(groupId) && candidate.key().equals(record.key())
                                 && candidate.revision().equals(record.revision()))
                         .findFirst()
                         .orElseThrow();

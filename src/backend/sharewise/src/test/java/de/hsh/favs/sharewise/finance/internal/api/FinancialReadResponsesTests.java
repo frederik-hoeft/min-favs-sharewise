@@ -4,9 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-import de.hsh.favs.sharewise.finance.internal.expense.ExpenseFailure;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupState;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
+import de.hsh.favs.sharewise.finance.internal.mutation.MonetaryFailure;
 import de.hsh.favs.sharewise.finance.internal.query.FinancialReadFailure;
 import de.hsh.favs.sharewise.finance.internal.query.FinancialSnapshot;
 import de.hsh.favs.sharewise.finance.internal.query.FinancialView;
@@ -51,12 +51,12 @@ class FinancialReadResponsesTests {
         CredentialRequirement requirement = new CredentialRequirement("groups", "membership", GROUP.toString());
         for (GroupAuthorizationFailure cause : List.of(new GroupAuthorizationFailure.AttestationRequired(requirement),
                 new GroupAuthorizationFailure.Unauthenticated())) {
-            assertEquals(ExpenseProblems.response(new ExpenseFailure.NotAdmitted(cause)),
+            assertEquals(MonetaryProblems.response(new MonetaryFailure.NotAdmitted(cause)),
                 FinancialReadResponses.failure(new FinancialReadFailure.NotAdmitted(cause)));
         }
-        assertEquals(ExpenseProblems.response(new ExpenseFailure.GroupNotReady()),
+        assertEquals(MonetaryProblems.response(new MonetaryFailure.GroupNotReady()),
             FinancialReadResponses.failure(new FinancialReadFailure.GroupNotReady()));
-        assertEquals(ExpenseProblems.response(new ExpenseFailure.ExpenseNotFound()),
+        assertEquals(MonetaryProblems.response(new MonetaryFailure.ExpenseNotFound()),
             FinancialReadResponses.failure(new FinancialReadFailure.ExpenseNotFound()));
         assertThrows(IllegalStateException.class, () -> FinancialReadResponses.failure(
             new FinancialReadFailure.NotAdmitted(new GroupAuthorizationFailure.InsufficientPermissions(GROUP))));

@@ -15,11 +15,13 @@ import org.springframework.stereotype.Component;
 public class ExpenseReadService {
 
     private final FinancialReadProtocol protocol;
-    private final FinancialReadStore reads;
+    private final ExpenseReader reads;
+    private final JournalReader journal;
 
-    ExpenseReadService(FinancialReadProtocol protocol, FinancialReadStore reads) {
+    ExpenseReadService(FinancialReadProtocol protocol, ExpenseReader reads, JournalReader journal) {
         this.protocol = Objects.requireNonNull(protocol, "protocol");
         this.reads = Objects.requireNonNull(reads, "reads");
+        this.journal = Objects.requireNonNull(journal, "journal");
     }
 
     /** Every effective expense at the bound, newest change first, with the actors they refer to. */
@@ -46,7 +48,7 @@ public class ExpenseReadService {
      */
     public Result<FinancialView<Journal>, FinancialReadFailure> history(ExpenseReadQuery query) {
         Objects.requireNonNull(query, "query");
-        return protocol.read(query.groupId(), caller -> reads.expenseHistory(query.groupId(), query.expenseKey(),
+        return protocol.read(query.groupId(), caller -> journal.expenseHistory(query.groupId(), query.expenseKey(),
                 query.bound()), journal -> journal.entries().isEmpty()
                         ? Result.err(new FinancialReadFailure.ExpenseNotFound())
                         : Result.ok(journal));

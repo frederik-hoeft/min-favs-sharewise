@@ -58,6 +58,7 @@ final class FinancialReadResponses {
             case FinancialReadFailure.GroupNotReady() -> FinanceProblems.groupNotReady();
             case FinancialReadFailure.RevisionAboveHead() -> invalidRevision();
             case FinancialReadFailure.ExpenseNotFound() -> FinanceProblems.expenseNotFound();
+            case FinancialReadFailure.SettlementNotFound() -> FinanceProblems.settlementNotFound();
         };
     }
 

@@ -15,13 +15,18 @@ import de.hsh.favs.sharewise.finance.internal.query.FinancialView;
 import de.hsh.favs.sharewise.finance.internal.query.GroupJournalEntry;
 import de.hsh.favs.sharewise.finance.internal.query.Journal;
 import de.hsh.favs.sharewise.finance.internal.query.JournalEntry;
+import de.hsh.favs.sharewise.finance.internal.query.SettlementDetail;
+import de.hsh.favs.sharewise.finance.internal.query.SettlementJournalEntry;
+import de.hsh.favs.sharewise.finance.internal.query.SettlementList;
+import de.hsh.favs.sharewise.finance.internal.query.SettlementPayload;
+import de.hsh.favs.sharewise.finance.internal.query.SettlementSummary;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.UUID;
 
 /**
  * The wire bodies of the Finance read routes, named after the DTOs of the P4 and P5 read contracts:
- * {@code ActorList}, {@code ExpenseList}, {@code ExpenseDetail} and {@code JournalView}. Each envelope
+ * {@code ActorList}, entity list/detail DTOs and {@code JournalView}. Each envelope
  * carries the snapshot's fields ({@code groupId}, {@code revision}, {@code state}) at its top level.
  *
  * <p>Revisions are canonical 16-digit tokens, amounts JSON integers, enum values lowercase, and
@@ -62,6 +67,34 @@ final class FinancialReadBodies {
             ExpenseDetail detail = view.projection();
             return new ExpenseDetailDto(snapshot.groupId(), token(snapshot), stateName(snapshot.state()),
                 ExpenseDto.of(detail), actorRefs(detail.actors()));
+        }
+    }
+
+    record SettlementListDto(UUID groupId, String revision, String state, List<SettlementDto> items,
+            List<ActorRefDto> actors) {
+        static SettlementListDto of(FinancialView<SettlementList> view) {
+            FinancialSnapshot snapshot = view.snapshot();
+            SettlementList list = view.projection();
+            return new SettlementListDto(snapshot.groupId(), token(snapshot), stateName(snapshot.state()),
+                list.items().stream().map(SettlementDto::of).toList(), actorRefs(list.actors()));
+        }
+    }
+
+    record SettlementDetailDto(UUID groupId, String revision, String state, SettlementDto settlement,
+            List<ActorRefDto> actors) {
+        static SettlementDetailDto of(FinancialView<SettlementDetail> view) {
+            FinancialSnapshot snapshot = view.snapshot();
+            SettlementDetail detail = view.projection();
+            return new SettlementDetailDto(snapshot.groupId(), token(snapshot), stateName(snapshot.state()),
+                SettlementDto.of(detail.settlement()), actorRefs(detail.actors()));
+        }
+    }
+
+    record SettlementDto(UUID key, UUID senderId, UUID recipientId, int amountMinor, ChangeMetadataDto change) {
+        static SettlementDto of(SettlementSummary summary) {
+            SettlementPayload payload = summary.settlement();
+            return new SettlementDto(payload.key(), payload.senderId(), payload.recipientId(), payload.amount().value(),
+                ChangeMetadataDto.of(summary.change()));
         }
     }
 
@@ -128,6 +161,7 @@ final class FinancialReadBodies {
         static JournalEntryDto of(JournalEntry entry) {
             return switch (entry) {
                 case ExpenseJournalEntry expense -> ExpenseEntryDto.of(expense);
+                case SettlementJournalEntry settlement -> SettlementEntryDto.of(settlement);
                 case GroupJournalEntry group -> GroupEntryDto.of(group);
             };
         }
@@ -146,6 +180,21 @@ final class FinancialReadBodies {
     }
 
     record ExpensePayloadDto(UUID key, String name, UUID payerId, int totalAmountMinor) {
+    }
+
+    record SettlementEntryDto(UUID actorId, String revision, String createdAt, String subject, String kind,
+            SettlementPayloadDto settlement) implements JournalEntryDto {
+
+        static SettlementEntryDto of(SettlementJournalEntry entry) {
+            ChangeMetadataDto change = ChangeMetadataDto.of(entry.change());
+            SettlementPayload version = entry.settlement();
+            return new SettlementEntryDto(change.actorId(), change.revision(), change.createdAt(), "settlement",
+                kindName(entry.kind()), new SettlementPayloadDto(version.key(), version.senderId(), version.recipientId(),
+                    version.amount().value()));
+        }
+    }
+
+    record SettlementPayloadDto(UUID key, UUID senderId, UUID recipientId, int amountMinor) {
     }
 
     /** A lifecycle transition; its kind is always {@code update}. */

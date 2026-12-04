@@ -19,6 +19,7 @@ import de.hsh.favs.sharewise.groups.internal.persistence.GroupTestFixture;
 import java.net.http.HttpResponse;
 import java.sql.Connection;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -42,7 +43,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Consistency of the read routes against committed writes over real HTTP and PostgreSQL (QRY-T13 to
- * T15). Writes are the real P4.2 creations, corrections and removals through their routes. A
+ * T15). Writes are real Expense and Settlement creations, corrections and removals through their routes. A
  * server-wide statement log counts the Finance statements of each read, and a fixture transaction on
  * its own connection holds a group's root lock.
  */
@@ -51,7 +52,7 @@ class FinancialReadConsistencyE2E {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final List<UUID> MEMBERS = List.of(ALICE, BOB, CAROL);
-    private static final int EXPENSES_PER_WRITER = 4;
+    private static final int ENTITIES_PER_WRITER = 4;
     private static final int READERS = 4;
     private static final String FINANCE = "finance";
     private static final Pattern ROW_LOCK =
@@ -59,24 +60,19 @@ class FinancialReadConsistencyE2E {
 
     /**
      * A response observed by a reader: the caller, its route, status and body, whether the route's
-     * expense key had been acknowledged as created before the request was sent, and the highest
+     * entity key had been acknowledged as created before the request was sent, and the highest
      * revision acknowledged to any writer before it was sent.
      */
-    private record Observation(UUID caller, String path, int status, String body, boolean acknowledged,
-            long floor) {
+    private record Observation(UUID caller, FinanceReadRoute route, String path, String key, int status,
+            String body, boolean acknowledged, long floor) {
     }
 
     /**
-     * Readers of all five routes run while three writers create, correct and remove expenses in the
-     * same group (T13). Every observed response is internally consistent, and equals the response at
-     * its own snapshot revision read after the writers stopped: a projection taken from a later
-     * snapshot than its revision differs from that re-read. Only the detail and the Expense history of
-     * a key not yet acknowledged, and the detail of a removed expense, may be not found: the history of
-     * an acknowledged key stays available, even after its removal (QRY-J05, R05), and a reader confirms
-     * each not-found detail of an acknowledged key by the removal in its history (QRY-E03). Each writer
-     * also reads its own expense after each acknowledgment, and every successful read of all five routes
-     * reports at least the highest revision acknowledged before it was sent (read-after-write under
-     * concurrent commits, QRY-R05).
+     * All eight routes overlap mixed monetary writes with stable membership. Compare each successful
+     * bounded projection in full with a later read at its resolved revision, and require it to include
+     * the acknowledgment floor observed before dispatch. Writers also verify their own exact changes.
+     * The bounded connection pool is shared by ordinary requests; no worker waits at a barrier while
+     * holding a database connection.
      */
     @Test
     void concurrentReadersObserveOnlyCompleteCommittedSnapshots() throws Exception {
@@ -86,7 +82,8 @@ class FinancialReadConsistencyE2E {
             for (UUID member : MEMBERS) {
                 evidence.put(member, server.acquire(member, group));
             }
-            List<String> keys = new CopyOnWriteArrayList<>();
+            Map<String, List<String>> keys = Map.of("expense", new CopyOnWriteArrayList<>(),
+                "settlement", new CopyOnWriteArrayList<>());
             AtomicLong acknowledgedRevision = new AtomicLong();
             AtomicBoolean writing = new AtomicBoolean(true);
             List<Observation> observations = new ArrayList<>();
@@ -97,16 +94,17 @@ class FinancialReadConsistencyE2E {
                     readers.add(workers.submit(() -> read(server, group, caller, evidence.get(caller), keys,
                         acknowledgedRevision, writing)));
                 }
-                List<Future<?>> writers = new ArrayList<>();
+                List<Future<List<Observation>>> writers = new ArrayList<>();
                 for (UUID writer : MEMBERS) {
                     writers.add(workers.submit(() -> {
-                        write(server, group, writer, evidence.get(writer), keys, acknowledgedRevision);
-                        return null;
+                        FinanceReadRoute list = writer.equals(CAROL) ? FinanceReadRoute.SETTLEMENTS : FinanceReadRoute.EXPENSES;
+                        return write(server, group, writer, evidence.get(writer), list, keys.get(list.subject()),
+                            acknowledgedRevision);
                     }));
                 }
                 try {
-                    for (Future<?> writer : writers) {
-                        writer.get(2, TimeUnit.MINUTES);
+                    for (Future<List<Observation>> writer : writers) {
+                        observations.addAll(writer.get(2, TimeUnit.MINUTES));
                     }
                 } finally {
                     writing.set(false);
@@ -116,18 +114,19 @@ class FinancialReadConsistencyE2E {
                 }
             }
 
-            long head = MEMBERS.size() * EXPENSES_PER_WRITER * 3L;
+            long head = MEMBERS.size() * ENTITIES_PER_WRITER * 3L;
             assertEquals(head, FinanceTestFixture.root(server.fixture(), group).orElseThrow().currentRevision()
                 .value());
-            Set<Long> listRevisions = new HashSet<>();
+            Map<FinanceReadRoute, Set<Long>> listRevisions = Map.of(FinanceReadRoute.EXPENSES, new HashSet<>(),
+                FinanceReadRoute.SETTLEMENTS, new HashSet<>());
             // Keyed by caller and bounded path: the actor sets include the caller.
             Map<Map.Entry<UUID, String>, List<JsonNode>> byResolvedRead = new HashMap<>();
             for (Observation observation : observations) {
                 if (observation.status() == 404) {
-                    assertTrue(observation.path().contains("/expenses/"), observation.path());
-                    assertFalse(observation.acknowledged() && observation.path().endsWith("/history"),
-                        "the history of an acknowledged expense stays available: " + observation.path());
-                    assertEquals("finance_expense_not_found", JSON.readTree(observation.body()).get("code").asString());
+                    assertTrue(observation.route().entity(), observation.path());
+                    assertFalse(observation.acknowledged() && observation.route().history(),
+                        "the history of an acknowledged entity stays available: " + observation.path());
+                    assertEquals(observation.route().notFoundCode(), JSON.readTree(observation.body()).get("code").asString());
                     continue;
                 }
                 assertEquals(200, observation.status(), observation.path() + ": " + observation.body());
@@ -135,16 +134,18 @@ class FinancialReadConsistencyE2E {
                 long revision = revision(body.get("revision"));
                 assertTrue(revision >= observation.floor(), observation.path() + " at " + revision
                     + " misses the acknowledged revision " + observation.floor());
-                assertConsistent(observation.path(), body, revision);
-                if (observation.path().endsWith("/expenses")) {
-                    listRevisions.add(revision);
+                assertConsistent(observation, body, revision);
+                if (observation.route().list()) {
+                    listRevisions.get(observation.route()).add(revision);
                 }
-                if (!observation.path().endsWith("/actors")) {
+                if (observation.route().bounded()) {
                     byResolvedRead.computeIfAbsent(Map.entry(observation.caller(), observation.path()
                         + "?maxRevision=" + body.get("revision").asString()), read -> new ArrayList<>()).add(body);
                 }
             }
-            assertTrue(listRevisions.size() >= 3, "readers must overlap the writes: " + listRevisions);
+            for (Map.Entry<FinanceReadRoute, Set<Long>> revisions : listRevisions.entrySet()) {
+                assertTrue(revisions.getValue().size() >= 3, "readers must overlap writes: " + revisions);
+            }
             for (Map.Entry<Map.Entry<UUID, String>, List<JsonNode>> read : byResolvedRead.entrySet()) {
                 UUID caller = read.getKey().getKey();
                 String path = read.getKey().getValue();
@@ -215,18 +216,19 @@ class FinancialReadConsistencyE2E {
 
             Map<String, Integer> reads = new LinkedHashMap<>();
             Map<String, String> evidenceFor = new HashMap<>();
-            for (String path : routes(group, keys.getFirst())) {
+            for (String path : expenseRoutes().stream().map(route -> route.path(group, keys.getFirst())).toList()) {
                 reads.put(path, 200);
                 evidenceFor.put(path, evidence);
             }
             for (UUID notReady : List.of(provisioning, withoutRoot)) {
                 String notReadyEvidence = server.acquire(ALICE, notReady);
-                for (String path : routes(notReady, unknown)) {
+                for (String path : expenseRoutes().stream().map(route -> route.path(notReady, unknown)).toList()) {
                     reads.put(path + "?maxRevision=0000000000000009", 409);
                     evidenceFor.put(path + "?maxRevision=0000000000000009", notReadyEvidence);
                 }
             }
-            for (String path : routes(group, keys.getFirst()).subList(0, 4)) {
+            for (String path : expenseRoutes().stream().filter(FinanceReadRoute::bounded)
+                    .map(route -> route.path(group, keys.getFirst())).toList()) {
                 reads.put(path + "?maxRevision=0000000000000004", 400);
                 evidenceFor.put(path + "?maxRevision=0000000000000004", evidence);
             }
@@ -269,7 +271,7 @@ class FinancialReadConsistencyE2E {
                     input("Lunch", 1200, "0000000000000001"), evidence));
                 awaitLockWaiters(server.fixture(), holder, 1, WAIT);
 
-                for (String path : routes(group, key)) {
+                for (String path : expenseRoutes().stream().map(route -> route.path(group, key)).toList()) {
                     Future<HttpResponse<String>> read = workers.submit(() -> server.get(path, ALICE, evidence));
                     JsonNode body = JSON.readTree(ok(await(read)));
                     assertEquals("0000000000000001", body.get("revision").asString(), path);
@@ -286,109 +288,139 @@ class FinancialReadConsistencyE2E {
         });
     }
 
-    /**
-     * Creates, corrects and removes expenses, reading its own expense after each acknowledgment. Each
-     * acknowledged revision raises the shared highest acknowledged revision.
-     */
-    private static void write(FinanceHttpFixture.Server server, UUID group, UUID writer, String evidence,
-            List<String> keys, AtomicLong acknowledgedRevision) throws Exception {
-        for (int expense = 0; expense < EXPENSES_PER_WRITER; expense++) {
-            HttpResponse<String> created = server.send("POST", expenses(group), writer,
-                input("Dinner " + expense, 1000 + expense, null), evidence);
+    /** Creates, corrects and removes one subject, checking each acknowledgment independently. */
+    private static List<Observation> write(FinanceHttpFixture.Server server, UUID group, UUID writer, String evidence,
+            FinanceReadRoute list, List<String> keys, AtomicLong acknowledgedRevision) throws Exception {
+        boolean settlement = list == FinanceReadRoute.SETTLEMENTS;
+        List<Observation> observed = new ArrayList<>();
+        for (int entity = 0; entity < ENTITIES_PER_WRITER; entity++) {
+            int initialAmount = 1000 + entity;
+            int correctedAmount = 2000 + entity;
+            String create = settlement ? """
+                {"senderId":"%s","recipientId":"%s","amountMinor":%d}""".formatted(ALICE, writer, initialAmount)
+                : input("Dinner " + entity, initialAmount, null);
+            HttpResponse<String> created = server.send("POST", list.path(group, null), writer, create, evidence);
             assertEquals(201, created.statusCode(), created.body());
             String key = JSON.readTree(created.body()).get("key").asString();
             String revision = JSON.readTree(created.body()).get("revision").asString();
             acknowledgedRevision.accumulateAndGet(revision(revision), Math::max);
             keys.add(key);
-            assertOwnChangeVisible(server, group, writer, evidence, key, revision, "create");
+            String path = list.path(group, null) + "/" + key;
+            assertOwnChangeVisible(server, group, list, key, writer, evidence, revision, "create", initialAmount,
+                acknowledgedRevision, observed);
 
-            String path = expenses(group) + "/" + key;
-            HttpResponse<String> corrected = server.send("PUT", path, writer,
-                input("Lunch " + expense, 2000 + expense, revision), evidence);
+            String correction = settlement ? """
+                {"amountMinor":%d,"expectedRevision":"%s"}""".formatted(correctedAmount, revision)
+                : input("Lunch " + entity, correctedAmount, revision);
+            HttpResponse<String> corrected = server.send("PUT", path, writer, correction, evidence);
             assertEquals(200, corrected.statusCode(), corrected.body());
             revision = JSON.readTree(corrected.body()).get("revision").asString();
             acknowledgedRevision.accumulateAndGet(revision(revision), Math::max);
-            assertOwnChangeVisible(server, group, writer, evidence, key, revision, "update");
+            assertOwnChangeVisible(server, group, list, key, writer, evidence, revision, "update", correctedAmount,
+                acknowledgedRevision, observed);
 
             HttpResponse<String> removed = server.send("DELETE", path + "?expectedRevision=" + revision, writer, null,
                 evidence);
             assertEquals(200, removed.statusCode(), removed.body());
             revision = JSON.readTree(removed.body()).get("revision").asString();
             acknowledgedRevision.accumulateAndGet(revision(revision), Math::max);
-            assertOwnChangeVisible(server, group, writer, evidence, key, revision, "delete");
+            assertOwnChangeVisible(server, group, list, key, writer, evidence, revision, "delete", correctedAmount,
+                acknowledgedRevision, observed);
         }
+        return observed;
     }
 
-    /**
-     * Only this writer changes the key, so its newest history entry, and its detail unless removed,
-     * is the acknowledged change, whatever the other writers commit meanwhile.
-     */
-    private static void assertOwnChangeVisible(FinanceHttpFixture.Server server, UUID group, UUID writer,
-            String evidence, String key, String revision, String kind) throws Exception {
-        String path = expenses(group) + "/" + key;
-        JsonNode newest = JSON.readTree(ok(server.get(path + "/history", writer, evidence))).get("items").get(0);
-        assertEquals(List.of(revision, kind, writer.toString()), List.of(newest.get("revision").asString(),
-            newest.get("kind").asString(), newest.get("actorId").asString()));
-        HttpResponse<String> detail = server.get(path, writer, evidence);
+    /** Only this writer changes the key, so its newest entry must describe its acknowledged change. */
+    private static void assertOwnChangeVisible(FinanceHttpFixture.Server server, UUID group, FinanceReadRoute list,
+            String key, UUID writer, String evidence, String revision, String kind, int amount,
+            AtomicLong acknowledgedRevision, List<Observation> observed) throws Exception {
+        boolean settlement = list == FinanceReadRoute.SETTLEMENTS;
+        String subject = list.subject();
+        FinanceReadRoute historyRoute = settlement ? FinanceReadRoute.SETTLEMENT_HISTORY : FinanceReadRoute.EXPENSE_HISTORY;
+        FinanceReadRoute detailRoute = settlement ? FinanceReadRoute.SETTLEMENT : FinanceReadRoute.EXPENSE;
+        HttpResponse<String> history = observe(server, group, historyRoute, key, writer, evidence, true,
+            acknowledgedRevision, observed);
+        JsonNode newest = JSON.readTree(ok(history)).get("items").get(0);
+        assertEquals(List.of(revision, kind, writer.toString(), subject), List.of(newest.get("revision").asString(),
+            newest.get("kind").asString(), newest.get("actorId").asString(), newest.get("subject").asString()));
+        JsonNode payload = newest.get(subject);
+        assertEquals(key, payload.get("key").asString());
+        String amountField = subject.equals("settlement") ? "amountMinor" : "totalAmountMinor";
+        assertEquals(amount, payload.get(amountField).asInt());
+        if (subject.equals("settlement")) {
+            assertEquals(ALICE.toString(), payload.get("senderId").asString());
+            assertEquals(writer.toString(), payload.get("recipientId").asString());
+        }
+        HttpResponse<String> detail = observe(server, group, detailRoute, key, writer, evidence, true,
+            acknowledgedRevision, observed);
         if (kind.equals("delete")) {
-            assertProblem(detail, 404, "finance_expense_not_found");
+            assertProblem(detail, 404, "finance_" + subject + "_not_found");
         } else {
-            assertEquals(revision, JSON.readTree(ok(detail)).get("expense").get("change").get("revision").asString());
+            JsonNode entity = JSON.readTree(ok(detail)).get(subject);
+            JsonNode change = entity.get("change");
+            for (String field : List.of("revision", "actorId", "createdAt")) {
+                assertEquals(newest.get(field), change.get(field));
+            }
+            for (String field : List.of("key", amountField)) {
+                assertEquals(payload.get(field), entity.get(field));
+            }
+            if (subject.equals("settlement")) {
+                assertEquals(payload.get("senderId"), entity.get("senderId"));
+                assertEquals(payload.get("recipientId"), entity.get("recipientId"));
+            }
         }
     }
 
-    /**
-     * Reads every route in turn, until the writers stop. The detail and Expense history are those of an
-     * acknowledged key, or of an unknown key before the first acknowledgment. A not-found detail of an
-     * acknowledged key must be justified by its removal. Each request records the highest acknowledged
-     * revision read immediately before it is sent; a later acknowledgment only makes the floor lower
-     * than necessary, never higher.
-     */
+    /** Read all routes with independent acknowledged keys for each subject. */
     private static List<Observation> read(FinanceHttpFixture.Server server, UUID group, UUID caller, String evidence,
-            List<String> keys, AtomicLong acknowledgedRevision, AtomicBoolean writing) throws Exception {
+            Map<String, List<String>> keys, AtomicLong acknowledgedRevision, AtomicBoolean writing) throws Exception {
         List<Observation> observed = new ArrayList<>();
         do {
-            boolean acknowledged = !keys.isEmpty();
-            String key = acknowledged ? keys.get(ThreadLocalRandom.current().nextInt(keys.size()))
-                : UUID.randomUUID().toString();
-            for (String path : routes(group, key)) {
-                long floor = acknowledgedRevision.get();
-                HttpResponse<String> response = server.get(path, caller, evidence);
-                observed.add(new Observation(caller, path, response.statusCode(), response.body(), acknowledged,
-                    floor));
-                if (acknowledged && response.statusCode() == 404 && path.endsWith(key)) {
-                    assertRemoved(server, path, caller, evidence);
+            for (FinanceReadRoute route : FinanceReadRoute.values()) {
+                List<String> candidates = route.entity() ? keys.get(route.subject()) : List.of();
+                boolean acknowledged = !candidates.isEmpty();
+                String key = acknowledged ? candidates.get(ThreadLocalRandom.current().nextInt(candidates.size()))
+                    : UUID.randomUUID().toString();
+                String path = route.path(group, key);
+                HttpResponse<String> response = observe(server, group, route, key, caller, evidence, acknowledged,
+                    acknowledgedRevision, observed);
+                if (acknowledged && response.statusCode() == 404 && !route.history()) {
+                    JsonNode history = JSON.readTree(ok(server.get(path + "/history", caller, evidence)));
+                    assertEquals("delete", kinds(history).getFirst(), "a live entity was not found: " + path);
                 }
             }
         } while (writing.get());
         return observed;
     }
 
-    /**
-     * The expense of a not-found detail was removed. The Expense history is read after the detail's
-     * response, so its snapshot contains every commit the detail's did (QRY-R05). A removal is final, so
-     * a newest entry other than `delete` means the expense was live when the detail was not found.
-     */
-    private static void assertRemoved(FinanceHttpFixture.Server server, String detail, UUID caller,
-            String evidence) throws Exception {
-        JsonNode history = JSON.readTree(ok(server.get(detail + "/history", caller, evidence)));
-        assertEquals("delete", kinds(history).getFirst(), "a live expense was not found: " + detail + ": " + history);
+    /** Capture the acknowledgment floor immediately before the request, including writer self-reads. */
+    private static HttpResponse<String> observe(FinanceHttpFixture.Server server, UUID group, FinanceReadRoute route,
+            String key, UUID caller, String evidence, boolean acknowledged, AtomicLong acknowledgedRevision,
+            List<Observation> observed) throws Exception {
+        String path = route.path(group, key);
+        long floor = acknowledgedRevision.get();
+        HttpResponse<String> response = server.get(path, caller, evidence);
+        observed.add(new Observation(caller, route, path, key, response.statusCode(), response.body(), acknowledged,
+            floor));
+        return response;
     }
 
-    /** The response's own invariants, which a projection from another snapshot than its revision may break. */
-    private static void assertConsistent(String path, JsonNode body, long revision) {
-        if (path.endsWith("/actors")) {
+    /** Invariants checked before the full historical-response comparison. */
+    private static void assertConsistent(Observation observation, JsonNode body, long revision) {
+        FinanceReadRoute route = observation.route();
+        String path = observation.path();
+        if (route == FinanceReadRoute.ACTORS) {
             return;
         }
         JsonNode items = body.get("items");
-        if (path.endsWith("/expenses")) {
+        if (route.list()) {
             long previous = Long.MAX_VALUE;
             for (JsonNode item : items) {
                 long changed = revision(item.get("change").get("revision"));
                 assertTrue(changed <= revision && changed < previous, path + ": " + body);
                 previous = changed;
             }
-        } else if (path.endsWith("/history")) {
+        } else if (route.history()) {
             List<Long> revisions = new ArrayList<>();
             for (JsonNode item : items) {
                 revisions.add(revision(item.get("revision")));
@@ -397,25 +429,30 @@ class FinancialReadConsistencyE2E {
                 assertTrue(revisions.get(index) < revisions.get(index - 1), path + ": " + body);
             }
             assertTrue(revisions.isEmpty() || revisions.getFirst() <= revision, path + ": " + body);
-            if (path.contains("/expenses/")) {
+            if (route.entity()) {
                 assertFalse(revisions.isEmpty(), path);
-                String key = path.substring(path.indexOf("/expenses/") + 10, path.lastIndexOf("/history"));
                 for (JsonNode item : items) {
-                    assertEquals(key, item.get("expense").get("key").asString(), path);
+                    assertEquals(route.subject(), item.get("subject").asString(), path);
+                    assertEquals(observation.key(), item.get(route.subject()).get("key").asString(), path);
                 }
             } else {
-                // The complete journal: exactly one entry per revision from the snapshot down to one.
                 assertEquals(revision, revisions.size(), path + ": " + body);
             }
         } else {
-            JsonNode expense = body.get("expense");
-            assertTrue(revision(expense.get("change").get("revision")) <= revision, path + ": " + body);
-            long shares = 0;
-            for (JsonNode allocation : expense.get("allocations")) {
-                shares += allocation.get("amountMinor").asLong();
+            JsonNode entity = body.get(route.subject());
+            assertEquals(observation.key(), entity.get("key").asString(), path);
+            assertTrue(revision(entity.get("change").get("revision")) <= revision, path + ": " + body);
+            if (route == FinanceReadRoute.EXPENSE) {
+                long shares = 0;
+                for (JsonNode allocation : entity.get("allocations")) {
+                    shares += allocation.get("amountMinor").asLong();
+                }
+                assertEquals(entity.get("totalAmountMinor").asLong(), shares, path + ": " + body);
+                assertEquals(entity.get("participantCount").asInt(), entity.get("allocations").size(), path);
+            } else {
+                assertTrue(entity.get("amountMinor").asInt() > 0, path + ": " + body);
+                assertFalse(entity.get("senderId").equals(entity.get("recipientId")), path + ": " + body);
             }
-            assertEquals(expense.get("totalAmountMinor").asLong(), shares, path + ": " + body);
-            assertEquals(expense.get("participantCount").asInt(), expense.get("allocations").size(), path);
         }
     }
 
@@ -435,10 +472,8 @@ class FinancialReadConsistencyE2E {
         }
     }
 
-    private static List<String> routes(UUID group, String key) {
-        String base = "/api/finance/v1/groups/" + group;
-        return List.of(base + "/expenses", base + "/expenses/" + key, base + "/expenses/" + key + "/history",
-            base + "/history", base + "/actors");
+    private static List<FinanceReadRoute> expenseRoutes() {
+        return Arrays.stream(FinanceReadRoute.values()).filter(route -> !"settlement".equals(route.subject())).toList();
     }
 
     /** An equal split among the three members; with an expected revision, a correction. */

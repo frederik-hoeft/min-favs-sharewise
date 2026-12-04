@@ -35,7 +35,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
- * The five read routes over real HTTP, with primary bearers, attestations acquired from the production
+ * The Finance read routes over real HTTP, with primary bearers, attestations acquired from the production
  * Group issuer, PostgreSQL and expenses committed through the real mutation routes (QRY-T01, the HTTP
  * parts of T02, T09 and T16). A server-wide statement log shows that no rejected request executes a
  * Finance statement, and that an admitted read does.
@@ -126,14 +126,21 @@ class FinancialReadHttpE2E {
             String key = created(server.send("POST", expenses(group), ALICE, """
                 {"name":"Rent","totalAmountMinor":5,"splitStrategy":"equal","participantIds":["%s"]}"""
                 .formatted(ALICE), own));
+            String settlementKey = created(server.send("POST", SettlementHttpE2E.settlements(group), ALICE, """
+                {"senderId":"%s","recipientId":"%s","amountMinor":5}""".formatted(ALICE, BOB), own));
             String foreign = server.acquire(ALICE, other);
             String bobs = server.acquire(BOB, group);
             server.statements().clear();
 
-            for (String route : routes(group, key)) {
-                assertEquals(401, server.send("GET", route, Optional.empty(), null, own).statusCode(), route);
-                assertEquals(401, server.send("GET", route, Optional.of("Bearer "
-                    + TestAccessTokens.expiredAccessToken(ALICE)), null, own).statusCode(), route);
+            for (FinanceReadRoute readRoute : FinanceReadRoute.values()) {
+                String route = readRoute.path(group, "settlement".equals(readRoute.subject()) ? settlementKey : key);
+                assertProblem(server.send("GET", route, Optional.empty(), null, null), 401, "authentication_required");
+                HttpResponse<String> unbound = assertProblem(server.send("GET", route, Optional.empty(), null, own),
+                    401, "invalid_attestation");
+                assertEquals(0, JsonPath.<Integer>read(unbound.body(), "$.authorization.rejectedIndex"));
+                assertProblem(server.send("GET", route, Optional.of("Bearer invalid"), null, own), 401, "invalid_credential");
+                assertProblem(server.send("GET", route, Optional.of("Bearer "
+                    + TestAccessTokens.expiredAccessToken(ALICE)), null, own), 401, "invalid_credential");
                 assertEquals(group.toString(), JsonPath.read(assertProblem(server.get(route, ALICE, null), 401,
                     "attestation_required").body(), "$.authorization.credential.scope"));
                 assertEquals(group.toString(), JsonPath.read(assertProblem(server.get(route, ALICE, foreign), 401,
@@ -145,18 +152,18 @@ class FinancialReadHttpE2E {
             }
             // Existing, provisioning, rootless and missing groups answer alike, for a member and an outsider.
             for (UUID caller : List.of(ALICE, CAROL)) {
-                for (int route = 0; route < 5; route++) {
-                    int index = route;
+                for (FinanceReadRoute route : FinanceReadRoute.values()) {
                     List<String> answers = List.of(group, provisioning, withoutRoot, UUID.randomUUID()).stream()
                         .map(target -> server.unchecked(() -> answer(server.get(
-                            routes(target, UUID.fromString(key)).get(index), caller, null), target)))
+                            route.path(target, "settlement".equals(route.subject()) ? settlementKey : key), caller, null), target)))
                         .distinct().toList();
                     assertEquals(1, answers.size(), String.join("\n---\n", answers));
                     assertTrue(answers.getFirst().startsWith("401|"), answers.getFirst());
                 }
             }
             server.clock().setInstant(server.clock().instant().plus(ATTESTATION_VALIDITY).plusSeconds(1));
-            for (String route : routes(group, key)) {
+            for (FinanceReadRoute readRoute : FinanceReadRoute.values()) {
+                String route = readRoute.path(group, "settlement".equals(readRoute.subject()) ? settlementKey : key);
                 assertProblem(server.get(route, ALICE, own), 401, "invalid_attestation");
             }
             assertEquals(List.of(), server.statements().statementsOn(FINANCE));
@@ -199,7 +206,11 @@ class FinancialReadHttpE2E {
             server.statements().clear();
 
             for (String attestation : Arrays.asList(null, evidence)) {
-                for (String route : routes(group, key).subList(0, 4)) {
+                for (FinanceReadRoute readRoute : FinanceReadRoute.values()) {
+                    if (!readRoute.bounded()) {
+                        continue;
+                    }
+                    String route = readRoute.path(group, key);
                     // Tomcat's own query parsing: empty, noncanonical, out of domain, and repeated.
                     for (String query : List.of("?maxRevision=", "?maxRevision=000000000000000A",
                             "?maxRevision=8000000000000000",
@@ -219,7 +230,11 @@ class FinancialReadHttpE2E {
             FinanceTestFixture.seedRoot(server.fixture(), provisioning, FinancialGroupState.PROVISIONING, 0);
             assertProblem(server.get(expenses(provisioning), ALICE, server.acquire(ALICE, provisioning)), 409,
                 "finance_group_not_ready");
-            for (String route : routes(group, key).subList(0, 4)) {
+            for (FinanceReadRoute readRoute : FinanceReadRoute.values()) {
+                if (!readRoute.bounded()) {
+                    continue;
+                }
+                String route = readRoute.path(group, key);
                 assertProblem(server.get(route + "?maxRevision=0000000000000002", ALICE, evidence), 400,
                     "finance_invalid_revision");
             }
@@ -232,8 +247,8 @@ class FinancialReadHttpE2E {
 
     /**
      * A journal that violates its data contract reaches the client as the generic internal error,
-     * without a partial body (QRY-T12): a gap below the head, and a Settlement entry, which the read
-     * model does not present yet. The Expense history of the same group remains readable.
+     * without a partial body (QRY-T12) for a gap below the head. A valid mixed-subject journal
+     * and its restricted entity history remain readable.
      */
     @Test
     void aJournalThatViolatesItsDataContractIsTheGenericInternalError() throws Exception {
@@ -254,23 +269,17 @@ class FinancialReadHttpE2E {
                 {"name":"Rent","totalAmountMinor":5,"splitStrategy":"equal","participantIds":["%s"]}"""
                 .formatted(ALICE), evidence));
 
-            for (HttpResponse<String> failed : List.of(
-                    server.get("/api/finance/v1/groups/" + gap + "/history", ALICE, server.acquire(ALICE, gap)),
-                    server.get("/api/finance/v1/groups/" + settled + "/history", ALICE, evidence))) {
-                assertProblem(failed, 500, "internal_error");
-                assertEquals(Map.of("type", "about:blank", "title", "Internal Server Error", "status", 500,
-                    "detail", "An unexpected error occurred.", "code", "internal_error"), JsonPath.read(failed.body(),
-                    "$"));
-            }
+            HttpResponse<String> failed = server.get("/api/finance/v1/groups/" + gap + "/history", ALICE,
+                server.acquire(ALICE, gap));
+            assertProblem(failed, 500, "internal_error");
+            assertEquals(Map.of("type", "about:blank", "title", "Internal Server Error", "status", 500,
+                "detail", "An unexpected error occurred.", "code", "internal_error"), JsonPath.read(failed.body(),
+                "$"));
+            String mixed = read(server.get("/api/finance/v1/groups/" + settled + "/history", ALICE, evidence));
+            assertEquals(List.of("expense", "settlement"), JsonPath.read(mixed, "$.items[*].subject"));
             String history = read(server.get(expenses(settled) + "/" + key + "/history", ALICE, evidence));
             assertEquals(List.of("0000000000000002"), JsonPath.read(history, "$.items[*].revision"));
         });
-    }
-
-    private static List<String> routes(UUID group, Object key) {
-        String base = "/api/finance/v1/groups/" + group;
-        return List.of(base + "/expenses", base + "/expenses/" + key, base + "/expenses/" + key + "/history",
-            base + "/history", base + "/actors");
     }
 
     private static String created(HttpResponse<String> response) {

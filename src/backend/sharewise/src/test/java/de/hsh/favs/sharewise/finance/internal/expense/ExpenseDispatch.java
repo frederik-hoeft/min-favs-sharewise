@@ -4,6 +4,8 @@ import static de.hsh.favs.sharewise.testsupport.groups.GroupEvidenceTestFixture.
 import static de.hsh.favs.sharewise.testsupport.identity.IdentityTestFixture.withUser;
 
 import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
+import de.hsh.favs.sharewise.finance.internal.mutation.CommittedMutation;
+import de.hsh.favs.sharewise.finance.internal.mutation.MonetaryFailure;
 import de.hsh.favs.sharewise.shared.infra.di.OperationDispatcher;
 import de.hsh.favs.sharewise.shared.result.Result;
 import de.hsh.favs.sharewise.testsupport.integration.IntegrationTestContext;
@@ -20,26 +22,26 @@ final class ExpenseDispatch {
     private ExpenseDispatch() {
     }
 
-    static Result<CommittedExpense, ExpenseFailure> createAs(IntegrationTestContext fixture, UUID caller, UUID group,
+    static Result<CommittedMutation, MonetaryFailure> createAs(IntegrationTestContext fixture, UUID caller, UUID group,
             ExpenseInput input) {
         return withUser(caller, () -> withMembership(group, () -> create(fixture, group, input)));
     }
 
-    static Result<CommittedExpense, ExpenseFailure> correctAs(IntegrationTestContext fixture, UUID caller, UUID group,
+    static Result<CommittedMutation, MonetaryFailure> correctAs(IntegrationTestContext fixture, UUID caller, UUID group,
             UUID key, long expected, ExpenseInput input) {
         return withUser(caller, () -> withMembership(group, () -> dispatcher(fixture).dispatch(
                 ExpenseCorrectionService.class, service -> service.correct(new CorrectExpenseCommand(group, key,
                         Result.ok(new FinancialRevision(expected)), input)))));
     }
 
-    static Result<CommittedExpense, ExpenseFailure> removeAs(IntegrationTestContext fixture, UUID caller, UUID group,
+    static Result<CommittedMutation, MonetaryFailure> removeAs(IntegrationTestContext fixture, UUID caller, UUID group,
             UUID key, long expected) {
         return withUser(caller, () -> withMembership(group, () -> dispatcher(fixture).dispatch(
                 ExpenseRemovalService.class, service -> service.remove(new RemoveExpenseCommand(group, key,
                         Result.ok(new FinancialRevision(expected)))))));
     }
 
-    static Result<CommittedExpense, ExpenseFailure> create(IntegrationTestContext fixture, UUID group,
+    static Result<CommittedMutation, MonetaryFailure> create(IntegrationTestContext fixture, UUID group,
             ExpenseInput input) {
         return dispatcher(fixture).dispatch(ExpenseCreationService.class,
                 service -> service.create(new CreateExpenseCommand(group, input)));

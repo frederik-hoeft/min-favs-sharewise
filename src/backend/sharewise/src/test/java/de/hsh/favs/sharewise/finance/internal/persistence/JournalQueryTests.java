@@ -12,6 +12,8 @@ import de.hsh.favs.sharewise.finance.internal.query.ChangeMetadata;
 import de.hsh.favs.sharewise.finance.internal.query.ExpenseJournalEntry;
 import de.hsh.favs.sharewise.finance.internal.query.GroupJournalEntry;
 import de.hsh.favs.sharewise.finance.internal.query.RevisionBound;
+import de.hsh.favs.sharewise.finance.internal.query.SettlementJournalEntry;
+import de.hsh.favs.sharewise.finance.internal.query.SettlementPayload;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.UUID;
@@ -24,12 +26,13 @@ import org.junit.jupiter.api.Test;
 /**
  * Exhaustive mapping of stored journal rows (QRY-J06), offline. The schema's constraints keep most of
  * these rows out of PostgreSQL, but the mapping must still reject them rather than misread an entry:
- * an unknown subject is what a stored Settlement entry looks like to an adapter without that variant.
+ * including missing version references, unknown subjects and inconsistent tombstones.
  * Values are given in the order of {@link JournalQuery#fields()}.
  */
 class JournalQueryTests {
 
     private static final UUID ACTOR = UUID.fromString("10000000-0000-4000-8000-000000000001");
+    private static final UUID RECIPIENT = UUID.fromString("20000000-0000-4000-8000-000000000001");
     private static final UUID KEY = UUID.fromString("30000000-0000-4000-8000-000000000001");
     private static final OffsetDateTime RECORDED = OffsetDateTime.of(2026, 3, 4, 5, 6, 7, 123_456_000,
             ZoneOffset.ofHours(2));
@@ -44,12 +47,18 @@ class JournalQueryTests {
                 journal.entry(row("expense", "delete", null, KEY, KEY, true)));
         assertEquals(new GroupJournalEntry(change, FinancialGroupState.ARCHIVED),
                 journal.entry(row("group", "update", "archived", null, null, null)));
+        assertEquals(new SettlementJournalEntry(change, ChangeKind.DELETE,
+            new SettlementPayload(KEY, RECIPIENT, ACTOR, new ExpenseAmount(10))),
+            journal.entry(row("settlement", "delete", null, KEY, KEY, true)));
     }
 
     @Test
     void rejectsRowsThatCannotBeMappedFaithfully() {
         assertContract("unknown subject payment", row("payment", "create", null, null, null, null));
-        assertContract("records a Settlement", row("settlement", "create", null, null, null, null));
+        assertContract("references no Settlement version", row("settlement", "create", null, KEY, null, null));
+        assertContract("contradicts deleted=true", row("settlement", "update", null, KEY, KEY, true));
+        assertContract("contradicts deleted=false", row("settlement", "delete", null, KEY, KEY, false));
+        assertContract("contradicts deleted=null", row("settlement", "create", null, KEY, KEY, null));
         assertContract("unknown kind", row("expense", "merge", null, KEY, KEY, false));
         assertContract("references no expense version", row("expense", "create", null, KEY, null, null));
         assertContract("contradicts deleted=true", row("expense", "update", null, KEY, KEY, true));
@@ -68,8 +77,15 @@ class JournalQueryTests {
         Field<?>[] fields = journal.fields().stream().map(field -> (Field<?>) field).toArray(Field<?>[]::new);
         Record row = DSL.using(SQLDialect.POSTGRES).newRecord(fields);
         boolean hasVersion = versionKey != null;
-        row.fromArray(ACTOR, 4L, RECORDED, subject, kind, newState, entryKey, versionKey,
-                hasVersion ? "Lunch" : null, hasVersion ? ACTOR : null, hasVersion ? 10L : null, deleted);
+        if ("settlement".equals(subject)) {
+            row.fromArray(ACTOR, 4L, RECORDED, subject, kind, newState, null, null, null, null, null, null,
+                entryKey, versionKey, hasVersion ? RECIPIENT : null, hasVersion ? ACTOR : null,
+                hasVersion ? 10L : null, deleted);
+        } else {
+            row.fromArray(ACTOR, 4L, RECORDED, subject, kind, newState, entryKey, versionKey,
+                hasVersion ? "Lunch" : null, hasVersion ? ACTOR : null, hasVersion ? 10L : null, deleted,
+                null, null, null, null, null, null);
+        }
         return row;
     }
 }

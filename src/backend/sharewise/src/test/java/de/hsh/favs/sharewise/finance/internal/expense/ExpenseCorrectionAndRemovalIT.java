@@ -15,6 +15,8 @@ import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
 import de.hsh.favs.sharewise.finance.internal.history.ChangeKind;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
 import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
+import de.hsh.favs.sharewise.finance.internal.mutation.CommittedMutation;
+import de.hsh.favs.sharewise.finance.internal.mutation.MonetaryFailure;
 import de.hsh.favs.sharewise.finance.internal.persistence.FinanceTestFixture;
 import de.hsh.favs.sharewise.groups.GroupRole;
 import de.hsh.favs.sharewise.shared.result.Result;
@@ -60,7 +62,7 @@ class ExpenseCorrectionAndRemovalIT extends IntegrationTestBase {
         Group group = new Group();
         // Today's algorithm gives the remainder to A, the lowest ID; this stored version gave it to C.
         List<Allocation> stored = List.of(share(A, 333), share(B, 333), share(C, 334));
-        CommittedExpense committed = success(group, PAYER, GroupRole.MEMBER, Operation.CORRECT, LATEST,
+        CommittedMutation committed = success(group, PAYER, GroupRole.MEMBER, Operation.CORRECT, LATEST,
                 group.seeded(stored), equal("Lunch", "Only the description changes", 1000, List.of(C, B, A)),
                 scope -> assertEquals(Set.copyOf(stored), group.sharesAt(scope, HEAD + 1)));
         assertEquals(new FinancialRevision(HEAD + 1), committed.revision());
@@ -80,15 +82,15 @@ class ExpenseCorrectionAndRemovalIT extends IntegrationTestBase {
     void onlyThePayerMayChangeAnExpenseWhileTheyAreActive(Operation operation) {
         Group byMember = new Group();
         rejected(byMember, OTHER, GroupRole.MEMBER, operation, LATEST, byMember.seeded(),
-                new ExpenseFailure.PayerRequired());
+                new MonetaryFailure.PayerRequired());
         Group byAdministrator = new Group();
         rejected(byAdministrator, OTHER, GroupRole.ADMIN, operation, LATEST, byAdministrator.seeded(),
-                new ExpenseFailure.PayerRequired());
+                new MonetaryFailure.PayerRequired());
 
         Group whileInactive = new Group();
         rejected(whileInactive, PAYER, GroupRole.MEMBER, operation, LATEST,
                 whileInactive.seeded(DEFAULT_SHARES, new FinancialActor(whileInactive.id, PAYER,
-                        MembershipState.REMOVED, 2)), new ExpenseFailure.ActorInactive());
+                        MembershipState.REMOVED, 2)), new MonetaryFailure.ActorInactive());
 
         // The payer's latest membership fact is a rejoin after a removal.
         Group rejoined = new Group();
@@ -109,21 +111,21 @@ class ExpenseCorrectionAndRemovalIT extends IntegrationTestBase {
     void anyRevisionButTheExpensesLatestConflicts(Operation operation, long expected) {
         Group group = new Group();
         rejected(group, PAYER, GroupRole.MEMBER, operation, expected, group.seeded(),
-                new ExpenseFailure.VersionConflict());
+                new MonetaryFailure.ExpenseVersionConflict());
     }
 
     @ParameterizedTest
     @EnumSource(Operation.class)
     void theLatestRevisionSucceedsAlthoughOtherExpensesAdvancedTheHead(Operation operation) {
         Group group = new Group();
-        CommittedExpense committed = success(group, PAYER, GroupRole.MEMBER, operation, LATEST, group.seeded(),
+        CommittedMutation committed = success(group, PAYER, GroupRole.MEMBER, operation, LATEST, group.seeded(),
                 equal(1000, List.of(A)), scope -> { });
         assertEquals(new FinancialRevision(HEAD + 1), committed.revision());
     }
 
-    private CommittedExpense success(Group group, UUID caller, GroupRole role, Operation operation, long expected,
+    private CommittedMutation success(Group group, UUID caller, GroupRole role, Operation operation, long expected,
             IntegrationTestContext.DatabaseSeed seed, ExpenseInput input, ScopeAssertion afterwards) {
-        CommittedExpense[] committed = new CommittedExpense[1];
+        CommittedMutation[] committed = new CommittedMutation[1];
         run(group, caller, role, operation, expected, seed, input, (result, scope) -> {
             committed[0] = ExpenseTestValues.success(result);
             assertEquals(HEAD + 1, group.head(scope));
@@ -134,7 +136,7 @@ class ExpenseCorrectionAndRemovalIT extends IntegrationTestBase {
     }
 
     private void rejected(Group group, UUID caller, GroupRole role, Operation operation, long expected,
-            IntegrationTestContext.DatabaseSeed seed, ExpenseFailure failure) {
+            IntegrationTestContext.DatabaseSeed seed, MonetaryFailure failure) {
         run(group, caller, role, operation, expected, seed, equal(1000, List.of(A)), (result, scope) -> {
             assertEquals(Result.err(failure), result);
             assertEquals(HEAD, group.head(scope));
@@ -164,7 +166,7 @@ class ExpenseCorrectionAndRemovalIT extends IntegrationTestBase {
 
     @FunctionalInterface
     private interface ResultAssertion {
-        void accept(Result<CommittedExpense, ExpenseFailure> result, IntegrationTestScope scope) throws Exception;
+        void accept(Result<CommittedMutation, MonetaryFailure> result, IntegrationTestScope scope) throws Exception;
     }
 
     @FunctionalInterface

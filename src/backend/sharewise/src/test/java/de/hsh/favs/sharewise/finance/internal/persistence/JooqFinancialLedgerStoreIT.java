@@ -20,7 +20,7 @@ import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
 import de.hsh.favs.sharewise.finance.internal.history.ChangeKind;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseChange;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
-import de.hsh.favs.sharewise.finance.internal.history.FinancialHistoryStore;
+import de.hsh.favs.sharewise.finance.internal.history.FinancialLedgerStore;
 import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.ChangeSubject;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.ChangeRecordsRecord;
@@ -46,13 +46,13 @@ import org.springframework.dao.InvalidDataAccessApiUsageException;
 
 /** History port mapping, latest-version reads and fail-closed append preconditions within one rollback-only segment. */
 @Tag("integration")
-class JooqFinancialHistoryStoreIT extends IntegrationTestBase {
+class JooqFinancialLedgerStoreIT extends IntegrationTestBase {
 
     private static final UuidV7Generator IDENTIFIERS = new UuidV7Generator(Clock.systemUTC());
 
     @Test
     void appendsCompleteVersionWithSharesAndJournalEntryAndReadsItBack() {
-        runServiceTest(FinancialHistoryStore.class, (history, scope) -> inSegment(scope, db -> {
+        runServiceTest(FinancialLedgerStore.class, (history, scope) -> inSegment(scope, db -> {
             FinancialGroup root = openRoot(scope);
             UUID payer = actor(scope, root.id());
             UUID participant = actor(scope, root.id());
@@ -89,7 +89,7 @@ class JooqFinancialHistoryStoreIT extends IntegrationTestBase {
 
     @Test
     void latestVersionIsTheGreatestRevisionIncludingTombstonesAndGroupLocal() {
-        runServiceTest(FinancialHistoryStore.class, (history, scope) -> inSegment(scope, db -> {
+        runServiceTest(FinancialLedgerStore.class, (history, scope) -> inSegment(scope, db -> {
             FinancialGroup root = openRoot(scope);
             FinancialGroup otherRoot = openRoot(scope);
             UUID payer = actor(scope, root.id());
@@ -132,7 +132,7 @@ class JooqFinancialHistoryStoreIT extends IntegrationTestBase {
 
     @Test
     void rejectsKeyLifecycleViolationsBeforeWriting() {
-        runServiceTest(FinancialHistoryStore.class, (history, scope) -> inSegment(scope, db -> {
+        runServiceTest(FinancialLedgerStore.class, (history, scope) -> inSegment(scope, db -> {
             FinancialGroup root = openRoot(scope);
             UUID payer = actor(scope, root.id());
             UUID key = IDENTIFIERS.generate();
@@ -164,7 +164,7 @@ class JooqFinancialHistoryStoreIT extends IntegrationTestBase {
 
     @Test
     void rejectsSnapshotsThatAreNotTheAdvancedRootBeforeWriting() {
-        runServiceTest(FinancialHistoryStore.class, (history, scope) -> inSegment(scope, db -> {
+        runServiceTest(FinancialLedgerStore.class, (history, scope) -> inSegment(scope, db -> {
             FinancialGroup root = openRoot(scope);
             FinancialGroup otherRoot = openRoot(scope);
             UUID payer = actor(scope, root.id());
@@ -191,7 +191,7 @@ class JooqFinancialHistoryStoreIT extends IntegrationTestBase {
 
     @Test
     void rejectsAFabricatedSnapshotWhoseRevisionTheRootHasNotAllocated() {
-        runServiceTest(FinancialHistoryStore.class, (history, scope) -> inSegment(scope, db -> {
+        runServiceTest(FinancialLedgerStore.class, (history, scope) -> inSegment(scope, db -> {
             FinancialGroup root = openRoot(scope);
             UUID payer = actor(scope, root.id());
             // Skips advanceRevision: the root stays at revision 0 while the snapshot claims revision 1.
@@ -212,7 +212,7 @@ class JooqFinancialHistoryStoreIT extends IntegrationTestBase {
 
     @Test
     void writesSharesBeyondTheBindParameterLimitOfOneStatement() {
-        runServiceTest(FinancialHistoryStore.class, (history, scope) -> inSegment(scope, db -> {
+        runServiceTest(FinancialLedgerStore.class, (history, scope) -> inSegment(scope, db -> {
             FinancialGroup root = openRoot(scope);
             // 13108 rows of five bind values each exceed PostgreSQL's 65535 parameters per statement.
             int count = 13_108;
@@ -236,7 +236,7 @@ class JooqFinancialHistoryStoreIT extends IntegrationTestBase {
 
     @Test
     void propagatesReferenceViolationsAsDataIntegrityFailures() {
-        runServiceTest(FinancialHistoryStore.class, (history, scope) -> inSegment(scope, db -> {
+        runServiceTest(FinancialLedgerStore.class, (history, scope) -> inSegment(scope, db -> {
             FinancialGroup root = openRoot(scope);
             UUID payer = actor(scope, root.id());
             FinancialGroup advanced = advance(scope, root);
@@ -251,7 +251,7 @@ class JooqFinancialHistoryStoreIT extends IntegrationTestBase {
 
     @Test
     void everyOperationRequiresAnActiveSegment() {
-        runServiceTest(FinancialHistoryStore.class, (history, scope) -> {
+        runServiceTest(FinancialLedgerStore.class, (history, scope) -> {
             UUID group = UUID.randomUUID();
             UUID payer = UUID.randomUUID();
             FinancialGroup advanced = new FinancialGroup(group, FinancialGroupState.OPEN, new FinancialRevision(1));

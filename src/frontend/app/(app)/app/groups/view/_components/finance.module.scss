@@ -74,6 +74,10 @@
 
 .participantPillLabel { min-width: 0; }
 
+// Match the remove button's intrinsic width to its existing 2em minimum.
+// An auto width with a percentage-sized close icon inflates the pill's max-content size.
+.participantPillRemove { width: 2em; }
+
 :global([data-mantine-color-scheme='dark']) .participantPill {
   background-color: var(--sw-interactive-hover);
   color: var(--sw-ink);

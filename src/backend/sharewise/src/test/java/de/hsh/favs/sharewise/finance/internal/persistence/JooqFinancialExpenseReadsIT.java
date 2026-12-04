@@ -22,8 +22,8 @@ import de.hsh.favs.sharewise.finance.internal.query.ActorReference;
 import de.hsh.favs.sharewise.finance.internal.query.ChangeMetadata;
 import de.hsh.favs.sharewise.finance.internal.query.ExpenseDetail;
 import de.hsh.favs.sharewise.finance.internal.query.ExpenseList;
+import de.hsh.favs.sharewise.finance.internal.query.ExpenseReader;
 import de.hsh.favs.sharewise.finance.internal.query.ExpenseSummary;
-import de.hsh.favs.sharewise.finance.internal.query.FinancialReadStore;
 import de.hsh.favs.sharewise.finance.internal.query.FinancialSnapshot;
 import de.hsh.favs.sharewise.finance.internal.query.FinancialView;
 import de.hsh.favs.sharewise.finance.internal.query.RevisionBound;
@@ -33,8 +33,8 @@ import de.hsh.favs.sharewise.shared.infra.transactions.TransactionOutcome;
 import de.hsh.favs.sharewise.shared.infra.transactions.Transactions;
 import de.hsh.favs.sharewise.testsupport.integration.IntegrationTestBase;
 import de.hsh.favs.sharewise.testsupport.integration.IntegrationTestScope;
-import de.hsh.favs.sharewise.testsupport.postgres.JooqStatementCapture;
 import de.hsh.favs.sharewise.testsupport.postgres.JooqStatementCapture.Captured;
+import de.hsh.favs.sharewise.testsupport.postgres.JooqStatementCapture;
 import java.sql.Connection;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -73,7 +73,7 @@ class JooqFinancialExpenseReadsIT extends IntegrationTestBase {
     @Test
     void selectsTheEffectiveVersionWithItsOwnProvenanceAtEveryBound() {
         History history = new History();
-        runServiceTest(FinancialReadStore.class, (reads, scope) -> {
+        runServiceTest(ExpenseReader.class, (reads, scope) -> {
             scope.seed(history::seed);
             UUID caller = UUID.randomUUID();
             inSegment(scope, () -> {
@@ -127,7 +127,7 @@ class JooqFinancialExpenseReadsIT extends IntegrationTestBase {
                 List.of(share(C, 34), share(A, 33), share(B, 33)));
         ExpenseVersion zeroShare = version(group, zero, 2, B, "Zero", SplitStrategy.FIXED,
                 List.of(share(C, 50), share(A, 0)));
-        runServiceTest(FinancialReadStore.class, (reads, scope) -> {
+        runServiceTest(ExpenseReader.class, (reads, scope) -> {
             scope.seed(connection -> {
                 FinanceTestFixture.seedRoot(connection, group, FinancialGroupState.OPEN, 2);
                 seedActors(connection, group, MembershipState.ACTIVE, A, B);
@@ -193,7 +193,7 @@ class JooqFinancialExpenseReadsIT extends IntegrationTestBase {
     void actorSetsHoldReferencedActorsAndARetainedCallerWithCurrentStatus(Caller caller) {
         UUID group = UUID.randomUUID();
         UUID key = UUID.randomUUID();
-        runServiceTest(FinancialReadStore.class, (reads, scope) -> {
+        runServiceTest(ExpenseReader.class, (reads, scope) -> {
             scope.seed(connection -> {
                 FinanceTestFixture.seedRoot(connection, group, FinancialGroupState.OPEN, 2);
                 seedActors(connection, group, MembershipState.ACTIVE, ActorSetGroup.PAYER, ActorSetGroup.UNINVOLVED);
@@ -220,7 +220,7 @@ class JooqFinancialExpenseReadsIT extends IntegrationTestBase {
     @Test
     void anActivatedGroupAtRevisionZeroIsAnEmptySnapshot() {
         UUID group = UUID.randomUUID();
-        runServiceTest(FinancialReadStore.class, (reads, scope) -> {
+        runServiceTest(ExpenseReader.class, (reads, scope) -> {
             scope.seed(connection -> {
                 FinanceTestFixture.seedRoot(connection, group, FinancialGroupState.OPEN, 0);
                 seedActors(connection, group, MembershipState.ACTIVE, A, B);
@@ -243,7 +243,7 @@ class JooqFinancialExpenseReadsIT extends IntegrationTestBase {
         UUID closed = UUID.randomUUID();
         UUID archived = UUID.randomUUID();
         UUID key = UUID.randomUUID();
-        runServiceTest(FinancialReadStore.class, (reads, scope) -> {
+        runServiceTest(ExpenseReader.class, (reads, scope) -> {
             scope.seed(connection -> {
                 FinanceTestFixture.seedRoot(connection, closed, FinancialGroupState.CLOSED, 1);
                 FinanceTestFixture.seedRoot(connection, archived, FinancialGroupState.ARCHIVED, 1);
@@ -270,7 +270,7 @@ class JooqFinancialExpenseReadsIT extends IntegrationTestBase {
         UUID other = UUID.randomUUID();
         UUID foreignKey = UUID.randomUUID();
         UUID ownKey = UUID.randomUUID();
-        runServiceTest(FinancialReadStore.class, (reads, scope) -> {
+        runServiceTest(ExpenseReader.class, (reads, scope) -> {
             scope.seed(connection -> {
                 FinanceTestFixture.seedRoot(connection, group, FinancialGroupState.OPEN, 1);
                 FinanceTestFixture.seedRoot(connection, other, FinancialGroupState.OPEN, 2);
@@ -301,7 +301,7 @@ class JooqFinancialExpenseReadsIT extends IntegrationTestBase {
     void missingProvisioningAndExceededReadsHaveNoResolution() {
         UUID provisioning = UUID.randomUUID();
         UUID ready = UUID.randomUUID();
-        runServiceTest(FinancialReadStore.class, (reads, scope) -> {
+        runServiceTest(ExpenseReader.class, (reads, scope) -> {
             scope.seed(connection -> {
                 FinanceTestFixture.seedRoot(connection, provisioning, FinancialGroupState.PROVISIONING, 0);
                 FinanceTestFixture.seedRoot(connection, ready, FinancialGroupState.OPEN, 0);
@@ -328,7 +328,7 @@ class JooqFinancialExpenseReadsIT extends IntegrationTestBase {
     void aVersionWithoutItsJournalEntryFailsTheRead() {
         UUID group = UUID.randomUUID();
         UUID key = UUID.randomUUID();
-        runServiceTest(FinancialReadStore.class, (reads, scope) -> {
+        runServiceTest(ExpenseReader.class, (reads, scope) -> {
             scope.seed(connection -> {
                 FinanceTestFixture.seedRoot(connection, group, FinancialGroupState.OPEN, 1);
                 seedActors(connection, group, MembershipState.ACTIVE, A);
@@ -360,7 +360,7 @@ class JooqFinancialExpenseReadsIT extends IntegrationTestBase {
                 FinanceTestFixture.seedRoot(connection, provisioning, FinancialGroupState.PROVISIONING, 0);
             });
             JooqStatementCapture capture = new JooqStatementCapture();
-            FinancialReadStore reads = capturedBy(capture, scope);
+            ExpenseReader reads = capturedBy(capture, scope);
             inSegment(scope, () -> {
                 Captured<SnapshotRead<ExpenseList>> current = capture.run(() ->
                         reads.expenses(history.group, RevisionBound.current(), A));
@@ -452,9 +452,9 @@ class JooqFinancialExpenseReadsIT extends IntegrationTestBase {
     }
 
     /** The production adapter on the segment's own connection, additionally observed by the capture. */
-    private static FinancialReadStore capturedBy(JooqStatementCapture capture, IntegrationTestScope scope) {
+    private static ExpenseReader capturedBy(JooqStatementCapture capture, IntegrationTestScope scope) {
         JooqAccess access = scope.resolve(JooqAccess.class);
-        return new JooqFinancialReadStore(() -> access.dsl().configuration()
+        return new JooqExpenseReader(() -> access.dsl().configuration()
                 .deriveAppending(new DefaultExecuteListenerProvider(capture)).dsl());
     }
 

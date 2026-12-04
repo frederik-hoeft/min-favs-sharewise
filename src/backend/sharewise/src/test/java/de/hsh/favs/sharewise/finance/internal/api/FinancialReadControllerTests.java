@@ -18,16 +18,20 @@ import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupStore;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
 import de.hsh.favs.sharewise.finance.internal.history.ChangeKind;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
-import de.hsh.favs.sharewise.finance.internal.history.FinancialHistoryStore;
+import de.hsh.favs.sharewise.finance.internal.history.FinancialLedgerStore;
+import de.hsh.favs.sharewise.finance.internal.history.SettlementVersion;
 import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
 import de.hsh.favs.sharewise.finance.internal.query.ChangeMetadata;
 import de.hsh.favs.sharewise.finance.internal.query.ExpenseJournalEntry;
-import de.hsh.favs.sharewise.finance.internal.query.FinancialReadStore;
+import de.hsh.favs.sharewise.finance.internal.query.ExpenseReader;
+import de.hsh.favs.sharewise.finance.internal.query.FinancialActorReader;
 import de.hsh.favs.sharewise.finance.internal.query.FinancialSnapshot;
 import de.hsh.favs.sharewise.finance.internal.query.FinancialView;
 import de.hsh.favs.sharewise.finance.internal.query.GroupJournalEntry;
 import de.hsh.favs.sharewise.finance.internal.query.Journal;
 import de.hsh.favs.sharewise.finance.internal.query.JournalEntry;
+import de.hsh.favs.sharewise.finance.internal.query.JournalReader;
+import de.hsh.favs.sharewise.finance.internal.query.SettlementReader;
 import de.hsh.favs.sharewise.finance.internal.testing.RecordingFinanceStores;
 import de.hsh.favs.sharewise.groups.GroupRole;
 import de.hsh.favs.sharewise.shared.infra.health.ReadinessIndicator;
@@ -64,7 +68,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * The five read routes through the production servlet stack, API security chain, bearer ingress and
+ * The Finance read routes through the production servlet stack, API security chain, bearer ingress and
  * JSON mapper (QRY-T02 and T16 at route level, the HTTP part of T09). Finance state lives in recording
  * stores and membership evidence comes from the test fixture; PostgreSQL and the real attestation
  * protocol are covered by {@code FinancialReadHttpE2E}. Each case checks the exact body or problem
@@ -180,6 +184,47 @@ class FinancialReadControllerTests {
         assertBody(member(get(GROUP_PATH + "/history").queryParam("maxRevision", "0000000000000000")
             .queryParam("unknown", "1")), """
             {"groupId":"{GROUP}","revision":"0000000000000000","state":"open","items":[]}""");
+    }
+
+    @Test
+    void settlementListAndDetailUseExactVersionProvenanceAndCurrentActors() throws Exception {
+        stores.seedRoot(new FinancialGroup(GROUP, FinancialGroupState.OPEN, new FinancialRevision(5)));
+        SettlementVersion created = new SettlementVersion(GROUP, KEY, new FinancialRevision(4), LEFT,
+            BOB, new ExpenseAmount(50), false);
+        stores.seedSettlement(created, ChangeKind.CREATE, BOB);
+        stores.seedSettlement(created.tombstoneAt(new FinancialRevision(5)), ChangeKind.DELETE, BOB);
+        String route = GROUP_PATH + "/settlements";
+        assertBody(member(get(route).queryParam("maxRevision", "0000000000000004")), """
+            {"groupId":"{GROUP}","revision":"0000000000000004","state":"open","items":[
+              {"key":"{KEY}","senderId":"{LEFT}","recipientId":"{BOB}","amountMinor":50,
+               "change":{"actorId":"{BOB}","revision":"0000000000000004","createdAt":"{AT}"}}],
+             "actors":[{"userId":"{CALLER}","status":"active"},{"userId":"{BOB}","status":"active"},
+                       {"userId":"{LEFT}","status":"inactive"}]}""");
+        assertBody(member(get(route + "/" + KEY).queryParam("maxRevision", "0000000000000004")), """
+            {"groupId":"{GROUP}","revision":"0000000000000004","state":"open",
+             "settlement":{"key":"{KEY}","senderId":"{LEFT}","recipientId":"{BOB}","amountMinor":50,
+               "change":{"actorId":"{BOB}","revision":"0000000000000004","createdAt":"{AT}"}},
+             "actors":[{"userId":"{CALLER}","status":"active"},{"userId":"{BOB}","status":"active"},
+                       {"userId":"{LEFT}","status":"inactive"}]}""");
+        assertBody(member(get(route)), """
+            {"groupId":"{GROUP}","revision":"0000000000000005","state":"open","items":[],
+             "actors":[{"userId":"{CALLER}","status":"active"}]}""");
+        assertProblem(member(get(route + "/" + KEY)), 404, "finance_settlement_not_found");
+        assertProblem(member(get(route + "/" + KEY).queryParam("maxRevision", "0000000000000000")),
+            404, "finance_settlement_not_found");
+        assertBody(member(get(route + "/" + KEY + "/history")), """
+            {"groupId":"{GROUP}","revision":"0000000000000005","state":"open","items":[
+              {"actorId":"{BOB}","revision":"0000000000000005","createdAt":"{AT}","subject":"settlement",
+               "kind":"delete","settlement":{"key":"{KEY}","senderId":"{LEFT}","recipientId":"{BOB}","amountMinor":50}},
+              {"actorId":"{BOB}","revision":"0000000000000004","createdAt":"{AT}","subject":"settlement",
+               "kind":"create","settlement":{"key":"{KEY}","senderId":"{LEFT}","recipientId":"{BOB}","amountMinor":50}}]}""");
+        assertProblem(member(get(route + "/" + KEY + "/history").queryParam("maxRevision", "0000000000000003")),
+            404, "finance_settlement_not_found");
+        String mixed = member(get(GROUP_PATH + "/history")).getContentAsString();
+        assertEquals(List.of("settlement", "settlement", "expense", "expense", "expense"),
+            JsonPath.read(mixed, "$.items[*].subject"));
+        String expenseHistory = member(get(EXPENSES + "/" + KEY + "/history")).getContentAsString();
+        assertEquals(List.of("expense", "expense"), JsonPath.read(expenseHistory, "$.items[*].subject"));
     }
 
     /** Lifecycle entries and sub-second instants cannot be seeded in the recording stores. */
@@ -305,7 +350,9 @@ class FinancialReadControllerTests {
 
     private static List<String> routes(UUID group, UUID key) {
         return List.of(BASE + group + "/expenses", BASE + group + "/expenses/" + key,
-            BASE + group + "/expenses/" + key + "/history", BASE + group + "/history", BASE + group + "/actors");
+            BASE + group + "/expenses/" + key + "/history", BASE + group + "/history", BASE + group + "/actors",
+            BASE + group + "/settlements", BASE + group + "/settlements/" + key,
+            BASE + group + "/settlements/" + key + "/history");
     }
 
     private static List<String> boundedRoutes(UUID group, UUID key) {
@@ -390,8 +437,23 @@ class FinancialReadControllerTests {
         }
 
         @Bean @Primary @Scope("operation")
-        FinancialReadStore recordingReadStore() {
-            return STORES.get().reads();
+        FinancialActorReader recordingFinancialActorReader() {
+            return STORES.get().actorReader();
+        }
+
+        @Bean @Primary @Scope("operation")
+        ExpenseReader recordingExpenseReader() {
+            return STORES.get().expenseReader();
+        }
+
+        @Bean @Primary @Scope("operation")
+        SettlementReader recordingSettlementReader() {
+            return STORES.get().settlementReader();
+        }
+
+        @Bean @Primary @Scope("operation")
+        JournalReader recordingJournalReader() {
+            return STORES.get().journalReader();
         }
 
         // The mutation routes, whose membership challenge the read routes share.
@@ -406,7 +468,7 @@ class FinancialReadControllerTests {
         }
 
         @Bean @Primary @Scope("operation")
-        FinancialHistoryStore recordingHistoryStore() {
+        FinancialLedgerStore recordingHistoryStore() {
             return STORES.get().history();
         }
     }
