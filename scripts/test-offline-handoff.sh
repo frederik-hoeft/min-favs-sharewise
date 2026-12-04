@@ -9,8 +9,25 @@ should_fail() { if "$@" >/dev/null 2>&1; then die "Unexpected success: $*"; fi; 
 
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
+
+# Keep successful checks quiet, but report both output streams on failure.
+run_checked() {
+    local status
+    if "$@" >"$work/command.log" 2>&1; then
+        return 0
+    else
+        status=$?
+        printf 'FAIL (exit %s):' "$status" >&2
+        printf ' %q' "$@" >&2
+        printf '\n' >&2
+        cat -- "$work/command.log" >&2 || true
+        return "$status"
+    fi
+}
+
 source="$work/source"
 mkdir -p "$source/scripts" "$source/src/backend/sharewise/.mvn/wrapper" "$source/src/frontend" \
+    "$source/src/tests" \
     "$work/toolchain-content/jdk-test/bin" "$work/toolchain-content/node-test/bin" \
     "$work/toolchain-content/maven-test/bin" "$work/vendor"
 cp "$(dirname "${BASH_SOURCE[0]}")/create-offline-handoff.sh" "$source/scripts/"
@@ -30,6 +47,7 @@ XML
 printf 'wrapper descriptor\n' > "$source/src/backend/sharewise/.mvn/wrapper/maven-wrapper.properties"
 printf 'frontend descriptor\n' > "$source/src/frontend/package.json"
 printf 'frontend lock\n' > "$source/src/frontend/package-lock.json"
+printf 'shared test resource\n' > "$source/src/tests/shared-resource.txt"
 
 cat > "$work/toolchain-content/jdk-test/bin/java" <<'EOF'
 #!/usr/bin/env bash
@@ -50,6 +68,7 @@ for arg in "$@"; do case "$arg" in -Dmaven.repo.local=*) repo=${arg#*=} ;; esac;
 [[ " $* " != *' -Pjooq-codegen-identity '* ]] || exit 5
 [[ " $* " != *' org.jooq:jooq-codegen-maven:generate '* ]] || exit 5
 [[ " $* " == *' -Punit-tests clean verify'* ]] || exit 6
+[[ -f ../../tests/shared-resource.txt ]] || { echo 'Missing shared test resource' >&2; exit 7; }
 if [[ " $* " == *' -o '* ]]; then
     [[ -f "$repo/cached-maven-artifact" ]] || exit 3
 else
@@ -66,6 +85,7 @@ cat > "$work/toolchain-content/node-test/bin/npm" <<'EOF'
 #!/usr/bin/env bash
 set -eu
 if [[ "${1:-}" == ci ]]; then
+    [[ -f ../tests/shared-resource.txt ]] || { echo 'Missing shared test resource' >&2; exit 7; }
     if [[ " $* " == *' --offline '* ]]; then
         [[ -f "$NPM_CONFIG_CACHE/cached-node-package" ]] || exit 3
     else
@@ -96,12 +116,11 @@ pack() {
         args+=(--jdk "$work/vendor/jdk.tar.gz" --maven "$work/vendor/maven.zip")
     fi
     if [[ "$3" == yes ]]; then args+=(--node "$work/vendor/node.tar.xz"); fi
-    "$source/scripts/create-offline-handoff.sh" pack "${args[@]}" \
-        >/dev/null 2>"$work/$selection.log"
+    run_checked "$source/scripts/create-offline-handoff.sh" pack "${args[@]}"
     mkdir -p "$work/$selection/deps"
     tar -xzf "$work/$selection/deps.tar.gz" -C "$work/$selection/deps"
-    "$work/$selection/deps/verify-offline.sh" verify "$work/$selection/deps" --source "$source" \
-        --toolchains "$work/$selection/toolchains" > /dev/null 2>>"$work/$selection.log"
+    run_checked "$work/$selection/deps/verify-offline.sh" verify "$work/$selection/deps" --source "$source" \
+        --toolchains "$work/$selection/toolchains"
 }
 
 # Explicit local vendor archives make these runs network-independent.
@@ -125,15 +144,15 @@ assert_absent "$work/node/toolchains/maven.zip"
 # Unselected descriptors/projects are not required for partial verification.
 cp -a "$source" "$work/node-source"
 rm -rf "$work/node-source/src/backend"
-"$work/node/deps/verify-offline.sh" verify "$work/node/deps" --source "$work/node-source" \
-    --toolchains "$work/node/toolchains" >/dev/null 2>&1
+run_checked "$work/node/deps/verify-offline.sh" verify "$work/node/deps" --source "$work/node-source" \
+    --toolchains "$work/node/toolchains"
 printf 'changed node lock\n' > "$work/node-source/src/frontend/package-lock.json"
 should_fail "$work/node/deps/verify-offline.sh" verify "$work/node/deps" --source "$work/node-source" \
     --toolchains "$work/node/toolchains"
 cp -a "$source" "$work/maven-source"
 rm -rf "$work/maven-source/src/frontend"
-"$work/maven/deps/verify-offline.sh" verify "$work/maven/deps" --source "$work/maven-source" \
-    --toolchains "$work/maven/toolchains" >/dev/null 2>&1
+run_checked "$work/maven/deps/verify-offline.sh" verify "$work/maven/deps" --source "$work/maven-source" \
+    --toolchains "$work/maven/toolchains"
 printf 'changed backend POM\n' > "$work/maven-source/src/backend/sharewise/pom.xml"
 should_fail "$work/maven/deps/verify-offline.sh" verify "$work/maven/deps" --source "$work/maven-source" \
     --toolchains "$work/maven/toolchains"
@@ -154,16 +173,16 @@ should_fail "$work/node/deps/verify-offline.sh" verify "$work/node/deps" --sourc
 
 # Older, complete handoffs without the selection file remain verifiable.
 rm "$work/all/deps/manifest/dependency-selection.txt"
-"$work/all/deps/verify-offline.sh" verify "$work/all/deps" --source "$source" \
-    --toolchains "$work/all/toolchains" >/dev/null 2>&1
+run_checked "$work/all/deps/verify-offline.sh" verify "$work/all/deps" --source "$source" \
+    --toolchains "$work/all/toolchains"
 
 # The opt-in code generator is not part of the offline build or its cache.
 assert_absent "$work/all/deps/cache/maven/cached-jooq-codegen"
 assert_absent "$work/maven/deps/cache/maven/cached-jooq-codegen"
 
 # Default filenames keep partial variants separate from the original bundle.
-"$source/scripts/create-offline-handoff.sh" pack --deps node \
-    --node "$work/vendor/node.tar.xz" --cache-dir "$work/vendor" >/dev/null 2>&1
+run_checked "$source/scripts/create-offline-handoff.sh" pack --deps node \
+    --node "$work/vendor/node.tar.xz" --cache-dir "$work/vendor"
 assert_file "$source/.offline-handoff-cache/sharewise-offline-deps-node-linux-x64.tar.gz"
 
 should_fail "$source/scripts/create-offline-handoff.sh" pack --deps invalid
