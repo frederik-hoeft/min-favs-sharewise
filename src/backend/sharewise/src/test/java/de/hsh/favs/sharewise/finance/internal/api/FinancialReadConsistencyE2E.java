@@ -56,16 +56,21 @@ class FinancialReadConsistencyE2E {
     private static final Pattern ROW_LOCK =
         Pattern.compile("\\bfor\\s+(no\\s+key\\s+update|update|key\\s+share|share)\\b");
 
-    /** A response observed by a reader: the caller, its route, status and body. */
-    private record Observation(UUID caller, String path, int status, String body) {
+    /**
+     * A response observed by a reader: the caller, its route, status and body, and whether the route's
+     * expense key had been acknowledged as created before the request was sent.
+     */
+    private record Observation(UUID caller, String path, int status, String body, boolean acknowledged) {
     }
 
     /**
      * Readers of all five routes run while three writers create, correct and remove expenses in the
      * same group (T13). Every observed response is internally consistent, and equals the response at
      * its own snapshot revision read after the writers stopped: a projection taken from a later
-     * snapshot than its revision differs from that re-read. Each writer also reads its own expense
-     * after each acknowledgment (read-after-write under concurrent commits).
+     * snapshot than its revision differs from that re-read. Only the detail and the Expense history of
+     * a key not yet acknowledged, and the detail of a removed expense, may be not found: the history of
+     * an acknowledged key stays available, even after its removal (QRY-J05, R05). Each writer also
+     * reads its own expense after each acknowledgment (read-after-write under concurrent commits).
      */
     @Test
     void concurrentReadersObserveOnlyCompleteCommittedSnapshots() throws Exception {
@@ -113,6 +118,8 @@ class FinancialReadConsistencyE2E {
             for (Observation observation : observations) {
                 if (observation.status() == 404) {
                     assertTrue(observation.path().contains("/expenses/"), observation.path());
+                    assertFalse(observation.acknowledged() && observation.path().endsWith("/history"),
+                        "the history of an acknowledged expense stays available: " + observation.path());
                     assertEquals("finance_expense_not_found", JSON.readTree(observation.body()).get("code").asString());
                     continue;
                 }
@@ -315,16 +322,20 @@ class FinancialReadConsistencyE2E {
         }
     }
 
-    /** Reads every route in turn, a detail and an Expense history of a known key, until the writers stop. */
+    /**
+     * Reads every route in turn, until the writers stop. The detail and Expense history are those of an
+     * acknowledged key, or of an unknown key before the first acknowledgment.
+     */
     private static List<Observation> read(FinanceHttpFixture.Server server, UUID group, UUID caller, String evidence,
             List<String> keys, AtomicBoolean writing) throws Exception {
         List<Observation> observed = new ArrayList<>();
         do {
-            String key = keys.isEmpty() ? UUID.randomUUID().toString()
-                : keys.get(ThreadLocalRandom.current().nextInt(keys.size()));
+            boolean acknowledged = !keys.isEmpty();
+            String key = acknowledged ? keys.get(ThreadLocalRandom.current().nextInt(keys.size()))
+                : UUID.randomUUID().toString();
             for (String path : routes(group, key)) {
                 HttpResponse<String> response = server.get(path, caller, evidence);
-                observed.add(new Observation(caller, path, response.statusCode(), response.body()));
+                observed.add(new Observation(caller, path, response.statusCode(), response.body(), acknowledged));
             }
         } while (writing.get());
         return observed;

@@ -473,3 +473,18 @@ T13 can only catch a two-statement projection when a commit lands between the tw
 - [Backlog](../backlog.md): the release constraint for P5.1b in its lane table row and task entry and in the P5.1c entry (D-H1).
 
 **Self-review.** I searched the documentation for the route names, "read provider", "query provider", "revision-aware", "journal" and "P4.3a", and for paraphrases such as "remain planned" and "pending". Task records of other tasks describe their own time and stay unchanged. The [backlog](../backlog.md) still lists P4.3a as open; Phase I marks it complete after the merge. The frontend architecture describes the consumer and needed no change. The relative links and anchors of every changed document resolve, and `git diff --check` reports no whitespace errors.
+
+### Phase I - Independent review and merge
+
+**State:** In progress.
+
+**Review findings.**
+
+| Source | Finding | Disposition |
+| --- | --- | --- |
+| PR #54 | T13 accepted `404` from every expense route, so a history of an acknowledged expense that became unavailable during concurrent writes went undetected (QRY-J05, R05). | Fixed in the test. Readers pick keys only after their creation was acknowledged, and each observation records this. An unbounded Expense history of such a key must succeed, also after its removal. `404` remains valid for an unknown key's detail and history and for a removed expense's detail, and every success still undergoes the consistency and bounded replay checks. Mutation check in a scratch copy: the history reports not found when its newest entry is a removal by another actor than the caller. The original T13 passed under this mutation, the fixed T13 failed on the new assertion. |
+
+**Checks.**
+
+- E2E: `FinancialReadConsistencyE2E` (4) passed three times on its own in an isolated copy of the branch.
+- Not run, because only this test changed: Unit, Integration, the remaining E2E classes and the full suites.
