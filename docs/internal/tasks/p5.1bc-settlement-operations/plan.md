@@ -61,9 +61,9 @@ Real database verification may be deferred to the explicit aggregate gate becaus
 
 **Covers:** D4, ST-I02-I04; ST-T05/07/11.
 
-- [ ] Add validated Settlement version and typed change; extend sealed dispatch and `FinancialHistoryStore.latestSettlementVersion`, returning complete latest version including tombstone under the existing caller-owned segment contract.
-- [ ] Extend the existing jOOQ history adapter for full Settlement row plus exact journal reference. Generalize independent key lifecycle/root-coordinate guard, projecting latest revision and deletion together where justified. Preserve exception translation, no second allocator/writer, and old Expense append behavior.
-- [ ] Update recording test stores and typed change/guard tests. Add real PostgreSQL tests for insert/read, cross-group FKs, independent lifecycle guard, occupied revision across subjects, invalid coordinates, partial insert rollback and complete tombstones; capture actual statements. Preserve schema/privilege and version-pinned migration tests.
+- [x] Add validated Settlement version and typed change; extend sealed dispatch and `FinancialHistoryStore.latestSettlementVersion`, returning complete latest version including tombstone under the existing caller-owned segment contract.
+- [x] Extend the existing jOOQ history adapter for full Settlement row plus exact journal reference. Generalize independent key lifecycle/root-coordinate guard, projecting latest revision and deletion together where justified. Preserve exception translation, no second allocator/writer, and old Expense append behavior.
+- [x] Update recording test stores and typed change/guard tests. Add real PostgreSQL tests for insert/read, cross-group FKs, independent lifecycle guard, occupied revision across subjects, invalid coordinates, partial insert rollback and complete tombstones; capture actual statements. Preserve schema/privilege and version-pinned migration tests.
 
 **Suggested commit:** `P5.1b-B: Extend shared history persistence for Settlements`
 
@@ -138,6 +138,7 @@ Each completed phase appends a record with status (agent-verified vs human-accep
 | --- | --- | --- |
 | Planning | Draft, agent-reviewed | Onboarding evidence above. Static review found that P4.2 distinguishes structural HTTP decoding from semantic command validation; D3 and ST-T02 explicitly retain that distinction. Backlog dependency rows distinguish P2.5 admission from P4.5 live acceptance. Local links/anchors, Markdown whitespace, encoding, script modes and staged diff checked; replay verified before publication. No executable changes or new application test claims. Maintainer approval and local-publication exception recorded above; Phase F deployed-client smoke scope added. |
 | A | Agent-verified | Shared monetary protocol, sealed `MonetaryFailure`, committed coordinate and subject-owned author invariant; Expense rules retain precedence. Review findings: separate caller/participant creation reads consolidated; correction no longer rereads the already-validated payer; test imports corrected after compile failure. PostgreSQL statement-capture regression added, not executed. Full offline `mvn -B -ntp -o -Dmaven.repo.local=$MAVEN_REPO -Punit-tests -DtestParallelism=16 verify` passed (863 Unit tests; all tests compile, module checks and packaging pass). Earlier execution interrupted; final rerun succeeded. PostgreSQL and Compose deferred to G. |
-| B-F | Not started | Phase-specific records to follow. |
+| B | Agent-verified | Settlement version/change and latest lookup; shared append lifecycle guard and exact journal insert. Review: consolidated independent latest revision/deletion probes into one derived row; retained separate root-head guard; fixed lock precondition in read test; added SQL-render regression and DB append/rollback/statement tests. Offline Unit verify passed (866 tests); additional focused history query suite passed (2 tests including new SQL-render assertion; all tests compile). PostgreSQL execution deferred. |
+| C-F | Not started | Phase-specific records to follow. |
 | G | Pending | Human aggregate review, real integration, CI and smoke/manual evidence. |
 | H-I | Pending | Reconciliation, independent review, final human authorization. |

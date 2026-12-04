@@ -4,6 +4,7 @@ import static de.hsh.favs.sharewise.finance.internal.persistence.generated.table
 import static de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.ChangeRecords.CHANGE_RECORDS;
 import static de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Expenses.EXPENSES;
 import static de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Groups.GROUPS;
+import static de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Settlements.SETTLEMENTS;
 
 import de.hsh.favs.sharewise.finance.internal.accounting.Allocation;
 import de.hsh.favs.sharewise.finance.internal.accounting.ExpenseAmount;
@@ -15,6 +16,9 @@ import de.hsh.favs.sharewise.finance.internal.history.ExpenseChange;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
 import de.hsh.favs.sharewise.finance.internal.history.FinancialChange;
 import de.hsh.favs.sharewise.finance.internal.history.FinancialHistoryStore;
+import de.hsh.favs.sharewise.finance.internal.history.MonetaryChange;
+import de.hsh.favs.sharewise.finance.internal.history.SettlementChange;
+import de.hsh.favs.sharewise.finance.internal.history.SettlementVersion;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.ChangeSubject;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Allocations.AllocationsPath;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.AllocationsRecord;
@@ -24,11 +28,12 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
-import org.jooq.Condition;
 import org.jooq.DSLContext;
 import org.jooq.Field;
 import org.jooq.InsertValuesStep5;
 import org.jooq.Record3;
+import org.jooq.Record2;
+import org.jooq.Table;
 import org.jooq.impl.DSL;
 import org.springframework.context.annotation.Scope;
 import org.springframework.stereotype.Repository;
@@ -82,6 +87,18 @@ class JooqFinancialHistoryStore implements FinancialHistoryStore {
     }
 
     @Override
+    public Optional<SettlementVersion> latestSettlementVersion(UUID groupId, UUID key) {
+        Objects.requireNonNull(groupId, "groupId");
+        Objects.requireNonNull(key, "key");
+        return database.dsl().selectFrom(SETTLEMENTS)
+                .where(SETTLEMENTS.GROUP_ID.eq(groupId).and(SETTLEMENTS.KEY.eq(key)))
+                .orderBy(SETTLEMENTS.REVISION.desc()).limit(1)
+                .fetchOptional(row -> new SettlementVersion(row.getGroupId(), row.getKey(),
+                        new FinancialRevision(row.getRevision()), row.getSenderId(), row.getRecipientId(),
+                        ExpenseAmount.fromStored(row.getAmountMinor()), row.getDeleted()));
+    }
+
+    @Override
     public void append(FinancialGroup advanced, UUID actorId, FinancialChange change) {
         Objects.requireNonNull(advanced, "advanced");
         Objects.requireNonNull(actorId, "actorId");
@@ -90,18 +107,42 @@ class JooqFinancialHistoryStore implements FinancialHistoryStore {
             throw new IllegalArgumentException("Cannot append history to a provisioning Finance group: " + advanced.id());
         }
         switch (change) {
-            case ExpenseChange expense -> appendExpense(advanced, actorId, expense);
+            case MonetaryChange monetary -> appendMonetary(advanced, actorId, monetary);
         }
     }
 
-    private void appendExpense(FinancialGroup advanced, UUID actorId, ExpenseChange change) {
-        ExpenseVersion version = change.version();
-        if (!version.groupId().equals(advanced.id()) || !version.revision().equals(advanced.currentRevision())) {
-            throw new IllegalArgumentException("Expense version " + version.groupId() + "@" + version.revision().value()
+    private void appendMonetary(FinancialGroup advanced, UUID actorId, MonetaryChange change) {
+        if (!change.groupId().equals(advanced.id()) || !change.revision().equals(advanced.currentRevision())) {
+            throw new IllegalArgumentException("Monetary version " + change.groupId() + "@" + change.revision().value()
                     + " does not match the advanced Finance group " + advanced);
         }
         DSLContext db = database.dsl();
-        requireLifecycle(db, version, change.kind());
+        ChangeSubject subject = switch (change) {
+            case ExpenseChange expense -> {
+                requireLifecycle(db, change, EXPENSES, EXPENSES.GROUP_ID, EXPENSES.KEY,
+                        EXPENSES.REVISION, EXPENSES.DELETED);
+                insertExpense(db, expense.version());
+                yield ChangeSubject.expense;
+            }
+            case SettlementChange settlement -> {
+                requireLifecycle(db, change, SETTLEMENTS, SETTLEMENTS.GROUP_ID, SETTLEMENTS.KEY,
+                        SETTLEMENTS.REVISION, SETTLEMENTS.DELETED);
+                insertSettlement(db, settlement.version());
+                yield ChangeSubject.settlement;
+            }
+        };
+        db.insertInto(CHANGE_RECORDS)
+                .set(CHANGE_RECORDS.GROUP_ID, change.groupId())
+                .set(CHANGE_RECORDS.REVISION, change.revision().value())
+                .set(CHANGE_RECORDS.SUBJECT, subject)
+                .set(CHANGE_RECORDS.KIND, PersistedStates.databaseKind(change.kind()))
+                .set(CHANGE_RECORDS.ACTOR_ID, actorId)
+                .set(CHANGE_RECORDS.EXPENSE_KEY, subject == ChangeSubject.expense ? change.key() : null)
+                .set(CHANGE_RECORDS.SETTLEMENT_KEY, subject == ChangeSubject.settlement ? change.key() : null)
+                .execute();
+    }
+
+    private static void insertExpense(DSLContext db, ExpenseVersion version) {
         long revision = version.revision().value();
         db.insertInto(EXPENSES)
                 .set(EXPENSES.GROUP_ID, version.groupId())
@@ -125,13 +166,17 @@ class JooqFinancialHistoryStore implements FinancialHistoryStore {
             }
             insert.execute();
         }
-        db.insertInto(CHANGE_RECORDS)
-                .set(CHANGE_RECORDS.GROUP_ID, version.groupId())
-                .set(CHANGE_RECORDS.REVISION, revision)
-                .set(CHANGE_RECORDS.SUBJECT, ChangeSubject.expense)
-                .set(CHANGE_RECORDS.KIND, PersistedStates.databaseKind(change.kind()))
-                .set(CHANGE_RECORDS.ACTOR_ID, actorId)
-                .set(CHANGE_RECORDS.EXPENSE_KEY, version.key())
+    }
+
+    private static void insertSettlement(DSLContext db, SettlementVersion version) {
+        db.insertInto(SETTLEMENTS)
+                .set(SETTLEMENTS.GROUP_ID, version.groupId())
+                .set(SETTLEMENTS.KEY, version.key())
+                .set(SETTLEMENTS.REVISION, version.revision().value())
+                .set(SETTLEMENTS.SENDER_ID, version.senderId())
+                .set(SETTLEMENTS.RECIPIENT_ID, version.recipientId())
+                .set(SETTLEMENTS.AMOUNT_MINOR, (long) version.amount().value())
+                .set(SETTLEMENTS.DELETED, version.deleted())
                 .execute();
     }
 
@@ -140,33 +185,36 @@ class JooqFinancialHistoryStore implements FinancialHistoryStore {
      * consistency, not proof of allocation in this segment), and the key must follow its lifecycle:
      * create a new key, or follow its latest live version.
      */
-    private static void requireLifecycle(DSLContext db, ExpenseVersion version, ChangeKind kind) {
-        Condition sameKey = EXPENSES.GROUP_ID.eq(version.groupId()).and(EXPENSES.KEY.eq(version.key()));
-        Field<Long> latestRevision = DSL.field(DSL.select(EXPENSES.REVISION).from(EXPENSES).where(sameKey)
-                .orderBy(EXPENSES.REVISION.desc()).limit(1));
-        Field<Boolean> latestDeleted = DSL.field(DSL.select(EXPENSES.DELETED).from(EXPENSES).where(sameKey)
-                .orderBy(EXPENSES.REVISION.desc()).limit(1));
-        Record3<Long, Long, Boolean> state = db.select(GROUPS.CURRENT_REVISION, latestRevision, latestDeleted)
-                .from(GROUPS)
-                .where(GROUPS.ID.eq(version.groupId()))
+    private static void requireLifecycle(DSLContext db, MonetaryChange change, Table<?> versions,
+            Field<UUID> groupId, Field<UUID> key, Field<Long> revision, Field<Boolean> deleted) {
+        // One latest-row probe, left joined so a new key still returns the persisted root head.
+        Field<Long> latestRevision = revision.as("latest_revision");
+        Field<Boolean> latestDeleted = deleted.as("latest_deleted");
+        Table<Record2<Long, Boolean>> latestVersion = db.select(latestRevision, latestDeleted).from(versions)
+                .where(groupId.eq(change.groupId()).and(key.eq(change.key())))
+                .orderBy(revision.desc()).limit(1).asTable("latest_version");
+        Record3<Long, Long, Boolean> state = db.select(GROUPS.CURRENT_REVISION,
+                latestVersion.field(latestRevision), latestVersion.field(latestDeleted))
+                .from(GROUPS).leftJoin(latestVersion).on(DSL.trueCondition())
+                .where(GROUPS.ID.eq(change.groupId()))
                 .fetchOptional()
-                .orElseThrow(() -> new IllegalArgumentException("Finance group is missing: " + version.groupId()));
-        if (state.value1() != version.revision().value()) {
-            throw new IllegalArgumentException("Finance group " + version.groupId() + " is at revision "
-                    + state.value1() + ", not at the advanced revision " + version.revision().value());
+                .orElseThrow(() -> new IllegalArgumentException("Finance group is missing: " + change.groupId()));
+        if (state.value1() != change.revision().value()) {
+            throw new IllegalArgumentException("Finance group " + change.groupId() + " is at revision "
+                    + state.value1() + ", not at the advanced revision " + change.revision().value());
         }
         Long latest = state.value2();
-        if (kind == ChangeKind.CREATE) {
+        if (change.kind() == ChangeKind.CREATE) {
             if (latest != null) {
-                throw new IllegalStateException("Expense key already exists: " + version.key());
+                throw new IllegalStateException("Monetary key already exists: " + change.key());
             }
             return;
         }
         if (latest == null || state.value3()) {
-            throw new IllegalStateException("Expense key has no live version to " + kind + ": " + version.key());
+            throw new IllegalStateException("Monetary key has no live version to " + change.kind() + ": " + change.key());
         }
-        if (latest >= version.revision().value()) {
-            throw new IllegalStateException("Expense key " + version.key() + " already has revision " + latest);
+        if (latest >= change.revision().value()) {
+            throw new IllegalStateException("Monetary key " + change.key() + " already has revision " + latest);
         }
     }
 }

@@ -6,7 +6,7 @@ import java.util.UUID;
 
 /**
  * Shared in-segment persistence of the immutable financial history: the only writer of expense
- * versions, allocations and journal entries. Every method requires an active caller-owned
+ * versions, allocations, Settlement versions and journal entries. Every method requires an active caller-owned
  * transaction segment and participates in it. The store never starts, commits, nests or retries a
  * segment and never advances a financial revision; the caller locks the root, decides business
  * admission, allocates exactly one revision with
@@ -35,6 +35,9 @@ public interface FinancialHistoryStore {
      */
     Optional<ExpenseVersion> latestExpenseVersion(UUID groupId, UUID key);
 
+    /** Latest complete Settlement version, including a tombstone; same lock and statement contract. */
+    Optional<SettlementVersion> latestSettlementVersion(UUID groupId, UUID key);
+
     /**
      * Append one change at the revision just allocated for it, together with its single journal entry
      * recorded for {@code actorId}. {@code advanced} must be the snapshot returned by
@@ -44,7 +47,8 @@ public interface FinancialHistoryStore {
      * The journal primary key rejects an occupied group revision across all subjects.
      *
      * <p>For an {@link ExpenseChange}, one call persists the complete version, all its shares and
-     * the journal entry, or fails. The store also enforces the key lifecycle under the caller's root
+     * the journal entry, or fails. For a {@link SettlementChange}, it persists the complete Settlement
+     * version and journal entry. The store also enforces the key lifecycle under the caller's root
      * lock: {@code CREATE} requires that the key has no version yet, while {@code UPDATE} and
      * {@code DELETE} require that its latest version is live and older. A violated precondition throws
      * {@code IllegalArgumentException} (mismatched snapshot or root revision) or {@code IllegalStateException} (key

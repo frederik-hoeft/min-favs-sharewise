@@ -22,6 +22,8 @@ import de.hsh.favs.sharewise.finance.internal.history.ExpenseChange;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
 import de.hsh.favs.sharewise.finance.internal.history.FinancialHistoryStore;
 import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
+import de.hsh.favs.sharewise.finance.internal.history.SettlementChange;
+import de.hsh.favs.sharewise.finance.internal.history.SettlementVersion;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.ChangeSubject;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.GroupState;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.ChangeRecordsRecord;
@@ -53,6 +55,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.postgresql.util.PSQLException;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.InvalidDataAccessApiUsageException;
 
 /**
  * Committed atomicity of the shared history write with the caller's revision allocation: a version,
@@ -330,6 +333,99 @@ class JooqFinancialHistoryStoreE2E extends E2ETestBase {
                 return TransactionOutcome.abstain(null);
             });
         }, ProductionEntityScanConfiguration.class, JooqStatementCapture.CaptureConfiguration.class);
+    }
+
+    @Test
+    void settlementVersionsAndExactJournalReferencesShareTheAppendGuard() {
+        runTest(fixture -> {
+            JooqStatementCapture capture = fixture.context().getBean(JooqStatementCapture.class);
+            Seeded group = seed(fixture);
+            Seeded other = seed(fixture);
+            UUID key = IDENTIFIERS.generate();
+            SettlementVersion created = inSegment(fixture, (stores, db) -> {
+                FinancialGroup advanced = advance(stores, group);
+                SettlementVersion version = settlement(group, advanced, key);
+                Captured<Void> append = capture.run(() -> {
+                    stores.history().append(advanced, group.participant(), new SettlementChange(version, ChangeKind.CREATE));
+                    return null;
+                });
+                assertEquals(3, append.sql().size(), append.sql()::toString);
+                assertTrue(append.sql().getFirst().contains("join"), append.sql()::toString);
+                assertTrue(append.sql().get(1).startsWith("insert into \"finance\".\"settlements\""), append.sql()::toString);
+                return TransactionOutcome.commit(version);
+            });
+            assertEquals(List.of(created), FinanceTestFixture.settlementVersions(fixture, group.id()));
+            SettlementVersion corrected = inSegment(fixture, (stores, db) -> {
+                FinancialGroup advanced = advance(stores, group);
+                Captured<Optional<SettlementVersion>> latest = capture.run(() -> stores.history().latestSettlementVersion(group.id(), key));
+                assertEquals(Optional.of(created), latest.value());
+                assertEquals(1, latest.sql().size());
+                assertTrue(!latest.sql().getFirst().contains("for update"));
+                SettlementVersion next = created.correctedAt(advanced.currentRevision(), new ExpenseAmount(42));
+                stores.history().append(advanced, group.payer(), new SettlementChange(next, ChangeKind.UPDATE));
+                return TransactionOutcome.commit(next);
+            });
+            SettlementVersion removed = inSegment(fixture, (stores, db) -> {
+                FinancialGroup advanced = advance(stores, group);
+                SettlementVersion next = corrected.tombstoneAt(advanced.currentRevision());
+                stores.history().append(advanced, group.participant(), new SettlementChange(next, ChangeKind.DELETE));
+                return TransactionOutcome.commit(next);
+            });
+            assertEquals(List.of(created, corrected, removed), FinanceTestFixture.settlementVersions(fixture, group.id()));
+            assertEquals(List.of(group.participant(), group.payer(), group.participant()),
+                    journal(fixture, group.id()).stream().map(ChangeRecordsRecord::getActorId).toList());
+            assertTrue(journal(fixture, group.id()).stream().allMatch(row -> row.getSubject() == ChangeSubject.settlement
+                    && key.equals(row.getSettlementKey()) && row.getExpenseKey() == null));
+            inSegment(fixture, (stores, db) -> {
+                stores.roots().lockExisting(group.id());
+                assertEquals(Optional.of(removed), stores.history().latestSettlementVersion(group.id(), key));
+                stores.roots().lockExisting(other.id());
+                assertEquals(Optional.empty(), stores.history().latestSettlementVersion(other.id(), key));
+                return TransactionOutcome.abstain(null);
+            });
+            FinanceTestFixture.CommittedState before = FinanceTestFixture.committedState(fixture);
+            assertThrows(InvalidDataAccessApiUsageException.class, () -> inSegment(fixture, (stores, db) -> {
+                FinancialGroup advanced = advance(stores, group);
+                stores.history().append(advanced, group.payer(), new SettlementChange(settlement(group, advanced, key), ChangeKind.CREATE));
+                return TransactionOutcome.commit(null);
+            }));
+            assertEquals(before, FinanceTestFixture.committedState(fixture));
+            // Deliberately append a different subject at an occupied group revision: the journal PK rejects it.
+            assertThrows(DataIntegrityViolationException.class, () -> inSegment(fixture, (stores, db) -> {
+                FinancialGroup occupied = stores.roots().lockExisting(group.id()).group().orElseThrow();
+                stores.history().append(occupied, group.payer(), new ExpenseChange(version(group, occupied, UUID.randomUUID()), ChangeKind.CREATE));
+                return TransactionOutcome.commit(null);
+            }));
+            assertEquals(before, FinanceTestFixture.committedState(fixture));
+        }, ProductionEntityScanConfiguration.class, JooqStatementCapture.CaptureConfiguration.class);
+    }
+
+    @Test
+    void settlementPartialWritesAndWrongGroupReferencesRollBack() {
+        runFinanceTest(fixture -> {
+            Seeded group = seed(fixture);
+            Seeded other = seed(fixture);
+            FinanceTestFixture.CommittedState before = FinanceTestFixture.committedState(fixture);
+            assertThrows(DataIntegrityViolationException.class, () -> inSegment(fixture, (stores, db) -> {
+                FinancialGroup advanced = advance(stores, group);
+                SettlementVersion invalid = new SettlementVersion(group.id(), UUID.randomUUID(), advanced.currentRevision(),
+                        group.payer(), other.participant(), new ExpenseAmount(1), false);
+                stores.history().append(advanced, group.payer(), new SettlementChange(invalid, ChangeKind.CREATE));
+                return TransactionOutcome.commit(null);
+            }));
+            assertEquals(before, FinanceTestFixture.committedState(fixture));
+            assertThrows(DataIntegrityViolationException.class, () -> inSegment(fixture, (stores, db) -> {
+                FinancialGroup advanced = advance(stores, group);
+                stores.history().append(advanced, other.payer(), new SettlementChange(settlement(group, advanced, UUID.randomUUID()), ChangeKind.CREATE));
+                return TransactionOutcome.commit(null);
+            }));
+            assertEquals(before, FinanceTestFixture.committedState(fixture));
+        });
+    }
+
+    private static SettlementVersion settlement(Seeded group, FinancialGroup advanced, UUID key) {
+        return new SettlementVersion(group.id(), key, advanced.currentRevision(), group.payer(), group.participant(),
+                new ExpenseAmount(5), false);
     }
 
     private static void assertLatestVersionStatement(List<String> statements) {
