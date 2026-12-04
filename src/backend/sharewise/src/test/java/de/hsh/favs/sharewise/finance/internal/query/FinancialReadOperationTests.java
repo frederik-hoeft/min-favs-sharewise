@@ -14,6 +14,7 @@ import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
 import de.hsh.favs.sharewise.finance.internal.history.ChangeKind;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
 import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
+import de.hsh.favs.sharewise.finance.internal.history.SettlementVersion;
 import de.hsh.favs.sharewise.finance.internal.testing.RecordingFinanceStores;
 import de.hsh.favs.sharewise.finance.internal.testing.TestCaller;
 import de.hsh.favs.sharewise.groups.GroupAuthorizationFailure;
@@ -28,7 +29,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 /**
- * The read protocol over recording fakes, for all five operations: no port call before admission,
+ * The read protocol over recording fakes, for all read operations: no port call before admission,
  * exactly one port call in one abstaining segment after it, and the failure table's precedence of not
  * ready over a bound above the head over not found, each decided from that one call's result.
  */
@@ -45,7 +46,7 @@ class FinancialReadOperationTests {
 
     private final RecordingFinanceStores stores = new RecordingFinanceStores();
 
-    /** The five read operations, each with its port call as recorded by the fake. */
+    /** The read operations, each with its port call as recorded by the fake. */
     enum Operation {
         LIST("reads.expenses", (services, target) -> services.expenses.list(
                 new GroupReadQuery(target.group, target.bound))),
@@ -53,6 +54,10 @@ class FinancialReadOperationTests {
                 new ExpenseReadQuery(target.group, target.key, target.bound))),
         EXPENSE_HISTORY("reads.expenseHistory", (services, target) -> services.expenses.history(
                 new ExpenseReadQuery(target.group, target.key, target.bound))),
+        SETTLEMENT_LIST("reads.settlements", (services, target) -> services.settlements.list(
+                new GroupReadQuery(target.group, target.bound))),
+        SETTLEMENT_DETAIL("reads.settlement", (services, target) -> services.settlements.detail(
+                new SettlementReadQuery(target.group, target.key, target.bound))),
         JOURNAL("reads.journal", (services, target) -> services.group.journal(
                 new GroupReadQuery(target.group, target.bound))),
         ACTORS("reads.currentActors", (services, target) -> services.group.actors(target.group));
@@ -70,7 +75,7 @@ class FinancialReadOperationTests {
         }
 
         boolean keyed() {
-            return this == DETAIL || this == EXPENSE_HISTORY;
+            return this == DETAIL || this == EXPENSE_HISTORY || this == SETTLEMENT_DETAIL;
         }
     }
 
@@ -82,7 +87,7 @@ class FinancialReadOperationTests {
     record Target(UUID group, UUID key, RevisionBound bound) {
     }
 
-    record Services(ExpenseReadService expenses, GroupFinanceReadService group) {
+    record Services(ExpenseReadService expenses, GroupFinanceReadService group, SettlementReadService settlements) {
     }
 
     @BeforeEach
@@ -155,11 +160,20 @@ class FinancialReadOperationTests {
     @ParameterizedTest
     @EnumSource(Operation.class)
     void aReaderWithoutAnActorIsAnsweredFromExactlyOnePortCallInOneAbstainingSegment(Operation operation) {
+        boolean settlement = operation == Operation.SETTLEMENT_LIST || operation == Operation.SETTLEMENT_DETAIL;
+        long bound = settlement ? 3 : 1;
+        if (settlement) {
+            stores.seedRoot(new FinancialGroup(GROUP, FinancialGroupState.CLOSED, new FinancialRevision(bound)));
+            stores.seedActor(new FinancialActor(GROUP, CALLER, MembershipState.REMOVED, 2));
+            stores.seedSettlement(new SettlementVersion(GROUP, KEY, new FinancialRevision(bound), PAYER,
+                CALLER, new ExpenseAmount(5), false), ChangeKind.CREATE, PAYER);
+        }
+        UUID reader = settlement ? UNKNOWN_KEY : CALLER;
         Result<? extends FinancialView<?>, FinancialReadFailure> result = run(operation,
-                TestCaller.member(CALLER, GROUP), new Target(GROUP, KEY, at(1)));
+                TestCaller.member(reader, GROUP), new Target(GROUP, KEY, at(bound)));
 
         FinancialView<?> resolved = success(result);
-        FinancialRevision expected = operation.bounded() ? new FinancialRevision(1) : HEAD;
+        FinancialRevision expected = operation.bounded() ? new FinancialRevision(bound) : HEAD;
         assertEquals(new FinancialSnapshot(GROUP, expected, FinancialGroupState.CLOSED), resolved.snapshot());
         assertEquals(List.of("begin", operation.call, "ABSTAIN"), stores.journal());
     }
@@ -206,7 +220,7 @@ class FinancialReadOperationTests {
         FinancialReadProtocol protocol = new FinancialReadProtocol(caller.identity(), caller.authorization(),
                 stores.transactions());
         return new Services(new ExpenseReadService(protocol, stores.reads()),
-                new GroupFinanceReadService(protocol, stores.reads()));
+                new GroupFinanceReadService(protocol, stores.reads()), new SettlementReadService(protocol, stores.reads()));
     }
 
     private static <T> T success(Result<T, FinancialReadFailure> result) {

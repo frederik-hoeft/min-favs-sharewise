@@ -3,6 +3,7 @@ package de.hsh.favs.sharewise.finance.internal.api;
 import de.hsh.favs.sharewise.finance.internal.mutation.CommittedMutation;
 import de.hsh.favs.sharewise.finance.internal.mutation.MonetaryFailure;
 import de.hsh.favs.sharewise.finance.internal.settlement.SettlementCommands;
+import de.hsh.favs.sharewise.finance.internal.query.SettlementReadService;
 import de.hsh.favs.sharewise.finance.internal.settlement.SettlementMutationService;
 import de.hsh.favs.sharewise.shared.infra.di.OperationIngressDispatcher;
 import de.hsh.favs.sharewise.shared.infra.web.ApiAccess;
@@ -14,6 +15,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -33,6 +35,23 @@ final class SettlementController {
 
     SettlementController(OperationIngressDispatcher ingress) {
         this.ingress = Objects.requireNonNull(ingress, "ingress");
+    }
+
+    @GetMapping
+    ResponseEntity<?> list(@PathVariable String groupId, @RequestParam MultiValueMap<String, String> parameters) {
+        return FinancialReadResponses.answer(
+            FinancialReadRequests.group(groupId, FinancialReadRequests.maxRevision(parameters)),
+            query -> ingress.dispatch(SettlementReadService.class, service -> service.list(query)),
+            FinancialReadBodies.SettlementListDto::of);
+    }
+
+    @GetMapping("/{settlementKey}")
+    ResponseEntity<?> detail(@PathVariable String groupId, @PathVariable String settlementKey,
+            @RequestParam MultiValueMap<String, String> parameters) {
+        return FinancialReadResponses.answer(
+            FinancialReadRequests.settlement(groupId, settlementKey, FinancialReadRequests.maxRevision(parameters)),
+            query -> ingress.dispatch(SettlementReadService.class, service -> service.detail(query)),
+            FinancialReadBodies.SettlementDetailDto::of);
     }
 
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)

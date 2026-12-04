@@ -44,6 +44,12 @@ public interface FinancialReadStore {
      */
     SnapshotRead<Optional<ExpenseDetail>> expense(UUID groupId, UUID key, RevisionBound bound, UUID callerId);
 
+    /** Effective Settlements at the bound, selected by the same rule as Expenses, with exact provenance. */
+    SnapshotRead<SettlementList> settlements(UUID groupId, RevisionBound bound, UUID callerId);
+
+    /** The effective report for the key at the bound, or empty; includes parties, author and caller actors. */
+    SnapshotRead<Optional<SettlementDetail>> settlement(UUID groupId, UUID key, RevisionBound bound, UUID callerId);
+
     /**
      * The group's complete journal at the bound: one entry for every revision from the resolved one
      * down to one, newest first, each with the payload of exactly the version or transition it records.

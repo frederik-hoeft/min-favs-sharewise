@@ -5,6 +5,8 @@ import static de.hsh.favs.sharewise.finance.internal.persistence.generated.table
 import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.ChangeRecords;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Expenses;
+import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Settlements;
+import de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.ChangeSubject;
 import de.hsh.favs.sharewise.finance.internal.query.ChangeMetadata;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -44,9 +46,19 @@ final class ChangeProvenance {
     /** The expense versions with their journal entries, by the primary key {@code (group_id, revision)}. */
     Table<Record> joinedTo(Expenses version) {
         Objects.requireNonNull(version, "version");
-        return version.leftJoin(entry).on(entry.GROUP_ID.eq(version.GROUP_ID)
-                .and(entry.REVISION.eq(version.REVISION))
-                .and(entry.EXPENSE_KEY.eq(version.KEY)));
+        return joinedTo(version, version.GROUP_ID, version.REVISION, version.KEY, entry.EXPENSE_KEY, ChangeSubject.expense);
+    }
+
+    /** Settlement versions joined to the exact journal coordinate and subject key. */
+    Table<Record> joinedTo(Settlements version) {
+        Objects.requireNonNull(version, "version");
+        return joinedTo(version, version.GROUP_ID, version.REVISION, version.KEY, entry.SETTLEMENT_KEY, ChangeSubject.settlement);
+    }
+
+    private Table<Record> joinedTo(Table<?> version, Field<UUID> groupId, Field<Long> revision, Field<UUID> key,
+            Field<UUID> reference, ChangeSubject subject) {
+        return version.leftJoin(entry).on(entry.GROUP_ID.eq(groupId)
+                .and(entry.REVISION.eq(revision)).and(entry.SUBJECT.eq(subject)).and(reference.eq(key)));
     }
 
     /** The entry's fields that {@link #metadata} maps. */

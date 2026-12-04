@@ -31,6 +31,10 @@ import de.hsh.favs.sharewise.finance.internal.query.Journal;
 import de.hsh.favs.sharewise.finance.internal.query.JournalEntry;
 import de.hsh.favs.sharewise.finance.internal.query.RevisionBound;
 import de.hsh.favs.sharewise.finance.internal.query.SnapshotRead;
+import de.hsh.favs.sharewise.finance.internal.query.SettlementDetail;
+import de.hsh.favs.sharewise.finance.internal.query.SettlementList;
+import de.hsh.favs.sharewise.finance.internal.query.SettlementPayload;
+import de.hsh.favs.sharewise.finance.internal.query.SettlementSummary;
 import de.hsh.favs.sharewise.shared.infra.identifiers.UuidComparators;
 import de.hsh.favs.sharewise.shared.infra.transactions.TransactionDecision;
 import de.hsh.favs.sharewise.shared.infra.transactions.TransactionOutcome;
@@ -346,6 +350,21 @@ public final class RecordingFinanceStores {
         }
 
         @Override
+        public SnapshotRead<SettlementList> settlements(UUID groupId, RevisionBound bound, UUID callerId) {
+            call("reads.settlements");
+            return resolve(groupId, bound, snapshot -> settlementList(groupId, snapshot.revision(), callerId, Optional.empty()));
+        }
+
+        @Override
+        public SnapshotRead<Optional<SettlementDetail>> settlement(UUID groupId, UUID key, RevisionBound bound, UUID callerId) {
+            call("reads.settlement");
+            return resolve(groupId, bound, snapshot -> {
+                SettlementList list = settlementList(groupId, snapshot.revision(), callerId, Optional.of(key));
+                return list.items().stream().findFirst().map(item -> new SettlementDetail(item, list.actors()));
+            });
+        }
+
+        @Override
         public SnapshotRead<Journal> journal(UUID groupId, RevisionBound bound) {
             call("reads.journal");
             Objects.requireNonNull(groupId, "groupId");
@@ -510,6 +529,29 @@ public final class RecordingFinanceStores {
         return new ExpenseSummary(version.key(), new ChangeMetadata(entry.actorId(), entry.revision(), RECORDED_AT),
                 version.payerId(), version.name(), version.description(), version.total(), version.splitStrategy(),
                 version.shares().size());
+    }
+
+    private SettlementList settlementList(UUID groupId, FinancialRevision revision, UUID callerId, Optional<UUID> key) {
+        Map<UUID, SettlementVersion> selected = new HashMap<>();
+        for (SettlementVersion version : settlements) {
+            if (version.groupId().equals(groupId) && version.revision().compareTo(revision) <= 0
+                    && (key.isEmpty() || key.get().equals(version.key()))) {
+                selected.merge(version.key(), version,
+                    (left, right) -> left.revision().compareTo(right.revision()) >= 0 ? left : right);
+            }
+        }
+        List<SettlementSummary> items = selected.values().stream().filter(version -> !version.deleted())
+            .map(this::settlementSummary).sorted(Comparator.comparing((SettlementSummary item) -> item.change().revision()).reversed()).toList();
+        List<UUID> referenced = items.stream().flatMap(item -> item.referencedActors().stream()).toList();
+        return new SettlementList(items, ActorSets.select(actorsOf(groupId), referenced, callerId));
+    }
+
+    private SettlementSummary settlementSummary(SettlementVersion version) {
+        ChangeRecord entry = changeRecords.stream().filter(record -> record.settlement()
+            && record.groupId().equals(version.groupId()) && record.key().equals(version.key())
+            && record.revision().equals(version.revision())).findFirst().orElseThrow();
+        return new SettlementSummary(new SettlementPayload(version.key(), version.senderId(), version.recipientId(), version.amount()),
+            new ChangeMetadata(entry.actorId(), entry.revision(), RECORDED_AT));
     }
 
     /** The group's entries at or before the revision, of one key if given, newest first, with exact payloads. */

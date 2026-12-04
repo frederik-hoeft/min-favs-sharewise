@@ -20,6 +20,7 @@ import de.hsh.favs.sharewise.finance.internal.history.ChangeKind;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
 import de.hsh.favs.sharewise.finance.internal.history.FinancialHistoryStore;
 import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
+import de.hsh.favs.sharewise.finance.internal.history.SettlementVersion;
 import de.hsh.favs.sharewise.finance.internal.query.ChangeMetadata;
 import de.hsh.favs.sharewise.finance.internal.query.ExpenseJournalEntry;
 import de.hsh.favs.sharewise.finance.internal.query.FinancialReadStore;
@@ -64,7 +65,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * The five read routes through the production servlet stack, API security chain, bearer ingress and
+ * The Finance read routes through the production servlet stack, API security chain, bearer ingress and
  * JSON mapper (QRY-T02 and T16 at route level, the HTTP part of T09). Finance state lives in recording
  * stores and membership evidence comes from the test fixture; PostgreSQL and the real attestation
  * protocol are covered by {@code FinancialReadHttpE2E}. Each case checks the exact body or problem
@@ -180,6 +181,34 @@ class FinancialReadControllerTests {
         assertBody(member(get(GROUP_PATH + "/history").queryParam("maxRevision", "0000000000000000")
             .queryParam("unknown", "1")), """
             {"groupId":"{GROUP}","revision":"0000000000000000","state":"open","items":[]}""");
+    }
+
+    @Test
+    void settlementListAndDetailUseExactVersionProvenanceAndCurrentActors() throws Exception {
+        stores.seedRoot(new FinancialGroup(GROUP, FinancialGroupState.OPEN, new FinancialRevision(5)));
+        SettlementVersion created = new SettlementVersion(GROUP, KEY, new FinancialRevision(4), LEFT,
+            BOB, new ExpenseAmount(50), false);
+        stores.seedSettlement(created, ChangeKind.CREATE, BOB);
+        stores.seedSettlement(created.tombstoneAt(new FinancialRevision(5)), ChangeKind.DELETE, BOB);
+        String route = GROUP_PATH + "/settlements";
+        assertBody(member(get(route).queryParam("maxRevision", "0000000000000004")), """
+            {"groupId":"{GROUP}","revision":"0000000000000004","state":"open","items":[
+              {"key":"{KEY}","senderId":"{LEFT}","recipientId":"{BOB}","amountMinor":50,
+               "change":{"actorId":"{BOB}","revision":"0000000000000004","createdAt":"{AT}"}}],
+             "actors":[{"userId":"{CALLER}","status":"active"},{"userId":"{BOB}","status":"active"},
+                       {"userId":"{LEFT}","status":"inactive"}]}""");
+        assertBody(member(get(route + "/" + KEY).queryParam("maxRevision", "0000000000000004")), """
+            {"groupId":"{GROUP}","revision":"0000000000000004","state":"open",
+             "settlement":{"key":"{KEY}","senderId":"{LEFT}","recipientId":"{BOB}","amountMinor":50,
+               "change":{"actorId":"{BOB}","revision":"0000000000000004","createdAt":"{AT}"}},
+             "actors":[{"userId":"{CALLER}","status":"active"},{"userId":"{BOB}","status":"active"},
+                       {"userId":"{LEFT}","status":"inactive"}]}""");
+        assertBody(member(get(route)), """
+            {"groupId":"{GROUP}","revision":"0000000000000005","state":"open","items":[],
+             "actors":[{"userId":"{CALLER}","status":"active"}]}""");
+        assertProblem(member(get(route + "/" + KEY)), 404, "finance_settlement_not_found");
+        assertProblem(member(get(route + "/" + KEY).queryParam("maxRevision", "0000000000000000")),
+            404, "finance_settlement_not_found");
     }
 
     /** Lifecycle entries and sub-second instants cannot be seeded in the recording stores. */
@@ -305,7 +334,8 @@ class FinancialReadControllerTests {
 
     private static List<String> routes(UUID group, UUID key) {
         return List.of(BASE + group + "/expenses", BASE + group + "/expenses/" + key,
-            BASE + group + "/expenses/" + key + "/history", BASE + group + "/history", BASE + group + "/actors");
+            BASE + group + "/expenses/" + key + "/history", BASE + group + "/history", BASE + group + "/actors",
+            BASE + group + "/settlements", BASE + group + "/settlements/" + key);
     }
 
     private static List<String> boundedRoutes(UUID group, UUID key) {

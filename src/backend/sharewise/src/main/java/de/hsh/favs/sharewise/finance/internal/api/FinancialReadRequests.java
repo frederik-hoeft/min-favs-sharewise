@@ -3,6 +3,7 @@ package de.hsh.favs.sharewise.finance.internal.api;
 import de.hsh.favs.sharewise.finance.internal.query.ExpenseReadQuery;
 import de.hsh.favs.sharewise.finance.internal.query.GroupReadQuery;
 import de.hsh.favs.sharewise.finance.internal.query.RevisionBound;
+import de.hsh.favs.sharewise.finance.internal.query.SettlementReadQuery;
 import de.hsh.favs.sharewise.shared.result.Result;
 import de.hsh.favs.sharewise.shared.validation.ValidationError;
 import de.hsh.favs.sharewise.shared.validation.ValidationErrors;
@@ -60,6 +61,14 @@ final class FinancialReadRequests {
         Optional<UUID> group = PathIdentifiers.parse(PathIdentifiers.GROUP_ID, groupId, errors);
         Optional<UUID> key = PathIdentifiers.parse(PathIdentifiers.EXPENSE_KEY, expenseKey, errors);
         return query(errors, maxRevision, bound -> new ExpenseReadQuery(group.orElseThrow(), key.orElseThrow(), bound));
+    }
+
+    /** A Settlement detail or history query; the same bound rules apply as for Expenses. */
+    static Result<SettlementReadQuery, Rejection> settlement(String groupId, String settlementKey, List<String> maxRevision) {
+        List<ValidationError> errors = new ArrayList<>();
+        Optional<UUID> group = PathIdentifiers.parse(PathIdentifiers.GROUP_ID, groupId, errors);
+        Optional<UUID> key = PathIdentifiers.parse(PathIdentifiers.SETTLEMENT_KEY, settlementKey, errors);
+        return query(errors, maxRevision, bound -> new SettlementReadQuery(group.orElseThrow(), key.orElseThrow(), bound));
     }
 
     /** The group of a read that takes no bound; its query parameters are ignored like unknown ones. */
