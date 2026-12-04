@@ -169,6 +169,24 @@ public final class FinanceTestFixture {
                 .execute();
     }
 
+    /**
+     * Seeds a lifecycle journal entry on the given connection. The root is not changed: seed it at a
+     * revision of at least the entry's and with the state the journal implies, and seed the actor first.
+     */
+    public static void seedTransition(Connection connection, UUID groupId, long revision, UUID actorId,
+            FinancialGroupState newState, OffsetDateTime recordedAt) {
+        db(connection).insertInto(CHANGE_RECORDS)
+                .set(CHANGE_RECORDS.GROUP_ID, Objects.requireNonNull(groupId, "groupId"))
+                .set(CHANGE_RECORDS.REVISION, revision)
+                .set(CHANGE_RECORDS.SUBJECT, ChangeSubject.group)
+                .set(CHANGE_RECORDS.KIND,
+                        de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.ChangeKind.update)
+                .set(CHANGE_RECORDS.ACTOR_ID, Objects.requireNonNull(actorId, "actorId"))
+                .set(CHANGE_RECORDS.NEW_STATE, toDatabase(newState))
+                .set(CHANGE_RECORDS.CREATED_AT, Objects.requireNonNull(recordedAt, "recordedAt"))
+                .execute();
+    }
+
     /** The group's committed expense versions with their shares, ordered by key and revision. */
     public static List<ExpenseVersion> expenseVersions(IntegrationTestContext fixture, UUID groupId)
             throws SQLException {

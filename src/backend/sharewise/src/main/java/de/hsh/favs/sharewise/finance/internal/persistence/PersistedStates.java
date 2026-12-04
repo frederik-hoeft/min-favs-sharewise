@@ -2,11 +2,12 @@ package de.hsh.favs.sharewise.finance.internal.persistence;
 
 import de.hsh.favs.sharewise.finance.internal.actor.MembershipState;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupState;
+import de.hsh.favs.sharewise.finance.internal.history.ChangeKind;
 import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.GroupState;
 
 /**
- * The one mapping between Finance's stored lifecycle, membership and split representations and their
+ * The one mapping between Finance's stored lifecycle, membership, split and journal-kind representations and their
  * domain values, shared by every Finance adapter so that no two adapters can map a value differently.
  */
 final class PersistedStates {
@@ -57,6 +58,22 @@ final class PersistedStates {
         return switch (strategy) {
             case EQUAL -> de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.SplitStrategy.equal;
             case FIXED -> de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.SplitStrategy.fixed;
+        };
+    }
+
+    static ChangeKind changeKind(de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.ChangeKind kind) {
+        return switch (kind) {
+            case create -> ChangeKind.CREATE;
+            case update -> ChangeKind.UPDATE;
+            case delete -> ChangeKind.DELETE;
+        };
+    }
+
+    static de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.ChangeKind databaseKind(ChangeKind kind) {
+        return switch (kind) {
+            case CREATE -> de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.ChangeKind.create;
+            case UPDATE -> de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.ChangeKind.update;
+            case DELETE -> de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.ChangeKind.delete;
         };
     }
 }

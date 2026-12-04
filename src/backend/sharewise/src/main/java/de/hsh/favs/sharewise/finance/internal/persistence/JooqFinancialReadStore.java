@@ -14,6 +14,9 @@ import de.hsh.favs.sharewise.finance.internal.query.ExpenseDetail;
 import de.hsh.favs.sharewise.finance.internal.query.ExpenseList;
 import de.hsh.favs.sharewise.finance.internal.query.ExpenseSummary;
 import de.hsh.favs.sharewise.finance.internal.query.FinancialReadStore;
+import de.hsh.favs.sharewise.finance.internal.query.FinancialSnapshot;
+import de.hsh.favs.sharewise.finance.internal.query.Journal;
+import de.hsh.favs.sharewise.finance.internal.query.JournalEntry;
 import de.hsh.favs.sharewise.finance.internal.query.RevisionBound;
 import de.hsh.favs.sharewise.finance.internal.query.SnapshotRead;
 import de.hsh.favs.sharewise.shared.infra.identifiers.UuidComparators;
@@ -24,6 +27,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.BiFunction;
 import org.jooq.Condition;
 import org.jooq.Field;
 import org.jooq.Record;
@@ -42,6 +46,9 @@ import org.springframework.stereotype.Repository;
  * whereas a stored value that violates the data contract must surface as such. Orders that the contract
  * fixes are applied there too, so they do not depend on how jOOQ aggregates a nested collection.
  *
+ * <p>Journal reads share {@link JournalQuery}; the general journal additionally requires the complete
+ * prefix at its resolved revision.
+ *
  * <p>Expense reads select versions with {@link EffectiveVersions} and their provenance with
  * {@link ChangeProvenance}. Their actor sets are selected by {@link ActorSets} from all retained actors
  * of the group, fetched in the same statement: a group has few actors, and selecting them in the
@@ -56,6 +63,9 @@ class JooqFinancialReadStore implements FinancialReadStore {
     private static final Comparator<ExpenseSummary> NEWEST_FIRST =
             Comparator.comparing((ExpenseSummary expense) -> expense.change().revision()).reversed();
 
+    private static final Comparator<JournalEntry> NEWEST_ENTRY_FIRST =
+            Comparator.comparing((JournalEntry entry) -> entry.change().revision()).reversed();
+
     private final JooqAccess database;
 
     JooqFinancialReadStore(JooqAccess database) {
@@ -67,7 +77,7 @@ class JooqFinancialReadStore implements FinancialReadStore {
         Objects.requireNonNull(groupId, "groupId");
         SnapshotQuery snapshot = SnapshotQuery.at(RevisionBound.current());
         Field<Result<Record2<UUID, Boolean>>> actors = retainedActors(snapshot);
-        return snapshot.fetch(database.dsl(), groupId, List.of(actors), row -> {
+        return snapshot.fetch(database.dsl(), groupId, List.of(actors), (resolved, row) -> {
             List<ActorReference> sorted = actorReferences(row.get(actors));
             sorted.sort(BY_USER);
             return List.copyOf(sorted);
@@ -85,7 +95,7 @@ class JooqFinancialReadStore implements FinancialReadStore {
                 .from(effective.source())
                 .where(effective.condition()));
         Field<Result<Record2<UUID, Boolean>>> actors = retainedActors(snapshot);
-        return snapshot.fetch(database.dsl(), groupId, List.of(items, actors), row -> {
+        return snapshot.fetch(database.dsl(), groupId, List.of(items, actors), (resolved, row) -> {
             List<ExpenseSummary> newestFirst = new ArrayList<>(row.get(items).map(effective::summary));
             newestFirst.sort(NEWEST_FIRST);
             List<UUID> referenced = new ArrayList<>(2 * newestFirst.size());
@@ -118,7 +128,7 @@ class JooqFinancialReadStore implements FinancialReadStore {
                 .from(effective.source())
                 .where(effective.condition().and(effective.version.KEY.eq(key))));
         Field<Result<Record2<UUID, Boolean>>> actors = retainedActors(snapshot);
-        return snapshot.fetch(database.dsl(), groupId, List.of(found, actors), row -> {
+        return snapshot.fetch(database.dsl(), groupId, List.of(found, actors), (resolved, row) -> {
             Result<Record> versions = row.get(found);
             // Effective selection yields at most one version per key.
             if (versions.size() > 1) {
@@ -137,6 +147,39 @@ class JooqFinancialReadStore implements FinancialReadStore {
                 return new ExpenseDetail(summary, stored,
                         ActorSets.select(actorReferences(row.get(actors)), referenced, callerId));
             });
+        });
+    }
+
+    @Override
+    public SnapshotRead<Journal> journal(UUID groupId, RevisionBound bound) {
+        Objects.requireNonNull(groupId, "groupId");
+        Objects.requireNonNull(bound, "bound");
+        SnapshotQuery snapshot = SnapshotQuery.at(bound);
+        JournalQuery journal = new JournalQuery(snapshot);
+        return readJournal(snapshot, groupId, journal, journal.all(),
+                (resolved, entries) -> entries.requireCompleteAt(resolved.revision()));
+    }
+
+    @Override
+    public SnapshotRead<Journal> expenseHistory(UUID groupId, UUID key, RevisionBound bound) {
+        Objects.requireNonNull(groupId, "groupId");
+        Objects.requireNonNull(key, "key");
+        Objects.requireNonNull(bound, "bound");
+        SnapshotQuery snapshot = SnapshotQuery.at(bound);
+        JournalQuery journal = new JournalQuery(snapshot);
+        return readJournal(snapshot, groupId, journal, journal.expense(key), (resolved, entries) -> entries);
+    }
+
+    /** The journal entries satisfying the condition, newest first, checked by the given rule. */
+    private SnapshotRead<Journal> readJournal(SnapshotQuery snapshot, UUID groupId, JournalQuery journal,
+            Condition condition, BiFunction<FinancialSnapshot, Journal, Journal> check) {
+        Field<Result<Record>> entries = DSL.multiset(DSL.select(journal.fields())
+                .from(journal.source())
+                .where(condition));
+        return snapshot.fetch(database.dsl(), groupId, List.of(entries), (resolved, row) -> {
+            List<JournalEntry> newestFirst = new ArrayList<>(row.get(entries).map(journal::entry));
+            newestFirst.sort(NEWEST_ENTRY_FIRST);
+            return check.apply(resolved, new Journal(newestFirst));
         });
     }
 

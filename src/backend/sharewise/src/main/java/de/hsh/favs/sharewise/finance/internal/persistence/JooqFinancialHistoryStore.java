@@ -129,7 +129,7 @@ class JooqFinancialHistoryStore implements FinancialHistoryStore {
                 .set(CHANGE_RECORDS.GROUP_ID, version.groupId())
                 .set(CHANGE_RECORDS.REVISION, revision)
                 .set(CHANGE_RECORDS.SUBJECT, ChangeSubject.expense)
-                .set(CHANGE_RECORDS.KIND, databaseKind(change.kind()))
+                .set(CHANGE_RECORDS.KIND, PersistedStates.databaseKind(change.kind()))
                 .set(CHANGE_RECORDS.ACTOR_ID, actorId)
                 .set(CHANGE_RECORDS.EXPENSE_KEY, version.key())
                 .execute();
@@ -168,14 +168,5 @@ class JooqFinancialHistoryStore implements FinancialHistoryStore {
         if (latest >= version.revision().value()) {
             throw new IllegalStateException("Expense key " + version.key() + " already has revision " + latest);
         }
-    }
-
-    private static de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.ChangeKind databaseKind(
-            ChangeKind kind) {
-        return switch (kind) {
-            case CREATE -> de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.ChangeKind.create;
-            case UPDATE -> de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.ChangeKind.update;
-            case DELETE -> de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.ChangeKind.delete;
-        };
     }
 }

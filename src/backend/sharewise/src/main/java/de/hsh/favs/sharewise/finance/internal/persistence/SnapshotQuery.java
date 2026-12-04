@@ -17,7 +17,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.function.Function;
+import java.util.function.BiFunction;
 import org.jooq.Condition;
 import org.jooq.DSLContext;
 import org.jooq.Field;
@@ -76,12 +76,12 @@ final class SnapshotQuery {
 
     /**
      * Executes the one statement: the root row with its resolved snapshot and the projection's fields,
-     * each correlated with {@code GROUPS}. The mapping turns the row into the projection only for a
-     * ready root and a bound within its head; it runs after the fetch, so a stored value that violates
+     * each correlated with {@code GROUPS}. The mapping turns the row into the projection at the resolved
+     * snapshot only for a ready root and a bound within its head; it runs after the fetch, so a stored value that violates
      * the data contract fails there rather than inside jOOQ's result handling.
      */
     <T> SnapshotRead<T> fetch(DSLContext db, UUID groupId, List<? extends SelectField<?>> projection,
-            Function<Record, T> mapping) {
+            BiFunction<FinancialSnapshot, Record, T> mapping) {
         Objects.requireNonNull(db, "db");
         Objects.requireNonNull(groupId, "groupId");
         Objects.requireNonNull(mapping, "mapping");
@@ -99,7 +99,7 @@ final class SnapshotQuery {
     }
 
     private <T> SnapshotRead<T> read(Record row, Field<Long> resolvedRevision, Field<GroupState> resolvedState,
-            Function<Record, T> mapping) {
+            BiFunction<FinancialSnapshot, Record, T> mapping) {
         FinancialGroup root = new FinancialGroup(row.get(GROUPS.ID), PersistedStates.groupState(row.get(GROUPS.STATE)),
                 new FinancialRevision(row.get(GROUPS.CURRENT_REVISION)));
         FinancialGroupLookup lookup = new FinancialGroupLookup(Optional.of(root));
@@ -108,6 +108,6 @@ final class SnapshotQuery {
         }
         FinancialSnapshot snapshot = new FinancialSnapshot(root.id(), new FinancialRevision(row.get(resolvedRevision)),
                 PersistedStates.groupState(row.get(resolvedState)));
-        return new SnapshotRead<>(lookup, Optional.of(new SnapshotRead.Resolved<>(snapshot, mapping.apply(row))));
+        return new SnapshotRead<>(lookup, Optional.of(new SnapshotRead.Resolved<>(snapshot, mapping.apply(snapshot, row))));
     }
 }

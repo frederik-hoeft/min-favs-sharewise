@@ -36,6 +36,11 @@ final class ChangeProvenance {
         return new ChangeProvenance(CHANGE_RECORDS.as(Objects.requireNonNull(alias, "alias")));
     }
 
+    /** The journal alias, for a statement that reads the journal entries themselves. */
+    ChangeRecords entry() {
+        return entry;
+    }
+
     /** The expense versions with their journal entries, by the primary key {@code (group_id, revision)}. */
     Table<Record> joinedTo(Expenses version) {
         Objects.requireNonNull(version, "version");

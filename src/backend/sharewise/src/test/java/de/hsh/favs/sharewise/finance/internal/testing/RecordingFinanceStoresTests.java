@@ -17,8 +17,10 @@ import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
 import de.hsh.favs.sharewise.finance.internal.query.ActorReference;
 import de.hsh.favs.sharewise.finance.internal.query.ChangeMetadata;
 import de.hsh.favs.sharewise.finance.internal.query.ExpenseDetail;
+import de.hsh.favs.sharewise.finance.internal.query.ExpenseJournalEntry;
 import de.hsh.favs.sharewise.finance.internal.query.ExpenseList;
 import de.hsh.favs.sharewise.finance.internal.query.FinancialSnapshot;
+import de.hsh.favs.sharewise.finance.internal.query.Journal;
 import de.hsh.favs.sharewise.finance.internal.query.RevisionBound;
 import de.hsh.favs.sharewise.finance.internal.query.SnapshotRead;
 import de.hsh.favs.sharewise.shared.infra.transactions.TransactionOutcome;
@@ -138,6 +140,34 @@ class RecordingFinanceStoresTests {
         assertEquals(Optional.empty(), read(() -> stores.reads().expenses(GROUP, at(4), USER)).resolved());
         assertEquals(List.of("begin", "reads.expenses", "ABSTAIN", "begin", "reads.expense", "ABSTAIN", "begin",
                 "reads.expense", "ABSTAIN", "begin", "reads.expenses", "ABSTAIN"), stores.journal());
+    }
+
+    @Test
+    void journalReadsReturnExactPayloadsNewestFirstAndRequireACompleteJournal() {
+        UUID key = UUID.fromString("30000000-0000-0000-0000-000000000001");
+        UUID other = UUID.fromString("30000000-0000-0000-0000-000000000002");
+        UUID gap = UUID.fromString("10000000-0000-0000-0000-000000000003");
+        stores.seedRoot(new FinancialGroup(GROUP, FinancialGroupState.OPEN, new FinancialRevision(3)));
+        stores.seedRoot(new FinancialGroup(gap, FinancialGroupState.OPEN, new FinancialRevision(1)));
+        stores.seedActor(new FinancialActor(GROUP, USER, MembershipState.ACTIVE, 1));
+        ExpenseVersion created = version(key, new FinancialRevision(1));
+        stores.seedVersion(created, ChangeKind.CREATE);
+        stores.seedVersion(version(other, new FinancialRevision(2)), ChangeKind.CREATE);
+        stores.seedVersion(created.tombstoneAt(new FinancialRevision(3)), ChangeKind.DELETE);
+
+        Journal journal = read(() -> stores.reads().journal(GROUP, RevisionBound.current())).resolved()
+                .orElseThrow().projection();
+        assertEquals(List.of(new FinancialRevision(3), new FinancialRevision(2), new FinancialRevision(1)),
+                journal.entries().stream().map(entry -> entry.change().revision()).toList());
+        assertEquals(new ExpenseJournalEntry(new ChangeMetadata(USER, new FinancialRevision(3),
+                RecordingFinanceStores.RECORDED_AT), ChangeKind.DELETE, new ExpenseJournalEntry.Payload(key, "Pizza",
+                USER, new ExpenseAmount(10))), journal.entries().getFirst());
+        assertEquals(List.of(new FinancialRevision(1)), read(() -> stores.reads().expenseHistory(GROUP, key, at(2)))
+                .resolved().orElseThrow().projection().entries().stream().map(entry -> entry.change().revision())
+                .toList());
+        assertEquals(List.of(), read(() -> stores.reads().expenseHistory(GROUP, UUID.randomUUID(),
+                RevisionBound.current())).resolved().orElseThrow().projection().entries());
+        assertThrows(IllegalStateException.class, () -> read(() -> stores.reads().journal(gap, RevisionBound.current())));
     }
 
     private <T> T read(Supplier<T> read) {

@@ -206,7 +206,7 @@ class JooqFinancialReadStoreIT extends IntegrationTestBase {
 
     private static SnapshotRead<String> snapshotAt(DSLContext db, UUID group, RevisionBound bound) {
         Field<String> projection = DSL.inline("projection");
-        return SnapshotQuery.at(bound).fetch(db, group, List.of(projection), row -> row.get(projection));
+        return SnapshotQuery.at(bound).fetch(db, group, List.of(projection), (resolved, row) -> row.get(projection));
     }
 
     private static void inSegment(IntegrationTestScope scope, Consumer<DSLContext> work) {

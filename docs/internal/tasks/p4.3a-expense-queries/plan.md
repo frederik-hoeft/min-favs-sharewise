@@ -76,10 +76,10 @@ Class names are working names. The read port's shape is settled in Phase A and r
 
 **Covers:** QRY-J01 to J06; QRY-T10 to T12 at store level.
 
-- [ ] Add the journal entry as a sealed type with the variants `expense` (kind, key, name, payer, total) and `group` (`update`, new state), with common metadata. The adapter maps the stored subject exhaustively and fails on an unknown one (D4).
-- [ ] Add the general journal and the Expense history to the port, both on one shared query part: entries at or before the resolved revision in descending order, Expense payloads from the exact referenced version including tombstones. The Expense history adds the key restriction in the database through the `expenses` primary key.
-- [ ] Add the completeness check (QRY-J03, D5): a general journal whose entry count differs from the resolved revision is an unexpected failure. It belongs to the port's result, not to the HTTP adapter, so P5.1c inherits it.
-- [ ] Integration tests for T10 (creation, rename, share change, removal and lifecycle entries at every bound; old name at old entries; empty at zero), T11 (the key of T05, another key, an unknown key and another group's key, before creation, between versions, at and after removal) and T12 (seeded gap).
+- [x] Add the journal entry as a sealed type with the variants `expense` (kind, key, name, payer, total) and `group` (`update`, new state), with common metadata. The adapter maps the stored subject exhaustively and fails on an unknown one (D4).
+- [x] Add the general journal and the Expense history to the port, both on one shared query part: entries at or before the resolved revision in descending order, Expense payloads from the exact referenced version including tombstones. The Expense history adds the key restriction in the database through the `expenses` primary key.
+- [x] Add the completeness check (QRY-J03, D5): a general journal whose entry count differs from the resolved revision is an unexpected failure. It belongs to the port's result, not to the HTTP adapter, so P5.1c inherits it.
+- [x] Integration tests for T10 (creation, rename, share change, removal and lifecycle entries at every bound; old name at old entries; empty at zero), T11 (the key of T05, another key, an unknown key and another group's key, before creation, between versions, at and after removal) and T12 (seeded gap).
 
 **Suggested commit:** `P4.3a-C: Project the financial journal`
 
@@ -273,3 +273,45 @@ Mutation checks against the Integration tests, each reverted afterwards: applyin
 - Integration on the development PostgreSQL: `JooqFinancialExpenseReadsIT` (13) covers T05 and T06 at every bound from 0 to 5 with microsecond timestamps at a non-UTC offset, T07, T08 for all five caller situations at a historical and the current bound, revision zero, closed and archived groups, group isolation, missing, provisioning and exceeded reads, a version without its journal entry, and one statement without `FOR UPDATE` for every outcome. `JooqFinancialReadStoreIT` (8) passes after the `SnapshotQuery` change.
 - Integration, for the moved split-strategy mapping and share invariants: `JooqFinancialHistoryStoreIT` (8) and `ExpenseCorrectionAndRemovalIT` (14) pass.
 - Not run, because Phase B does not affect them: the remaining Integration and E2E classes and the full suites (Phase G).
+
+### Phase C - Journal projections
+
+**State:** Complete. Gate C approved by the maintainer (2026-12-04), including this decision:
+
+| ID | Question | Decision |
+| --- | --- | --- |
+| D-C1 | May an expense entry whose kind contradicts its version's deletion flag be presented? | No. It fails as a data-contract error, like an incomplete journal (D5). |
+
+**Changes.**
+
+- `finance.internal.query`: the sealed `JournalEntry` with the variants `ExpenseJournalEntry` (kind and a payload of key, name, payer and total) and `GroupJournalEntry` (resulting state; the kind is always update), both carrying `ChangeMetadata`. `Journal` holds entries in strictly descending order, and `Journal.requireCompleteAt` implements QRY-J03: the first entry is at the resolved revision and there are as many entries. The port gains `journal` and `expenseHistory`; an Expense history without entries is empty, decided as not-found by the operation.
+- `finance.internal.persistence`: `JournalQuery` is the one journal projection for the general journal and every entity history. It reads the entries at or before the resolved revision with the version they reference through the composite `(group_id, expense_key, revision)` reference, so a payload is that exact version, including a tombstone. The Expense history adds `key = ?` on the version table, which PostgreSQL serves from `expenses_pkey`. Subject, kind and state are fetched as their stored labels and mapped after the fetch, with an exhaustive switch over the generated subject enum: an unknown subject, a kind that contradicts its subject or the version's deletion flag, or an expense entry without its version is a data-contract error. When the `settlement` label is generated, the switch no longer compiles until P5.1c adds its case (D4).
+- The completeness check sits in the adapter's `journal` method, so every consumer of the port inherits it. For that, `SnapshotQuery.fetch` passes the resolved snapshot to the mapping.
+- Reuse: `ChangeProvenance` exposes its journal alias so that the journal maps metadata with the same code as the Expense projections. The journal-kind mapping moves from the history store into `PersistedStates`. Both are behavior-preserving.
+- Tests: `FinanceTestFixture.seedTransition` seeds lifecycle entries. `RecordingFinanceStores` implements both reads, with the completeness rule, over its expense-only journal.
+
+**Plan measurement.** The same seeded group as in Phase B (5,400 expense entries), measured with `EXPLAIN (ANALYZE, BUFFERS)`; the harness is not committed.
+
+| Read | Plan | Execution |
+| --- | --- | --- |
+| Journal at the head | Bitmap scan on `change_records_pkey`, hash join to the group's versions | 17.2 ms |
+| Journal at bound 2,700 | Same shape | 9.1 ms |
+| Expense history of a corrected and removed key | Index scan on `expenses_pkey` for the key, nested loop to `change_records_pkey` | 0.3 ms |
+
+The client round trip of the full 5,400-entry journal is about 150 ms, most of it jOOQ decoding the nested JSON; adequate for the MVP's scale (D6). No index is proposed.
+
+**Self-review.**
+
+| Severity | Finding | Disposition |
+| --- | --- | --- |
+| Low | An unknown stored subject cannot be seeded in PostgreSQL: the subject enum and the payload check constraint reject it. | The exhaustive mapping is tested offline in `JournalQueryTests` with fabricated rows, including `settlement`; the Integration tests cover every stored subject and kind. |
+| Low | Decoding a journal of several thousand entries dominates its round trip. | Recorded with the measurement; pagination stays out of scope (D6). |
+
+Mutation checks against the Integration tests, each reverted afterwards: taking the payload from the key's latest version instead of the referenced one, omitting the completeness check, omitting the key restriction, and omitting the revision bound each make `JooqFinancialJournalReadsIT` fail.
+
+**Checks.**
+
+- Unit: `JournalValueTests` (3), `JournalQueryTests` (2), `RecordingFinanceStoresTests` (7), `ReadValueTests` (3), `ExpenseReadValueTests` (5), `JooqFinancialHistoryQueryTests` (1) and `ApplicationModuleStructureTests` (12) pass.
+- Integration on the development PostgreSQL: `JooqFinancialJournalReadsIT` (6) covers T10 at every bound from 0 to 8 with lifecycle entries, a rename, a share change and a removal, compared to the microsecond at a non-UTC offset; T11 for the key, another key, an unknown key and another group's key at every bound; T12 with a gap below the head; revision zero; missing, provisioning and exceeded reads; and one statement without `FOR UPDATE` for every outcome.
+- Integration, for the `SnapshotQuery` change and the moved kind mapping: `JooqFinancialReadStoreIT` (8), `JooqFinancialExpenseReadsIT` (13) and `JooqFinancialHistoryStoreIT` (8) pass.
+- Not run, because Phase C does not affect them: the remaining Integration and E2E classes and the full suites (Phase G).
