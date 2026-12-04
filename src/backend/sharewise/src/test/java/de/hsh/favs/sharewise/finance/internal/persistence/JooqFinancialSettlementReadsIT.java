@@ -12,21 +12,21 @@ import de.hsh.favs.sharewise.finance.internal.history.ChangeKind;
 import de.hsh.favs.sharewise.finance.internal.history.SettlementVersion;
 import de.hsh.favs.sharewise.finance.internal.query.ActorReference;
 import de.hsh.favs.sharewise.finance.internal.query.ChangeMetadata;
-import de.hsh.favs.sharewise.finance.internal.query.FinancialReadStore;
 import de.hsh.favs.sharewise.finance.internal.query.FinancialSnapshot;
 import de.hsh.favs.sharewise.finance.internal.query.FinancialView;
 import de.hsh.favs.sharewise.finance.internal.query.RevisionBound;
 import de.hsh.favs.sharewise.finance.internal.query.SettlementDetail;
 import de.hsh.favs.sharewise.finance.internal.query.SettlementList;
 import de.hsh.favs.sharewise.finance.internal.query.SettlementPayload;
+import de.hsh.favs.sharewise.finance.internal.query.SettlementReader;
 import de.hsh.favs.sharewise.finance.internal.query.SettlementSummary;
 import de.hsh.favs.sharewise.finance.internal.query.SnapshotRead;
 import de.hsh.favs.sharewise.shared.infra.persistence.jooq.JooqAccess;
 import de.hsh.favs.sharewise.shared.infra.transactions.TransactionOutcome;
 import de.hsh.favs.sharewise.shared.infra.transactions.Transactions;
 import de.hsh.favs.sharewise.testsupport.integration.IntegrationTestBase;
-import de.hsh.favs.sharewise.testsupport.postgres.JooqStatementCapture;
 import de.hsh.favs.sharewise.testsupport.postgres.JooqStatementCapture.Captured;
+import de.hsh.favs.sharewise.testsupport.postgres.JooqStatementCapture;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -53,7 +53,7 @@ class JooqFinancialSettlementReadsIT extends IntegrationTestBase {
         SettlementVersion other = version(group, UUID.randomUUID(), 2, 20);
         SettlementVersion corrected = first.correctedAt(new FinancialRevision(4), new ExpenseAmount(75));
         SettlementVersion removed = corrected.tombstoneAt(new FinancialRevision(5));
-        runServiceTest(FinancialReadStore.class, (unused, scope) -> {
+        runServiceTest(SettlementReader.class, (unused, scope) -> {
             scope.seed(connection -> {
                 FinanceTestFixture.seedRoot(connection, group, FinancialGroupState.CLOSED, 5);
                 FinanceTestFixture.seedRoot(connection, elsewhere, FinancialGroupState.OPEN, 1);
@@ -70,7 +70,7 @@ class JooqFinancialSettlementReadsIT extends IntegrationTestBase {
             });
             JooqStatementCapture capture = new JooqStatementCapture();
             JooqAccess access = scope.resolve(JooqAccess.class);
-            FinancialReadStore reads = new JooqFinancialReadStore(() -> access.dsl().configuration()
+            SettlementReader reads = new JooqSettlementReader(() -> access.dsl().configuration()
                     .deriveAppending(new DefaultExecuteListenerProvider(capture)).dsl());
             scope.resolve(Transactions.class).execute(() -> {
                 SettlementSummary v1 = summary(first, SENDER, AT);

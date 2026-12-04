@@ -15,7 +15,7 @@ import de.hsh.favs.sharewise.finance.internal.history.ChangeKind;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseChange;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
 import de.hsh.favs.sharewise.finance.internal.history.FinancialChange;
-import de.hsh.favs.sharewise.finance.internal.history.FinancialHistoryStore;
+import de.hsh.favs.sharewise.finance.internal.history.FinancialLedgerStore;
 import de.hsh.favs.sharewise.finance.internal.history.MonetaryChange;
 import de.hsh.favs.sharewise.finance.internal.history.SettlementChange;
 import de.hsh.favs.sharewise.finance.internal.history.SettlementVersion;
@@ -31,22 +31,22 @@ import java.util.UUID;
 import org.jooq.DSLContext;
 import org.jooq.Field;
 import org.jooq.InsertValuesStep5;
-import org.jooq.Record3;
 import org.jooq.Record2;
+import org.jooq.Record3;
 import org.jooq.Table;
 import org.jooq.impl.DSL;
 import org.springframework.context.annotation.Scope;
 import org.springframework.stereotype.Repository;
 
 /**
- * jOOQ adapter of {@link FinancialHistoryStore}. As a {@code @Repository}, its argument and state
+ * jOOQ adapter of {@link FinancialLedgerStore}. As a {@code @Repository}, its argument and state
  * exceptions reach callers translated by Spring as {@code InvalidDataAccessApiUsageException}; the
  * port documents the caller-visible contract. Statements run in the caller's segment and are
  * never committed here.
  */
 @Repository
 @Scope("operation")
-class JooqFinancialHistoryStore implements FinancialHistoryStore {
+class JooqFinancialLedgerStore implements FinancialLedgerStore {
 
     /**
      * Allocation rows per insert statement. Five bind values per row keep each statement well below
@@ -56,7 +56,7 @@ class JooqFinancialHistoryStore implements FinancialHistoryStore {
 
     private final JooqAccess database;
 
-    JooqFinancialHistoryStore(JooqAccess database) {
+    JooqFinancialLedgerStore(JooqAccess database) {
         this.database = database;
     }
 

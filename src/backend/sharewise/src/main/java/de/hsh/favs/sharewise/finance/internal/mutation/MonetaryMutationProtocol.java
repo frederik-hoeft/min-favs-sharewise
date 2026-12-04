@@ -3,7 +3,7 @@ package de.hsh.favs.sharewise.finance.internal.mutation;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroup;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupStore;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
-import de.hsh.favs.sharewise.finance.internal.history.FinancialHistoryStore;
+import de.hsh.favs.sharewise.finance.internal.history.FinancialLedgerStore;
 import de.hsh.favs.sharewise.finance.internal.history.MonetaryChange;
 import de.hsh.favs.sharewise.groups.GroupAuthorizationContext;
 import de.hsh.favs.sharewise.groups.GroupAuthorizationFailure;
@@ -31,10 +31,10 @@ public class MonetaryMutationProtocol {
     private final GroupAuthorizationContext authorization;
     private final Transactions transactions;
     private final FinancialGroupStore groups;
-    private final FinancialHistoryStore history;
+    private final FinancialLedgerStore history;
 
     public MonetaryMutationProtocol(IdentityContext identity, GroupAuthorizationContext authorization,
-            Transactions transactions, FinancialGroupStore groups, FinancialHistoryStore history) {
+            Transactions transactions, FinancialGroupStore groups, FinancialLedgerStore history) {
         this.identity = Objects.requireNonNull(identity, "identity");
         this.authorization = Objects.requireNonNull(authorization, "authorization");
         this.transactions = Objects.requireNonNull(transactions, "transactions");

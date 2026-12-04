@@ -1,9 +1,9 @@
 package de.hsh.favs.sharewise.finance.internal.persistence;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import de.hsh.favs.sharewise.finance.internal.accounting.ExpenseAmount;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroup;
@@ -19,9 +19,9 @@ import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.jooq.SQLDialect;
+import org.jooq.exception.DataAccessException;
 import org.jooq.impl.DSL;
 import org.jooq.tools.jdbc.MockConnection;
-import org.jooq.exception.DataAccessException;
 import org.junit.jupiter.api.Test;
 
 /** Offline SQL rendering check; real multiset mapping and snapshot behavior belong to PostgreSQL E2E. */
@@ -35,7 +35,7 @@ class JooqFinancialHistoryQueryTests {
             statements.add(context.sql());
             throw captureOnly;
         })) {
-            JooqFinancialHistoryStore store = new JooqFinancialHistoryStore(
+            JooqFinancialLedgerStore store = new JooqFinancialLedgerStore(
                     () -> DSL.using(connection, SQLDialect.POSTGRES));
             DataAccessException failure = assertThrows(DataAccessException.class, () ->
                     store.latestExpenseVersion(UUID.randomUUID(), UUID.randomUUID()));
@@ -66,7 +66,7 @@ class JooqFinancialHistoryQueryTests {
             statements.add(context.sql());
             throw new SQLException("Stop before execution", "57014");
         })) {
-            JooqFinancialHistoryStore store = new JooqFinancialHistoryStore(
+            JooqFinancialLedgerStore store = new JooqFinancialLedgerStore(
                     () -> DSL.using(connection, SQLDialect.POSTGRES));
             assertThrows(DataAccessException.class, () -> store.append(new FinancialGroup(group,
                     FinancialGroupState.OPEN, revision), sender, new SettlementChange(version, ChangeKind.CREATE)));

@@ -5,9 +5,9 @@ import de.hsh.favs.sharewise.finance.internal.actor.MembershipState;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupState;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
-import de.hsh.favs.sharewise.finance.internal.history.FinancialHistoryStore;
-import de.hsh.favs.sharewise.finance.internal.mutation.MonetaryFailure;
+import de.hsh.favs.sharewise.finance.internal.history.FinancialLedgerStore;
 import de.hsh.favs.sharewise.finance.internal.mutation.ActorEligibility;
+import de.hsh.favs.sharewise.finance.internal.mutation.MonetaryFailure;
 import de.hsh.favs.sharewise.finance.internal.mutation.MonetaryMutationProtocol.LockedGroup;
 import de.hsh.favs.sharewise.shared.result.Result;
 import java.util.HashSet;
@@ -25,9 +25,9 @@ import org.springframework.stereotype.Component;
 class ExpenseMutationRules {
 
     private final FinancialActorStore actors;
-    private final FinancialHistoryStore history;
+    private final FinancialLedgerStore history;
 
-    ExpenseMutationRules(FinancialActorStore actors, FinancialHistoryStore history) {
+    ExpenseMutationRules(FinancialActorStore actors, FinancialLedgerStore history) {
         this.actors = Objects.requireNonNull(actors, "actors");
         this.history = Objects.requireNonNull(history, "history");
     }

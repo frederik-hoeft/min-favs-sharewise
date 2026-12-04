@@ -96,9 +96,9 @@ class RecordingFinanceStoresTests {
         stores.seedActor(new FinancialActor(GROUP, USER, MembershipState.ACTIVE, 1));
         stores.seedActor(new FinancialActor(GROUP, removed, MembershipState.REMOVED, 2));
 
-        assertThrows(IllegalStateException.class, () -> stores.reads().currentActors(GROUP));
+        assertThrows(IllegalStateException.class, () -> stores.actorReader().currentActors(GROUP));
         SnapshotRead<List<ActorReference>> read = stores.transactions().execute(() ->
-                TransactionOutcome.abstain(stores.reads().currentActors(GROUP)));
+                TransactionOutcome.abstain(stores.actorReader().currentActors(GROUP)));
 
         assertEquals(Optional.of(closed), read.root().group());
         assertEquals(Optional.of(new FinancialView<>(
@@ -106,9 +106,9 @@ class RecordingFinanceStoresTests {
                 List.of(new ActorReference(removed, MembershipState.REMOVED),
                         new ActorReference(USER, MembershipState.ACTIVE)))), read.resolved());
         assertEquals(Optional.empty(), stores.transactions().execute(() ->
-                TransactionOutcome.abstain(stores.reads().currentActors(provisioning))).resolved());
+                TransactionOutcome.abstain(stores.actorReader().currentActors(provisioning))).resolved());
         assertEquals(Optional.empty(), stores.transactions().execute(() -> TransactionOutcome.abstain(
-                stores.reads().currentActors(UUID.randomUUID()))).root().group());
+                stores.actorReader().currentActors(UUID.randomUUID()))).root().group());
     }
 
     @Test
@@ -122,23 +122,23 @@ class RecordingFinanceStoresTests {
         stores.seedVersion(version(other, new FinancialRevision(2)), ChangeKind.CREATE);
         stores.seedVersion(created.tombstoneAt(new FinancialRevision(3)), ChangeKind.DELETE);
 
-        assertThrows(IllegalStateException.class, () -> stores.reads().expenses(GROUP, RevisionBound.current(), USER));
-        SnapshotRead<ExpenseList> atTwo = read(() -> stores.reads().expenses(GROUP, at(2), USER));
+        assertThrows(IllegalStateException.class, () -> stores.expenseReader().expenses(GROUP, RevisionBound.current(), USER));
+        SnapshotRead<ExpenseList> atTwo = read(() -> stores.expenseReader().expenses(GROUP, at(2), USER));
         assertEquals(List.of(new FinancialRevision(2), new FinancialRevision(1)), atTwo.resolved().orElseThrow()
                 .projection().items().stream().map(item -> item.change().revision()).toList());
         assertEquals(List.of(new ActorReference(USER, MembershipState.ACTIVE)),
                 atTwo.resolved().orElseThrow().projection().actors());
         assertEquals(new FinancialRevision(2), atTwo.resolved().orElseThrow().snapshot().revision());
 
-        ExpenseDetail detail = read(() -> stores.reads().expense(GROUP, key, at(1), USER)).resolved().orElseThrow()
+        ExpenseDetail detail = read(() -> stores.expenseReader().expense(GROUP, key, at(1), USER)).resolved().orElseThrow()
                 .projection().orElseThrow();
         assertEquals(new ChangeMetadata(USER, new FinancialRevision(1), RecordingFinanceStores.RECORDED_AT),
                 detail.expense().change());
         assertEquals(created.shares(), detail.shares());
         // The removal at 3 leaves no effective version, and the earlier live version is not substituted.
-        assertEquals(Optional.empty(), read(() -> stores.reads().expense(GROUP, key, RevisionBound.current(), USER))
+        assertEquals(Optional.empty(), read(() -> stores.expenseReader().expense(GROUP, key, RevisionBound.current(), USER))
                 .resolved().orElseThrow().projection());
-        assertEquals(Optional.empty(), read(() -> stores.reads().expenses(GROUP, at(4), USER)).resolved());
+        assertEquals(Optional.empty(), read(() -> stores.expenseReader().expenses(GROUP, at(4), USER)).resolved());
         assertEquals(List.of("begin", "reads.expenses", "ABSTAIN", "begin", "reads.expense", "ABSTAIN", "begin",
                 "reads.expense", "ABSTAIN", "begin", "reads.expenses", "ABSTAIN"), stores.journal());
     }
@@ -156,19 +156,19 @@ class RecordingFinanceStoresTests {
         stores.seedVersion(version(other, new FinancialRevision(2)), ChangeKind.CREATE);
         stores.seedVersion(created.tombstoneAt(new FinancialRevision(3)), ChangeKind.DELETE);
 
-        Journal journal = read(() -> stores.reads().journal(GROUP, RevisionBound.current())).resolved()
+        Journal journal = read(() -> stores.journalReader().journal(GROUP, RevisionBound.current())).resolved()
                 .orElseThrow().projection();
         assertEquals(List.of(new FinancialRevision(3), new FinancialRevision(2), new FinancialRevision(1)),
                 journal.entries().stream().map(entry -> entry.change().revision()).toList());
         assertEquals(new ExpenseJournalEntry(new ChangeMetadata(USER, new FinancialRevision(3),
                 RecordingFinanceStores.RECORDED_AT), ChangeKind.DELETE, new ExpenseJournalEntry.Payload(key, "Pizza",
                 USER, new ExpenseAmount(10))), journal.entries().getFirst());
-        assertEquals(List.of(new FinancialRevision(1)), read(() -> stores.reads().expenseHistory(GROUP, key, at(2)))
+        assertEquals(List.of(new FinancialRevision(1)), read(() -> stores.journalReader().expenseHistory(GROUP, key, at(2)))
                 .resolved().orElseThrow().projection().entries().stream().map(entry -> entry.change().revision())
                 .toList());
-        assertEquals(List.of(), read(() -> stores.reads().expenseHistory(GROUP, UUID.randomUUID(),
+        assertEquals(List.of(), read(() -> stores.journalReader().expenseHistory(GROUP, UUID.randomUUID(),
                 RevisionBound.current())).resolved().orElseThrow().projection().entries());
-        assertThrows(IllegalStateException.class, () -> read(() -> stores.reads().journal(gap, RevisionBound.current())));
+        assertThrows(IllegalStateException.class, () -> read(() -> stores.journalReader().journal(gap, RevisionBound.current())));
     }
 
     private <T> T read(Supplier<T> read) {

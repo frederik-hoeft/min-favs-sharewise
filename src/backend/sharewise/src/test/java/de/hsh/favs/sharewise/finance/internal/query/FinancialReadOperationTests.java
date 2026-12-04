@@ -13,8 +13,8 @@ import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupState;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
 import de.hsh.favs.sharewise.finance.internal.history.ChangeKind;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
-import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
 import de.hsh.favs.sharewise.finance.internal.history.SettlementVersion;
+import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
 import de.hsh.favs.sharewise.finance.internal.testing.RecordingFinanceStores;
 import de.hsh.favs.sharewise.finance.internal.testing.TestCaller;
 import de.hsh.favs.sharewise.groups.GroupAuthorizationFailure;
@@ -126,7 +126,7 @@ class FinancialReadOperationTests {
         // Evidence that admits a member, paired with an identity context that has no caller.
         ExpenseReadService service = new ExpenseReadService(new FinancialReadProtocol(
                 TestCaller.anonymous().identity(), TestCaller.member(CALLER, GROUP).authorization(),
-                stores.transactions()), stores.reads());
+                stores.transactions()), stores.expenseReader(), stores.journalReader());
 
         assertThrows(UnauthenticatedCallerException.class, () ->
                 service.list(new GroupReadQuery(GROUP, RevisionBound.current())));
@@ -222,8 +222,8 @@ class FinancialReadOperationTests {
     private Services services(TestCaller caller) {
         FinancialReadProtocol protocol = new FinancialReadProtocol(caller.identity(), caller.authorization(),
                 stores.transactions());
-        return new Services(new ExpenseReadService(protocol, stores.reads()),
-                new GroupFinanceReadService(protocol, stores.reads()), new SettlementReadService(protocol, stores.reads()));
+        return new Services(new ExpenseReadService(protocol, stores.expenseReader(), stores.journalReader()),
+                new GroupFinanceReadService(protocol, stores.actorReader(), stores.journalReader()), new SettlementReadService(protocol, stores.settlementReader(), stores.journalReader()));
     }
 
     private static <T> T success(Result<T, FinancialReadFailure> result) {

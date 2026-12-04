@@ -5,15 +5,15 @@ import de.hsh.favs.sharewise.finance.internal.actor.MembershipState;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupState;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
 import de.hsh.favs.sharewise.finance.internal.history.ChangeKind;
-import de.hsh.favs.sharewise.finance.internal.history.FinancialHistoryStore;
+import de.hsh.favs.sharewise.finance.internal.history.FinancialLedgerStore;
 import de.hsh.favs.sharewise.finance.internal.history.SettlementChange;
 import de.hsh.favs.sharewise.finance.internal.history.SettlementVersion;
 import de.hsh.favs.sharewise.finance.internal.mutation.ActorEligibility;
 import de.hsh.favs.sharewise.finance.internal.mutation.CommittedMutation;
 import de.hsh.favs.sharewise.finance.internal.mutation.MonetaryFailure;
-import de.hsh.favs.sharewise.finance.internal.mutation.MonetaryMutationProtocol;
 import de.hsh.favs.sharewise.finance.internal.mutation.MonetaryMutationProtocol.LockedGroup;
 import de.hsh.favs.sharewise.finance.internal.mutation.MonetaryMutationProtocol.PendingChange;
+import de.hsh.favs.sharewise.finance.internal.mutation.MonetaryMutationProtocol;
 import de.hsh.favs.sharewise.shared.infra.identifiers.UuidV7Generator;
 import de.hsh.favs.sharewise.shared.result.Result;
 import java.util.HashSet;
@@ -31,11 +31,11 @@ import org.springframework.stereotype.Component;
 public class SettlementMutationService {
     private final MonetaryMutationProtocol protocol;
     private final FinancialActorStore actors;
-    private final FinancialHistoryStore history;
+    private final FinancialLedgerStore history;
     private final UuidV7Generator keys;
 
     public SettlementMutationService(MonetaryMutationProtocol protocol, FinancialActorStore actors,
-            FinancialHistoryStore history, UuidV7Generator keys) {
+            FinancialLedgerStore history, UuidV7Generator keys) {
         this.protocol = Objects.requireNonNull(protocol, "protocol");
         this.actors = Objects.requireNonNull(actors, "actors");
         this.history = Objects.requireNonNull(history, "history");

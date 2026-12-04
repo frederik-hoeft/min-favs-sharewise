@@ -20,10 +20,10 @@ import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupStore;
 import de.hsh.favs.sharewise.finance.internal.history.ChangeKind;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseChange;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
-import de.hsh.favs.sharewise.finance.internal.history.FinancialHistoryStore;
-import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
+import de.hsh.favs.sharewise.finance.internal.history.FinancialLedgerStore;
 import de.hsh.favs.sharewise.finance.internal.history.SettlementChange;
 import de.hsh.favs.sharewise.finance.internal.history.SettlementVersion;
+import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.ChangeSubject;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.GroupState;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.ChangeRecordsRecord;
@@ -37,8 +37,8 @@ import de.hsh.favs.sharewise.testsupport.e2e.E2ETestBase;
 import de.hsh.favs.sharewise.testsupport.execution.TestCallbacks;
 import de.hsh.favs.sharewise.testsupport.integration.IntegrationTestContext;
 import de.hsh.favs.sharewise.testsupport.operation.OperationTestHarness;
-import de.hsh.favs.sharewise.testsupport.postgres.JooqStatementCapture;
 import de.hsh.favs.sharewise.testsupport.postgres.JooqStatementCapture.Captured;
+import de.hsh.favs.sharewise.testsupport.postgres.JooqStatementCapture;
 import de.hsh.favs.sharewise.testsupport.postgres.ProductionEntityScanConfiguration;
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -63,7 +63,7 @@ import org.springframework.dao.InvalidDataAccessApiUsageException;
  * store never commits on its own.
  */
 @Tag("e2e")
-class JooqFinancialHistoryStoreE2E extends E2ETestBase {
+class JooqFinancialLedgerStoreE2E extends E2ETestBase {
 
     private static final UuidV7Generator IDENTIFIERS = new UuidV7Generator(Clock.systemUTC());
 
@@ -73,7 +73,7 @@ class JooqFinancialHistoryStoreE2E extends E2ETestBase {
     }
 
     /** The stores of one operation scope, resolved inside the caller-owned segment. */
-    private record Stores(FinancialGroupStore roots, FinancialHistoryStore history, DSLContext db) {
+    private record Stores(FinancialGroupStore roots, FinancialLedgerStore history, DSLContext db) {
     }
 
     @Test
@@ -103,7 +103,7 @@ class JooqFinancialHistoryStoreE2E extends E2ETestBase {
         runTest(fixture -> {
             JooqStatementCapture capture = fixture.context().getBean(JooqStatementCapture.class);
             Seeded group = seed(fixture);
-            int count = JooqFinancialHistoryStore.ALLOCATION_ROWS_PER_STATEMENT + 1;
+            int count = JooqFinancialLedgerStore.ALLOCATION_ROWS_PER_STATEMENT + 1;
             List<UUID> participants = new ArrayList<>();
             IntegrationTestContext.seedCommitted(fixture.database(), connection -> participants.addAll(
                     DSL.using(connection, SQLDialect.POSTGRES).fetch("""
@@ -516,7 +516,7 @@ class JooqFinancialHistoryStoreE2E extends E2ETestBase {
                     DSLContext db = scope.resolve(JooqAccess.class).dsl();
                     db.execute("set local statement_timeout = '15s'");
                     return callback.apply(new Stores(scope.resolve(FinancialGroupStore.class),
-                            scope.resolve(FinancialHistoryStore.class), db), db);
+                            scope.resolve(FinancialLedgerStore.class), db), db);
                 }));
     }
 

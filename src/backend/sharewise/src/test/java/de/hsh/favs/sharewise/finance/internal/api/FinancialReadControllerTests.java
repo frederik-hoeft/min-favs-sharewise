@@ -18,17 +18,20 @@ import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupStore;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
 import de.hsh.favs.sharewise.finance.internal.history.ChangeKind;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
-import de.hsh.favs.sharewise.finance.internal.history.FinancialHistoryStore;
-import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
+import de.hsh.favs.sharewise.finance.internal.history.FinancialLedgerStore;
 import de.hsh.favs.sharewise.finance.internal.history.SettlementVersion;
+import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
 import de.hsh.favs.sharewise.finance.internal.query.ChangeMetadata;
 import de.hsh.favs.sharewise.finance.internal.query.ExpenseJournalEntry;
-import de.hsh.favs.sharewise.finance.internal.query.FinancialReadStore;
+import de.hsh.favs.sharewise.finance.internal.query.ExpenseReader;
+import de.hsh.favs.sharewise.finance.internal.query.FinancialActorReader;
 import de.hsh.favs.sharewise.finance.internal.query.FinancialSnapshot;
 import de.hsh.favs.sharewise.finance.internal.query.FinancialView;
 import de.hsh.favs.sharewise.finance.internal.query.GroupJournalEntry;
 import de.hsh.favs.sharewise.finance.internal.query.Journal;
 import de.hsh.favs.sharewise.finance.internal.query.JournalEntry;
+import de.hsh.favs.sharewise.finance.internal.query.JournalReader;
+import de.hsh.favs.sharewise.finance.internal.query.SettlementReader;
 import de.hsh.favs.sharewise.finance.internal.testing.RecordingFinanceStores;
 import de.hsh.favs.sharewise.groups.GroupRole;
 import de.hsh.favs.sharewise.shared.infra.health.ReadinessIndicator;
@@ -434,8 +437,23 @@ class FinancialReadControllerTests {
         }
 
         @Bean @Primary @Scope("operation")
-        FinancialReadStore recordingReadStore() {
-            return STORES.get().reads();
+        FinancialActorReader recordingFinancialActorReader() {
+            return STORES.get().actorReader();
+        }
+
+        @Bean @Primary @Scope("operation")
+        ExpenseReader recordingExpenseReader() {
+            return STORES.get().expenseReader();
+        }
+
+        @Bean @Primary @Scope("operation")
+        SettlementReader recordingSettlementReader() {
+            return STORES.get().settlementReader();
+        }
+
+        @Bean @Primary @Scope("operation")
+        JournalReader recordingJournalReader() {
+            return STORES.get().journalReader();
         }
 
         // The mutation routes, whose membership challenge the read routes share.
@@ -450,7 +468,7 @@ class FinancialReadControllerTests {
         }
 
         @Bean @Primary @Scope("operation")
-        FinancialHistoryStore recordingHistoryStore() {
+        FinancialLedgerStore recordingHistoryStore() {
             return STORES.get().history();
         }
     }

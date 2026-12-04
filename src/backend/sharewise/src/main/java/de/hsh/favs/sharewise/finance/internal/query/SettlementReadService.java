@@ -14,11 +14,13 @@ import org.springframework.stereotype.Component;
 public class SettlementReadService {
 
     private final FinancialReadProtocol protocol;
-    private final FinancialReadStore reads;
+    private final SettlementReader reads;
+    private final JournalReader journal;
 
-    SettlementReadService(FinancialReadProtocol protocol, FinancialReadStore reads) {
+    SettlementReadService(FinancialReadProtocol protocol, SettlementReader reads, JournalReader journal) {
         this.protocol = Objects.requireNonNull(protocol, "protocol");
         this.reads = Objects.requireNonNull(reads, "reads");
+        this.journal = Objects.requireNonNull(journal, "journal");
     }
 
     /** Every effective Settlement at the bound, newest change first, with the actors they refer to. */
@@ -42,7 +44,7 @@ public class SettlementReadService {
     /** Journal entries of this report at the bound, including the complete deletion version. */
     public Result<FinancialView<Journal>, FinancialReadFailure> history(SettlementReadQuery query) {
         Objects.requireNonNull(query, "query");
-        return protocol.read(query.groupId(), caller -> reads.settlementHistory(query.groupId(), query.settlementKey(),
+        return protocol.read(query.groupId(), caller -> journal.settlementHistory(query.groupId(), query.settlementKey(),
                 query.bound()), journal -> journal.entries().isEmpty()
                         ? Result.err(new FinancialReadFailure.SettlementNotFound())
                         : Result.ok(journal));

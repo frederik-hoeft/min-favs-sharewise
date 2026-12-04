@@ -19,7 +19,7 @@ import de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.Change
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.GroupState;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.SplitStrategy;
 import de.hsh.favs.sharewise.finance.internal.query.ActorReference;
-import de.hsh.favs.sharewise.finance.internal.query.FinancialReadStore;
+import de.hsh.favs.sharewise.finance.internal.query.FinancialActorReader;
 import de.hsh.favs.sharewise.finance.internal.query.FinancialSnapshot;
 import de.hsh.favs.sharewise.finance.internal.query.FinancialView;
 import de.hsh.favs.sharewise.finance.internal.query.RevisionBound;
@@ -29,8 +29,8 @@ import de.hsh.favs.sharewise.shared.infra.transactions.TransactionOutcome;
 import de.hsh.favs.sharewise.shared.infra.transactions.Transactions;
 import de.hsh.favs.sharewise.testsupport.integration.IntegrationTestBase;
 import de.hsh.favs.sharewise.testsupport.integration.IntegrationTestScope;
-import de.hsh.favs.sharewise.testsupport.postgres.JooqStatementCapture;
 import de.hsh.favs.sharewise.testsupport.postgres.JooqStatementCapture.Captured;
+import de.hsh.favs.sharewise.testsupport.postgres.JooqStatementCapture;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -47,7 +47,7 @@ import org.springframework.dao.InvalidDataAccessApiUsageException;
 
 /** Read snapshots and the current actor list on PostgreSQL, within one rollback-only segment. */
 @Tag("integration")
-class JooqFinancialReadStoreIT extends IntegrationTestBase {
+class JooqFinancialActorReaderIT extends IntegrationTestBase {
 
     /** Canonical lexical order puts {@code 1…} first; Java's signed {@code UUID.compareTo} puts {@code 8…} first. */
     private static final UUID LOW = UUID.fromString("10000000-0000-4000-8000-000000000001");
@@ -55,7 +55,7 @@ class JooqFinancialReadStoreIT extends IntegrationTestBase {
 
     @Test
     void currentActorsListsEveryRetainedActorOfTheGroupInCanonicalOrder() {
-        runServiceTest(FinancialReadStore.class, (reads, scope) -> inSegment(scope, db -> {
+        runServiceTest(FinancialActorReader.class, (reads, scope) -> inSegment(scope, db -> {
             UUID group = seedRoot(db, GroupState.open, 0);
             UUID other = seedRoot(db, GroupState.open, 0);
             UUID removed = UUID.randomUUID();
@@ -85,7 +85,7 @@ class JooqFinancialReadStoreIT extends IntegrationTestBase {
 
     @Test
     void anActivatedGroupWithoutActorsIsAnEmptyResolution() {
-        runServiceTest(FinancialReadStore.class, (reads, scope) -> inSegment(scope, db -> {
+        runServiceTest(FinancialActorReader.class, (reads, scope) -> inSegment(scope, db -> {
             UUID group = seedRoot(db, GroupState.open, 0);
             assertEquals(List.of(), reads.currentActors(group).resolved().orElseThrow().projection());
         }));
@@ -93,7 +93,7 @@ class JooqFinancialReadStoreIT extends IntegrationTestBase {
 
     @Test
     void missingAndProvisioningRootsAreReportedWithoutAResolution() {
-        runServiceTest(FinancialReadStore.class, (reads, scope) -> inSegment(scope, db -> {
+        runServiceTest(FinancialActorReader.class, (reads, scope) -> inSegment(scope, db -> {
             UUID provisioning = seedRoot(db, GroupState.provisioning, 0);
             seedActor(db, provisioning, UUID.randomUUID(), false);
 
@@ -110,7 +110,7 @@ class JooqFinancialReadStoreIT extends IntegrationTestBase {
 
     @Test
     void theCurrentLifecycleIsDerivedFromTheJournalAndEqualsTheRootState() {
-        runServiceTest(FinancialReadStore.class, (reads, scope) -> inSegment(scope, db -> {
+        runServiceTest(FinancialActorReader.class, (reads, scope) -> inSegment(scope, db -> {
             UUID group = seedRoot(db, GroupState.closed, 2);
             UUID actor = seedActor(db, group, UUID.randomUUID(), false);
             seedExpense(db, group, 1, actor);
@@ -174,7 +174,7 @@ class JooqFinancialReadStoreIT extends IntegrationTestBase {
     void everyReadIsOneStatement() {
         runIntegrationTest(scope -> inSegment(scope, db -> {
             JooqStatementCapture capture = new JooqStatementCapture();
-            FinancialReadStore reads = capturedBy(capture, scope);
+            FinancialActorReader reads = capturedBy(capture, scope);
             UUID ready = seedRoot(db, GroupState.open, 0);
             UUID provisioning = seedRoot(db, GroupState.provisioning, 0);
             for (int index = 0; index < 50; index++) {
@@ -197,7 +197,7 @@ class JooqFinancialReadStoreIT extends IntegrationTestBase {
 
     @Test
     void rejectsNullArgumentsAndRequiresAnActiveSegment() {
-        runServiceTest(FinancialReadStore.class, (reads, scope) -> {
+        runServiceTest(FinancialActorReader.class, (reads, scope) -> {
             InvalidDataAccessApiUsageException failure = assertThrows(InvalidDataAccessApiUsageException.class,
                     () -> reads.currentActors(UUID.randomUUID()));
             assertTrue(failure.getCause() instanceof IllegalStateException, () -> String.valueOf(failure.getCause()));
@@ -218,9 +218,9 @@ class JooqFinancialReadStoreIT extends IntegrationTestBase {
     }
 
     /** The production adapter on the segment's own connection, additionally observed by the capture. */
-    private static FinancialReadStore capturedBy(JooqStatementCapture capture, IntegrationTestScope scope) {
+    private static FinancialActorReader capturedBy(JooqStatementCapture capture, IntegrationTestScope scope) {
         JooqAccess access = scope.resolve(JooqAccess.class);
-        return new JooqFinancialReadStore(() -> access.dsl().configuration()
+        return new JooqFinancialActorReader(() -> access.dsl().configuration()
                 .deriveAppending(new DefaultExecuteListenerProvider(capture)).dsl());
     }
 

@@ -17,17 +17,19 @@ import org.springframework.stereotype.Component;
 public class GroupFinanceReadService {
 
     private final FinancialReadProtocol protocol;
-    private final FinancialReadStore reads;
+    private final FinancialActorReader reads;
+    private final JournalReader journal;
 
-    GroupFinanceReadService(FinancialReadProtocol protocol, FinancialReadStore reads) {
+    GroupFinanceReadService(FinancialReadProtocol protocol, FinancialActorReader reads, JournalReader journal) {
         this.protocol = Objects.requireNonNull(protocol, "protocol");
         this.reads = Objects.requireNonNull(reads, "reads");
+        this.journal = Objects.requireNonNull(journal, "journal");
     }
 
     /** Every journal entry from the resolved revision down to one, newest first. */
     public Result<FinancialView<Journal>, FinancialReadFailure> journal(GroupReadQuery query) {
         Objects.requireNonNull(query, "query");
-        return protocol.read(query.groupId(), caller -> reads.journal(query.groupId(), query.bound()), Result::ok);
+        return protocol.read(query.groupId(), caller -> journal.journal(query.groupId(), query.bound()), Result::ok);
     }
 
     /**

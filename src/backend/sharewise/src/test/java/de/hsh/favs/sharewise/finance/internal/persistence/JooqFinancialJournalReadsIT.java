@@ -14,27 +14,27 @@ import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupState;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
 import de.hsh.favs.sharewise.finance.internal.history.ChangeKind;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
-import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
 import de.hsh.favs.sharewise.finance.internal.history.SettlementVersion;
+import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
 import de.hsh.favs.sharewise.finance.internal.query.ChangeMetadata;
 import de.hsh.favs.sharewise.finance.internal.query.ExpenseJournalEntry;
-import de.hsh.favs.sharewise.finance.internal.query.FinancialReadStore;
 import de.hsh.favs.sharewise.finance.internal.query.FinancialSnapshot;
 import de.hsh.favs.sharewise.finance.internal.query.FinancialView;
 import de.hsh.favs.sharewise.finance.internal.query.GroupJournalEntry;
 import de.hsh.favs.sharewise.finance.internal.query.Journal;
 import de.hsh.favs.sharewise.finance.internal.query.JournalEntry;
+import de.hsh.favs.sharewise.finance.internal.query.JournalReader;
 import de.hsh.favs.sharewise.finance.internal.query.RevisionBound;
-import de.hsh.favs.sharewise.finance.internal.query.SnapshotRead;
 import de.hsh.favs.sharewise.finance.internal.query.SettlementJournalEntry;
 import de.hsh.favs.sharewise.finance.internal.query.SettlementPayload;
+import de.hsh.favs.sharewise.finance.internal.query.SnapshotRead;
 import de.hsh.favs.sharewise.shared.infra.persistence.jooq.JooqAccess;
 import de.hsh.favs.sharewise.shared.infra.transactions.TransactionOutcome;
 import de.hsh.favs.sharewise.shared.infra.transactions.Transactions;
 import de.hsh.favs.sharewise.testsupport.integration.IntegrationTestBase;
 import de.hsh.favs.sharewise.testsupport.integration.IntegrationTestScope;
-import de.hsh.favs.sharewise.testsupport.postgres.JooqStatementCapture;
 import de.hsh.favs.sharewise.testsupport.postgres.JooqStatementCapture.Captured;
+import de.hsh.favs.sharewise.testsupport.postgres.JooqStatementCapture;
 import java.sql.Connection;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -64,7 +64,7 @@ class JooqFinancialJournalReadsIT extends IntegrationTestBase {
     @Test
     void theJournalIsTheCompletePrefixWithExactPayloadsAtEveryBound() {
         History history = new History();
-        runServiceTest(FinancialReadStore.class, (reads, scope) -> {
+        runServiceTest(JournalReader.class, (reads, scope) -> {
             scope.seed(history::seed);
             inSegment(scope, () -> {
                 for (int revision = 0; revision <= History.HEAD; revision++) {
@@ -85,7 +85,7 @@ class JooqFinancialJournalReadsIT extends IntegrationTestBase {
         History history = new History();
         UUID other = UUID.randomUUID();
         UUID foreignKey = UUID.randomUUID();
-        runServiceTest(FinancialReadStore.class, (reads, scope) -> {
+        runServiceTest(JournalReader.class, (reads, scope) -> {
             scope.seed(connection -> {
                 history.seed(connection);
                 FinanceTestFixture.seedRoot(connection, other, FinancialGroupState.OPEN, 1);
@@ -123,7 +123,7 @@ class JooqFinancialJournalReadsIT extends IntegrationTestBase {
     void aJournalWithAGapFailsWhileTheCompletePrefixBelowItIsReadable() {
         UUID group = UUID.randomUUID();
         UUID key = UUID.randomUUID();
-        runServiceTest(FinancialReadStore.class, (reads, scope) -> {
+        runServiceTest(JournalReader.class, (reads, scope) -> {
             scope.seed(connection -> {
                 FinanceTestFixture.seedRoot(connection, group, FinancialGroupState.OPEN, 3);
                 FinanceTestFixture.seedActor(connection, new FinancialActor(group, A, MembershipState.ACTIVE, 1));
@@ -154,7 +154,7 @@ class JooqFinancialJournalReadsIT extends IntegrationTestBase {
             new ExpenseAmount(50), false);
         SettlementVersion corrected = first.correctedAt(new FinancialRevision(5), new ExpenseAmount(75));
         SettlementVersion removed = corrected.tombstoneAt(new FinancialRevision(6));
-        runServiceTest(FinancialReadStore.class, (unused, scope) -> {
+        runServiceTest(JournalReader.class, (unused, scope) -> {
             scope.seed(connection -> {
                 FinanceTestFixture.seedRoot(connection, group, FinancialGroupState.CLOSED, 6);
                 FinanceTestFixture.seedRoot(connection, elsewhere, FinancialGroupState.OPEN, 1);
@@ -174,7 +174,7 @@ class JooqFinancialJournalReadsIT extends IntegrationTestBase {
                     A, B, new ExpenseAmount(99), false), ChangeKind.CREATE, A, recorded);
             });
             JooqStatementCapture capture = new JooqStatementCapture();
-            FinancialReadStore reads = capturedBy(capture, scope);
+            JournalReader reads = capturedBy(capture, scope);
             inSegment(scope, () -> {
                 List<JournalEntry> settlementEntries = List.of(
                     new SettlementJournalEntry(new ChangeMetadata(A, new FinancialRevision(6), recorded.plusSeconds(2).toInstant()),
@@ -210,7 +210,7 @@ class JooqFinancialJournalReadsIT extends IntegrationTestBase {
     @Test
     void anActivatedGroupAtRevisionZeroHasAnEmptyJournal() {
         UUID group = UUID.randomUUID();
-        runServiceTest(FinancialReadStore.class, (reads, scope) -> {
+        runServiceTest(JournalReader.class, (reads, scope) -> {
             scope.seed(connection -> FinanceTestFixture.seedRoot(connection, group, FinancialGroupState.OPEN, 0));
             inSegment(scope, () -> {
                 for (RevisionBound bound : List.of(RevisionBound.current(), at(0))) {
@@ -228,7 +228,7 @@ class JooqFinancialJournalReadsIT extends IntegrationTestBase {
     void missingProvisioningAndExceededReadsHaveNoResolution() {
         UUID provisioning = UUID.randomUUID();
         UUID ready = UUID.randomUUID();
-        runServiceTest(FinancialReadStore.class, (reads, scope) -> {
+        runServiceTest(JournalReader.class, (reads, scope) -> {
             scope.seed(connection -> {
                 FinanceTestFixture.seedRoot(connection, provisioning, FinancialGroupState.PROVISIONING, 0);
                 FinanceTestFixture.seedRoot(connection, ready, FinancialGroupState.OPEN, 0);
@@ -262,7 +262,7 @@ class JooqFinancialJournalReadsIT extends IntegrationTestBase {
                 FinanceTestFixture.seedRoot(connection, provisioning, FinancialGroupState.PROVISIONING, 0);
             });
             JooqStatementCapture capture = new JooqStatementCapture();
-            FinancialReadStore reads = capturedBy(capture, scope);
+            JournalReader reads = capturedBy(capture, scope);
             inSegment(scope, () -> {
                 Captured<SnapshotRead<Journal>> current = capture.run(() ->
                         reads.journal(history.group, RevisionBound.current()));
@@ -396,9 +396,9 @@ class JooqFinancialJournalReadsIT extends IntegrationTestBase {
     }
 
     /** The production adapter on the segment's own connection, additionally observed by the capture. */
-    private static FinancialReadStore capturedBy(JooqStatementCapture capture, IntegrationTestScope scope) {
+    private static JournalReader capturedBy(JooqStatementCapture capture, IntegrationTestScope scope) {
         JooqAccess access = scope.resolve(JooqAccess.class);
-        return new JooqFinancialReadStore(() -> access.dsl().configuration()
+        return new JooqJournalReader(() -> access.dsl().configuration()
                 .deriveAppending(new DefaultExecuteListenerProvider(capture)).dsl());
     }
 

@@ -13,7 +13,7 @@ import de.hsh.favs.sharewise.finance.internal.history.ChangeKind;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseChange;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
 import de.hsh.favs.sharewise.finance.internal.history.FinancialChange;
-import de.hsh.favs.sharewise.finance.internal.history.FinancialHistoryStore;
+import de.hsh.favs.sharewise.finance.internal.history.FinancialLedgerStore;
 import de.hsh.favs.sharewise.finance.internal.history.MonetaryChange;
 import de.hsh.favs.sharewise.finance.internal.history.SettlementChange;
 import de.hsh.favs.sharewise.finance.internal.history.SettlementVersion;
@@ -23,19 +23,22 @@ import de.hsh.favs.sharewise.finance.internal.query.ChangeMetadata;
 import de.hsh.favs.sharewise.finance.internal.query.ExpenseDetail;
 import de.hsh.favs.sharewise.finance.internal.query.ExpenseJournalEntry;
 import de.hsh.favs.sharewise.finance.internal.query.ExpenseList;
+import de.hsh.favs.sharewise.finance.internal.query.ExpenseReader;
 import de.hsh.favs.sharewise.finance.internal.query.ExpenseSummary;
-import de.hsh.favs.sharewise.finance.internal.query.FinancialReadStore;
+import de.hsh.favs.sharewise.finance.internal.query.FinancialActorReader;
 import de.hsh.favs.sharewise.finance.internal.query.FinancialSnapshot;
 import de.hsh.favs.sharewise.finance.internal.query.FinancialView;
 import de.hsh.favs.sharewise.finance.internal.query.Journal;
 import de.hsh.favs.sharewise.finance.internal.query.JournalEntry;
+import de.hsh.favs.sharewise.finance.internal.query.JournalReader;
 import de.hsh.favs.sharewise.finance.internal.query.RevisionBound;
-import de.hsh.favs.sharewise.finance.internal.query.SnapshotRead;
 import de.hsh.favs.sharewise.finance.internal.query.SettlementDetail;
 import de.hsh.favs.sharewise.finance.internal.query.SettlementJournalEntry;
 import de.hsh.favs.sharewise.finance.internal.query.SettlementList;
 import de.hsh.favs.sharewise.finance.internal.query.SettlementPayload;
+import de.hsh.favs.sharewise.finance.internal.query.SettlementReader;
 import de.hsh.favs.sharewise.finance.internal.query.SettlementSummary;
+import de.hsh.favs.sharewise.finance.internal.query.SnapshotRead;
 import de.hsh.favs.sharewise.shared.infra.identifiers.UuidComparators;
 import de.hsh.favs.sharewise.shared.infra.transactions.TransactionDecision;
 import de.hsh.favs.sharewise.shared.infra.transactions.TransactionOutcome;
@@ -242,7 +245,7 @@ public final class RecordingFinanceStores {
         }
     };
 
-    private final FinancialHistoryStore history = new FinancialHistoryStore() {
+    private final FinancialLedgerStore history = new FinancialLedgerStore() {
         @Override
         public Optional<ExpenseVersion> latestExpenseVersion(UUID groupId, UUID key) {
             call("history.latestExpenseVersion");
@@ -303,14 +306,16 @@ public final class RecordingFinanceStores {
         }
     }
 
-    private final FinancialReadStore reads = new FinancialReadStore() {
+    private final FinancialActorReader actorReader = new FinancialActorReader() {
         @Override
         public SnapshotRead<List<ActorReference>> currentActors(UUID groupId) {
             call("reads.currentActors");
             Objects.requireNonNull(groupId, "groupId");
             return resolve(groupId, RevisionBound.current(), snapshot -> actorsOf(groupId));
         }
+    };
 
+    private final ExpenseReader expenseReader = new ExpenseReader() {
         @Override
         public SnapshotRead<ExpenseList> expenses(UUID groupId, RevisionBound bound, UUID callerId) {
             call("reads.expenses");
@@ -350,7 +355,9 @@ public final class RecordingFinanceStores {
                                 ActorSets.select(actorsOf(groupId), referenced, callerId));
                     }));
         }
+    };
 
+    private final SettlementReader settlementReader = new SettlementReader() {
         @Override
         public SnapshotRead<SettlementList> settlements(UUID groupId, RevisionBound bound, UUID callerId) {
             call("reads.settlements");
@@ -365,7 +372,9 @@ public final class RecordingFinanceStores {
                 return list.items().stream().findFirst().map(item -> new SettlementDetail(item, list.actors()));
             });
         }
+    };
 
+    private final JournalReader journalReader = new JournalReader() {
         @Override
         public SnapshotRead<Journal> journal(UUID groupId, RevisionBound bound) {
             call("reads.journal");
@@ -405,12 +414,24 @@ public final class RecordingFinanceStores {
         return actorStore;
     }
 
-    public FinancialHistoryStore history() {
+    public FinancialLedgerStore history() {
         return history;
     }
 
-    public FinancialReadStore reads() {
-        return reads;
+    public FinancialActorReader actorReader() {
+        return actorReader;
+    }
+
+    public ExpenseReader expenseReader() {
+        return expenseReader;
+    }
+
+    public SettlementReader settlementReader() {
+        return settlementReader;
+    }
+
+    public JournalReader journalReader() {
+        return journalReader;
     }
 
     /** Calls and segment dispositions in order since construction or the last reset. */
