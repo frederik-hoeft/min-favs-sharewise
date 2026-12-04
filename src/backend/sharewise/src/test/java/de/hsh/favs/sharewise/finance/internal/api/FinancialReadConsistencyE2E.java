@@ -33,6 +33,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -57,10 +58,12 @@ class FinancialReadConsistencyE2E {
         Pattern.compile("\\bfor\\s+(no\\s+key\\s+update|update|key\\s+share|share)\\b");
 
     /**
-     * A response observed by a reader: the caller, its route, status and body, and whether the route's
-     * expense key had been acknowledged as created before the request was sent.
+     * A response observed by a reader: the caller, its route, status and body, whether the route's
+     * expense key had been acknowledged as created before the request was sent, and the highest
+     * revision acknowledged to any writer before it was sent.
      */
-    private record Observation(UUID caller, String path, int status, String body, boolean acknowledged) {
+    private record Observation(UUID caller, String path, int status, String body, boolean acknowledged,
+            long floor) {
     }
 
     /**
@@ -71,7 +74,9 @@ class FinancialReadConsistencyE2E {
      * a key not yet acknowledged, and the detail of a removed expense, may be not found: the history of
      * an acknowledged key stays available, even after its removal (QRY-J05, R05), and a reader confirms
      * each not-found detail of an acknowledged key by the removal in its history (QRY-E03). Each writer
-     * also reads its own expense after each acknowledgment (read-after-write under concurrent commits).
+     * also reads its own expense after each acknowledgment, and every successful read of all five routes
+     * reports at least the highest revision acknowledged before it was sent (read-after-write under
+     * concurrent commits, QRY-R05).
      */
     @Test
     void concurrentReadersObserveOnlyCompleteCommittedSnapshots() throws Exception {
@@ -82,6 +87,7 @@ class FinancialReadConsistencyE2E {
                 evidence.put(member, server.acquire(member, group));
             }
             List<String> keys = new CopyOnWriteArrayList<>();
+            AtomicLong acknowledgedRevision = new AtomicLong();
             AtomicBoolean writing = new AtomicBoolean(true);
             List<Observation> observations = new ArrayList<>();
             try (ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor()) {
@@ -89,12 +95,12 @@ class FinancialReadConsistencyE2E {
                 for (int reader = 0; reader < READERS; reader++) {
                     UUID caller = MEMBERS.get(reader % MEMBERS.size());
                     readers.add(workers.submit(() -> read(server, group, caller, evidence.get(caller), keys,
-                        writing)));
+                        acknowledgedRevision, writing)));
                 }
                 List<Future<?>> writers = new ArrayList<>();
                 for (UUID writer : MEMBERS) {
                     writers.add(workers.submit(() -> {
-                        write(server, group, writer, evidence.get(writer), keys);
+                        write(server, group, writer, evidence.get(writer), keys, acknowledgedRevision);
                         return null;
                     }));
                 }
@@ -127,6 +133,8 @@ class FinancialReadConsistencyE2E {
                 assertEquals(200, observation.status(), observation.path() + ": " + observation.body());
                 JsonNode body = JSON.readTree(observation.body());
                 long revision = revision(body.get("revision"));
+                assertTrue(revision >= observation.floor(), observation.path() + " at " + revision
+                    + " misses the acknowledged revision " + observation.floor());
                 assertConsistent(observation.path(), body, revision);
                 if (observation.path().endsWith("/expenses")) {
                     listRevisions.add(revision);
@@ -278,15 +286,19 @@ class FinancialReadConsistencyE2E {
         });
     }
 
-    /** Creates, corrects and removes expenses, reading its own expense after each acknowledgment. */
+    /**
+     * Creates, corrects and removes expenses, reading its own expense after each acknowledgment. Each
+     * acknowledged revision raises the shared highest acknowledged revision.
+     */
     private static void write(FinanceHttpFixture.Server server, UUID group, UUID writer, String evidence,
-            List<String> keys) throws Exception {
+            List<String> keys, AtomicLong acknowledgedRevision) throws Exception {
         for (int expense = 0; expense < EXPENSES_PER_WRITER; expense++) {
             HttpResponse<String> created = server.send("POST", expenses(group), writer,
                 input("Dinner " + expense, 1000 + expense, null), evidence);
             assertEquals(201, created.statusCode(), created.body());
             String key = JSON.readTree(created.body()).get("key").asString();
             String revision = JSON.readTree(created.body()).get("revision").asString();
+            acknowledgedRevision.accumulateAndGet(revision(revision), Math::max);
             keys.add(key);
             assertOwnChangeVisible(server, group, writer, evidence, key, revision, "create");
 
@@ -295,12 +307,14 @@ class FinancialReadConsistencyE2E {
                 input("Lunch " + expense, 2000 + expense, revision), evidence);
             assertEquals(200, corrected.statusCode(), corrected.body());
             revision = JSON.readTree(corrected.body()).get("revision").asString();
+            acknowledgedRevision.accumulateAndGet(revision(revision), Math::max);
             assertOwnChangeVisible(server, group, writer, evidence, key, revision, "update");
 
             HttpResponse<String> removed = server.send("DELETE", path + "?expectedRevision=" + revision, writer, null,
                 evidence);
             assertEquals(200, removed.statusCode(), removed.body());
             revision = JSON.readTree(removed.body()).get("revision").asString();
+            acknowledgedRevision.accumulateAndGet(revision(revision), Math::max);
             assertOwnChangeVisible(server, group, writer, evidence, key, revision, "delete");
         }
     }
@@ -326,18 +340,22 @@ class FinancialReadConsistencyE2E {
     /**
      * Reads every route in turn, until the writers stop. The detail and Expense history are those of an
      * acknowledged key, or of an unknown key before the first acknowledgment. A not-found detail of an
-     * acknowledged key must be justified by its removal.
+     * acknowledged key must be justified by its removal. Each request records the highest acknowledged
+     * revision read immediately before it is sent; a later acknowledgment only makes the floor lower
+     * than necessary, never higher.
      */
     private static List<Observation> read(FinanceHttpFixture.Server server, UUID group, UUID caller, String evidence,
-            List<String> keys, AtomicBoolean writing) throws Exception {
+            List<String> keys, AtomicLong acknowledgedRevision, AtomicBoolean writing) throws Exception {
         List<Observation> observed = new ArrayList<>();
         do {
             boolean acknowledged = !keys.isEmpty();
             String key = acknowledged ? keys.get(ThreadLocalRandom.current().nextInt(keys.size()))
                 : UUID.randomUUID().toString();
             for (String path : routes(group, key)) {
+                long floor = acknowledgedRevision.get();
                 HttpResponse<String> response = server.get(path, caller, evidence);
-                observed.add(new Observation(caller, path, response.statusCode(), response.body(), acknowledged));
+                observed.add(new Observation(caller, path, response.statusCode(), response.body(), acknowledged,
+                    floor));
                 if (acknowledged && response.statusCode() == 404 && path.endsWith(key)) {
                     assertRemoved(server, path, caller, evidence);
                 }
@@ -437,7 +455,11 @@ class FinancialReadConsistencyE2E {
     }
 
     private static long revision(JsonNode token) {
-        return Long.parseLong(token.asString(), 16);
+        return revision(token.asString());
+    }
+
+    private static long revision(String token) {
+        return Long.parseLong(token, 16);
     }
 
     private static List<String> keys(JsonNode items) {
