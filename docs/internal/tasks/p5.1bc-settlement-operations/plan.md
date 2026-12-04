@@ -1,0 +1,141 @@
+# P5.1b/c - Implementation plan
+
+**Status:** Proposed for review; no implementation phase authorized yet. Follows the [specification](specification.md) and [AI development workflow](../../../development/ai-development-workflow.md). Both tasks share one branch and one release boundary, with independently reviewable checkpoints.
+
+## Baseline and authorization
+
+The supplied `min-favs-sharewise-main-1204-post-p4.3a.zip` represents upstream revision `8659c6ce2833105abaff47789bc7e206d2becfe1` (ZIP comment). The reconstructed local baseline is `6bd5fbbea328912ce5612d664d2be08e6a926f52`, tree `4a5bdda11d57c0ed650bc72fe3bf246d8fe2df8c`, on `main`; task branch `task/p5.1bc-settlement-operations`. The local Git history is not upstream history. Preserve `main` and verify tree identity when integrating or recovering.
+
+The maintainer requested the autonomous extension during onboarding. Activation remains conditional on approval of the specification and this plan, and explicit recorded authorization of the delegated execution and local patch-publication exception below. No implementation follows merely from approval to write this planning patch.
+
+- [x] Establish supplied baseline with P5.1a and P4.3a present; read `AGENTS.md`, applicable skills, integration contracts and existing provider paths.
+- [x] Verify both selective cache archives, all three supplied toolchain archives and all four dependency descriptors against supplied hashes; use isolated tooling/cache copies.
+- [x] Record available baseline validation (below).
+- [ ] Human approves specification D1-D6, requirements and test design, especially shared mutation/failure boundaries and D3 rejection precedence.
+- [ ] Human approves this plan, autonomous scope and gates, and explicitly authorizes continued local execution from committed and published patches before upstream application (isolated workspace exception). Record approval in this plan or linked workflow artifact before Phase A. Otherwise retain default human-gated workflow and upstream synchronization.
+- [ ] Coordinate with P4.5 on common failure/mapping ownership and direct use of P2.5 capabilities; P5.2 on shared effective selection; P5.4 on exact DTO/error fixtures. No dependency on an unimplemented admission facade, balance provider or lifecycle command. If coordination reveals a shared contract change, stop for review before affected work.
+
+### Baseline evidence and environment
+
+The onboarding run used supplied Java/javac 25.0.5.1+2, Maven 3.10.0, Node 24.23.0 and npm 11.21.3 on Linux x86-64, with no system SDK/cache substitution. Offline Maven `-B -ntp -o -Dmaven.repo.local=$MAVEN_REPO -Punit-tests -DtestParallelism=16 verify` passed (861 tests, packaging and Modulith verification); the earlier clean invocation was interrupted by the execution timeout and verification was rerun. Offline `npm ci --offline --include=optional --no-audit --no-fund` succeeded (448 packages). Frontend sources are unchanged from the earlier baseline; the frontend test rerun on this snapshot was interrupted, not a passing fresh suite. No PostgreSQL or container runtime was available. Real Integration/E2E, jOOQ freshness, deployed smoke, browser acceptance and upstream CI are outstanding. Package resolution is explicitly offline; OS-level network isolation has not independently been enforced.
+
+Use the existing workspace activation script (`tooling/activate.sh`, outside the source tree). If the environment resets, reconstruct from the source ZIP and exact published patches, verify the recorded trees and dependency manifests, and rerun affected baseline checks. Do not recover from summaries or silently overlay a different snapshot.
+
+## Execution and checkpoint protocol
+
+```mermaid
+flowchart TD
+    P[Human specification and plan approval] --> A[A: Shared monetary workflow]
+    A --> B[B: Settlement history persistence]
+    B --> C[C: Settlement mutation operations and API]
+    C --> D[D: Settlement effective-state reads]
+    D --> E[E: Shared journal and history]
+    E --> F[F: Integrated provider verification]
+    F --> G[Human aggregate implementation acceptance]
+    G --> H[H: Authoritative documentation reconciliation]
+    H --> I[Independent review and human final merge gate]
+```
+
+The phases are ordered for a coherent buildable branch. Phases C/D are local implementation checkpoints, not releasable providers: the general journal intentionally remains fail-closed until E. Do not deploy or merge intermediate writes. Autonomous execution, once approved, delegates routine phase closure, not decisions about material scope, behavior, persistence contracts or acceptance. The human may intervene at any checkpoint. At the start of every phase reread the complete [engineering-quality skill](../../../../.agents/skills/engineering-quality/SKILL.md) and applicable instructions; use the [documentation skill](../../../../.agents/skills/documentation/SKILL.md) for documentation. Use explicit Java local types; keep generated sources, tools, caches and unrelated changes out of patches.
+
+Each phase includes its tests, focused available verification, full phase and affected-call-path self-review against the [review checklist](../../../../.agents/skills/engineering-quality/references/review-checklist.md), correction and revalidation. Update this plan with exact commands/results, findings (severity, title, disposition and regression evidence), decisions, limitations and outstanding gates. No known substantive defect or unsatisfied dependency may be carried into dependent work. Distinguish locally agent-verified checkpoints from human acceptance and unexecuted tests. For each phase commit one coherent increment and publish a binary-capable incremental patch with intended commit message, predecessor/resulting Git tree IDs and SHA-256 digest; verify replay in a disposable index/checkout. Maintain an ordered manifest and publish the patch and phase report before continuing, within the active execution turn where supported. No work continues in the background. See the [patch exchange and recovery guide](../../../development/chatgpt-development-workflow.md#autonomous-patch-exchange-and-recovery).
+
+### Verification strategy
+
+From `src/backend/sharewise`, run targeted tests using supplied Maven, `-B -ntp -o "-Dmaven.repo.local=$MAVEN_REPO"`, `-Punit-tests -Dtest=... test` as appropriate, plus `-Punit-tests -DtestParallelism=16 verify` at each substantial checkpoint (clean verification at aggregate acceptance). Compile database-backed tests even when their execution is unavailable. Use source encoding, executable-mode and `git diff --check` checks. Exercise configured parallelism and isolate shared fixtures. Run focused PostgreSQL Integration/E2E when a suitable database becomes available (`-Pintegration-tests -Dit.test=... verify` / `-Pe2e-tests -Dit.test=... verify`); record exact missing service if not available. For frontend contract regressions use offline npm restore, lint, application/test typechecks, Vitest and production/static-export checks as relevant; no frontend implementation anticipated.
+
+Real database verification may be deferred to the explicit aggregate gate because the schema and generated metadata are already supplied and no phase requires a new external artifact. This is a proposed scheduling decision requiring plan approval, not a waiver. If migration, code generation or a missing prerequisite becomes necessary, stop before dependent work, publish the reviewed prerequisite increment and obtain the maintainer's generated artifact/approval in a distinct checkpoint. Never hand-edit generated files, relax checks or alter dependencies to make offline work pass.
+
+## Phase A - Consolidate the monetary mutation workflow (P5.1b)
+
+**Covers:** D1-D4; ST-I01-I04, I07; Expense regressions from ST-T01/04/07/11/12.
+
+- [ ] Extract the common operation-scoped monetary workflow from `ExpenseMutationProtocol`; retain direct member authorization, validation order, transaction/root lock/readiness, pending change, allocation and committed acknowledgment. Keep lifecycle, authority, actor selection and change-specific invariants in subject decisions. Migrate all three Expense operations; remove obsolete duplicate paths.
+- [ ] Introduce the shared typed monetary failure composition and reuse the existing Finance HTTP mapping without changing Expense statuses, field errors or precedence. Preserve payer assertion. No forwarding admission component or synchronous authority call.
+- [ ] Use narrow actor state projections; reuse locked caller facts and investigate combined creation lookup. Preserve participant rejection precedence and retained-participant semantics; do not broaden actor-store contracts for events.
+- [ ] Extend/regress Unit orchestration and HTTP tests, and add/adjust real PostgreSQL actor-query and rejection-order statement captures. Verify no pre-admission persistence or unexpected transaction nesting; preserve rollback/uncertain completion. Record measured or deferred SQL evidence.
+
+**Suggested commit:** `P5.1b-A: Consolidate monetary mutation orchestration`
+
+## Phase B - Extend immutable history persistence (P5.1b)
+
+**Covers:** D4, ST-I02-I04; ST-T05/07/11.
+
+- [ ] Add validated Settlement version and typed change; extend sealed dispatch and `FinancialHistoryStore.latestSettlementVersion`, returning complete latest version including tombstone under the existing caller-owned segment contract.
+- [ ] Extend the existing jOOQ history adapter for full Settlement row plus exact journal reference. Generalize independent key lifecycle/root-coordinate guard, projecting latest revision and deletion together where justified. Preserve exception translation, no second allocator/writer, and old Expense append behavior.
+- [ ] Update recording test stores and typed change/guard tests. Add real PostgreSQL tests for insert/read, cross-group FKs, independent lifecycle guard, occupied revision across subjects, invalid coordinates, partial insert rollback and complete tombstones; capture actual statements. Preserve schema/privilege and version-pinned migration tests.
+
+**Suggested commit:** `P5.1b-B: Extend shared history persistence for Settlements`
+
+## Phase C - Settlement mutations and HTTP contract (P5.1b)
+
+**Covers:** ST-W01-W03, D1-D4, ST-I01-I04; ST-T01-T07, T11-T12 at mutation boundary.
+
+- [ ] Implement operation DTOs, reuse validation/amount/revision codecs and subject-specific create/correct/remove decisions on the shared workflow. Open/closed permitted; archived rejects. Both active parties can author; inactive counterparty permitted; no party reassignment, key resurrection or balance check. Use D3 failure precedence and narrow locked actor facts.
+- [ ] Implement POST/PUT/DELETE through existing dispatcher, acknowledgment, shared challenges and typed problem mappings; preserve no-store, exact wire inputs/outputs and P5.4 fixtures. No actor reconciliation or authoritative remote lookup.
+- [ ] Test malformed inputs, overlaps of expected failures, no unauthorized access, recipient authority, stale/latest entity revision, immutable history, no effects on rejection and commit failure behavior. Add committed provider HTTP and statement capture cases; run Expense regressions.
+- [ ] Record explicit intermediate restriction: Settlement write endpoints are not releasable until E completes the general journal.
+
+**Suggested commit:** `P5.1b-C: Implement Settlement mutation operations and routes`
+
+## Phase D - Settlement list and detail (P5.1c)
+
+**Covers:** ST-R01-R02, D5, ST-I05-I06; ST-T01/02/08/10/11/12.
+
+- [ ] Generalize `EffectiveVersions` using typed shared relational selection, retain Expense entry point and expose Settlement entry point for P5.2. Verify selection before tombstone filtering and group/bound correlation; no generic repository or schema change.
+- [ ] Add immutable Settlement read projections and extend `FinancialReadStore`/adapter using `SnapshotQuery`, exact `ChangeProvenance` and `ActorSets`. One SQL statement per invocation, current actor status, correct historical lifecycle, sorted list and deduplicated actors.
+- [ ] Reuse `FinancialReadProtocol`, typed Settlement not-found, bound decoder and response mapping for list/detail GET routes. Keep admission independent of caller actor. No second read protocol.
+- [ ] Test every historical bound, deletion absence, wrong-group isolation, current actors/author, zero and future bounds, no local actor requirement, exact provenance, one-statement behavior and existing Expense selection. Coordinate selection handoff with P5.2.
+
+**Suggested commit:** `P5.1c-D: Project effective Settlements`
+
+## Phase E - Extend the shared journal (P5.1c)
+
+**Covers:** ST-R03-R04, D6, ST-I05-I07; ST-T01/08/09/11/12.
+
+- [ ] Extend sealed journal model, shared query, exact Settlement version join and exhaustive subject mapping, including deletion payloads. Replace explicit unsupported-Settlement failure while retaining fail-closed handling of inconsistent data and complete group prefix.
+- [ ] Extend existing store/operation with DB-side Settlement subject/key restriction and specialized history GET. Use same snapshot, envelope, mapping and not-found semantics; preserve Expense history and group lifecycle variants.
+- [ ] Test mixed full and restricted prefixes including coincident logical IDs across subjects/groups, before creation, at/after deletion, exact old payloads, gaps/corruption and one-statement counts. Verify P5.4 wire conformance. All six new routes and the extended journal are now present; release still awaits acceptance.
+
+**Suggested commit:** `P5.1c-E: Extend financial journal with Settlement history`
+
+## Phase F - Integrated provider verification
+
+**Covers:** ST-I01-I07, ST-T01-T12; complete branch against specification.
+
+- [ ] Drive the mixed-subject committed scenario through real provider operations/HTTP, exact acknowledgment and fresh reads after each write, and check historical reads independently of prior acknowledgment. Verify no protected access on denial and compatibility with existing frontend client/codec fixtures.
+- [ ] Complete deterministic PostgreSQL concurrency tests: competing entity versions, correction/removal, unrelated keys, mixed Expense/Settlement writes, post-lock actor state freshness and consistent read snapshot while a writer commits. Exercise failure injection after allocation/version/journal and uncertain completion without automatic replay. Assert head, rows and author/reference integrity from independent transactions.
+- [ ] Capture actual SQL statements for Expense and Settlement create/correct/remove and relevant rejections; compare D4 targets and baseline, explain deviations, no N+1; verify one statement for every read. Review representative query plans where selection changes. Do not trade away locking or append invariants for a budget.
+- [ ] Run strongest available full offline verification and review entire branch against the approved design; compile unexecuted IT/E2E tests, record all blocked checks precisely. Review API fixtures, module boundaries, schema/grants and accidental changes. Publish incremental checkpoint and aggregate patch/manifest.
+
+**Suggested commit:** `P5.1bc-F: Verify integrated Settlement provider invariants`
+
+## Gate G - Aggregate implementation acceptance (mandatory human stop)
+
+- [ ] Apply reviewed checkpoints in order on authoritative task branch; verify tree IDs and actual integrated revision. Resolve conflicts with P4.5/P5.2 and review any material changes before proceeding.
+- [ ] Human reviews aggregate diff and runs full backend Unit, PostgreSQL Integration/E2E (`./mvnw -B -ntp -DtestParallelism=16 clean verify` or documented equivalent), mandatory jOOQ freshness and green CI, including frontend contract/regression checks. Run measured statement capture and record actual results. Return evidence for unavailable local tests and any findings; do not claim a simulated test proves PostgreSQL behavior.
+- [ ] Human runs representative production-style Compose smoke (`cd deploy && ./scripts/test-compose.sh`) with real Finance ingress, plus manual multi-account provider workflow: active party create, recipient correct, stale/outsider denial, inactive counterparty, removal, exact current/historical list/detail and mixed journal. Use committed provider HTTP workflow when the full workspace depends on not-yet-landed balances/lifecycle; record what is and is not exercised. Seed lifecycle cases in disposable PostgreSQL tests; do not invent lifecycle routes. Coordinate P4.5/P5.4d for broader browser/deployed acceptance, which remains outstanding until their prerequisites land. If meaningful deployment smoke is unavailable, obtain explicit human-approved documented exception with alternative evidence and deferred verification per workflow, never infer a pass.
+- [ ] Address findings via focused follow-up increments and rerun relevant checks. Record human acceptance of implementation behavior before Phase H. Stop if evidence is missing or substantive issues unresolved.
+
+## Phase H - Authoritative documentation reconciliation
+
+- [ ] After Gate G, reread documentation skill and reconcile actual implemented contracts in affected architecture/persistence, Finance domain/stack/API documentation and integration handoff status. Correct outdated P5 provenance sentence assigning Expense DTO migration to P5.1c, and distinguish implemented scoped admission from remaining P4.5 live integration. Reconcile P5.2/P5.3 handoffs without marking those tasks complete. Do not duplicate task-specific implementation details or claim unverified deployment behavior.
+- [ ] Verify relative links, source encoding, diff and documentation consistency. Publish reviewed documentation checkpoint; reconcile again if subsequent behavior changes.
+
+**Suggested commit:** `P5.1bc-H: Reconcile Settlement provider documentation`
+
+## Gate I - Independent review and final merge authorization (mandatory human stop)
+
+- [ ] Obtain independent review on the same integrated revision, resolve or explicitly justify findings with incremental patches, repeat affected tests and manual/smoke checks if behavior changes. Human reviews entire task and evidence, including documented exceptions if any.
+- [ ] Once all required checks and human acceptance are recorded, mark only P5.1b/c complete in the backlog as a final pre-merge commit. Publish final patch/manifest. Human authorizes merge into authoritative repository; only then update the local approved baseline. No autonomous merge or backlog completion. Full P5 MVP acceptance remains distinct (P5.2/P5.3/P5.4d).
+
+## Checkpoint records
+
+Each completed phase appends a record with status (agent-verified vs human-accepted), predecessor/result tree, commit/patch and digest (in the published manifest), covered requirements, commands and outcomes, self-review findings/dispositions, decisions and outstanding verification. This avoids treating checkboxes as evidence of tests not run.
+
+| Checkpoint | Status | Evidence / outstanding |
+| --- | --- | --- |
+| Planning | Draft, agent-reviewed | Onboarding evidence above. Static review found that P4.2 distinguishes structural HTTP decoding from semantic command validation; D3 and ST-T02 explicitly retain that distinction. Backlog dependency rows distinguish P2.5 admission from P4.5 live acceptance. Local links/anchors, Markdown whitespace, encoding, script modes and staged diff checked; replay verified before publication. No executable changes or new application test claims. Specification/plan approval and local-publication exception pending. |
+| A-F | Not started | Phase-specific records to follow. |
+| G | Pending | Human aggregate review, real integration, CI and smoke/manual evidence. |
+| H-I | Pending | Reconciliation, independent review, final human authorization. |
