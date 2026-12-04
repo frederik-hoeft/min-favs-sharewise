@@ -69,8 +69,9 @@ class FinancialReadConsistencyE2E {
      * its own snapshot revision read after the writers stopped: a projection taken from a later
      * snapshot than its revision differs from that re-read. Only the detail and the Expense history of
      * a key not yet acknowledged, and the detail of a removed expense, may be not found: the history of
-     * an acknowledged key stays available, even after its removal (QRY-J05, R05). Each writer also
-     * reads its own expense after each acknowledgment (read-after-write under concurrent commits).
+     * an acknowledged key stays available, even after its removal (QRY-J05, R05), and a reader confirms
+     * each not-found detail of an acknowledged key by the removal in its history (QRY-E03). Each writer
+     * also reads its own expense after each acknowledgment (read-after-write under concurrent commits).
      */
     @Test
     void concurrentReadersObserveOnlyCompleteCommittedSnapshots() throws Exception {
@@ -324,7 +325,8 @@ class FinancialReadConsistencyE2E {
 
     /**
      * Reads every route in turn, until the writers stop. The detail and Expense history are those of an
-     * acknowledged key, or of an unknown key before the first acknowledgment.
+     * acknowledged key, or of an unknown key before the first acknowledgment. A not-found detail of an
+     * acknowledged key must be justified by its removal.
      */
     private static List<Observation> read(FinanceHttpFixture.Server server, UUID group, UUID caller, String evidence,
             List<String> keys, AtomicBoolean writing) throws Exception {
@@ -336,9 +338,23 @@ class FinancialReadConsistencyE2E {
             for (String path : routes(group, key)) {
                 HttpResponse<String> response = server.get(path, caller, evidence);
                 observed.add(new Observation(caller, path, response.statusCode(), response.body(), acknowledged));
+                if (acknowledged && response.statusCode() == 404 && path.endsWith(key)) {
+                    assertRemoved(server, path, caller, evidence);
+                }
             }
         } while (writing.get());
         return observed;
+    }
+
+    /**
+     * The expense of a not-found detail was removed. The Expense history is read after the detail's
+     * response, so its snapshot contains every commit the detail's did (QRY-R05). A removal is final, so
+     * a newest entry other than `delete` means the expense was live when the detail was not found.
+     */
+    private static void assertRemoved(FinanceHttpFixture.Server server, String detail, UUID caller,
+            String evidence) throws Exception {
+        JsonNode history = JSON.readTree(ok(server.get(detail + "/history", caller, evidence)));
+        assertEquals("delete", kinds(history).getFirst(), "a live expense was not found: " + detail + ": " + history);
     }
 
     /** The response's own invariants, which a projection from another snapshot than its revision may break. */
