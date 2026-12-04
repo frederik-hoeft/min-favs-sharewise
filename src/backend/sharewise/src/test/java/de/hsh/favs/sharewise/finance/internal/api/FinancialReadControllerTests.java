@@ -209,6 +209,19 @@ class FinancialReadControllerTests {
         assertProblem(member(get(route + "/" + KEY)), 404, "finance_settlement_not_found");
         assertProblem(member(get(route + "/" + KEY).queryParam("maxRevision", "0000000000000000")),
             404, "finance_settlement_not_found");
+        assertBody(member(get(route + "/" + KEY + "/history")), """
+            {"groupId":"{GROUP}","revision":"0000000000000005","state":"open","items":[
+              {"actorId":"{BOB}","revision":"0000000000000005","createdAt":"{AT}","subject":"settlement",
+               "kind":"delete","settlement":{"key":"{KEY}","senderId":"{LEFT}","recipientId":"{BOB}","amountMinor":50}},
+              {"actorId":"{BOB}","revision":"0000000000000004","createdAt":"{AT}","subject":"settlement",
+               "kind":"create","settlement":{"key":"{KEY}","senderId":"{LEFT}","recipientId":"{BOB}","amountMinor":50}}]}""");
+        assertProblem(member(get(route + "/" + KEY + "/history").queryParam("maxRevision", "0000000000000003")),
+            404, "finance_settlement_not_found");
+        String mixed = member(get(GROUP_PATH + "/history")).getContentAsString();
+        assertEquals(List.of("settlement", "settlement", "expense", "expense", "expense"),
+            JsonPath.read(mixed, "$.items[*].subject"));
+        String expenseHistory = member(get(EXPENSES + "/" + KEY + "/history")).getContentAsString();
+        assertEquals(List.of("expense", "expense"), JsonPath.read(expenseHistory, "$.items[*].subject"));
     }
 
     /** Lifecycle entries and sub-second instants cannot be seeded in the recording stores. */
@@ -335,7 +348,8 @@ class FinancialReadControllerTests {
     private static List<String> routes(UUID group, UUID key) {
         return List.of(BASE + group + "/expenses", BASE + group + "/expenses/" + key,
             BASE + group + "/expenses/" + key + "/history", BASE + group + "/history", BASE + group + "/actors",
-            BASE + group + "/settlements", BASE + group + "/settlements/" + key);
+            BASE + group + "/settlements", BASE + group + "/settlements/" + key,
+            BASE + group + "/settlements/" + key + "/history");
     }
 
     private static List<String> boundedRoutes(UUID group, UUID key) {

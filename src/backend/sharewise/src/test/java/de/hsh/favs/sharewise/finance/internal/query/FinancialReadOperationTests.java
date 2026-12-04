@@ -58,6 +58,8 @@ class FinancialReadOperationTests {
                 new GroupReadQuery(target.group, target.bound))),
         SETTLEMENT_DETAIL("reads.settlement", (services, target) -> services.settlements.detail(
                 new SettlementReadQuery(target.group, target.key, target.bound))),
+        SETTLEMENT_HISTORY("reads.settlementHistory", (services, target) -> services.settlements.history(
+                new SettlementReadQuery(target.group, target.key, target.bound))),
         JOURNAL("reads.journal", (services, target) -> services.group.journal(
                 new GroupReadQuery(target.group, target.bound))),
         ACTORS("reads.currentActors", (services, target) -> services.group.actors(target.group));
@@ -75,7 +77,7 @@ class FinancialReadOperationTests {
         }
 
         boolean keyed() {
-            return this == DETAIL || this == EXPENSE_HISTORY || this == SETTLEMENT_DETAIL;
+            return this == DETAIL || this == EXPENSE_HISTORY || this == SETTLEMENT_DETAIL || this == SETTLEMENT_HISTORY;
         }
     }
 
@@ -160,7 +162,8 @@ class FinancialReadOperationTests {
     @ParameterizedTest
     @EnumSource(Operation.class)
     void aReaderWithoutAnActorIsAnsweredFromExactlyOnePortCallInOneAbstainingSegment(Operation operation) {
-        boolean settlement = operation == Operation.SETTLEMENT_LIST || operation == Operation.SETTLEMENT_DETAIL;
+        boolean settlement = operation == Operation.SETTLEMENT_LIST || operation == Operation.SETTLEMENT_DETAIL
+                || operation == Operation.SETTLEMENT_HISTORY;
         long bound = settlement ? 3 : 1;
         if (settlement) {
             stores.seedRoot(new FinancialGroup(GROUP, FinancialGroupState.CLOSED, new FinancialRevision(bound)));

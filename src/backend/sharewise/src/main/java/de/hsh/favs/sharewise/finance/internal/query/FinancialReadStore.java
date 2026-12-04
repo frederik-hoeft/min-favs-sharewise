@@ -65,4 +65,7 @@ public interface FinancialReadStore {
      * group or created after the bound.
      */
     SnapshotRead<Journal> expenseHistory(UUID groupId, UUID key, RevisionBound bound);
+
+    /** The same restricted journal projection for a Settlement key, including its removal. */
+    SnapshotRead<Journal> settlementHistory(UUID groupId, UUID key, RevisionBound bound);
 }

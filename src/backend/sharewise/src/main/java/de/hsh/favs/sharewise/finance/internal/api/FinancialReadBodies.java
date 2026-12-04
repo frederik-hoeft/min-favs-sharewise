@@ -16,6 +16,7 @@ import de.hsh.favs.sharewise.finance.internal.query.GroupJournalEntry;
 import de.hsh.favs.sharewise.finance.internal.query.Journal;
 import de.hsh.favs.sharewise.finance.internal.query.JournalEntry;
 import de.hsh.favs.sharewise.finance.internal.query.SettlementDetail;
+import de.hsh.favs.sharewise.finance.internal.query.SettlementJournalEntry;
 import de.hsh.favs.sharewise.finance.internal.query.SettlementList;
 import de.hsh.favs.sharewise.finance.internal.query.SettlementPayload;
 import de.hsh.favs.sharewise.finance.internal.query.SettlementSummary;
@@ -160,6 +161,7 @@ final class FinancialReadBodies {
         static JournalEntryDto of(JournalEntry entry) {
             return switch (entry) {
                 case ExpenseJournalEntry expense -> ExpenseEntryDto.of(expense);
+                case SettlementJournalEntry settlement -> SettlementEntryDto.of(settlement);
                 case GroupJournalEntry group -> GroupEntryDto.of(group);
             };
         }
@@ -178,6 +180,21 @@ final class FinancialReadBodies {
     }
 
     record ExpensePayloadDto(UUID key, String name, UUID payerId, int totalAmountMinor) {
+    }
+
+    record SettlementEntryDto(UUID actorId, String revision, String createdAt, String subject, String kind,
+            SettlementPayloadDto settlement) implements JournalEntryDto {
+
+        static SettlementEntryDto of(SettlementJournalEntry entry) {
+            ChangeMetadataDto change = ChangeMetadataDto.of(entry.change());
+            SettlementPayload version = entry.settlement();
+            return new SettlementEntryDto(change.actorId(), change.revision(), change.createdAt(), "settlement",
+                kindName(entry.kind()), new SettlementPayloadDto(version.key(), version.senderId(), version.recipientId(),
+                    version.amount().value()));
+        }
+    }
+
+    record SettlementPayloadDto(UUID key, UUID senderId, UUID recipientId, int amountMinor) {
     }
 
     /** A lifecycle transition; its kind is always {@code update}. */

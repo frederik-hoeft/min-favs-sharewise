@@ -38,4 +38,13 @@ public class SettlementReadService {
                 caller -> reads.settlement(query.groupId(), query.settlementKey(), query.bound(), caller),
                 found -> Result.fromOptional(found, FinancialReadFailure.SettlementNotFound::new));
     }
+
+    /** Journal entries of this report at the bound, including the complete deletion version. */
+    public Result<FinancialView<Journal>, FinancialReadFailure> history(SettlementReadQuery query) {
+        Objects.requireNonNull(query, "query");
+        return protocol.read(query.groupId(), caller -> reads.settlementHistory(query.groupId(), query.settlementKey(),
+                query.bound()), journal -> journal.entries().isEmpty()
+                        ? Result.err(new FinancialReadFailure.SettlementNotFound())
+                        : Result.ok(journal));
+    }
 }

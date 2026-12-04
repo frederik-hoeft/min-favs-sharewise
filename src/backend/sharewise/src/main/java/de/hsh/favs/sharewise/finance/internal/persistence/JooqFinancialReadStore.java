@@ -223,6 +223,16 @@ class JooqFinancialReadStore implements FinancialReadStore {
         return readJournal(snapshot, groupId, journal, journal.expense(key), (resolved, entries) -> entries);
     }
 
+    @Override
+    public SnapshotRead<Journal> settlementHistory(UUID groupId, UUID key, RevisionBound bound) {
+        Objects.requireNonNull(groupId, "groupId");
+        Objects.requireNonNull(key, "key");
+        Objects.requireNonNull(bound, "bound");
+        SnapshotQuery snapshot = SnapshotQuery.at(bound);
+        JournalQuery journal = new JournalQuery(snapshot);
+        return readJournal(snapshot, groupId, journal, journal.settlement(key), (resolved, entries) -> entries);
+    }
+
     /** The journal entries satisfying the condition, newest first, checked by the given rule. */
     private SnapshotRead<Journal> readJournal(SnapshotQuery snapshot, UUID groupId, JournalQuery journal,
             Condition condition, BiFunction<FinancialSnapshot, Journal, Journal> check) {

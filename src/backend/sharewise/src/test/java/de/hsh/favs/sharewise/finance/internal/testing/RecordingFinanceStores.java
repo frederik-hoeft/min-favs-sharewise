@@ -32,6 +32,7 @@ import de.hsh.favs.sharewise.finance.internal.query.JournalEntry;
 import de.hsh.favs.sharewise.finance.internal.query.RevisionBound;
 import de.hsh.favs.sharewise.finance.internal.query.SnapshotRead;
 import de.hsh.favs.sharewise.finance.internal.query.SettlementDetail;
+import de.hsh.favs.sharewise.finance.internal.query.SettlementJournalEntry;
 import de.hsh.favs.sharewise.finance.internal.query.SettlementList;
 import de.hsh.favs.sharewise.finance.internal.query.SettlementPayload;
 import de.hsh.favs.sharewise.finance.internal.query.SettlementSummary;
@@ -51,6 +52,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 /**
@@ -369,7 +371,7 @@ public final class RecordingFinanceStores {
             call("reads.journal");
             Objects.requireNonNull(groupId, "groupId");
             return resolve(groupId, bound, snapshot ->
-                    journalOf(groupId, snapshot.revision(), null).requireCompleteAt(snapshot.revision()));
+                    journalOf(groupId, snapshot.revision(), record -> true).requireCompleteAt(snapshot.revision()));
         }
 
         @Override
@@ -377,7 +379,17 @@ public final class RecordingFinanceStores {
             call("reads.expenseHistory");
             Objects.requireNonNull(groupId, "groupId");
             Objects.requireNonNull(key, "key");
-            return resolve(groupId, bound, snapshot -> journalOf(groupId, snapshot.revision(), key));
+            return resolve(groupId, bound, snapshot -> journalOf(groupId, snapshot.revision(),
+                record -> !record.settlement() && record.key().equals(key)));
+        }
+
+        @Override
+        public SnapshotRead<Journal> settlementHistory(UUID groupId, UUID key, RevisionBound bound) {
+            call("reads.settlementHistory");
+            Objects.requireNonNull(groupId, "groupId");
+            Objects.requireNonNull(key, "key");
+            return resolve(groupId, bound, snapshot -> journalOf(groupId, snapshot.revision(),
+                record -> record.settlement() && record.key().equals(key)));
         }
     };
 
@@ -555,16 +567,21 @@ public final class RecordingFinanceStores {
     }
 
     /** The group's entries at or before the revision, of one key if given, newest first, with exact payloads. */
-    private Journal journalOf(UUID groupId, FinancialRevision revision, UUID key) {
+    private Journal journalOf(UUID groupId, FinancialRevision revision, Predicate<ChangeRecord> restriction) {
         List<JournalEntry> entries = new ArrayList<>();
         for (ChangeRecord record : changeRecords) {
             if (record.groupId().equals(groupId) && record.revision().compareTo(revision) <= 0
-                    && (key == null || !record.settlement() && record.key().equals(key))) {
+                    && restriction.test(record)) {
                 if (record.settlement()) {
-                    throw new IllegalStateException("Settlement journal not supported yet");
+                    SettlementVersion version = settlements.stream().filter(candidate -> candidate.groupId().equals(groupId)
+                            && candidate.key().equals(record.key()) && candidate.revision().equals(record.revision()))
+                            .findFirst().orElseThrow();
+                    entries.add(new SettlementJournalEntry(new ChangeMetadata(record.actorId(), record.revision(), RECORDED_AT),
+                        record.kind(), new SettlementPayload(version.key(), version.senderId(), version.recipientId(), version.amount())));
+                    continue;
                 }
                 ExpenseVersion version = versions.stream()
-                        .filter(candidate -> candidate.groupId().equals(groupId)
+                        .filter(candidate -> candidate.groupId().equals(groupId) && candidate.key().equals(record.key())
                                 && candidate.revision().equals(record.revision()))
                         .findFirst()
                         .orElseThrow();

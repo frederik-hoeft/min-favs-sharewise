@@ -232,8 +232,8 @@ class FinancialReadHttpE2E {
 
     /**
      * A journal that violates its data contract reaches the client as the generic internal error,
-     * without a partial body (QRY-T12): a gap below the head, and a Settlement entry, which the read
-     * model does not present yet. The Expense history of the same group remains readable.
+     * without a partial body (QRY-T12) for a gap below the head. A valid mixed-subject journal
+     * and its restricted entity history remain readable.
      */
     @Test
     void aJournalThatViolatesItsDataContractIsTheGenericInternalError() throws Exception {
@@ -254,14 +254,14 @@ class FinancialReadHttpE2E {
                 {"name":"Rent","totalAmountMinor":5,"splitStrategy":"equal","participantIds":["%s"]}"""
                 .formatted(ALICE), evidence));
 
-            for (HttpResponse<String> failed : List.of(
-                    server.get("/api/finance/v1/groups/" + gap + "/history", ALICE, server.acquire(ALICE, gap)),
-                    server.get("/api/finance/v1/groups/" + settled + "/history", ALICE, evidence))) {
-                assertProblem(failed, 500, "internal_error");
-                assertEquals(Map.of("type", "about:blank", "title", "Internal Server Error", "status", 500,
-                    "detail", "An unexpected error occurred.", "code", "internal_error"), JsonPath.read(failed.body(),
-                    "$"));
-            }
+            HttpResponse<String> failed = server.get("/api/finance/v1/groups/" + gap + "/history", ALICE,
+                server.acquire(ALICE, gap));
+            assertProblem(failed, 500, "internal_error");
+            assertEquals(Map.of("type", "about:blank", "title", "Internal Server Error", "status", 500,
+                "detail", "An unexpected error occurred.", "code", "internal_error"), JsonPath.read(failed.body(),
+                "$"));
+            String mixed = read(server.get("/api/finance/v1/groups/" + settled + "/history", ALICE, evidence));
+            assertEquals(List.of("expense", "settlement"), JsonPath.read(mixed, "$.items[*].subject"));
             String history = read(server.get(expenses(settled) + "/" + key + "/history", ALICE, evidence));
             assertEquals(List.of("0000000000000002"), JsonPath.read(history, "$.items[*].revision"));
         });

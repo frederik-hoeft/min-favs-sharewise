@@ -54,6 +54,15 @@ final class SettlementController {
             FinancialReadBodies.SettlementDetailDto::of);
     }
 
+    @GetMapping("/{settlementKey}/history")
+    ResponseEntity<?> history(@PathVariable String groupId, @PathVariable String settlementKey,
+            @RequestParam MultiValueMap<String, String> parameters) {
+        return FinancialReadResponses.answer(
+            FinancialReadRequests.settlement(groupId, settlementKey, FinancialReadRequests.maxRevision(parameters)),
+            query -> ingress.dispatch(SettlementReadService.class, service -> service.history(query)),
+            FinancialReadBodies.JournalViewDto::of);
+    }
+
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
     ResponseEntity<?> create(@PathVariable String groupId, @RequestBody SettlementRequests.Create request) {
         SettlementCommands.Create command = MonetaryMutationResponses.valid(SettlementRequests.create(groupId, request));
