@@ -93,11 +93,12 @@ class SettlementConcurrencyHttpE2E {
                     {"name":"Rent","totalAmountMinor":5,"splitStrategy":"equal","participantIds":["%s"]}""".formatted(ALICE), evidence));
                 Future<HttpResponse<String>> a = queue(server, workers, holder, 2,
                     () -> server.send("PUT", base + "/" + first, ALICE, correction(60, ONE), evidence));
-                Future<HttpResponse<String>> b = queue(server, workers, holder, 3,
-                    () -> server.send("DELETE", base + "/" + second + "?expectedRevision=" + TWO, ALICE, null, evidence));
-                // Another root is not serialized behind this group.
+                // Another root is not serialized behind this group. Exercise it before queuing the
+                // third waiter, so the isolated E2E pool (three connections) has room to execute it.
                 await(workers.submit(() -> create(server, independentGroup, independentEvidence)));
                 assertEquals(1, FinanceTestFixture.root(server.fixture(), independentGroup).orElseThrow().currentRevision().value());
+                Future<HttpResponse<String>> b = queue(server, workers, holder, 3,
+                    () -> server.send("DELETE", base + "/" + second + "?expectedRevision=" + TWO, ALICE, null, evidence));
                 holder.commit();
                 assertEquals("0000000000000003", revision(await(expense), 201));
                 assertEquals("0000000000000004", revision(await(a), 200));
