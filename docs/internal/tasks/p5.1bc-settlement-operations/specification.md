@@ -1,6 +1,6 @@
 # P5.1b/c - Settlement mutations and revision-aware queries
 
-**Status:** Proposed for maintainer approval; implementation not started. **Scope:** [P5.1b/c](../backlog.md#phase-5---settlements-and-financial-lifecycle-vertical-slice), delivered together. **Plan:** [Implementation plan](plan.md).
+**Status:** Maintainer-approved; implementation proceeds under the autonomous plan. **Scope:** [P5.1b/c](../backlog.md#phase-5---settlements-and-financial-lifecycle-vertical-slice), delivered together. **Plan:** [Implementation plan](plan.md).
 
 The binding contracts are the [Phase 5 foundation](../../integration/phase-5-foundation.md), [Phase 4 foundation](../../integration/phase-4-foundation.md), [Phase 3 foundation](../../integration/phase-3-foundation.md) and [distributed authorization architecture](../../../architecture/distributed-authorization.md). This specification defines their Settlement provider and the consolidation of the existing monetary mutation workflow. A Settlement records a reported external transfer between two retained FinancialActors; it neither executes nor confirms a payment, matches debts, nor limits payment by balance.
 
