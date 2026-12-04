@@ -1,13 +1,13 @@
 package de.hsh.favs.sharewise.finance.internal.api;
 
-import de.hsh.favs.sharewise.finance.internal.expense.CommittedExpense;
 import de.hsh.favs.sharewise.finance.internal.expense.CorrectExpenseCommand;
 import de.hsh.favs.sharewise.finance.internal.expense.CreateExpenseCommand;
 import de.hsh.favs.sharewise.finance.internal.expense.ExpenseCorrectionService;
 import de.hsh.favs.sharewise.finance.internal.expense.ExpenseCreationService;
-import de.hsh.favs.sharewise.finance.internal.expense.ExpenseFailure;
 import de.hsh.favs.sharewise.finance.internal.expense.ExpenseRemovalService;
 import de.hsh.favs.sharewise.finance.internal.expense.RemoveExpenseCommand;
+import de.hsh.favs.sharewise.finance.internal.mutation.CommittedMutation;
+import de.hsh.favs.sharewise.finance.internal.mutation.MonetaryFailure;
 import de.hsh.favs.sharewise.finance.internal.query.ExpenseReadService;
 import de.hsh.favs.sharewise.shared.infra.di.OperationIngressDispatcher;
 import de.hsh.favs.sharewise.shared.infra.web.ApiAccess;
@@ -90,10 +90,10 @@ final class ExpenseController {
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
     ResponseEntity<?> create(@PathVariable String groupId, @RequestBody ExpenseRequest request) {
         CreateExpenseCommand command = valid(ExpenseCommands.create(groupId, request));
-        Result<CommittedExpense, ExpenseFailure> result =
+        Result<CommittedMutation, MonetaryFailure> result =
             ingress.dispatch(ExpenseCreationService.class, service -> service.create(command));
         return result.fold(expense -> ResponseEntity.created(location(expense)).cacheControl(CacheControl.noStore())
-            .body(ExpenseMutationResult.of(expense)), ExpenseProblems::response);
+            .body(MonetaryMutationResult.of(expense)), MonetaryProblems::response);
     }
 
     @PutMapping(value = "/{expenseKey}", consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -117,13 +117,13 @@ final class ExpenseController {
         return acknowledged(ingress.dispatch(ExpenseRemovalService.class, service -> service.remove(command)));
     }
 
-    private static ResponseEntity<?> acknowledged(Result<CommittedExpense, ExpenseFailure> result) {
+    private static ResponseEntity<?> acknowledged(Result<CommittedMutation, MonetaryFailure> result) {
         return result.fold(expense -> ResponseEntity.ok().cacheControl(CacheControl.noStore())
-            .body(ExpenseMutationResult.of(expense)), ExpenseProblems::response);
+            .body(MonetaryMutationResult.of(expense)), MonetaryProblems::response);
     }
 
     /** The created expense's detail resource, derived from this controller's route. */
-    private static URI location(CommittedExpense expense) {
+    private static URI location(CommittedMutation expense) {
         return UriComponentsBuilder.fromPath(EXPENSES).pathSegment("{expenseKey}")
             .buildAndExpand(expense.groupId(), expense.key()).toUri();
     }

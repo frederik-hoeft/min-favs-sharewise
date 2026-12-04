@@ -5,6 +5,8 @@ import de.hsh.favs.sharewise.finance.internal.accounting.ExpenseAmount;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
 import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
+import de.hsh.favs.sharewise.finance.internal.mutation.CommittedMutation;
+import de.hsh.favs.sharewise.finance.internal.mutation.MonetaryFailure;
 import de.hsh.favs.sharewise.shared.result.Result;
 import de.hsh.favs.sharewise.shared.validation.ValidationError;
 import de.hsh.favs.sharewise.shared.validation.ValidationErrors;
@@ -19,21 +21,21 @@ final class ExpenseTestValues {
     private ExpenseTestValues() {
     }
 
-    static CommittedExpense success(Result<CommittedExpense, ExpenseFailure> result) {
+    static CommittedMutation success(Result<CommittedMutation, MonetaryFailure> result) {
         return result.fold(committed -> committed, failure -> {
             throw new AssertionError("Unexpected failure: " + failure);
         });
     }
 
-    static ExpenseFailure failure(Result<CommittedExpense, ExpenseFailure> result) {
+    static MonetaryFailure failure(Result<CommittedMutation, MonetaryFailure> result) {
         return result.fold(committed -> {
             throw new AssertionError("Unexpected success: " + committed);
         }, failure -> failure);
     }
 
     /** The field and code of each reported error, in order. */
-    static List<String> fieldErrors(Result<CommittedExpense, ExpenseFailure> result) {
-        if (!(failure(result) instanceof ExpenseFailure.InvalidInput(ValidationErrors errors))) {
+    static List<String> fieldErrors(Result<CommittedMutation, MonetaryFailure> result) {
+        if (!(failure(result) instanceof MonetaryFailure.InvalidInput(ValidationErrors errors))) {
             throw new AssertionError("Expected invalid input: " + result);
         }
         List<String> reported = new ArrayList<>();

@@ -25,6 +25,13 @@ class ExpenseVersionTests {
     private static final UUID FOURTH = UUID.fromString("00000000-0000-7000-8000-00000000000d");
 
     @Test
+    void onlyThePayerCanAuthorTheMonetaryChange() {
+        ExpenseChange change = new ExpenseChange(version(1, false, List.of(share(SECOND, 1))), ChangeKind.CREATE);
+        change.requireAuthor(FIRST);
+        assertThrows(IllegalStateException.class, () -> change.requireAuthor(SECOND));
+    }
+
+    @Test
     void canonicalSharesUseUnsignedUuidOrderAcrossSignedBoundaries() {
         UUID low = new UUID(0, 0);
         UUID high = new UUID(Long.MIN_VALUE, 0);

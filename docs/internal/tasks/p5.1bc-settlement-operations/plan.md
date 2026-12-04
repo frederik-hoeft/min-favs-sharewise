@@ -50,10 +50,10 @@ Real database verification may be deferred to the explicit aggregate gate becaus
 
 **Covers:** D1-D4; ST-I01-I04, I07; Expense regressions from ST-T01/04/07/11/12.
 
-- [ ] Extract the common operation-scoped monetary workflow from `ExpenseMutationProtocol`; retain direct member authorization, validation order, transaction/root lock/readiness, pending change, allocation and committed acknowledgment. Keep lifecycle, authority, actor selection and change-specific invariants in subject decisions. Migrate all three Expense operations; remove obsolete duplicate paths.
-- [ ] Introduce the shared typed monetary failure composition and reuse the existing Finance HTTP mapping without changing Expense statuses, field errors or precedence. Preserve payer assertion. No forwarding admission component or synchronous authority call.
-- [ ] Use narrow actor state projections; reuse locked caller facts and investigate combined creation lookup. Preserve participant rejection precedence and retained-participant semantics; do not broaden actor-store contracts for events.
-- [ ] Extend/regress Unit orchestration and HTTP tests, and add/adjust real PostgreSQL actor-query and rejection-order statement captures. Verify no pre-admission persistence or unexpected transaction nesting; preserve rollback/uncertain completion. Record measured or deferred SQL evidence.
+- [x] Extract the common operation-scoped monetary workflow from `ExpenseMutationProtocol`; retain direct member authorization, validation order, transaction/root lock/readiness, pending change, allocation and committed acknowledgment. Keep lifecycle, authority, actor selection and change-specific invariants in subject decisions. Migrate all three Expense operations; remove obsolete duplicate paths.
+- [x] Introduce the shared typed monetary failure composition and reuse the existing Finance HTTP mapping without changing Expense statuses, field errors or precedence. Preserve payer assertion. No forwarding admission component or synchronous authority call.
+- [x] Use narrow actor state projections; reuse locked caller facts and investigate combined creation lookup. Preserve participant rejection precedence and retained-participant semantics; do not broaden actor-store contracts for events.
+- [x] Extend/regress Unit orchestration and HTTP tests, and add/adjust real PostgreSQL actor-query and rejection-order statement captures. Verify no pre-admission persistence or unexpected transaction nesting; preserve rollback/uncertain completion. Record measured or deferred SQL evidence.
 
 **Suggested commit:** `P5.1b-A: Consolidate monetary mutation orchestration`
 
@@ -137,6 +137,7 @@ Each completed phase appends a record with status (agent-verified vs human-accep
 | Checkpoint | Status | Evidence / outstanding |
 | --- | --- | --- |
 | Planning | Draft, agent-reviewed | Onboarding evidence above. Static review found that P4.2 distinguishes structural HTTP decoding from semantic command validation; D3 and ST-T02 explicitly retain that distinction. Backlog dependency rows distinguish P2.5 admission from P4.5 live acceptance. Local links/anchors, Markdown whitespace, encoding, script modes and staged diff checked; replay verified before publication. No executable changes or new application test claims. Maintainer approval and local-publication exception recorded above; Phase F deployed-client smoke scope added. |
-| A-F | Not started | Phase-specific records to follow. |
+| A | Agent-verified | Shared monetary protocol, sealed `MonetaryFailure`, committed coordinate and subject-owned author invariant; Expense rules retain precedence. Review findings: separate caller/participant creation reads consolidated; correction no longer rereads the already-validated payer; test imports corrected after compile failure. PostgreSQL statement-capture regression added, not executed. Full offline `mvn -B -ntp -o -Dmaven.repo.local=$MAVEN_REPO -Punit-tests -DtestParallelism=16 verify` passed (863 Unit tests; all tests compile, module checks and packaging pass). Earlier execution interrupted; final rerun succeeded. PostgreSQL and Compose deferred to G. |
+| B-F | Not started | Phase-specific records to follow. |
 | G | Pending | Human aggregate review, real integration, CI and smoke/manual evidence. |
 | H-I | Pending | Reconciliation, independent review, final human authorization. |

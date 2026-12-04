@@ -49,7 +49,7 @@ class ExpenseRequestJsonTests {
     void encodesTheMutationResult() {
         assertEquals(json.readTree("""
             {"groupId":"%s","key":"%s","revision":"0000000000000007"}""".formatted(ALICE, BOB)),
-            json.valueToTree(new ExpenseMutationResult(UUID.fromString(ALICE), UUID.fromString(BOB),
+            json.valueToTree(new MonetaryMutationResult(UUID.fromString(ALICE), UUID.fromString(BOB),
                 "0000000000000007")));
     }
 

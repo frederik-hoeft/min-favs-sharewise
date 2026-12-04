@@ -2,12 +2,12 @@ package de.hsh.favs.sharewise.finance.internal.api;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-import de.hsh.favs.sharewise.finance.internal.expense.CommittedExpense;
 import de.hsh.favs.sharewise.finance.internal.expense.CorrectExpenseCommand;
 import de.hsh.favs.sharewise.finance.internal.expense.CreateExpenseCommand;
 import de.hsh.favs.sharewise.finance.internal.expense.ExpenseInput;
 import de.hsh.favs.sharewise.finance.internal.expense.RemoveExpenseCommand;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
+import de.hsh.favs.sharewise.finance.internal.mutation.CommittedMutation;
 import de.hsh.favs.sharewise.shared.result.Result;
 import de.hsh.favs.sharewise.shared.validation.ValidationError;
 import de.hsh.favs.sharewise.shared.validation.ValidationErrors;
@@ -84,8 +84,8 @@ class ExpenseCommandsTests {
 
     @Test
     void resultUsesTheCanonicalRevisionEncoding() {
-        assertEquals(new ExpenseMutationResult(GROUP, KEY, "0000000100000000"),
-            ExpenseMutationResult.of(new CommittedExpense(GROUP, KEY, new FinancialRevision(4294967296L))));
+        assertEquals(new MonetaryMutationResult(GROUP, KEY, "0000000100000000"),
+            MonetaryMutationResult.of(new CommittedMutation(GROUP, KEY, new FinancialRevision(4294967296L))));
     }
 
     private static Result<FinancialRevision, ValidationError> bothRoutes(String token) {
