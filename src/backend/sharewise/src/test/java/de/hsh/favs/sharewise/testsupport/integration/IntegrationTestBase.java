@@ -14,7 +14,10 @@ import org.junit.jupiter.api.extension.ExtendWith;
  * and operation DI scope for every invocation. Test methods may run concurrently because
  * transaction bindings and operation scopes are thread-local; tests must use disjoint write
  * keys and must not mutate the shared Spring context or its singleton state.
- * A service under test owns its logical segment; the helper must not open a second one.
+ * A service under test owns its logical segment; the helper must not open a second one. Setup
+ * state is written with {@link IntegrationTestScope#seed} before that segment starts. Callers and
+ * their Group evidence come from {@code IdentityTestFixture} and {@code GroupEvidenceTestFixture},
+ * bound around the test invocation; unbound operations are anonymous.
  */
 @Tag("integration")
 @Execution(ExecutionMode.CONCURRENT)

@@ -1,0 +1,155 @@
+package de.hsh.favs.sharewise.finance.internal.testing;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import de.hsh.favs.sharewise.finance.internal.accounting.Allocation;
+import de.hsh.favs.sharewise.finance.internal.accounting.ExpenseAmount;
+import de.hsh.favs.sharewise.finance.internal.actor.FinancialActor;
+import de.hsh.favs.sharewise.finance.internal.actor.MembershipState;
+import de.hsh.favs.sharewise.finance.internal.group.FinancialGroup;
+import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupState;
+import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
+import de.hsh.favs.sharewise.finance.internal.history.ChangeKind;
+import de.hsh.favs.sharewise.finance.internal.history.ExpenseChange;
+import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
+import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
+import de.hsh.favs.sharewise.shared.infra.transactions.TransactionOutcome;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+
+/** The recording segment owner reproduces the production segment disposition it substitutes. */
+class RecordingFinanceStoresTests {
+
+    private static final UUID GROUP = UUID.fromString("10000000-0000-0000-0000-000000000001");
+    private static final UUID USER = UUID.fromString("20000000-0000-0000-0000-000000000001");
+
+    private final RecordingFinanceStores stores = new RecordingFinanceStores();
+
+    @Test
+    void committingARollbackOnlySegmentFailsLikeSpringTransactionsAndRestoresTheStartState() {
+        FinancialGroup seeded = new FinancialGroup(GROUP, FinancialGroupState.PROVISIONING, new FinancialRevision(6));
+        stores.seedRoot(seeded);
+
+        IllegalStateException failure = assertThrows(IllegalStateException.class,
+                () -> stores.transactions().execute(() -> {
+                    stores.groups().activate(stores.groups().ensureAndLock(GROUP));
+                    stores.actors().insert(new FinancialActor(GROUP, USER, MembershipState.ACTIVE, 1));
+                    stores.transactions().markRollbackOnly();
+                    return TransactionOutcome.commit("must not be returned");
+                }));
+
+        assertEquals("Cannot commit a rollback-only transaction segment", failure.getMessage());
+        assertEquals(List.of("begin", "groups.ensureAndLock", "groups.activate", "actors.insert", "failed"),
+                stores.journal());
+        assertEquals(Optional.of(seeded), stores.root(GROUP));
+        assertEquals(0, stores.actorCount());
+    }
+
+    @Test
+    void findStatesIsGroupLocalAndRequiresTheRootLock() {
+        UUID otherGroup = UUID.fromString("10000000-0000-0000-0000-000000000002");
+        UUID removed = UUID.fromString("20000000-0000-0000-0000-000000000002");
+        UUID elsewhere = UUID.fromString("20000000-0000-0000-0000-000000000003");
+        for (UUID group : List.of(GROUP, otherGroup)) {
+            stores.seedRoot(new FinancialGroup(group, FinancialGroupState.OPEN, new FinancialRevision(0)));
+        }
+        stores.seedActor(new FinancialActor(GROUP, USER, MembershipState.ACTIVE, 1));
+        stores.seedActor(new FinancialActor(GROUP, removed, MembershipState.REMOVED, 2));
+        stores.seedActor(new FinancialActor(otherGroup, elsewhere, MembershipState.ACTIVE, 1));
+        Set<UUID> users = Set.of(USER, removed, elsewhere);
+
+        assertThrows(IllegalStateException.class, () -> stores.actors().findStates(GROUP, users));
+        assertThrows(IllegalStateException.class, () -> stores.transactions().execute(() ->
+                TransactionOutcome.abstain(stores.actors().findStates(GROUP, users))));
+        stores.resetJournal();
+        assertEquals(Map.of(USER, MembershipState.ACTIVE, removed, MembershipState.REMOVED),
+                stores.transactions().execute(() -> {
+                    stores.groups().lockExisting(GROUP);
+                    return TransactionOutcome.abstain(stores.actors().findStates(GROUP, users));
+                }));
+        assertEquals(List.of("begin", "groups.lockExisting", "actors.findStates", "ABSTAIN"), stores.journal());
+    }
+
+    @Test
+    void advancingRequiresTheLockAndTheCurrentSnapshotAndRollsBackWithTheSegment() {
+        FinancialGroup open = new FinancialGroup(GROUP, FinancialGroupState.OPEN, new FinancialRevision(4));
+        stores.seedRoot(open);
+
+        assertThrows(IllegalStateException.class, () -> stores.transactions().execute(() ->
+                TransactionOutcome.commit(stores.groups().advanceRevision(open))));
+        assertThrows(IllegalArgumentException.class, () -> stores.transactions().execute(() -> {
+            stores.groups().lockExisting(GROUP);
+            return TransactionOutcome.commit(stores.groups().advanceRevision(
+                    new FinancialGroup(GROUP, FinancialGroupState.OPEN, new FinancialRevision(3))));
+        }));
+        FinancialGroup advanced = stores.transactions().execute(() -> TransactionOutcome.rollback(
+                stores.groups().advanceRevision(stores.groups().lockExisting(GROUP).group().orElseThrow())));
+
+        assertEquals(new FinancialRevision(5), advanced.currentRevision());
+        assertEquals(Optional.of(open), stores.root(GROUP));
+    }
+
+    @Test
+    void appendEnforcesTheAdvancedSnapshotAndKeyLifecycleAndRollsBackWithTheSegment() {
+        stores.seedRoot(new FinancialGroup(GROUP, FinancialGroupState.OPEN, new FinancialRevision(0)));
+        UUID key = UUID.fromString("30000000-0000-0000-0000-000000000001");
+
+        ExpenseVersion created = stores.transactions().execute(() -> {
+            FinancialGroup advanced = stores.groups().advanceRevision(
+                    stores.groups().lockExisting(GROUP).group().orElseThrow());
+            ExpenseVersion version = version(key, advanced.currentRevision());
+            stores.history().append(advanced, USER, new ExpenseChange(version, ChangeKind.CREATE));
+            return TransactionOutcome.commit(version);
+        });
+        assertEquals(List.of(created), stores.versions());
+        assertEquals(List.of(new RecordingFinanceStores.ChangeRecord(GROUP, new FinancialRevision(1),
+                ChangeKind.CREATE, USER, key)), stores.changeRecords());
+
+        // Not advanced: the root is still at revision 1.
+        assertThrows(IllegalArgumentException.class, () -> stores.transactions().execute(() -> {
+            FinancialGroup root = stores.groups().lockExisting(GROUP).group().orElseThrow();
+            stores.history().append(root, USER, new ExpenseChange(created.tombstoneAt(new FinancialRevision(2)),
+                    ChangeKind.DELETE));
+            return TransactionOutcome.commit(null);
+        }));
+        assertThrows(IllegalStateException.class, () -> appendAtNextRevision(version(key, new FinancialRevision(2)),
+                ChangeKind.CREATE));
+        assertThrows(IllegalStateException.class, () -> appendAtNextRevision(
+                version(UUID.fromString("30000000-0000-0000-0000-000000000002"), new FinancialRevision(2)),
+                ChangeKind.UPDATE));
+        appendAtNextRevision(created.tombstoneAt(new FinancialRevision(2)), ChangeKind.DELETE);
+        assertThrows(IllegalStateException.class, () -> appendAtNextRevision(version(key, new FinancialRevision(3)),
+                ChangeKind.UPDATE));
+
+        assertThrows(IllegalStateException.class, () -> stores.transactions().execute(() -> {
+            FinancialGroup advanced = stores.groups().advanceRevision(
+                    stores.groups().lockExisting(GROUP).group().orElseThrow());
+            stores.history().append(advanced, USER, new ExpenseChange(
+                    version(UUID.fromString("30000000-0000-0000-0000-000000000003"), advanced.currentRevision()),
+                    ChangeKind.CREATE));
+            throw new IllegalStateException("after append");
+        }));
+        assertEquals(2, stores.versions().size());
+        assertEquals(2, stores.changeRecords().size());
+        assertEquals(new FinancialRevision(2), stores.root(GROUP).orElseThrow().currentRevision());
+    }
+
+    private void appendAtNextRevision(ExpenseVersion version, ChangeKind kind) {
+        stores.transactions().execute(() -> {
+            FinancialGroup advanced = stores.groups().advanceRevision(
+                    stores.groups().lockExisting(GROUP).group().orElseThrow());
+            stores.history().append(advanced, USER, new ExpenseChange(version, kind));
+            return TransactionOutcome.commit(null);
+        });
+    }
+
+    private static ExpenseVersion version(UUID key, FinancialRevision revision) {
+        return new ExpenseVersion(GROUP, key, revision, USER, "Pizza", null, new ExpenseAmount(10),
+                SplitStrategy.EQUAL, false, List.of(new Allocation(USER, new ExpenseAmount(10))));
+    }
+}

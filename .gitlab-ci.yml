@@ -271,7 +271,7 @@ test-offline-handoff:
   before_script:
     - apt-get update && apt-get install -y --no-install-recommends xz-utils
   script:
-    - bash scripts/test-offline-handoff.sh
+    - ./scripts/test-offline-handoff.sh
 
 # Check version construction before building, including non-publishing MRs.
 test-image-version:

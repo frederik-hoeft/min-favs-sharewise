@@ -97,7 +97,7 @@ public class Expenses extends TableImpl<ExpensesRecord> {
     /**
      * The column <code>finance.expenses.total_amount_minor</code>.
      */
-    public final TableField<ExpensesRecord, Long> TOTAL_AMOUNT_MINOR = createField(DSL.name("total_amount_minor"), Domains.BIGNATURAL1.getDataType().nullable(false), this, "");
+    public final TableField<ExpensesRecord, Long> TOTAL_AMOUNT_MINOR = createField(DSL.name("total_amount_minor"), Domains.PAYMENT_MINOR1.getDataType().nullable(false), this, "");
 
     /**
      * The column <code>finance.expenses.split_strategy</code>.

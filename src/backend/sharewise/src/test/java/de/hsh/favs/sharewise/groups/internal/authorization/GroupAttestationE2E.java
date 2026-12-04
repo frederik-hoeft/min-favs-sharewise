@@ -8,6 +8,7 @@ import de.hsh.favs.sharewise.ShareWiseApplication;
 import de.hsh.favs.sharewise.groups.GroupRole;
 import de.hsh.favs.sharewise.groups.internal.persistence.GroupTestFixture;
 import de.hsh.favs.sharewise.shared.infra.web.AttestationTransport;
+import de.hsh.favs.sharewise.testsupport.groups.GroupAttestationTestKeys;
 import de.hsh.favs.sharewise.testsupport.identity.TestAccessTokens;
 import de.hsh.favs.sharewise.testsupport.integration.IntegrationTestContext;
 import de.hsh.favs.sharewise.testsupport.postgres.PostgresTestDatabase;
@@ -34,7 +35,7 @@ class GroupAttestationE2E {
     void committedDowngradeAndRemovalAffectFreshIssuanceButNotAlreadyIssuedEvidence() throws Exception {
         try (IntegrationTestContext fixture = IntegrationTestContext.startServlet(
                 PostgresTestDatabase.ConnectionSettings.fromEnvironment(), database -> { },
-                GroupAuthorizationHttpTests.signingSettings(), ShareWiseApplication.class,
+                GroupAttestationTestKeys.settings(), ShareWiseApplication.class,
                 ProductionEntityScanConfiguration.class, GroupAuthorizationHttpTests.Fixture.class);
              HttpClient client = HttpClient.newHttpClient()) {
             int port = ((ServletWebServerApplicationContext) fixture.context()).getWebServer().getPort();

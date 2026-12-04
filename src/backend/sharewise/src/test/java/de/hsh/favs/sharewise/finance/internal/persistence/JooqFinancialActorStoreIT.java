@@ -16,10 +16,18 @@ import de.hsh.favs.sharewise.shared.infra.transactions.TransactionOutcome;
 import de.hsh.favs.sharewise.shared.infra.transactions.Transactions;
 import de.hsh.favs.sharewise.testsupport.integration.IntegrationTestBase;
 import de.hsh.favs.sharewise.testsupport.integration.IntegrationTestScope;
+import de.hsh.favs.sharewise.testsupport.postgres.JooqStatementCapture;
+import de.hsh.favs.sharewise.testsupport.postgres.JooqStatementCapture.Captured;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 import org.jooq.DSLContext;
+import org.jooq.impl.DefaultExecuteListenerProvider;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
@@ -49,6 +57,74 @@ class JooqFinancialActorStoreIT extends IntegrationTestBase {
             assertEquals(false, row(db, group, active).getDeleted());
             assertEquals(true, row(db, group, removed).getDeleted());
             assertEquals(Long.MAX_VALUE, row(db, group, removed).getUpstreamRevision());
+        }));
+    }
+
+    @Test
+    void findsTheStatesOfTheRequestedUsersOfOneGroup() {
+        runServiceTest(FinancialActorStore.class, (actors, scope) -> inSegment(scope, db -> {
+            UUID group = ensureRoot(scope);
+            UUID otherGroup = ensureRoot(scope);
+            UUID active = UUID.randomUUID();
+            UUID removed = UUID.randomUUID();
+            UUID notRequested = UUID.randomUUID();
+            UUID elsewhere = UUID.randomUUID();
+            UUID unknown = UUID.randomUUID();
+            actors.insert(new FinancialActor(group, active, MembershipState.ACTIVE, 1));
+            actors.insert(new FinancialActor(group, removed, MembershipState.REMOVED, 2));
+            actors.insert(new FinancialActor(group, notRequested, MembershipState.ACTIVE, 3));
+            // The same user with the opposite state, and a user who is an actor only in the other group.
+            actors.insert(new FinancialActor(otherGroup, removed, MembershipState.ACTIVE, 1));
+            actors.insert(new FinancialActor(otherGroup, elsewhere, MembershipState.ACTIVE, 2));
+
+            assertEquals(Map.of(active, MembershipState.ACTIVE, removed, MembershipState.REMOVED),
+                    actors.findStates(group, Set.of(active, removed, elsewhere, unknown)));
+            assertEquals(Map.of(removed, MembershipState.ACTIVE, elsewhere, MembershipState.ACTIVE),
+                    actors.findStates(otherGroup, Set.of(active, removed, elsewhere, unknown)));
+            assertEquals(Map.of(), actors.findStates(group, Set.of(unknown)));
+            assertEquals(Map.of(), actors.findStates(group, Set.of()));
+            assertEquals(Map.of(), actors.findStates(UUID.randomUUID(), Set.of(active)));
+        }));
+    }
+
+    @Test
+    void findsStatesBeyondTheParameterLimitWithTheSameSingleStatement() {
+        runIntegrationTest(scope -> inSegment(scope, db -> {
+            JooqStatementCapture capture = new JooqStatementCapture();
+            FinancialActorStore actors = capturedBy(capture, scope);
+            UUID group = ensureRoot(scope);
+            UUID active = UUID.randomUUID();
+            UUID removed = UUID.randomUUID();
+            actors.insert(new FinancialActor(group, active, MembershipState.ACTIVE, 1));
+            actors.insert(new FinancialActor(group, removed, MembershipState.REMOVED, 2));
+            Set<UUID> many = new HashSet<>(Set.of(active, removed));
+            while (many.size() <= 65_535) {
+                many.add(UUID.randomUUID());
+            }
+
+            Captured<Map<UUID, MembershipState>> large = capture.run(() -> actors.findStates(group, many));
+            Captured<Map<UUID, MembershipState>> single = capture.run(() -> actors.findStates(group, Set.of(active)));
+            Captured<Map<UUID, MembershipState>> empty = capture.run(() -> actors.findStates(group, Set.of()));
+
+            assertEquals(Map.of(active, MembershipState.ACTIVE, removed, MembershipState.REMOVED), large.value());
+            assertEquals(Map.of(active, MembershipState.ACTIVE), single.value());
+            assertEquals(Map.of(), empty.value());
+            assertEquals(1, large.sql().size(), () -> large.sql().size() + " statements");
+            assertEquals(large.sql(), single.sql());
+            assertEquals(large.sql(), empty.sql());
+        }));
+    }
+
+    @Test
+    void findsTheStatesOfManyStoredActors() {
+        runServiceTest(FinancialActorStore.class, (actors, scope) -> inSegment(scope, db -> {
+            UUID group = ensureRoot(scope);
+            List<UUID> users = db.fetch("insert into finance.actors (group_id, user_id, deleted, upstream_revision) "
+                    + "select ?, gen_random_uuid(), n % 2 = 0, n from generate_series(1, 70000) n returning user_id", group)
+                    .getValues("user_id", UUID.class);
+            Map<UUID, MembershipState> states = actors.findStates(group, Set.copyOf(users));
+            assertEquals(Set.copyOf(users), states.keySet());
+            assertEquals(35_000, states.values().stream().filter(MembershipState.REMOVED::equals).count());
         }));
     }
 
@@ -136,11 +212,17 @@ class JooqFinancialActorStoreIT extends IntegrationTestBase {
             FinancialActor actor = new FinancialActor(group, user, MembershipState.ACTIVE, 1);
             FinancialActor next = new FinancialActor(group, user, MembershipState.REMOVED, 2);
             assertNoActiveSegment(() -> actors.find(group, user));
+            assertNoActiveSegment(() -> actors.findStates(group, Set.of(user)));
+            assertNoActiveSegment(() -> actors.findStates(group, Set.of()));
             assertNoActiveSegment(() -> actors.insert(actor));
             assertNoActiveSegment(() -> actors.supersede(actor, next));
             inSegment(scope, db -> {
                 assertThrows(NullPointerException.class, () -> actors.find(null, user));
                 assertThrows(NullPointerException.class, () -> actors.find(group, null));
+                assertThrows(NullPointerException.class, () -> actors.findStates(null, Set.of(user)));
+                assertThrows(NullPointerException.class, () -> actors.findStates(group, null));
+                assertThrows(NullPointerException.class,
+                        () -> actors.findStates(group, new HashSet<>(Arrays.asList(user, null))));
                 assertThrows(NullPointerException.class, () -> actors.insert(null));
                 assertThrows(NullPointerException.class, () -> actors.supersede(null, next));
                 assertThrows(NullPointerException.class, () -> actors.supersede(actor, null));
@@ -154,6 +236,13 @@ class JooqFinancialActorStoreIT extends IntegrationTestBase {
             work.accept(scope.resolve(JooqAccess.class).dsl());
             return TransactionOutcome.abstain(null);
         });
+    }
+
+    /** The production adapter on the segment's own connection and checks, additionally observed by the capture. */
+    private static FinancialActorStore capturedBy(JooqStatementCapture capture, IntegrationTestScope scope) {
+        JooqAccess access = scope.resolve(JooqAccess.class);
+        return new JooqFinancialActorStore(() -> access.dsl().configuration()
+                .deriveAppending(new DefaultExecuteListenerProvider(capture)).dsl());
     }
 
     private static UUID ensureRoot(IntegrationTestScope scope) {

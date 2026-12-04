@@ -1,6 +1,6 @@
 # Identity and authorization design
 
-**Status:** JWT/JOSE verification, operation-scoped identity, IAM registration/login, account profiles, password changes, durable sessions, transactional refresh rotation and logout are implemented. Authoritative live account/session eligibility, Group membership administration and bearer invitations are implemented. Group attestation issuance, admission and challenge-driven frontend recovery are implemented; IAM-to-Group local-miss reconciliation is implemented; production Finance consumption remains separate work. The [implemented identity architecture](../architecture/verified-credentials.md), [application architecture](../architecture.md), [domain model](../data-model-design.md) and [persistence architecture](../architecture/persistence.md) own their respective contracts. See [security alternatives](security-alternatives.md) for the selection rationale.
+**Status:** JWT/JOSE verification, operation-scoped identity, IAM registration/login, account profiles, password changes, durable sessions, transactional refresh rotation and logout are implemented. Authoritative live account/session eligibility, Group membership administration and bearer invitations are implemented. Group attestation issuance, admission and challenge-driven frontend recovery are implemented; IAM-to-Group local-miss reconciliation is implemented. Finance's expense mutation routes are the first production consumer of Group attestations; the Finance frontend adapters and live and deployed authorization acceptance remain P4.5. The [implemented identity architecture](../architecture/verified-credentials.md), [application architecture](../architecture.md), [domain model](../data-model-design.md) and [persistence architecture](../architecture/persistence.md) own their respective contracts. See [security alternatives](security-alternatives.md) for the selection rationale.
 
 **Contents:**
 
@@ -74,7 +74,7 @@ Both preview and redemption require a verified IAM bearer and a valid invitation
 
 ## Issuing and using domain attestations
 
-Group Management issues short-lived membership attestations through `POST /api/groups/v1/domain-principal/attestations`, deriving the caller from an admitted primary JWT and reading authoritative Group state. A consumer admits the primary and supplementary credentials together, then applies its own resource policy. The [distributed authorization architecture](../architecture/distributed-authorization.md) defines the wire contract, trusted profiles, correlation and challenge-driven client recovery. Group attestations use the independently configured `groups-membership` profile (`sw-groups-membership+jwt` protected type), a 120-second lifetime and a configurable verifier skew that defaults to 15 seconds; they do not prove current IAM eligibility or establish financial actor eligibility. Production Finance consumption remains P4.5.
+Group Management issues short-lived membership attestations through `POST /api/groups/v1/domain-principal/attestations`, deriving the caller from an admitted primary JWT and reading authoritative Group state. A consumer admits the primary and supplementary credentials together, then applies its own resource policy. The [distributed authorization architecture](../architecture/distributed-authorization.md) defines the wire contract, trusted profiles, correlation and challenge-driven client recovery. Group attestations use the independently configured `groups-membership` profile (`sw-groups-membership+jwt` protected type), a 120-second lifetime and a configurable verifier skew that defaults to 15 seconds; they do not prove current IAM eligibility or establish financial actor eligibility. Finance's expense mutations consume them: each route requires a membership attestation for the group in its path, answers its absence with the challenge requirement `group-membership` and `path_affine` caching, and checks the caller's active Finance actor separately under the group lock. Because an attestation remains valid until it expires, a removed member is stopped by that actor check once Finance has applied the removal. The Finance frontend adapters and live and deployed acceptance remain P4.5.
 
 ## Request routing and framework integration
 
@@ -105,7 +105,7 @@ The implemented shared JWT/JOSE and evidence primitives provide trusted token pr
 
 ### API boundaries and client behavior
 
-The IAM authentication/account and Group routes below are implemented; only the Finance example is a proposed capability:
+The IAM authentication/account, Group and Finance expense mutation routes below are implemented:
 
 | Capability | API path | Authentication |
 | --- | --- | --- |
@@ -119,7 +119,7 @@ The IAM authentication/account and Group routes below are implemented; only the 
 | Group workspace and administration | `/api/groups/v1/groups` and its group-scoped resources | Verified IAM bearer and current Group membership/role as required by the operation; creation reconciles a missing caller reference |
 | Invitation preview and redemption | `POST /api/groups/v1/invitations/{preview,redeem}` | Verified IAM bearer and valid invitation token in JSON; preview returns the group name, redemption requires explicit submission and reconciles a missing caller reference when necessary |
 | Domain attestation issuance | `POST /api/groups/v1/domain-principal/attestations` | Valid primary IAM JWT; authority checks current group state |
-| Authorized domain operation *(planned)* | For example `POST /api/finance/v1/groups/{groupId}/close` | Primary JWT + matching group attestation, plus Finance rules |
+| Expense mutations | `POST /api/finance/v1/groups/{groupId}/expenses`, `PUT` and `DELETE` on `.../expenses/{expenseKey}` | Verified primary IAM bearer + matching Group membership attestation; Finance then requires an open group and the caller's active actor |
 
 The profile update rejects null or invalid names, unknown fields (including `clear`) and type coercion. Profile lookup rejects malformed or oversized batches; an empty batch succeeds and unknown IDs are omitted. Results contain at most one entry per distinct requested ID, in first-requested order. A persistence failure or a missing mandatory profile for an existing account is not an unknown-ID result. Password change returns `current_password_invalid` for an incorrect current password or lockout, `credential_changed` when its initial verifier became stale, `account_unavailable` for a disabled/missing account, and `session_unavailable` for an ineligible bearer-bound session. The last denial is a **post-dispatch** `401`, not a signal to refresh and replay the command. Credentials are never included in responses or logs, and a lost password-change response must not trigger an automatic retry.
 

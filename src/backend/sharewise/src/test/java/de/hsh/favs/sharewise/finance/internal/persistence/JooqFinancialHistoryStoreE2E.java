@@ -227,7 +227,8 @@ class JooqFinancialHistoryStoreE2E extends E2ETestBase {
             assertEquals(new Committed(3, 1, 2, 3), committed(fixture, group.id()));
             assertEquals(3L, committedRevisionOf(fixture, group.id(), key));
             List<ChangeRecordsRecord> after = journal(fixture, group.id());
-            assertEquals(originalJournal, after.subList(0, 2));
+            // A jOOQ Result equals only another Result, so compare plain lists of the records.
+            assertEquals(List.copyOf(originalJournal), after.subList(0, 2));
             assertEquals(ChangeSubject.expense, after.getLast().getSubject());
             assertEquals(key, after.getLast().getExpenseKey());
             assertEquals(3L, after.getLast().getRevision());

@@ -2,6 +2,8 @@ package de.hsh.favs.sharewise.testsupport.integration;
 
 import de.hsh.favs.sharewise.ShareWiseApplication;
 import de.hsh.favs.sharewise.testsupport.postgres.PostgresTestDatabase;
+import de.hsh.favs.sharewise.testsupport.groups.GroupEvidenceTestConfiguration;
+import de.hsh.favs.sharewise.testsupport.identity.IdentityTestConfiguration;
 import de.hsh.favs.sharewise.testsupport.postgres.RollbackProbeEntityScanConfiguration;
 import de.hsh.favs.sharewise.testsupport.transactions.RollbackProbeTestConfiguration;
 import de.hsh.favs.sharewise.testsupport.transactions.RollbackTransactionTestConfiguration;
@@ -70,7 +72,8 @@ public final class SharedIntegrationContextExtension implements BeforeAllCallbac
                         }
                     });
                 }, ShareWiseApplication.class, RollbackProbeEntityScanConfiguration.class,
-                RollbackTransactionTestConfiguration.class, RollbackProbeTestConfiguration.class);
+                RollbackTransactionTestConfiguration.class, RollbackProbeTestConfiguration.class,
+                IdentityTestConfiguration.class, GroupEvidenceTestConfiguration.class);
         }
 
         @Override

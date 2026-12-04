@@ -5,11 +5,14 @@ import de.hsh.favs.sharewise.testsupport.transactions.PendingStateInspector;
 import de.hsh.favs.sharewise.testsupport.transactions.RollbackTransactions;
 import de.hsh.favs.sharewise.testsupport.transactions.RollbackPhysicalTransactionOwner;
 import de.hsh.favs.sharewise.testsupport.transactions.TransactionObservation;
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Function;
 import javax.sql.DataSource;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceUtils;
 import org.springframework.jdbc.core.RowMapper;
 
 /** Test-side access to one operation scope within the harness-owned physical transaction. */
@@ -30,6 +33,22 @@ public final class IntegrationTestScope {
     public <S> S resolve(Class<S> serviceType) {
         requireCurrentTransaction();
         return operation.resolve(serviceType);
+    }
+
+    /**
+     * Writes setup state through the harness-owned physical transaction before the service under test
+     * opens its logical segment. The service then reads the state like committed data; the harness
+     * rolls it back with everything else. Fails once the segment has started.
+     */
+    public void seed(IntegrationTestContext.DatabaseSeed seeder) throws SQLException {
+        Objects.requireNonNull(seeder, "seeder");
+        resolve(RollbackTransactions.class).requireNotStarted();
+        Connection connection = DataSourceUtils.getConnection(dataSource);
+        try {
+            seeder.seed(connection);
+        } finally {
+            DataSourceUtils.releaseConnection(connection, dataSource);
+        }
     }
 
     public TransactionObservation observation() {

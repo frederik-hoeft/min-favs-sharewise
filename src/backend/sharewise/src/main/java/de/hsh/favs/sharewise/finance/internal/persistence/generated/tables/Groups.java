@@ -11,6 +11,7 @@ import de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.GroupS
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Actors.ActorsPath;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.ChangeRecords.ChangeRecordsPath;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Expenses.ExpensesPath;
+import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Settlements.SettlementsPath;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.GroupsRecord;
 
 import java.time.OffsetDateTime;
@@ -190,6 +191,19 @@ public class Groups extends TableImpl<GroupsRecord> {
             _expenses = new ExpensesPath(this, null, Keys.EXPENSES__EXPENSES_GROUP_ID_FKEY.getInverseKey());
 
         return _expenses;
+    }
+
+    private transient SettlementsPath _settlements;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>finance.settlements</code> table
+     */
+    public SettlementsPath settlements() {
+        if (_settlements == null)
+            _settlements = new SettlementsPath(this, null, Keys.SETTLEMENTS__SETTLEMENTS_GROUP_ID_FKEY.getInverseKey());
+
+        return _settlements;
     }
 
     @Override
