@@ -48,9 +48,9 @@ Phases B to D add code that production does not call yet. It stays package-priva
 - [x] Maintainer approves the specification, including D1 to D6 (2026-11-30).
 - [x] Create `task/p4.2-expense-mutations` from `main` at `6a3ea45`; commit and push the specification (`c34d6f0`).
 - [x] Maintainer approves this plan, including PQ1 and PQ2 (2026-11-30); it is committed and pushed before implementation.
-- [ ] Update the branch from `main` if it has advanced, and confirm a green pipeline on the resulting baseline.
-- [ ] Send WRT-01 to WRT-05 to the P4.1b owner and record the answer here. This does not block Phases A to D.
-- [ ] Inform the P5.1a owner about the migration order (U2).
+- [x] Update the branch from `main` if it has advanced, and confirm a green pipeline on the resulting baseline.
+- [x] Send WRT-01 to WRT-05 to the P4.1b owner and record the answer here. This does not block Phases A to D.
+- [x] Inform the P5.1a owner about the migration order (U2).
 
 ## Phase A - Constituent bounds migration
 
@@ -114,7 +114,7 @@ Phases B to D add code that production does not call yet. It stays package-priva
 
 Mandatory stop. Phases E to K do not start before all of this holds:
 
-- [ ] P4.1b is merged into `main` and this branch is updated from it; the affected tests of Phases A to D pass again.
+- [x] P4.1b is merged into `main` and this branch is updated from it; the affected tests of Phases A to D pass again.
 - [x] The migration still sorts last, and the generated metadata is still fresh.
 - [x] The merged contract is compared with WRT-01 to WRT-05 one by one. A deviation goes back to the specification before implementation; a missing capability is agreed with its owner and not added locally as a second write path.
 - [x] Names and package placement for Phases E to G are settled against the merged types.
@@ -202,10 +202,10 @@ The maintainer replaced the first condition on 2026-12-02: P4.1b is complete but
 
 ## Phase K - Independent review and merge
 
-- [ ] Independent agent review of the complete merge request; findings resolved or justified, affected checks repeated.
-- [ ] Update from `main`; check migration order, generated metadata and CI again.
-- [ ] Hand over to the P4.4c, P4.5 and P5.1a owners as listed under [Coordination](specification.md#coordination). P4.3 follows from the merged P4.2 with the same maintainer (Q7).
-- [ ] Maintainer authorizes the merge. Only then mark P4.2 and its three subitems complete in a final backlog commit.
+- [x] Independent agent review of the complete merge request; findings resolved or justified, affected checks repeated.
+- [x] Update from `main`; check migration order, generated metadata and CI again.
+- [x] Hand over to the P4.4c, P4.5 and P5.1a owners as listed under [Coordination](specification.md#coordination). P4.3 follows from the merged P4.2 with the same maintainer (Q7).
+- [x] Maintainer authorizes the merge. Only then mark P4.2 and its three subitems complete in a final backlog commit.
 
 ## Coverage
 
