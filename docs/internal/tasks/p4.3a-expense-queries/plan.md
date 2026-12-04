@@ -117,9 +117,9 @@ Class names are working names. The read port's shape is settled in Phase A and r
 
 **Covers:** Consistency and performance; QRY-T13 to T15.
 
-- [ ] Concurrency E2E (T13): readers of all five routes run while writers commit creations, corrections and removals through the real P4.2 operations. Every response is checked for internal consistency: journal count equals its revision, no `change.revision` above it, detail shares sum to the total. Run with several workers.
-- [ ] Read-after-write E2E (T14): after each acknowledged creation, correction and removal, an unbounded read of list, detail, journal and Expense history reflects it; after removal, detail is not found and the history ends with the `delete` entry.
-- [ ] Statement and lock E2E (T15): exactly one statement per route on success, not ready, out-of-range bound and not found; a read completes while another transaction holds the root lock, observed with `PostgresLockWaits` rather than timing.
+- [x] Concurrency E2E (T13): readers of all five routes run while writers commit creations, corrections and removals through the real P4.2 operations. Every response is checked for internal consistency: journal count equals its revision, no `change.revision` above it, detail shares sum to the total. Run with several workers.
+- [x] Read-after-write E2E (T14): after each acknowledged creation, correction and removal, an unbounded read of list, detail, journal and Expense history reflects it; after removal, detail is not found and the history ends with the `delete` entry.
+- [x] Statement and lock E2E (T15): exactly one statement per route on success, not ready, out-of-range bound and not found; a read completes while another transaction holds the root lock, observed with `PostgresLockWaits` rather than timing.
 
 **Suggested commit:** `P4.3a-F: Verify read consistency`
 
@@ -386,3 +386,40 @@ Mutation checks against the Unit and component tests, each reverted afterwards: 
 - Module structure (T17): `ApplicationModuleStructureTests` (12) and `ModuleVerificationFixtureTests` (14) pass; no module dependency was added.
 - E2E with real credentials and PostgreSQL: `FinancialReadHttpE2E` (4) reads all five routes after real creations and corrections, with `createdAt` equal to the stored timestamps, exact shares and actor sets, and one Finance statement per read (T16); without a bearer, with an expired bearer, without evidence, with evidence for another group, user or session and with expired evidence, every route is rejected without a Finance statement, and existing, provisioning, rootless and missing groups answer identically for a member and an outsider (T01); a member without an actor reads `/actors` with ignored bounds and the empty expense list (T09); Tomcat-parsed empty, noncanonical, out-of-domain and repeated bounds and noncanonical identifiers are rejected without a Finance statement, and the failure table reaches admitted members (T02). `ExpenseHttpE2E` (6) passes with the extracted fixture.
 - Not run, because Phase E does not affect them: the Integration classes, the remaining E2E classes and the full suites (Phase G). The frontend's own test suite was not run; its decoders were exercised only by the throwaway harness.
+
+### Phase F - Consistency and statement evidence
+
+**State:** Complete. Gate F approved by the maintainer (2026-12-04), including this decision:
+
+| ID | Question | Decision |
+| --- | --- | --- |
+| D-F1 | Is T13's interleaving-dependent detection of a split read sufficient? | Yes, together with T15: T13 shows consistent responses under real concurrent commits, and T15's exact count of one statement per read is the deterministic guard of the same property. |
+
+**Changes.** One test class, `FinancialReadConsistencyE2E` in `finance.internal.api`, over real HTTP and PostgreSQL with the `FinanceHttpFixture` of Phase E. Writes are the P4.2 routes, so every commit follows the production pattern (PQ1). No production code changed.
+
+- T13: four readers loop over all five routes while three writers each create, correct and remove four expenses in the same group, 36 commits in all. Each observed response is checked for its own invariants: list items at or below the snapshot revision and strictly descending; a journal of exactly `R` entries, `R` down to 1; an Expense history of only that key, descending, at or below `R`; detail shares summing to the total and numbering `participantCount`. Each response is then compared with the same caller's bounded read at its own revision after the writers stopped. Because history is immutable, a response that mixes a later snapshot into an earlier revision differs from that read. The test requires the list to have been observed at three or more revisions, so the readers demonstrably overlap the writes. Each writer also reads its own expense after every acknowledgment while the others commit.
+- T14: after each acknowledged creation, correction and removal, the next unbounded list, detail, journal and Expense history show exactly the acknowledged revision, kind and name. After the removal, the detail is not found and both histories start with the `delete` entry.
+- T15: the server-wide statement log (D-E1) shows exactly one Finance statement, without a row-lock clause, for all five routes on success, at a provisioning and a rootless group, for a bound above the head, and for not found (unknown key in detail and history, detail before creation). In a second test, a fixture transaction holds the root lock with `FOR UPDATE`, and a correction queued behind it is observed as the only lock waiter with `PostgresLockWaits`. Reads of all five routes then complete with the pre-lock revision. The correction is still the only waiter and still pending, and it commits once the lock is released.
+
+**Would each test fail if its guarantee broke?** Mutation checks in a scratch copy, each reverted afterwards:
+
+| Mutation | Result |
+| --- | --- |
+| The list takes its snapshot from one statement and its items from a second | T13 failed in 2 of 2 runs (an item's `change.revision` above the response's revision); T15 fails deterministically (two statements) |
+| The journal takes its snapshot from one statement and its entries from a second | T13 failed in 2 of 2 runs (entry count differs from the revision) |
+| The snapshot query locks the root row `FOR SHARE` | Both T15 tests fail: the row-lock clause is found, and the reads do not complete while the root lock is held |
+
+T13 can only catch a two-statement projection when a commit lands between the two statements, so its detection is probabilistic in principle; with continuous writes it detected every mutation run. T15's statement count is the deterministic guard of the same property. Decision D-F1.
+
+**Self-review.**
+
+| Severity | Finding | Disposition |
+| --- | --- | --- |
+| Medium | T13's detection of a split read depends on interleaving. | Combined with T15's deterministic one-statement count; see D-F1. |
+| Low | The list's actor set includes the caller, so the settled re-read must use the observing caller. | The comparison is keyed by caller and bounded path. |
+| Low | Actor statuses are current, not versioned, so a membership change during T13 would make settled re-reads differ legitimately. | T13 changes no membership; `/actors` responses are checked only for status, not compared. |
+
+**Checks.**
+
+- E2E: `FinancialReadConsistencyE2E` (4) passed three times on its own and once together with `FinancialReadHttpE2E` (4) and `ExpenseHttpE2E` (6) under the E2E profile's concurrent class execution.
+- Not run, because Phase F changes no production code: Unit, Integration, the remaining E2E classes and the full suites (Phase G).
