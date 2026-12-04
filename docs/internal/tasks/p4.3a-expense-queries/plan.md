@@ -147,10 +147,10 @@ Class names are working names. The read port's shape is settled in Phase A and r
 
 ## Phase I - Independent review and merge
 
-- [ ] Independent agent review of the complete merge request; findings resolved or justified, affected checks repeated.
-- [ ] Update from `main`; check CI and jOOQ freshness again.
-- [ ] Hand over to the P4.3b/P5.2, P5.1c, P4.4c and P4.5 owners as listed under [Coordination](specification.md#coordination).
-- [ ] Maintainer authorizes the merge. Only then mark P4.3a complete in a final backlog commit; P4.3 stays open until P4.3b is delivered with P5.2.
+- [x] Independent agent review of the complete merge request; findings resolved or justified, affected checks repeated.
+- [x] Update from `main`; check CI and jOOQ freshness again.
+- [x] Hand over to the P4.3b/P5.2, P5.1c, P4.4c and P4.5 owners as listed under [Coordination](specification.md#coordination).
+- [x] Maintainer authorizes the merge. Only then mark P4.3a complete in a final backlog commit; P4.3 stays open until P4.3b is delivered with P5.2.
 
 ## Coverage
 
