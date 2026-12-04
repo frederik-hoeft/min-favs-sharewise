@@ -125,6 +125,17 @@ public final class FinanceTestFixture {
 
     /** Seeds an expense version on the given connection; see {@link #seedExpense(IntegrationTestContext, ExpenseVersion, ChangeKind)}. */
     public static void seedExpense(Connection connection, ExpenseVersion version, ChangeKind kind) {
+        seedExpense(connection, version, kind, version.payerId(), SEEDED_AT);
+    }
+
+    /**
+     * Seeds an expense version on the given connection with a journal entry recorded for the given
+     * actor at the given time, for provenance that differs from the payer or between versions.
+     */
+    public static void seedExpense(Connection connection, ExpenseVersion version, ChangeKind kind, UUID actorId,
+            OffsetDateTime recordedAt) {
+        Objects.requireNonNull(actorId, "actorId");
+        Objects.requireNonNull(recordedAt, "recordedAt");
         ExpenseChange change = new ExpenseChange(version, kind);
         long revision = version.revision().value();
         DSLContext db = db(connection);
@@ -152,9 +163,9 @@ public final class FinanceTestFixture {
                 .set(CHANGE_RECORDS.REVISION, revision)
                 .set(CHANGE_RECORDS.SUBJECT, ChangeSubject.expense)
                 .set(CHANGE_RECORDS.KIND, toDatabase(change.kind()))
-                .set(CHANGE_RECORDS.ACTOR_ID, version.payerId())
+                .set(CHANGE_RECORDS.ACTOR_ID, actorId)
                 .set(CHANGE_RECORDS.EXPENSE_KEY, version.key())
-                .set(CHANGE_RECORDS.CREATED_AT, SEEDED_AT)
+                .set(CHANGE_RECORDS.CREATED_AT, recordedAt)
                 .execute();
     }
 

@@ -41,8 +41,8 @@ Class names are working names. The read port's shape is settled in Phase A and r
 - [x] Maintainer approves the specification, including D1 to D8 and Q1 to Q3 (2026-12-03).
 - [x] Create `task/p4.3a-expense-queries` from `main` at `207684a`; commit the specification and the backlog changes.
 - [x] Maintainer approves this plan, including PQ1 and PQ2 (2026-12-03); it is committed and pushed before implementation.
-- [ ] Confirm a green pipeline on the baseline, or record the failing jobs.
-- [ ] Tell the P5.1c owner that P4.3a now delivers the Expense read migration and the Expense history route (Q1, Q2).
+- [x] Confirm a green pipeline on the baseline, or record the failing jobs.
+- [x] Tell the P5.1c owner that P4.3a now delivers the Expense read migration and the Expense history route (Q1, Q2).
 
 ## Phase A - Read port and snapshot
 
@@ -62,11 +62,11 @@ Class names are working names. The read port's shape is settled in Phase A and r
 
 **Covers:** QRY-B03, B04, E01 to E05; QRY-T05 to T08 at store level.
 
-- [ ] Add the read values for an Expense summary with change metadata and for the detail with its stored shares.
-- [ ] Implement effective selection (QRY-B03) as a reusable query part: greatest revision per key at or before the resolved revision, then the deletion filter. Implement exact change metadata (QRY-B04) by joining the selected version's journal entry on `(group_id, revision)`.
-- [ ] Add the list and detail methods to the port, each in one statement: items, `participantCount`, shares in canonical participant order, and the actor set of QRY-E05 including the caller if Finance has an actor for them. Amounts use the checked bounded conversion; names and descriptions are returned as stored.
-- [ ] Integration tests for T05 (create at 1, correct at 3, remove at 5 with unrelated expenses between; every bound from 0 to 5), T06 (metadata of the selected version, timestamps compared to the microsecond), T07 (zero shares, a stored remainder distribution the algorithm would not produce, an inactive former participant) and T08 (every caller situation, current status at a historical bound).
-- [ ] Measure the list statement's plan on a seeded group with several thousand expenses (U2) and record it; restructure within one statement if the plan is poor. No index without a recorded plan (D7).
+- [x] Add the read values for an Expense summary with change metadata and for the detail with its stored shares.
+- [x] Implement effective selection (QRY-B03) as a reusable query part: greatest revision per key at or before the resolved revision, then the deletion filter. Implement exact change metadata (QRY-B04) by joining the selected version's journal entry on `(group_id, revision)`.
+- [x] Add the list and detail methods to the port, each in one statement: items, `participantCount`, shares in canonical participant order, and the actor set of QRY-E05 including the caller if Finance has an actor for them. Amounts use the checked bounded conversion; names and descriptions are returned as stored.
+- [x] Integration tests for T05 (create at 1, correct at 3, remove at 5 with unrelated expenses between; every bound from 0 to 5), T06 (metadata of the selected version, timestamps compared to the microsecond), T07 (zero shares, a stored remainder distribution the algorithm would not produce, an inactive former participant) and T08 (every caller situation, current status at a historical bound).
+- [x] Measure the list statement's plan on a seeded group with several thousand expenses (U2) and record it; restructure within one statement if the plan is poor. No index without a recorded plan (D7).
 
 **Suggested commit:** `P4.3a-B: Project effective expenses`
 
@@ -228,3 +228,48 @@ Self-review findings, check results and gate decisions are recorded here per pha
 - Integration, for the state-mapping refactor: `JooqFinancialActorStoreIT` (10) and `JooqFinancialGroupStoreIT` (7) pass.
 - Unit: `ApplicationModuleStructureTests` (12) passes with the new `query` package.
 - Not run, because Phase A does not affect them: the remaining Integration and E2E classes and the full suites (Phase G).
+
+### Phase B - Expense projections
+
+**State:** Complete. Gate B approved by the maintainer (2026-12-04), including these decisions:
+
+| ID | Question | Decision |
+| --- | --- | --- |
+| D-B1 | Is the actor set selected in SQL or from all retained actors fetched by the same statement? | From the fetched actors, in the application: a group has few actors, and selecting in SQL would evaluate the effective versions twice. |
+| D-B2 | May a detail whose stored shares contradict its total or participant count be returned? | No. It fails as a data-contract error; shares are still returned exactly as stored and never recalculated. |
+
+**Changes.**
+
+- `finance.internal.query`: `ChangeMetadata` (actor, positive revision, `Instant`), `ExpenseSummary`, `ExpenseList` (descending change revision) and `ExpenseDetail` (stored shares in canonical order, matching the participant count and total). `ActorSets.select` implements QRY-E05 as one rule for every entity response, so P5.1c's Settlement reads reuse it. The port gains `expenses` and `expense`; a detail without an effective version is an empty `Optional`, decided as not-found by the operation.
+- `finance.internal.persistence`: `EffectiveVersions.expenses` (QRY-B03) selects per key the greatest revision at or before the resolved revision through a `NOT EXISTS` probe for a later version, and only then filters removals. `ChangeProvenance` (QRY-B04) joins the journal entry on `(group_id, revision)` and the version's key; the join is outer so that a version without its entry fails the read instead of disappearing. Each read is one statement on `SnapshotQuery`: the effective versions with their participant count (and, for the detail, their shares) and the group's retained actors as multisets. The actor set is selected in Java from those actors, because a group has few actors and selecting them in SQL would evaluate the effective versions a second time.
+- Rows are mapped after the fetch, not in multiset converters: jOOQ reports a failing converter as an `SQLException`-backed `DataAccessException`, so a data-contract violation would look like a database error and bypass the port's documented `InvalidDataAccessApiUsageException`. `SnapshotQuery.fetch` therefore takes the projection's fields and a mapping; the single-field variant is removed.
+- Reuse: `Allocation.canonicalShares` holds the share invariants (nonempty, distinct, summing to the total, canonical order) once for `ExpenseVersion` and `ExpenseDetail`. The split-strategy mapping moves from the history store into `PersistedStates`. Both are behavior-preserving.
+- Tests: `FinanceTestFixture.seedExpense` gains an overload with the journal entry's actor and time. `RecordingFinanceStores` implements the new methods by the same selection rule for the Phase D Unit tests.
+
+**Plan measurement (U2, D7).** A disposable migrated database with three groups of 8 actors and 5,400 versions each (4,000 creations, 1,000 corrections, 400 removals, 4 shares per version), analyzed, measured with `EXPLAIN (ANALYZE, BUFFERS)` on the statements the adapter renders. The measurement harness is not committed.
+
+| Read | Plan | Execution |
+| --- | --- | --- |
+| List at the head (3,600 effective) | Bitmap scans on `finance_expenses_group_revision_unique` for candidates and later versions, hash anti join, hash join to the group's journal entries; participant count by index-only scan on `allocations_pkey` per item | 21.5 ms |
+| List at bound 2,700 | Same shape, restricted by the bound in the index condition | 16.3 ms |
+| Detail of one key | Index scans on `expenses_pkey` and `change_records_pkey`, nested loop anti join | 0.3 ms |
+| Current actors | Sequential scan of the small actors table | 0.3 ms |
+
+The lifecycle subquery of Phase A reads the group's 5,400 journal entries through `change_records_pkey` and filters them in 0.25 ms. The plans are adequate for the MVP; no restructuring and no index is proposed.
+
+**Self-review.**
+
+| Severity | Finding | Disposition |
+| --- | --- | --- |
+| Medium | Validating mappers inside multiset converters turned a missing journal entry into a jOOQ `DataAccessException` with an `SQLException` cause, contrary to the port's failure contract. | Fixed as described above; the test asserts `InvalidDataAccessApiUsageException` with the adapter's `IllegalStateException` as cause. |
+| Low | `SnapshotQuery.fetch(Field)` remained only for a Phase A test. | Removed; the test uses the general variant. |
+| Low | `JooqFinancialHistoryStore.latestExpenseVersion` still converts shares inside a multiset converter. Its stored amounts are constrained by the payment domains, so the converter cannot fail on valid schema data. | Unchanged, outside this task's write-side scope. |
+
+Mutation checks against the Integration tests, each reverted afterwards: applying the deletion filter before selection, omitting the later-version probe, taking provenance from the key's latest entry, and sorting actor sets by Java's signed `UUID` order each make `JooqFinancialExpenseReadsIT` fail.
+
+**Checks.**
+
+- Unit: `ExpenseReadValueTests` (5), `ReadValueTests` (3), `RecordingFinanceStoresTests` (6), `ExpenseVersionTests` (8), `JooqFinancialHistoryQueryTests` (1) and `ApplicationModuleStructureTests` (12) pass.
+- Integration on the development PostgreSQL: `JooqFinancialExpenseReadsIT` (13) covers T05 and T06 at every bound from 0 to 5 with microsecond timestamps at a non-UTC offset, T07, T08 for all five caller situations at a historical and the current bound, revision zero, closed and archived groups, group isolation, missing, provisioning and exceeded reads, a version without its journal entry, and one statement without `FOR UPDATE` for every outcome. `JooqFinancialReadStoreIT` (8) passes after the `SnapshotQuery` change.
+- Integration, for the moved split-strategy mapping and share invariants: `JooqFinancialHistoryStoreIT` (8) and `ExpenseCorrectionAndRemovalIT` (14) pass.
+- Not run, because Phase B does not affect them: the remaining Integration and E2E classes and the full suites (Phase G).

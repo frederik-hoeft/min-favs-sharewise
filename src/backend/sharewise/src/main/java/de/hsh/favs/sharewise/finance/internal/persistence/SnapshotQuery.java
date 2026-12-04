@@ -12,13 +12,17 @@ import de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.GroupS
 import de.hsh.favs.sharewise.finance.internal.query.FinancialSnapshot;
 import de.hsh.favs.sharewise.finance.internal.query.RevisionBound;
 import de.hsh.favs.sharewise.finance.internal.query.SnapshotRead;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Function;
 import org.jooq.Condition;
 import org.jooq.DSLContext;
 import org.jooq.Field;
 import org.jooq.Record;
+import org.jooq.SelectField;
 import org.jooq.impl.DSL;
 
 /**
@@ -71,26 +75,31 @@ final class SnapshotQuery {
     }
 
     /**
-     * Executes the one statement: the root row with its resolved snapshot and the given projection,
-     * which must be correlated with {@code GROUPS}. The projection is returned only for a ready root
-     * and a bound within its head.
+     * Executes the one statement: the root row with its resolved snapshot and the projection's fields,
+     * each correlated with {@code GROUPS}. The mapping turns the row into the projection only for a
+     * ready root and a bound within its head; it runs after the fetch, so a stored value that violates
+     * the data contract fails there rather than inside jOOQ's result handling.
      */
-    <T> SnapshotRead<T> fetch(DSLContext db, UUID groupId, Field<T> projection) {
+    <T> SnapshotRead<T> fetch(DSLContext db, UUID groupId, List<? extends SelectField<?>> projection,
+            Function<Record, T> mapping) {
         Objects.requireNonNull(db, "db");
         Objects.requireNonNull(groupId, "groupId");
-        Objects.requireNonNull(projection, "projection");
+        Objects.requireNonNull(mapping, "mapping");
         Field<Long> resolvedRevision = revision.as("snapshot_revision");
         Field<GroupState> resolvedState = lifecycle.as("snapshot_state");
-        return db.select(GROUPS.ID, GROUPS.STATE, GROUPS.CURRENT_REVISION, resolvedRevision, resolvedState, projection)
+        List<SelectField<?>> fields = new ArrayList<>(List.of(GROUPS.ID, GROUPS.STATE, GROUPS.CURRENT_REVISION,
+                resolvedRevision, resolvedState));
+        fields.addAll(projection);
+        return db.select(fields)
                 .from(GROUPS)
                 .where(GROUPS.ID.eq(groupId))
                 .fetchOptional()
-                .map(row -> read(row, resolvedRevision, resolvedState, projection))
+                .map(row -> read(row, resolvedRevision, resolvedState, mapping))
                 .orElseGet(() -> new SnapshotRead<>(new FinancialGroupLookup(Optional.empty()), Optional.empty()));
     }
 
     private <T> SnapshotRead<T> read(Record row, Field<Long> resolvedRevision, Field<GroupState> resolvedState,
-            Field<T> projection) {
+            Function<Record, T> mapping) {
         FinancialGroup root = new FinancialGroup(row.get(GROUPS.ID), PersistedStates.groupState(row.get(GROUPS.STATE)),
                 new FinancialRevision(row.get(GROUPS.CURRENT_REVISION)));
         FinancialGroupLookup lookup = new FinancialGroupLookup(Optional.of(root));
@@ -99,6 +108,6 @@ final class SnapshotQuery {
         }
         FinancialSnapshot snapshot = new FinancialSnapshot(root.id(), new FinancialRevision(row.get(resolvedRevision)),
                 PersistedStates.groupState(row.get(resolvedState)));
-        return new SnapshotRead<>(lookup, Optional.of(new SnapshotRead.Resolved<>(snapshot, row.get(projection))));
+        return new SnapshotRead<>(lookup, Optional.of(new SnapshotRead.Resolved<>(snapshot, mapping.apply(row))));
     }
 }

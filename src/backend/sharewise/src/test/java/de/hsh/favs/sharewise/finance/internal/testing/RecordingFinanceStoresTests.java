@@ -15,7 +15,11 @@ import de.hsh.favs.sharewise.finance.internal.history.ExpenseChange;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
 import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
 import de.hsh.favs.sharewise.finance.internal.query.ActorReference;
+import de.hsh.favs.sharewise.finance.internal.query.ChangeMetadata;
+import de.hsh.favs.sharewise.finance.internal.query.ExpenseDetail;
+import de.hsh.favs.sharewise.finance.internal.query.ExpenseList;
 import de.hsh.favs.sharewise.finance.internal.query.FinancialSnapshot;
+import de.hsh.favs.sharewise.finance.internal.query.RevisionBound;
 import de.hsh.favs.sharewise.finance.internal.query.SnapshotRead;
 import de.hsh.favs.sharewise.shared.infra.transactions.TransactionOutcome;
 import java.util.List;
@@ -23,6 +27,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 
 /** The recording segment owner reproduces the production segment disposition it substitutes. */
@@ -101,6 +106,46 @@ class RecordingFinanceStoresTests {
                 TransactionOutcome.abstain(stores.reads().currentActors(provisioning))).resolved());
         assertEquals(Optional.empty(), stores.transactions().execute(() -> TransactionOutcome.abstain(
                 stores.reads().currentActors(UUID.randomUUID()))).root().group());
+    }
+
+    @Test
+    void expenseReadsSelectEffectiveVersionsAtTheBoundAndResolveOnlyBoundsWithinTheHead() {
+        UUID key = UUID.fromString("30000000-0000-0000-0000-000000000001");
+        UUID other = UUID.fromString("30000000-0000-0000-0000-000000000002");
+        stores.seedRoot(new FinancialGroup(GROUP, FinancialGroupState.OPEN, new FinancialRevision(3)));
+        stores.seedActor(new FinancialActor(GROUP, USER, MembershipState.ACTIVE, 1));
+        ExpenseVersion created = version(key, new FinancialRevision(1));
+        stores.seedVersion(created, ChangeKind.CREATE);
+        stores.seedVersion(version(other, new FinancialRevision(2)), ChangeKind.CREATE);
+        stores.seedVersion(created.tombstoneAt(new FinancialRevision(3)), ChangeKind.DELETE);
+
+        assertThrows(IllegalStateException.class, () -> stores.reads().expenses(GROUP, RevisionBound.current(), USER));
+        SnapshotRead<ExpenseList> atTwo = read(() -> stores.reads().expenses(GROUP, at(2), USER));
+        assertEquals(List.of(new FinancialRevision(2), new FinancialRevision(1)), atTwo.resolved().orElseThrow()
+                .projection().items().stream().map(item -> item.change().revision()).toList());
+        assertEquals(List.of(new ActorReference(USER, MembershipState.ACTIVE)),
+                atTwo.resolved().orElseThrow().projection().actors());
+        assertEquals(new FinancialRevision(2), atTwo.resolved().orElseThrow().snapshot().revision());
+
+        ExpenseDetail detail = read(() -> stores.reads().expense(GROUP, key, at(1), USER)).resolved().orElseThrow()
+                .projection().orElseThrow();
+        assertEquals(new ChangeMetadata(USER, new FinancialRevision(1), RecordingFinanceStores.RECORDED_AT),
+                detail.expense().change());
+        assertEquals(created.shares(), detail.shares());
+        // The removal at 3 leaves no effective version, and the earlier live version is not substituted.
+        assertEquals(Optional.empty(), read(() -> stores.reads().expense(GROUP, key, RevisionBound.current(), USER))
+                .resolved().orElseThrow().projection());
+        assertEquals(Optional.empty(), read(() -> stores.reads().expenses(GROUP, at(4), USER)).resolved());
+        assertEquals(List.of("begin", "reads.expenses", "ABSTAIN", "begin", "reads.expense", "ABSTAIN", "begin",
+                "reads.expense", "ABSTAIN", "begin", "reads.expenses", "ABSTAIN"), stores.journal());
+    }
+
+    private <T> T read(Supplier<T> read) {
+        return stores.transactions().execute(() -> TransactionOutcome.abstain(read.get()));
+    }
+
+    private static RevisionBound at(long revision) {
+        return RevisionBound.at(new FinancialRevision(revision));
     }
 
     @Test

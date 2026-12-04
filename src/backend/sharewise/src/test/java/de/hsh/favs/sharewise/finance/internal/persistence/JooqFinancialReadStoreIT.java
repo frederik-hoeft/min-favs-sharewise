@@ -37,6 +37,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Consumer;
 import org.jooq.DSLContext;
+import org.jooq.Field;
 import org.jooq.impl.DSL;
 import org.jooq.impl.DefaultExecuteListenerProvider;
 import org.junit.jupiter.api.Tag;
@@ -204,7 +205,8 @@ class JooqFinancialReadStoreIT extends IntegrationTestBase {
     }
 
     private static SnapshotRead<String> snapshotAt(DSLContext db, UUID group, RevisionBound bound) {
-        return SnapshotQuery.at(bound).fetch(db, group, DSL.inline("projection"));
+        Field<String> projection = DSL.inline("projection");
+        return SnapshotQuery.at(bound).fetch(db, group, List.of(projection), row -> row.get(projection));
     }
 
     private static void inSegment(IntegrationTestScope scope, Consumer<DSLContext> work) {

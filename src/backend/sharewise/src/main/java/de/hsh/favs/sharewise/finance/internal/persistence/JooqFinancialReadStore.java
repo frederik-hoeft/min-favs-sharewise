@@ -1,9 +1,18 @@
 package de.hsh.favs.sharewise.finance.internal.persistence;
 
 import static de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Actors.ACTORS;
+import static de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Allocations.ALLOCATIONS;
+import static de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Expenses.EXPENSES;
 import static de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Groups.GROUPS;
 
+import de.hsh.favs.sharewise.finance.internal.accounting.Allocation;
+import de.hsh.favs.sharewise.finance.internal.accounting.ExpenseAmount;
+import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Expenses;
 import de.hsh.favs.sharewise.finance.internal.query.ActorReference;
+import de.hsh.favs.sharewise.finance.internal.query.ActorSets;
+import de.hsh.favs.sharewise.finance.internal.query.ExpenseDetail;
+import de.hsh.favs.sharewise.finance.internal.query.ExpenseList;
+import de.hsh.favs.sharewise.finance.internal.query.ExpenseSummary;
 import de.hsh.favs.sharewise.finance.internal.query.FinancialReadStore;
 import de.hsh.favs.sharewise.finance.internal.query.RevisionBound;
 import de.hsh.favs.sharewise.finance.internal.query.SnapshotRead;
@@ -13,16 +22,30 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
+import org.jooq.Condition;
 import org.jooq.Field;
+import org.jooq.Record;
+import org.jooq.Record2;
+import org.jooq.Result;
+import org.jooq.SelectField;
+import org.jooq.Table;
 import org.jooq.impl.DSL;
 import org.springframework.context.annotation.Scope;
 import org.springframework.stereotype.Repository;
 
 /**
  * jOOQ adapter of {@link FinancialReadStore}. Each method builds one statement on {@link SnapshotQuery}
- * and nests its projection as a multiset correlated with the root row. Orders that the contract fixes
- * are applied after the fetch, so they do not depend on how jOOQ aggregates a nested collection.
+ * and nests its projections as multisets correlated with the root row. Rows are mapped to read values
+ * after the fetch, not in multiset converters: jOOQ would report a failing converter as an SQL error,
+ * whereas a stored value that violates the data contract must surface as such. Orders that the contract
+ * fixes are applied there too, so they do not depend on how jOOQ aggregates a nested collection.
+ *
+ * <p>Expense reads select versions with {@link EffectiveVersions} and their provenance with
+ * {@link ChangeProvenance}. Their actor sets are selected by {@link ActorSets} from all retained actors
+ * of the group, fetched in the same statement: a group has few actors, and selecting them in the
+ * application avoids evaluating the effective versions a second time inside the statement.
  */
 @Repository
 @Scope("operation")
@@ -30,6 +53,8 @@ class JooqFinancialReadStore implements FinancialReadStore {
 
     private static final Comparator<ActorReference> BY_USER =
             Comparator.comparing(ActorReference::userId, UuidComparators.CANONICAL);
+    private static final Comparator<ExpenseSummary> NEWEST_FIRST =
+            Comparator.comparing((ExpenseSummary expense) -> expense.change().revision()).reversed();
 
     private final JooqAccess database;
 
@@ -41,17 +66,134 @@ class JooqFinancialReadStore implements FinancialReadStore {
     public SnapshotRead<List<ActorReference>> currentActors(UUID groupId) {
         Objects.requireNonNull(groupId, "groupId");
         SnapshotQuery snapshot = SnapshotQuery.at(RevisionBound.current());
-        Field<List<ActorReference>> actors = DSL.multiset(DSL.select(ACTORS.USER_ID, ACTORS.DELETED)
-                        .from(ACTORS)
-                        .where(ACTORS.GROUP_ID.eq(GROUPS.ID).and(snapshot.readable())))
-                .convertFrom(rows -> canonical(rows.map(row ->
-                        new ActorReference(row.value1(), PersistedStates.membershipState(row.value2())))));
-        return snapshot.fetch(database.dsl(), groupId, actors);
+        Field<Result<Record2<UUID, Boolean>>> actors = retainedActors(snapshot);
+        return snapshot.fetch(database.dsl(), groupId, List.of(actors), row -> {
+            List<ActorReference> sorted = actorReferences(row.get(actors));
+            sorted.sort(BY_USER);
+            return List.copyOf(sorted);
+        });
     }
 
-    private static List<ActorReference> canonical(List<ActorReference> actors) {
-        List<ActorReference> sorted = new ArrayList<>(actors);
-        sorted.sort(BY_USER);
-        return List.copyOf(sorted);
+    @Override
+    public SnapshotRead<ExpenseList> expenses(UUID groupId, RevisionBound bound, UUID callerId) {
+        Objects.requireNonNull(groupId, "groupId");
+        Objects.requireNonNull(bound, "bound");
+        Objects.requireNonNull(callerId, "callerId");
+        SnapshotQuery snapshot = SnapshotQuery.at(bound);
+        EffectiveExpense effective = new EffectiveExpense(snapshot);
+        Field<Result<Record>> items = DSL.multiset(DSL.select(effective.summaryFields())
+                .from(effective.source())
+                .where(effective.condition()));
+        Field<Result<Record2<UUID, Boolean>>> actors = retainedActors(snapshot);
+        return snapshot.fetch(database.dsl(), groupId, List.of(items, actors), row -> {
+            List<ExpenseSummary> newestFirst = new ArrayList<>(row.get(items).map(effective::summary));
+            newestFirst.sort(NEWEST_FIRST);
+            List<UUID> referenced = new ArrayList<>(2 * newestFirst.size());
+            for (ExpenseSummary expense : newestFirst) {
+                referenced.add(expense.payerId());
+                referenced.add(expense.change().actorId());
+            }
+            return new ExpenseList(newestFirst, ActorSets.select(actorReferences(row.get(actors)), referenced,
+                    callerId));
+        });
+    }
+
+    @Override
+    public SnapshotRead<Optional<ExpenseDetail>> expense(UUID groupId, UUID key, RevisionBound bound, UUID callerId) {
+        Objects.requireNonNull(groupId, "groupId");
+        Objects.requireNonNull(key, "key");
+        Objects.requireNonNull(bound, "bound");
+        Objects.requireNonNull(callerId, "callerId");
+        SnapshotQuery snapshot = SnapshotQuery.at(bound);
+        EffectiveExpense effective = new EffectiveExpense(snapshot);
+        Field<Result<Record2<UUID, Long>>> shares = DSL.multiset(DSL.select(ALLOCATIONS.PARTICIPANT_ID,
+                        ALLOCATIONS.AMOUNT_MINOR)
+                .from(ALLOCATIONS)
+                .where(ALLOCATIONS.GROUP_ID.eq(effective.version.GROUP_ID)
+                        .and(ALLOCATIONS.EXPENSE_KEY.eq(effective.version.KEY))
+                        .and(ALLOCATIONS.EXPENSE_REVISION.eq(effective.version.REVISION))));
+        List<SelectField<?>> fields = new ArrayList<>(effective.summaryFields());
+        fields.add(shares);
+        Field<Result<Record>> found = DSL.multiset(DSL.select(fields)
+                .from(effective.source())
+                .where(effective.condition().and(effective.version.KEY.eq(key))));
+        Field<Result<Record2<UUID, Boolean>>> actors = retainedActors(snapshot);
+        return snapshot.fetch(database.dsl(), groupId, List.of(found, actors), row -> {
+            Result<Record> versions = row.get(found);
+            // Effective selection yields at most one version per key.
+            if (versions.size() > 1) {
+                throw new IllegalStateException("Expense " + key + " has " + versions.size() + " effective versions");
+            }
+            return versions.stream().findFirst().map(version -> {
+                ExpenseSummary summary = effective.summary(version);
+                List<Allocation> stored = version.get(shares).map(share ->
+                        new Allocation(share.value1(), ExpenseAmount.fromStored(share.value2())));
+                List<UUID> referenced = new ArrayList<>(stored.size() + 2);
+                referenced.add(summary.payerId());
+                referenced.add(summary.change().actorId());
+                for (Allocation share : stored) {
+                    referenced.add(share.participantId());
+                }
+                return new ExpenseDetail(summary, stored,
+                        ActorSets.select(actorReferences(row.get(actors)), referenced, callerId));
+            });
+        });
+    }
+
+    /** Every retained actor of the group with its stored removal flag, unordered; empty unless readable. */
+    private static Field<Result<Record2<UUID, Boolean>>> retainedActors(SnapshotQuery snapshot) {
+        return DSL.multiset(DSL.select(ACTORS.USER_ID, ACTORS.DELETED)
+                .from(ACTORS)
+                .where(ACTORS.GROUP_ID.eq(GROUPS.ID).and(snapshot.readable())));
+    }
+
+    private static List<ActorReference> actorReferences(Result<Record2<UUID, Boolean>> rows) {
+        return new ArrayList<>(rows.map(row ->
+                new ActorReference(row.value1(), PersistedStates.membershipState(row.value2()))));
+    }
+
+    /**
+     * The effective expense versions of a snapshot joined to their provenance, and the summary fields
+     * shared by the list and the detail. Empty unless the snapshot is readable.
+     */
+    private static final class EffectiveExpense {
+
+        private final SnapshotQuery snapshot;
+        private final Expenses version = EXPENSES.as("effective");
+        private final ChangeProvenance provenance = ChangeProvenance.as("effective_change");
+        private final Field<Integer> participantCount;
+
+        EffectiveExpense(SnapshotQuery snapshot) {
+            this.snapshot = snapshot;
+            this.participantCount = DSL.field(DSL.selectCount()
+                    .from(ALLOCATIONS)
+                    .where(ALLOCATIONS.GROUP_ID.eq(version.GROUP_ID)
+                            .and(ALLOCATIONS.EXPENSE_KEY.eq(version.KEY))
+                            .and(ALLOCATIONS.EXPENSE_REVISION.eq(version.REVISION))))
+                    .as("participant_count");
+        }
+
+        Table<Record> source() {
+            return provenance.joinedTo(version);
+        }
+
+        Condition condition() {
+            return EffectiveVersions.expenses(version, snapshot).and(snapshot.readable());
+        }
+
+        List<SelectField<?>> summaryFields() {
+            List<SelectField<?>> fields = new ArrayList<>(List.of(version.KEY, version.PAYER_ID, version.NAME,
+                    version.DESCRIPTION, version.TOTAL_AMOUNT_MINOR, version.SPLIT_STRATEGY, participantCount));
+            fields.addAll(provenance.fields());
+            return fields;
+        }
+
+        ExpenseSummary summary(Record row) {
+            UUID key = row.get(version.KEY);
+            return new ExpenseSummary(key, provenance.metadata(row, "expense " + key), row.get(version.PAYER_ID),
+                    row.get(version.NAME), row.get(version.DESCRIPTION),
+                    ExpenseAmount.fromStored(row.get(version.TOTAL_AMOUNT_MINOR)),
+                    PersistedStates.splitStrategy(row.get(version.SPLIT_STRATEGY)), row.get(participantCount));
+        }
     }
 }
