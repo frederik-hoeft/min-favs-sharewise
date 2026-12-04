@@ -136,10 +136,10 @@ Class names are working names. The read port's shape is settled in Phase A and r
 
 ## Phase H - Documentation
 
-- [ ] [Persistence architecture](../../../architecture/persistence.md): the Finance read port, single-statement snapshots, effective selection, provenance and journal completeness, next to the write-side description.
-- [ ] [Phase 4 foundation](../../integration/phase-4-foundation.md): provider status of the read routes, and that they serve the P5 Expense and journal shapes. [Phase 5 foundation](../../integration/phase-5-foundation.md): P4.3a delivered the Expense part of the read migration and the Expense history route; P5.1c extends the same provider (Q1, Q2).
-- [ ] [Domain model](../../../data-model-design.md) and other documents that describe Finance reads or the journal as future work; search for paraphrases, not just route names.
-- [ ] Validate links, headings and whitespace; record the self-review.
+- [x] [Persistence architecture](../../../architecture/persistence.md): the Finance read port, single-statement snapshots, effective selection, provenance and journal completeness, next to the write-side description.
+- [x] [Phase 4 foundation](../../integration/phase-4-foundation.md): provider status of the read routes, and that they serve the P5 Expense and journal shapes. [Phase 5 foundation](../../integration/phase-5-foundation.md): P4.3a delivered the Expense part of the read migration and the Expense history route; P5.1c extends the same provider (Q1, Q2).
+- [x] [Domain model](../../../data-model-design.md) and other documents that describe Finance reads or the journal as future work; search for paraphrases, not just route names.
+- [x] Validate links, headings and whitespace; record the self-review.
 
 **Suggested commit:** `P4.3a-H: Document financial reads`
 
@@ -454,3 +454,22 @@ T13 can only catch a two-statement projection when a commit lands between the tw
 - Integration: every Finance IT (69) after the merge; `JooqFinancial*IT` (53) after the last changes.
 - E2E: `FinancialReadHttpE2E`, `FinancialReadConsistencyE2E`, `ExpenseHttpE2E`, `Finance*SchemaE2E`, `FinanceHistoryMigrationE2E`, `JooqFinancial*E2E` (59) after the merge; `FinancialReadHttpE2E` (5) after the last changes.
 - Not run: the full Unit, Integration and E2E suites and the Compose smoke, which are the maintainer's Gate G items.
+
+### Phase H - Documentation
+
+**State:** Complete. Gate H approved by the maintainer (2026-12-04), including this decision:
+
+| ID | Question | Decision |
+| --- | --- | --- |
+| D-H1 | Does the backlog record the release constraint for P5.1b now, or only at Phase I? | Now: the P5.1b entries name P5.1c as a release precondition, and the P5.1c entry names replacing the explicit Settlement failure. Marking P4.3a complete stays with Phase I. |
+
+**Changes.**
+
+- [Persistence architecture](../../../architecture/persistence.md#revision-aware-reads): a section on revision-aware reads next to the expense mutations. It describes the read port and its one statement per read under `READ COMMITTED`, and the shared building blocks: revision resolution and lifecycle at a bound, effective selection before the removal filter, exact provenance, and current actor status. It also covers journal completeness, the Expense history, the explicit failure for stored Settlement entries, the protocol's order of checks, and the routes. The verification boundary names the read tests.
+- [Phase 4 foundation](../../integration/phase-4-foundation.md): the status and the API coordination name the read routes as implemented in the P5 shapes, and the balance route as P4.3b's. The read contract no longer defers the per-expense history.
+- [Phase 5 foundation](../../integration/phase-5-foundation.md#rest-and-frontend-handoffs): P4.3a delivered the Expense and group parts of the read contract, including the Expense history endpoint, and P5.1c adds the Settlement variant to the same provider (Q1, Q2). The release constraint for P5.1b's Settlement writes appears in the read handoff and the coordination table.
+- [Domain model](../../../data-model-design.md), [architecture overview](../../../architecture.md) and [technical stack overview](../../../stack/overview.md): status statements that described Finance reads as future work, and in the stack overview also the Finance mutation routes and persistence that P4.2 and P3 had already delivered.
+- [Specification](specification.md): status, and QRY-J06, D4 and the P5.1c coordination entry per D-G2.
+- [Backlog](../backlog.md): the release constraint for P5.1b in its lane table row and task entry and in the P5.1c entry (D-H1).
+
+**Self-review.** I searched the documentation for the route names, "read provider", "query provider", "revision-aware", "journal" and "P4.3a", and for paraphrases such as "remain planned" and "pending". Task records of other tasks describe their own time and stay unchanged. The [backlog](../backlog.md) still lists P4.3a as open; Phase I marks it complete after the merge. The frontend architecture describes the consumer and needed no change. The relative links and anchors of every changed document resolve, and `git diff --check` reports no whitespace errors.
