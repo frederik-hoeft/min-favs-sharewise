@@ -69,7 +69,7 @@ class JooqFinancialReadStore implements FinancialReadStore {
     private final JooqAccess database;
 
     JooqFinancialReadStore(JooqAccess database) {
-        this.database = database;
+        this.database = Objects.requireNonNull(database, "database");
     }
 
     @Override

@@ -78,8 +78,8 @@ final class SnapshotQuery {
     /**
      * Executes the one statement: the root row with its resolved snapshot and the projection's fields,
      * each correlated with {@code GROUPS}. The mapping turns the row into the projection at the resolved
-     * snapshot only for a ready root and a bound within its head; it runs after the fetch, so a stored value that violates
-     * the data contract fails there rather than inside jOOQ's result handling.
+     * snapshot only for a ready root and a bound within its head. It runs after the fetch, so a stored
+     * value that violates the data contract fails there rather than inside jOOQ's result handling.
      */
     <T> SnapshotRead<T> fetch(DSLContext db, UUID groupId, List<? extends SelectField<?>> projection,
             BiFunction<FinancialSnapshot, Record, T> mapping) {

@@ -230,6 +230,43 @@ class FinancialReadHttpE2E {
         });
     }
 
+    /**
+     * A journal that violates its data contract reaches the client as the generic internal error,
+     * without a partial body (QRY-T12): a gap below the head, and a Settlement entry, which the read
+     * model does not present yet. The Expense history of the same group remains readable.
+     */
+    @Test
+    void aJournalThatViolatesItsDataContractIsTheGenericInternalError() throws Exception {
+        withServer(server -> {
+            UUID gap = GroupTestFixture.seedGroup(server.fixture(), "Gap", ALICE);
+            FinanceTestFixture.seedRoot(server.fixture(), gap, FinancialGroupState.OPEN, 1);
+            FinanceTestFixture.seedActor(server.fixture(), new FinancialActor(gap, ALICE, MembershipState.ACTIVE, 1));
+            UUID settled = GroupTestFixture.seedGroup(server.fixture(), "Settled", ALICE);
+            GroupTestFixture.addMember(server.fixture(), settled, BOB, GroupRole.MEMBER);
+            FinanceTestFixture.seedRoot(server.fixture(), settled, FinancialGroupState.OPEN, 1);
+            for (UUID member : List.of(ALICE, BOB)) {
+                FinanceTestFixture.seedActor(server.fixture(), new FinancialActor(settled, member,
+                    MembershipState.ACTIVE, 1));
+            }
+            FinanceTestFixture.seedSettlement(server.fixture(), settled, 1, ALICE, BOB);
+            String evidence = server.acquire(ALICE, settled);
+            String key = created(server.send("POST", expenses(settled), ALICE, """
+                {"name":"Rent","totalAmountMinor":5,"splitStrategy":"equal","participantIds":["%s"]}"""
+                .formatted(ALICE), evidence));
+
+            for (HttpResponse<String> failed : List.of(
+                    server.get("/api/finance/v1/groups/" + gap + "/history", ALICE, server.acquire(ALICE, gap)),
+                    server.get("/api/finance/v1/groups/" + settled + "/history", ALICE, evidence))) {
+                assertProblem(failed, 500, "internal_error");
+                assertEquals(Map.of("type", "about:blank", "title", "Internal Server Error", "status", 500,
+                    "detail", "An unexpected error occurred.", "code", "internal_error"), JsonPath.read(failed.body(),
+                    "$"));
+            }
+            String history = read(server.get(expenses(settled) + "/" + key + "/history", ALICE, evidence));
+            assertEquals(List.of("0000000000000002"), JsonPath.read(history, "$.items[*].revision"));
+        });
+    }
+
     private static List<String> routes(UUID group, Object key) {
         String base = "/api/finance/v1/groups/" + group;
         return List.of(base + "/expenses", base + "/expenses/" + key, base + "/expenses/" + key + "/history",

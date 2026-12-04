@@ -33,8 +33,6 @@ import de.hsh.favs.sharewise.testsupport.integration.IntegrationTestScope;
 import de.hsh.favs.sharewise.testsupport.postgres.JooqStatementCapture;
 import de.hsh.favs.sharewise.testsupport.postgres.JooqStatementCapture.Captured;
 import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -158,7 +156,7 @@ class JooqFinancialJournalReadsIT extends IntegrationTestBase {
                 FinanceTestFixture.seedActor(connection, new FinancialActor(group, B, MembershipState.ACTIVE, 1));
                 FinanceTestFixture.seedExpense(connection, version(group, key, 1, A, "First", List.of(share(A, 1))),
                         ChangeKind.CREATE);
-                seedSettlement(connection, group, 2, A, B);
+                FinanceTestFixture.seedSettlement(connection, group, 2, A, B);
                 FinanceTestFixture.seedExpense(connection, version(group, key, 3, A, "Third", List.of(share(A, 3))),
                         ChangeKind.UPDATE);
             });
@@ -338,30 +336,6 @@ class JooqFinancialJournalReadsIT extends IntegrationTestBase {
         private static OffsetDateTime recordedAt(long revision) {
             return OffsetDateTime.of(2026, 3, 4, 5, 6, (int) revision, 123_456_000 + (int) revision * 1_000,
                     ZoneOffset.ofHours(-5));
-        }
-    }
-
-    /** A Settlement version and its journal entry; Finance has no Settlement writer before P5.1b. */
-    private static void seedSettlement(Connection connection, UUID group, long revision, UUID sender, UUID recipient)
-            throws SQLException {
-        UUID settlement = UUID.randomUUID();
-        try (PreparedStatement version = connection.prepareStatement("""
-                INSERT INTO finance.settlements (group_id, key, revision, sender_id, recipient_id, amount_minor)
-                VALUES (?, ?, ?, ?, ?, 5)""");
-             PreparedStatement entry = connection.prepareStatement("""
-                INSERT INTO finance.change_records (group_id, revision, subject, kind, actor_id, settlement_key)
-                VALUES (?, ?, 'settlement', 'create', ?, ?)""")) {
-            version.setObject(1, group);
-            version.setObject(2, settlement);
-            version.setLong(3, revision);
-            version.setObject(4, sender);
-            version.setObject(5, recipient);
-            version.executeUpdate();
-            entry.setObject(1, group);
-            entry.setLong(2, revision);
-            entry.setObject(3, sender);
-            entry.setObject(4, settlement);
-            entry.executeUpdate();
         }
     }
 

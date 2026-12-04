@@ -22,9 +22,9 @@ public record Journal(List<JournalEntry> entries) {
     /**
      * Returns this journal if it is the complete prefix at the given revision: exactly one entry for
      * every revision from it down to one, so none at zero. With strictly descending positive revisions,
-     * that holds exactly when the first entry is at the revision and there are as many entries. Any other count means that a write
-     * invariant was violated, and the journal is not presented with a gap (QRY-J03): a data-contract
-     * error ({@code IllegalStateException}).
+     * that holds exactly when the first entry is at the revision and there are as many entries. Anything
+     * else means that a write invariant was violated, and the journal is not presented with a gap
+     * (QRY-J03): a data-contract error ({@code IllegalStateException}).
      */
     public Journal requireCompleteAt(FinancialRevision revision) {
         Objects.requireNonNull(revision, "revision");

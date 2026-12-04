@@ -127,10 +127,10 @@ Class names are working names. The read port's shape is settled in Phase A and r
 
 ## Phase G - Aggregate acceptance
 
-- [ ] Agent reviews the complete branch against the specification and the [review checklist](../../../../.agents/skills/engineering-quality/references/review-checklist.md), resolves findings and records them here.
+- [x] Agent reviews the complete branch against the specification and the [review checklist](../../../../.agents/skills/engineering-quality/references/review-checklist.md), resolves findings and records them here.
 - [ ] Maintainer runs the full Unit, Integration and E2E suites, or accepts the CI results on the branch head, and records which.
 - [ ] Maintainer runs `cd deploy && ./scripts/test-compose.sh` on the integrated revision and records revision and result. The smoke does not exercise Finance reads; P4.4c extends it.
-- [ ] Agent writes the acceptance script and a short runbook in this directory, at this point and not earlier (PQ2). The script reuses the P4.2 script's helpers by import and leaves that script unchanged.
+- [x] Agent writes the acceptance script and a short runbook in this directory, at this point and not earlier (PQ2). The script reuses the P4.2 script's helpers by import and leaves that script unchanged.
 - [ ] Maintainer performs the four manual scenarios of the [acceptance gate](specification.md#acceptance-gate) with them.
 - [ ] Maintainer accepts the implementation behavior.
 
@@ -423,3 +423,34 @@ T13 can only catch a two-statement projection when a commit lands between the tw
 
 - E2E: `FinancialReadConsistencyE2E` (4) passed three times on its own and once together with `FinancialReadHttpE2E` (4) and `ExpenseHttpE2E` (6) under the E2E profile's concurrent class execution.
 - Not run, because Phase F changes no production code: Unit, Integration, the remaining E2E classes and the full suites (Phase G).
+
+### Phase G - Aggregate acceptance
+
+**State:** Branch review, acceptance script and runbook approved by the maintainer (2026-12-04), including D-G2 and D-G3. The maintainer's full suites or CI, Compose smoke and manual scenarios are pending.
+
+| ID | Question | Decision |
+| --- | --- | --- |
+| D-G1 | How does the journal treat a stored `settlement` subject, which the schema admits since P5.1a, until P5.1c adds its read variant? | It fails explicitly as a data-contract error naming the Settlement (maintainer, 2026-12-04). Presenting the journal without the entry would break QRY-J03's completeness, and a placeholder variant would publish a wire shape before P5.1c defines it. Expense history is unaffected, because it selects only entries of its own key. |
+| D-G2 | When are QRY-J06, D4 and the P5.1c coordination row aligned with D-G1? | In Phase H, together with the other documentation; the behavior is accepted at Gate G. |
+| D-G3 | May the acceptance script extend the P4.2 script's `Acceptance` class rather than import only its helper functions? | Yes: it reuses registration, attestations and the response checks without copying them; the accounts keep P4.2's `p42-` e-mail prefix. |
+
+**Integration with `main`.** The branch merged `main` with the P5.1a Settlement schema (`settlement` change subject, `finance.settlements`, `change_records.settlement_key`). The merge had no textual conflicts. The regenerated jOOQ enum made the journal's subject switch non-exhaustive, and `JournalQuery` maps `settlement` to the error of D-G1. When P5.1c adds the Settlement entry to the sealed `JournalEntry`, the compiler reports the switches in `JournalQuery` and `FinancialReadBodies` that must handle it. **Handoff:** P5.1b must not release Settlement writes before P5.1c's read variant, or the journal of every group with a Settlement fails with `500 internal_error`. This matches the P5 foundation's requirement that P5.1b and P5.1c are accepted together. Phase H aligns the wording of QRY-J06, D4 and the P5.1c coordination row with this state.
+
+**Branch review** against the specification and the review checklist:
+
+| Severity | Finding | Disposition |
+| --- | --- | --- |
+| Medium | QRY-T12 was covered only at the port: no test showed that a journal violating its data contract reaches the client as the generic `500 internal_error` without a partial body. | `FinancialReadHttpE2E` covers a gap below the head and a Settlement entry over HTTP; both are the exact generic problem body, and the Expense history of the Settlement group stays readable. |
+| Medium | The P5.1a merge admits a subject the read model cannot present. | D-G1, with Integration coverage in `JooqFinancialJournalReadsIT` and Unit coverage in `JournalQueryTests`. |
+| Low | The Settlement seed lived privately in one IT, while the E2E needs the same rows. | `FinanceTestFixture.seedSettlement` serves both. |
+| Low | `JooqFinancialReadStore` accepted a null `JooqAccess`; two Javadoc lines exceeded the line length. | Null check added; lines rewrapped. |
+| None | The frontend's request paths in `finance-api.ts` against the routes; module dependencies; `var` and explicit types; transaction and lock behavior of reads. | Consistent; no change. |
+
+**Acceptance script and runbook** (PQ2): [acceptance.py](acceptance.py) and [acceptance-runbook.md](acceptance-runbook.md). The script loads the P4.2 script as a module by path, without writing bytecode into its directory, and extends its `Acceptance` class. It reuses the edge requests, accounts, attestations, reporting, the committed-state queries and the invariant checks unchanged. After every write it compares the committed state with a hand-built expectation, as P4.2 does. It then compares each read body in full with the body derived from those committed rows by the specification's rules (QRY-B01 to B04, E01 to E05, J01 to J05), including `createdAt` from the stored `created_at`. Bob joins only after revision 3, so scenario 3 reads at a revision from before he joined. The derivation was checked offline against a hand-written state covering effective selection, tombstones, actor sets with an inactive and an absent caller, lifecycle, and the 0, 3 and 6 fraction digits of `createdAt`. The script has not run against a Compose stack; that is the maintainer's acceptance step.
+
+**Checks** on the final tree, each in an isolated checkout:
+
+- Unit: `JournalQueryTests`, `JournalValueTests`, `RecordingFinanceStoresTests`, `FinancialReadOperationTests`, `FinancialReadControllerTests`, `ApplicationModuleStructureTests`, `ModuleVerificationFixtureTests` (72) after the merge.
+- Integration: every Finance IT (69) after the merge; `JooqFinancial*IT` (53) after the last changes.
+- E2E: `FinancialReadHttpE2E`, `FinancialReadConsistencyE2E`, `ExpenseHttpE2E`, `Finance*SchemaE2E`, `FinanceHistoryMigrationE2E`, `JooqFinancial*E2E` (59) after the merge; `FinancialReadHttpE2E` (5) after the last changes.
+- Not run: the full Unit, Integration and E2E suites and the Compose smoke, which are the maintainer's Gate G items.

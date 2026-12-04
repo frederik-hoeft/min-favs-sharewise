@@ -5,6 +5,7 @@ import static de.hsh.favs.sharewise.finance.internal.persistence.generated.table
 import static de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.ChangeRecords.CHANGE_RECORDS;
 import static de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Expenses.EXPENSES;
 import static de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Groups.GROUPS;
+import static de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Settlements.SETTLEMENTS;
 
 import de.hsh.favs.sharewise.finance.internal.accounting.Allocation;
 import de.hsh.favs.sharewise.finance.internal.accounting.ExpenseAmount;
@@ -184,6 +185,43 @@ public final class FinanceTestFixture {
                 .set(CHANGE_RECORDS.ACTOR_ID, Objects.requireNonNull(actorId, "actorId"))
                 .set(CHANGE_RECORDS.NEW_STATE, toDatabase(newState))
                 .set(CHANGE_RECORDS.CREATED_AT, Objects.requireNonNull(recordedAt, "recordedAt"))
+                .execute();
+    }
+
+    /** Seeds a committed Settlement with its journal entry; see the {@code Connection} variant. */
+    public static void seedSettlement(IntegrationTestContext fixture, UUID groupId, long revision, UUID sender,
+            UUID recipient) throws SQLException {
+        Objects.requireNonNull(fixture, "fixture");
+        IntegrationTestContext.seedCommitted(fixture.database(),
+                connection -> seedSettlement(connection, groupId, revision, sender, recipient));
+    }
+
+    /**
+     * Seeds a Settlement version of five cents and its creation entry, authored by the sender, on the
+     * given connection. Finance has no Settlement writer yet; the root is not changed, and both
+     * parties must be seeded actors.
+     */
+    public static void seedSettlement(Connection connection, UUID groupId, long revision, UUID sender,
+            UUID recipient) {
+        UUID key = UUID.randomUUID();
+        DSLContext db = db(connection);
+        db.insertInto(SETTLEMENTS)
+                .set(SETTLEMENTS.GROUP_ID, Objects.requireNonNull(groupId, "groupId"))
+                .set(SETTLEMENTS.KEY, key)
+                .set(SETTLEMENTS.REVISION, revision)
+                .set(SETTLEMENTS.SENDER_ID, Objects.requireNonNull(sender, "sender"))
+                .set(SETTLEMENTS.RECIPIENT_ID, Objects.requireNonNull(recipient, "recipient"))
+                .set(SETTLEMENTS.AMOUNT_MINOR, 5L)
+                .execute();
+        db.insertInto(CHANGE_RECORDS)
+                .set(CHANGE_RECORDS.GROUP_ID, groupId)
+                .set(CHANGE_RECORDS.REVISION, revision)
+                .set(CHANGE_RECORDS.SUBJECT, ChangeSubject.settlement)
+                .set(CHANGE_RECORDS.KIND,
+                        de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.ChangeKind.create)
+                .set(CHANGE_RECORDS.ACTOR_ID, sender)
+                .set(CHANGE_RECORDS.SETTLEMENT_KEY, key)
+                .set(CHANGE_RECORDS.CREATED_AT, SEEDED_AT)
                 .execute();
     }
 
