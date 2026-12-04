@@ -410,6 +410,7 @@ run_npm() {
 copy_project_sources() {
     local source="$1" destination="$2" selection="$3"
     local -a projects=()
+    projects+=(src/tests)
     if uses_maven "$selection"; then
         [[ -f "$source/src/backend/sharewise/pom.xml" ]] || die "Missing backend project in: $source"
         projects+=(src/backend/sharewise)
