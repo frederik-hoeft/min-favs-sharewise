@@ -45,4 +45,15 @@ public sealed interface MonetaryFailure {
 
     /** The expense changed since the version the caller expected. */
     record ExpenseVersionConflict() implements MonetaryFailure { }
+    /** A Settlement cannot change in the terminal group lifecycle state. */
+    record GroupArchived() implements MonetaryFailure { }
+
+    /** The group has no such Settlement, or it was removed. */
+    record SettlementNotFound() implements MonetaryFailure { }
+
+    /** The caller is neither the sender nor the recipient. */
+    record SettlementPartyRequired() implements MonetaryFailure { }
+
+    /** The Settlement changed since the version the caller expected. */
+    record SettlementVersionConflict() implements MonetaryFailure { }
 }

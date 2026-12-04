@@ -11,13 +11,10 @@ import de.hsh.favs.sharewise.finance.internal.mutation.MonetaryFailure;
 import de.hsh.favs.sharewise.finance.internal.query.ExpenseReadService;
 import de.hsh.favs.sharewise.shared.infra.di.OperationIngressDispatcher;
 import de.hsh.favs.sharewise.shared.infra.web.ApiAccess;
-import de.hsh.favs.sharewise.shared.infra.web.RequestValidationException;
 import de.hsh.favs.sharewise.shared.result.Result;
-import de.hsh.favs.sharewise.shared.validation.ValidationErrors;
 import java.net.URI;
 import java.util.List;
 import java.util.Objects;
-import org.springframework.http.CacheControl;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.util.MultiValueMap;
@@ -49,8 +46,6 @@ import org.springframework.web.util.UriComponentsBuilder;
 final class ExpenseController {
 
     static final String EXPENSES = "/api/finance/v1/groups/{groupId}/expenses";
-
-    private static final String EXPECTED_REVISION = "expectedRevision";
 
     private final OperationIngressDispatcher ingress;
 
@@ -89,18 +84,17 @@ final class ExpenseController {
 
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
     ResponseEntity<?> create(@PathVariable String groupId, @RequestBody ExpenseRequest request) {
-        CreateExpenseCommand command = valid(ExpenseCommands.create(groupId, request));
+        CreateExpenseCommand command = MonetaryMutationResponses.valid(ExpenseCommands.create(groupId, request));
         Result<CommittedMutation, MonetaryFailure> result =
             ingress.dispatch(ExpenseCreationService.class, service -> service.create(command));
-        return result.fold(expense -> ResponseEntity.created(location(expense)).cacheControl(CacheControl.noStore())
-            .body(MonetaryMutationResult.of(expense)), MonetaryProblems::response);
+        return MonetaryMutationResponses.created(result, ExpenseController::location);
     }
 
     @PutMapping(value = "/{expenseKey}", consumes = MediaType.APPLICATION_JSON_VALUE)
     ResponseEntity<?> correct(@PathVariable String groupId, @PathVariable String expenseKey,
             @RequestBody CorrectExpenseRequest request) {
-        CorrectExpenseCommand command = valid(ExpenseCommands.correct(groupId, expenseKey, request));
-        return acknowledged(ingress.dispatch(ExpenseCorrectionService.class, service -> service.correct(command)));
+        CorrectExpenseCommand command = MonetaryMutationResponses.valid(ExpenseCommands.correct(groupId, expenseKey, request));
+        return MonetaryMutationResponses.acknowledged(ingress.dispatch(ExpenseCorrectionService.class, service -> service.correct(command)));
     }
 
     /**
@@ -112,14 +106,9 @@ final class ExpenseController {
     @DeleteMapping("/{expenseKey}")
     ResponseEntity<?> remove(@PathVariable String groupId, @PathVariable String expenseKey,
             @RequestParam MultiValueMap<String, String> parameters) {
-        List<String> expectedRevision = parameters.getOrDefault(EXPECTED_REVISION, List.of());
-        RemoveExpenseCommand command = valid(ExpenseCommands.remove(groupId, expenseKey, expectedRevision));
-        return acknowledged(ingress.dispatch(ExpenseRemovalService.class, service -> service.remove(command)));
-    }
-
-    private static ResponseEntity<?> acknowledged(Result<CommittedMutation, MonetaryFailure> result) {
-        return result.fold(expense -> ResponseEntity.ok().cacheControl(CacheControl.noStore())
-            .body(MonetaryMutationResult.of(expense)), MonetaryProblems::response);
+        List<String> expectedRevision = parameters.getOrDefault(ExpectedRevision.FIELD, List.of());
+        RemoveExpenseCommand command = MonetaryMutationResponses.valid(ExpenseCommands.remove(groupId, expenseKey, expectedRevision));
+        return MonetaryMutationResponses.acknowledged(ingress.dispatch(ExpenseRemovalService.class, service -> service.remove(command)));
     }
 
     /** The created expense's detail resource, derived from this controller's route. */
@@ -128,9 +117,4 @@ final class ExpenseController {
             .buildAndExpand(expense.groupId(), expense.key()).toUri();
     }
 
-    private static <T> T valid(Result<T, ValidationErrors> command) {
-        return command.fold(value -> value, errors -> {
-            throw RequestValidationException.from(errors);
-        });
-    }
 }

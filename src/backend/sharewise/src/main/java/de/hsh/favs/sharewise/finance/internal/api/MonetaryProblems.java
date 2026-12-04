@@ -37,6 +37,15 @@ final class MonetaryProblems {
             case MonetaryFailure.ExpenseNotFound() -> FinanceProblems.expenseNotFound();
             case MonetaryFailure.PayerRequired() -> ApiProblems.response(HttpStatus.FORBIDDEN, "finance_payer_required",
                 "Payer Required", "Only the payer can change this expense.");
+            case MonetaryFailure.GroupArchived() -> ApiProblems.response(HttpStatus.CONFLICT, "finance_group_archived",
+                "Group Archived", "The finances of this group are archived and cannot be changed.");
+            case MonetaryFailure.SettlementNotFound() -> FinanceProblems.settlementNotFound();
+            case MonetaryFailure.SettlementPartyRequired() -> ApiProblems.response(HttpStatus.FORBIDDEN,
+                "finance_settlement_party_required", "Settlement Party Required",
+                "Only the sender or recipient can change this settlement.");
+            case MonetaryFailure.SettlementVersionConflict() -> ApiProblems.response(HttpStatus.CONFLICT,
+                "finance_settlement_version_conflict", "Settlement Version Conflict",
+                "The settlement has changed since you last read it.");
             case MonetaryFailure.ExpenseVersionConflict() -> ApiProblems.response(HttpStatus.CONFLICT,
                 "finance_expense_version_conflict", "Expense Version Conflict",
                 "The expense has changed since you last read it.");

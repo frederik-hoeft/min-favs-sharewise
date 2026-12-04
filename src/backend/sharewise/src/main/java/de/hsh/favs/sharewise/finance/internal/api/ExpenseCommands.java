@@ -19,8 +19,6 @@ import java.util.UUID;
  */
 final class ExpenseCommands {
 
-    private static final String EXPECTED_REVISION = "expectedRevision";
-
     private ExpenseCommands() {
     }
 
@@ -39,7 +37,7 @@ final class ExpenseCommands {
         Optional<UUID> key = PathIdentifiers.parse(PathIdentifiers.EXPENSE_KEY, expenseKey, errors);
         return errors.isEmpty()
             ? Result.ok(new CorrectExpenseCommand(group.orElseThrow(), key.orElseThrow(),
-                decodeRevision(request.expectedRevision()), request.toInput()))
+                ExpectedRevision.decode(request.expectedRevision(), "expense"), request.toInput()))
             : Result.err(new ValidationErrors(errors));
     }
 
@@ -52,27 +50,8 @@ final class ExpenseCommands {
         if (!errors.isEmpty()) {
             return Result.err(new ValidationErrors(errors));
         }
-        Result<FinancialRevision, ValidationError> revision = switch (expectedRevision.size()) {
-            case 0 -> decodeRevision(null);
-            case 1 -> decodeRevision(expectedRevision.getFirst());
-            default -> Result.err(invalidRevision());
-        };
+        Result<FinancialRevision, ValidationError> revision = ExpectedRevision.decode(expectedRevision, "expense");
         return Result.ok(new RemoveExpenseCommand(group.orElseThrow(), key.orElseThrow(), revision));
     }
 
-    private static Result<FinancialRevision, ValidationError> decodeRevision(String token) {
-        if (token == null) {
-            return Result.err(new ValidationError(EXPECTED_REVISION, "required",
-                "The version of the expense you last read is required."));
-        }
-        try {
-            return Result.ok(FinancialRevisionCodec.decode(token).requirePositive());
-        } catch (IllegalArgumentException noncanonicalOrZero) {
-            return Result.err(invalidRevision());
-        }
-    }
-
-    private static ValidationError invalidRevision() {
-        return new ValidationError(EXPECTED_REVISION, "invalid", "Expected a single positive revision token.");
-    }
 }

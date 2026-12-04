@@ -134,4 +134,14 @@ class ExpenseRequestJsonTests {
     private static ExpenseRequest.Share share(String participant, long amount) {
         return new ExpenseRequest.Share(participant, BigInteger.valueOf(amount));
     }
+    @Test
+    void settlementInputsUseTheSameStrictJsonMapper() {
+        assertEquals(new SettlementRequests.Create(ALICE, BOB, new BigInteger("2147483648")), json.readValue(
+            "{\"senderId\":\"" + ALICE + "\",\"recipientId\":\"" + BOB + "\",\"amountMinor\":2147483648}", SettlementRequests.Create.class));
+        for (String token : List.of("1.0", "1e0", "\"1\"", "true", "9".repeat(1001))) {
+            assertThrows(JacksonException.class, () -> json.readValue("{\"amountMinor\":" + token + "}", SettlementRequests.Create.class));
+        }
+        assertThrows(JacksonException.class, () -> json.readValue("{\"amountMinor\":1,\"amountMinor\":2}", SettlementRequests.Create.class));
+        assertThrows(JacksonException.class, () -> json.readValue("{\"senderId\":\"" + ALICE + "\"}", SettlementRequests.Correct.class));
+    }
 }

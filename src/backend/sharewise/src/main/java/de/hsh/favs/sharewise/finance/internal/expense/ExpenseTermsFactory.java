@@ -6,6 +6,7 @@ import de.hsh.favs.sharewise.finance.internal.accounting.Money;
 import de.hsh.favs.sharewise.finance.internal.accounting.SplitConfiguration;
 import de.hsh.favs.sharewise.finance.internal.accounting.SplitIssue;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
+import de.hsh.favs.sharewise.finance.internal.validation.CanonicalUuid;
 import de.hsh.favs.sharewise.shared.result.Result;
 import de.hsh.favs.sharewise.shared.validation.DomainObjectFactory;
 import de.hsh.favs.sharewise.shared.validation.ValidationError;

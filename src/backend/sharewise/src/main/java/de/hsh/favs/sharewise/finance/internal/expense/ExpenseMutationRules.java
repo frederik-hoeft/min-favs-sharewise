@@ -7,6 +7,7 @@ import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
 import de.hsh.favs.sharewise.finance.internal.history.FinancialHistoryStore;
 import de.hsh.favs.sharewise.finance.internal.mutation.MonetaryFailure;
+import de.hsh.favs.sharewise.finance.internal.mutation.ActorEligibility;
 import de.hsh.favs.sharewise.finance.internal.mutation.MonetaryMutationProtocol.LockedGroup;
 import de.hsh.favs.sharewise.shared.result.Result;
 import java.util.HashSet;
@@ -50,11 +51,7 @@ class ExpenseMutationRules {
     }
 
     private static Optional<MonetaryFailure> callerFailure(LockedGroup group, Map<UUID, MembershipState> states) {
-        return switch (states.get(group.caller())) {
-            case null -> Optional.of(new MonetaryFailure.ActorNotReady());
-            case REMOVED -> Optional.of(new MonetaryFailure.ActorInactive());
-            case ACTIVE -> Optional.empty();
-        };
+        return ActorEligibility.activeCallerFailure(states.get(group.caller()));
     }
 
     private static Optional<MonetaryFailure> participantFailure(Set<UUID> participants, Set<UUID> preceding,

@@ -56,4 +56,9 @@ final class FinanceProblems {
         return ApiProblems.response(HttpStatus.NOT_FOUND, "finance_expense_not_found", "Expense Not Found",
             "This expense is not available in the group.");
     }
+    /** The Settlement is not available in the group at the relevant coordinate. */
+    static ResponseEntity<ProblemDetail> settlementNotFound() {
+        return ApiProblems.response(HttpStatus.NOT_FOUND, "finance_settlement_not_found", "Settlement Not Found",
+            "This settlement is not available in the group.");
+    }
 }

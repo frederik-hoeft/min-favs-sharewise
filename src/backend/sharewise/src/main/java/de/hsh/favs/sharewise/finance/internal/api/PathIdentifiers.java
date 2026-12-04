@@ -1,6 +1,6 @@
 package de.hsh.favs.sharewise.finance.internal.api;
 
-import de.hsh.favs.sharewise.finance.internal.expense.CanonicalUuid;
+import de.hsh.favs.sharewise.finance.internal.validation.CanonicalUuid;
 import de.hsh.favs.sharewise.shared.validation.ValidationError;
 import java.util.List;
 import java.util.Optional;
@@ -15,6 +15,7 @@ final class PathIdentifiers {
 
     static final String GROUP_ID = "groupId";
     static final String EXPENSE_KEY = "expenseKey";
+    static final String SETTLEMENT_KEY = "settlementKey";
 
     private PathIdentifiers() {
     }
