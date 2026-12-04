@@ -128,11 +128,11 @@ Class names are working names. The read port's shape is settled in Phase A and r
 ## Phase G - Aggregate acceptance
 
 - [x] Agent reviews the complete branch against the specification and the [review checklist](../../../../.agents/skills/engineering-quality/references/review-checklist.md), resolves findings and records them here.
-- [ ] Maintainer runs the full Unit, Integration and E2E suites, or accepts the CI results on the branch head, and records which.
-- [ ] Maintainer runs `cd deploy && ./scripts/test-compose.sh` on the integrated revision and records revision and result. The smoke does not exercise Finance reads; P4.4c extends it.
+- [x] Maintainer runs the full Unit, Integration and E2E suites, or accepts the CI results on the branch head, and records which.
+- [x] Maintainer runs `cd deploy && ./scripts/test-compose.sh` on the integrated revision and records revision and result. The smoke does not exercise Finance reads; P4.4c extends it.
 - [x] Agent writes the acceptance script and a short runbook in this directory, at this point and not earlier (PQ2). The script reuses the P4.2 script's helpers by import and leaves that script unchanged.
-- [ ] Maintainer performs the four manual scenarios of the [acceptance gate](specification.md#acceptance-gate) with them.
-- [ ] Maintainer accepts the implementation behavior.
+- [x] Maintainer performs the four manual scenarios of the [acceptance gate](specification.md#acceptance-gate) with them.
+- [x] Maintainer accepts the implementation behavior.
 
 ## Phase H - Documentation
 
@@ -426,7 +426,7 @@ T13 can only catch a two-statement projection when a commit lands between the tw
 
 ### Phase G - Aggregate acceptance
 
-**State:** Branch review, acceptance script and runbook approved by the maintainer (2026-12-04), including D-G2 and D-G3. The maintainer's full suites or CI, Compose smoke and manual scenarios are pending.
+**State:** Complete. Gate G approved by the maintainer (2026-12-04), including D-G2 and D-G3. The maintainer accepted the green CI pipeline of branch head `167e3eff` in place of local full suites, ran `./scripts/test-compose.sh` with a passing result, and ran [acceptance.py](acceptance.py) against the Compose stack with all checks passing, covering the four manual scenarios.
 
 | ID | Question | Decision |
 | --- | --- | --- |
