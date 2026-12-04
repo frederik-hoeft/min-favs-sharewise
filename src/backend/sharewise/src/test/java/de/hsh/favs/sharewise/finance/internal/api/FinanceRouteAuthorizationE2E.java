@@ -42,8 +42,10 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
  * Finance route that reads or writes before admission therefore fails this test, whoever adds it.
  *
  * <p>The caller is a real member with an active Finance actor, so the challenge is caused only by the
- * missing evidence. Requests carry an empty JSON object as body where the route accepts one and fake
- * identifiers for all other path variables; admission must precede input validation and lookups.
+ * missing evidence. Admission must precede every Finance lookup and every effect; purely syntactic
+ * request checks may come first, so requests carry valid identifiers, no optional parameters and an
+ * empty JSON object as body where the route accepts one. Routes therefore validate required inputs
+ * after admission instead of through framework-level required headers, parameters or {@code @Valid}.
  */
 @Tag("e2e")
 class FinanceRouteAuthorizationE2E {
@@ -89,6 +91,7 @@ class FinanceRouteAuthorizationE2E {
                 assertEquals(Map.of("authority", "groups", "kind", "membership", "scope", group.toString()),
                     JsonPath.read(body, "$.authorization.credential"), route);
                 assertEquals("path_affine", JsonPath.read(body, "$.authorization.cache.policy"), route);
+                assertEquals("Bearer", response.headers().firstValue("WWW-Authenticate").orElse(null), route);
                 String cacheControl = response.headers().firstValue("Cache-Control").orElse("");
                 assertTrue(cacheControl.contains("no-store"), () -> route + " Cache-Control: " + cacheControl);
             }
@@ -105,7 +108,8 @@ class FinanceRouteAuthorizationE2E {
                 if (!pattern.startsWith(FINANCE_PREFIX)) {
                     continue;
                 }
-                assertTrue(pattern.contains("{groupId}"), () -> "Finance route outside a group: " + pattern);
+                assertTrue(pattern.matches(".*\\{groupId(:[^}]*)?}.*"), () -> "Finance route outside a group path: "
+                    + pattern + "; add it to an explicit, reviewed exemption here instead of weakening the guard");
                 if (methods.isEmpty()) {
                     routes.add("GET " + pattern);
                 }
@@ -118,7 +122,8 @@ class FinanceRouteAuthorizationE2E {
 
     /** The group in the path; a fresh identifier for every other path variable. */
     private static String concrete(String pattern, UUID group) {
-        return pattern.replace("{groupId}", group.toString()).replaceAll("\\{[^}]+}", UUID.randomUUID().toString());
+        return pattern.replaceAll("\\{groupId(:[^}]*)?}", group.toString())
+            .replaceAll("\\{[^}]+}", UUID.randomUUID().toString());
     }
 
     private static HttpResponse<String> send(HttpClient client, URI base, String method, String path)

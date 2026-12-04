@@ -7,7 +7,7 @@
 - [x] P2.5 (attestations, `GroupAuthorizationContext`, `GroupAuthorizationPort`, frontend challenge protocol) is merged.
 - [ ] Specification and plan reviewed in the draft MR; matrix D1 confirmed by the P4.2/P4.3 owner and the P5 owners.
 - [x] P4.2 merged into `main`.
-- [ ] Integration order of the shared HTTP helper with P4.3a and P5.1b agreed (Q6).
+- [ ] Integration order of the `FinanceProblems` extension with P4.3a and P5.1b agreed (Q6).
 - [ ] P4.3 routes available (needed to complete Phase C); P5.3 available for FA-05/FA-06.
 - [ ] Validation per phase: `./mvnw clean verify`, frontend `npm test`, green GitLab pipeline.
 
@@ -34,11 +34,10 @@ flowchart LR
 
 **Scope:** D2, D3, D4; FA-01.
 
-- [ ] `FinanceRouteAuthorizationE2E`: enumerate all handler mappings below `/api/finance/` and assert the challenge without attestation and no effect. Delivered first: it only adds a test.
-- [ ] Shared Finance web helper for authorization failures (D2): `group-membership` challenge with `path_affine` caching, `401 authentication_required`, administrator `403` (Q1), `INELIGIBLE` `403` and `UNAVAILABLE` `503 finance_authority_unavailable`. Unit tests for every mapping.
-- [ ] `ExpenseProblems.notAdmitted` delegates to the helper; the existing P4.2 controller and HTTP E2E tests pass unchanged (wire behavior identical). `ExpenseMutationProtocol` is not touched. Landed in the order agreed for Q6.
+- [ ] `FinanceRouteAuthorizationE2E`: enumerate all handler mappings below `/api/finance/` and assert the challenge without attestation and no effect. Delivered (passes locally), awaiting review. After P4.3a merges, add its read routes to `KNOWN_ROUTES`; when P5.1b lands, `FinanceTestFixture.CommittedState` must include Settlements so "no effect" covers them.
+- [ ] Extend P4.3a's `FinanceProblems` (D2): administrator `403 finance_administrator_required` (Q1) instead of the `IllegalStateException` branch, `INELIGIBLE` `403`, `UNAVAILABLE` and mismatching results `503 finance_authority_unavailable`. Unit tests for every mapping; existing controller and HTTP E2E tests pass unchanged. `ExpenseMutationProtocol` is not touched. Landed after P4.3a (Q6).
 
-**Suggested commits:** `P4.5-B: Guard every Finance route with a route inventory test`, `P4.5-B: Share the Finance HTTP mapping of authorization failures`
+**Suggested commits:** `P4.5-B: Guard every Finance route with a route inventory test`, `P4.5-B: Map every Finance authorization failure in FinanceProblems`
 
 ## Phase C - Adoption by the other Finance routes
 

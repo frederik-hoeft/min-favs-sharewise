@@ -8,7 +8,8 @@
 | --- | --- |
 | P2.5 infrastructure | Implemented. Credential admission verifies and correlates evidence before application entry. `GroupAuthorizationContext.requireMember`/`requireAdministrator` answer from admitted, operation-scoped evidence without database access. `GroupAuthorizationPort.verifyCurrent(groupId)` performs an authoritative lookup outside a consumer transaction (`INELIGIBLE`/`UNAVAILABLE`). The frontend handles challenges with credential and requirement caches. |
 | Expense mutations (P4.2) | Merged. `ExpenseMutationProtocol` calls `requireMember` directly, propagates the failure as `ExpenseFailure.NotAdmitted`, validates input and runs one write segment that locks the root and checks readiness, lifecycle and actor eligibility after the lock. `ExpenseProblems` maps the challenge with requirement ID `group-membership` and `path_affine` caching. |
-| Reads (P4.3), Settlements (P5.1b/c), balances (P5.2), lifecycle (P5.3) | In progress or not started. Their authorization rules are fixed by the Phase 4 and 5 foundations. P5.1b evolves `ExpenseMutationProtocol` into the shared financial mutation workflow. |
+| Reads (P4.3a, open) | `task/p4.3a-expense-queries` adds `FinancialReadProtocol`, which calls `requireMember` directly, and `FinanceProblems` (`finance.internal.api`), the shared challenge mapping that `ExpenseProblems` and the read responses already delegate to. |
+| Settlements (P5.1b/c), balances (P5.2), lifecycle (P5.3) | In progress or not started. Their authorization rules are fixed by the Phase 4 and 5 foundations. P5.1b evolves `ExpenseMutationProtocol` into the shared financial mutation workflow. |
 | Frontend | `core/finance/finance-api.ts` sends Finance requests through the shared authenticated transport; a Vitest case proves challenge, issuance and replay against fixtures. Live behavior is unverified. |
 
 P4.5 therefore adds no new authorization mechanism. It fixes uniform authorization **semantics** for all Finance routes, records the freshness decision per operation, consolidates the Finance HTTP mapping of authorization failures, closes frontend gaps, and proves the behavior live.
@@ -38,10 +39,10 @@ P2.2e removed Group Management's `CallerAdmission` facade: it combined authentic
 
 | Operation class | Group attestation | Active caller actor | Current Group verification | Denial outcomes |
 | --- | --- | --- | --- | --- |
-| **Financial reads**: expenses, detail, journal, history, actors, balances, Settlements (P4.3, P5.1c, P5.2) | Member (any role) for the group in the path | No; former actors without evidence are denied | No | Missing evidence `401 attestation_required`; invalid evidence `401 invalid_attestation`. |
+| **Financial reads**: expenses, detail, journal, history, actors, balances, Settlements (P4.3, P5.1c, P5.2) | Member (any role) for the group in the path | No; callers without current membership evidence are denied, whether or not they have an actor | No | Missing evidence `401 attestation_required`; invalid evidence `401 invalid_attestation`. |
 | **Monetary mutations**: create, correct, remove expenses and Settlements (P4.2, P5.1b) | Member | Yes, checked under the root lock | No | As above; then the operation's own `409`/`403`/`404` codes. |
 | **Close and reopen** (P5.3) | Administrator | Yes, under the root lock | No | Member-only evidence: terminal `403` (code see Q1), not a renewable challenge. |
-| **Archive** (P5.3) | Administrator | Yes, under the root lock | Yes, before the Finance segment | `INELIGIBLE` or non-admin result: `403`. `UNAVAILABLE`: `503 finance_authority_unavailable`, no automatic replay. |
+| **Archive** (P5.3) | Administrator | Yes, under the root lock | Yes, before the Finance segment | `INELIGIBLE` or a non-`ADMIN` result: `403 finance_administrator_required` (Q1). `UNAVAILABLE`, or a result for another caller or group (an invariant breach, logged): `503 finance_authority_unavailable`. No automatic replay, no segment. |
 
 Attestation validity (120 s plus verification skew) and actor activity are **separate requirements**, not two authorities on organizational membership; both may be stale at the same time. Archive's current verification establishes point-in-time authority, not a lock or lease.
 
@@ -53,14 +54,14 @@ Attestation validity (120 s plus verification skew) and actor activity are **sep
 
 Finance operations and their shared workflows call the published capabilities directly: `GroupAuthorizationContext.requireMember`/`requireAdministrator` for attestation evidence and `GroupAuthorizationPort.verifyCurrent` for archive. P4.5 adds **no** `FinanceAdmission` wrapper and does not move the check out of `ExpenseMutationProtocol`; a wrapper would only rename methods that already return typed outcomes and would hide that `verifyCurrent` is a remote lookup while the others are not.
 
-What is genuinely shared is the **HTTP translation** of authorization failures. P4.5 consolidates it in one Finance web helper (working name `FinanceAuthorizationProblems`, package `finance.internal.api`) that owns:
+What is genuinely shared is the **HTTP translation** of authorization failures. P4.3a already consolidates the challenge in `FinanceProblems` (`finance.internal.api`); P4.5 **extends that class** and adds no second helper. After P4.5 it owns:
 
-- the challenge for `AttestationRequired` with requirement ID `group-membership` and `path_affine` caching (moved from `ExpenseProblems.MEMBERSHIP_REQUIREMENT`, wire behavior unchanged);
+- the challenge for `AttestationRequired` with requirement ID `group-membership` and `path_affine` caching (already there, wire behavior unchanged);
 - `Unauthenticated` as `401 authentication_required`;
-- `InsufficientPermissions` as the administrator `403` (Q1), replacing today's `IllegalStateException` branch;
-- `UNAVAILABLE` as `503 finance_authority_unavailable` and `INELIGIBLE` as `403`.
+- `InsufficientPermissions` as `403 finance_administrator_required` (Q1), replacing today's `IllegalStateException` branch;
+- `INELIGIBLE` as the same `403`, and `UNAVAILABLE` or a mismatching result as `503 finance_authority_unavailable`.
 
-`ExpenseProblems` and later the Settlement, read and lifecycle problem mappings delegate to it. Archive orchestration stays in the P5.3 lifecycle operation: it requires the administrator attestation, calls `verifyCurrent` **before** opening the Finance segment, checks that the authoritative result names the same caller and group and the `ADMIN` role, fails closed on denial and unavailability without falling back to the attestation, and revalidates mutable Finance predicates under the root lock. A reusable capability is extracted only if real duplication appears.
+`ExpenseProblems`, the read responses and later the Settlement and lifecycle mappings delegate to it. The Phase 5 foundation's "common admission/error handling" supplied by P4.5 is met by this shared problem mapping and matrix D1, not by a component. Archive orchestration stays in the P5.3 lifecycle operation: it requires the administrator attestation, calls `verifyCurrent` **before** opening the Finance segment, checks that the authoritative result names the same caller and group and the `ADMIN` role, fails closed on denial and unavailability without falling back to the attestation, and revalidates mutable Finance predicates under the root lock. A reusable capability is extracted only if real duplication appears.
 
 ### D3 - One requirement ID for all Finance routes
 
@@ -68,9 +69,9 @@ All Finance routes ask for the same credential (Group, `membership`, scope = gro
 
 ### D4 - Verification: route inventory plus operation tests
 
-- **Route inventory guard** (`FinanceRouteAuthorizationE2E`): starts the real application with PostgreSQL, enumerates every handler mapping below `/api/finance/` and asserts that each route, called by a real member with an active actor and a valid bearer but without attestation, answers `401 attestation_required` with requirement ID `group-membership`, `path_affine` caching and `no-store`, and leaves the committed Finance state unchanged. New routes need no test fakes; an unprotected new route fails the build.
+- **Route inventory guard** (`FinanceRouteAuthorizationE2E`): starts the real application with PostgreSQL, enumerates every handler mapping below `/api/finance/` and asserts that each route, called by a real member with an active actor and a valid bearer but without attestation, answers `401 attestation_required` with requirement ID `group-membership`, `path_affine` caching, `WWW-Authenticate: Bearer` and `no-store`, and leaves the committed Finance state unchanged. New routes need no test fakes; an unprotected new route fails the build. Purely syntactic request checks (identifier format) may precede admission because they read no Finance state, so the guard sends valid identifiers and no optional parameters. Routes therefore must not use framework-level required headers or parameters or `@Valid` bodies: required inputs are validated after admission, as in `ExpenseMutationProtocol`. A Finance route outside a group path needs an explicit, reviewed exemption in the test.
 - **Application-operation tests:** missing or wrong-scope evidence prevents protected access; ordinary reads and mutations make **no** synchronous authority call; archive denial or outage opens no Finance segment; actor eligibility is checked within the business transaction.
-- **Statement budgets:** representative SQL statement-count regressions for one read and one mutation detect redundant authorization or preflight queries.
+- **Statement budgets:** representative SQL statement-count regressions, following `GroupStatementBudgetE2E`, for one read (P4.3a reads use one statement) and one mutation detect redundant authorization or preflight queries.
 
 ### D5 - Frontend
 
@@ -94,7 +95,7 @@ Finance requests keep using the shared transport; feature code never handles tok
 | FA-01 | Route inventory (D4). | Every Finance route challenges without attestation; no effect. | HTTP E2E |
 | FA-02 | Read with member attestation, without Finance actor (new member before replication). | `200` on an activated root; no actor preflight. | HTTP E2E |
 | FA-03 | Attestation for another group, another user or session, expired, tampered; missing and invalid bearer. | `401` with the codes of D1, no Finance information, no effect. | HTTP E2E |
-| FA-04 | Removed member: attestation still valid, actor already removed. | Mutation rejected by the in-transaction actor check; read allowed until expiry. | E2E |
+| FA-04 | Removed member: attestation still valid, actor already removed. | Mutation `409 finance_actor_inactive` from the in-transaction check; the workspace is not cleared (entity-level outcome, D5); reads allowed until the attestation expires. | E2E |
 | FA-05 | Member attestation on close/reopen. | Terminal `403`, no challenge, no effect. | HTTP E2E (with P5.3) |
 | FA-06 | Archive with stale admin attestation after demotion; with `UNAVAILABLE` authority; result for another caller or group. | `403` resp. `503 finance_authority_unavailable`; no Finance segment opened. | E2E (with P5.3) |
 | FA-07 | Frontend: cold, warm and second-route requests. | 3, 1, 2 HTTP requests (DA-T10 for Finance). | Vitest |
@@ -111,7 +112,7 @@ Finance requests keep using the shared transport; feature code never handles tok
 | Counterpart | Agreement |
 | --- | --- |
 | P5.1b (Frederik) | Owns the evolution of `ExpenseMutationProtocol` into the shared financial mutation workflow and the migration of its Expense consumers; the workflow keeps calling the published authorization capabilities directly. P4.5 does not refactor it. Common failure contracts and merge order are agreed between the two branches. |
-| P4.2 / P4.3 (Dennis) | Matrix D1; `ExpenseProblems` and the P4.3 read mappings delegate authorization failures to the shared helper (D2). Integration order with P4.3a agreed to avoid conflicts in `finance.internal.api`. |
+| P4.2 / P4.3 (Dennis) | Matrix D1; P4.5 extends P4.3a's `FinanceProblems` after P4.3a merges (Q6) instead of adding a second helper. |
 | P5.3 owner | Archive orchestration per D2; administrator denial code (Q1). |
 | P4.4c owner | P4.5 extends `api-http-smoke.py` (API level); P4.4c extends `src/frontend/tests/deployed` (browser) and the full workflow conformance. One shared manual session is enough. |
 | P2.6c/d | Deployed acceptance on the eduDScloud host once it runs (Q4). |
@@ -120,9 +121,9 @@ Finance requests keep using the shared transport; feature code never handles tok
 
 | ID | Question | Proposal |
 | --- | --- | --- |
-| Q1 | Which code does the administrator denial use? | No HTTP mapping for `GroupAuthorizationFailure.InsufficientPermissions` exists yet; `ExpenseProblems` throws `IllegalStateException` for it. Proposal: `403` with code `finance_administrator_required` in the shared helper. The frontend already classifies `403` as a denial (`finance-problems.ts`); add the code to the P5 code table together with the P5.3 owner. |
+| Q1 | Which code does the administrator denial use? | No HTTP mapping for `GroupAuthorizationFailure.InsufficientPermissions` exists yet; `ExpenseProblems` (and `FinanceProblems` on P4.3a) throw `IllegalStateException` for it. Proposal: `403` with code `finance_administrator_required` in `FinanceProblems`. The frontend already classifies `403` as a denial (`finance-problems.ts`); add the code to the P5 code table together with the P5.3 owner. |
 | Q2 | Does P4.5 move the check out of `ExpenseMutationProtocol`? | No (D2). P5.1b owns the protocol's evolution. Resolved after the P2.2e review. |
 | Q3 | Do reads need an actor? | No (foundation): authorized members read, including history before they joined. |
 | Q4 | Deployed acceptance target if the eduDScloud host is not ready before the presentation? | Run FA-09 on the local production-style Compose stack and repeat on the host later. |
 | Q5 | Should expense mutations use `verifyCurrent` after all? | No, keep P4.2 Q2b; only archive needs current authority. |
-| Q6 | When does the shared helper land relative to P4.3a and P5.1b? | Proposal: right after P4.3a merges; P5.1b rebases onto it. To be agreed. |
+| Q6 | When does P4.5 extend `FinanceProblems` relative to P4.3a and P5.1b? | Proposal: right after P4.3a merges; P5.1b rebases onto it. To be agreed. |
