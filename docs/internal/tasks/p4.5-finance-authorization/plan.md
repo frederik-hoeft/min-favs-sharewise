@@ -1,12 +1,13 @@
 # P4.5 - Downstream authorization integration: implementation plan
 
-**Status:** Draft for review, together with the [P4.5 specification](specification.md). Checkboxes mark verified and human-approved work. **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md).
+**Status:** Draft for review, revision 2 (no admission facade, see specification D2), together with the [P4.5 specification](specification.md). Checkboxes mark verified and human-approved work. **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md).
 
 ## Baseline and prerequisites
 
 - [x] P2.5 (attestations, `GroupAuthorizationContext`, `GroupAuthorizationPort`, frontend challenge protocol) is merged.
 - [ ] Specification and plan reviewed in the draft MR; matrix D1 confirmed by the P4.2/P4.3 owner and the P5 owners.
-- [ ] P4.2 merged into `main` (needed for Phase B).
+- [x] P4.2 merged into `main`.
+- [ ] Integration order of the shared HTTP helper with P4.3a and P5.1b agreed (Q6).
 - [ ] P4.3 routes available (needed to complete Phase C); P5.3 available for FA-05/FA-06.
 - [ ] Validation per phase: `./mvnw clean verify`, frontend `npm test`, green GitLab pipeline.
 
@@ -14,7 +15,7 @@ Phases B to E follow the providers as they land; nothing in this task blocks P4.
 
 ```mermaid
 flowchart LR
-    A["A: Spec, plan, agreement"] --> B["B: FinanceAdmission + route inventory"]
+    A["A: Spec, plan, agreement"] --> B["B: Route inventory + shared HTTP mapping"]
     B --> C["C: Adoption by P4.3 / P5 routes"]
     B --> D["D: Frontend gaps"]
     C --> E["E: Live + deployed acceptance"]
@@ -24,26 +25,28 @@ flowchart LR
 ## Phase A - Specification and agreement (now)
 
 - [ ] Draft MR with specification and plan; post the matrix D1 in Discord for the P4.2/P4.3 owner and the P5 owners.
-- [ ] Record the answers to Q1, Q2 and Q4 in the specification.
+- [x] Revise D2 after the P2.2e lessons: no admission facade; P5.1b owns the mutation workflow (Q2 resolved).
+- [ ] Record the answers to Q1, Q4 and Q6 in the specification.
 
 **Suggested commit:** `P4.5: Specify and plan Finance authorization integration`
 
-## Phase B - Shared admission and route inventory (after the P4.2 merge)
+## Phase B - Route inventory and shared HTTP mapping
 
 **Scope:** D2, D3, D4; FA-01.
 
-- [ ] `finance.internal.authorization.FinanceAdmission` (operation-scoped): `member`, `administrator`, `currentAdministrator` with typed results; Unit tests with a fake `GroupAuthorizationContext`/`GroupAuthorizationPort`, including `currentAdministrator` inside an active segment (rejected).
-- [ ] One HTTP helper for the Finance challenge and the denials (`group-membership`, `path_affine`; administrator `403` per Q1; `503 finance_authority_unavailable`).
-- [ ] Move P4.2's membership check onto the component; the existing P4.2 controller and HTTP E2E tests must pass unchanged (wire behavior identical).
-- [ ] `FinanceRouteAuthorizationE2E`: enumerate all handler mappings below `/api/finance/` and assert the challenge without attestation and no effect. Delivered first, independently of the refactoring (it only adds a test).
+- [ ] `FinanceRouteAuthorizationE2E`: enumerate all handler mappings below `/api/finance/` and assert the challenge without attestation and no effect. Delivered first: it only adds a test.
+- [ ] Shared Finance web helper for authorization failures (D2): `group-membership` challenge with `path_affine` caching, `401 authentication_required`, administrator `403` (Q1), `INELIGIBLE` `403` and `UNAVAILABLE` `503 finance_authority_unavailable`. Unit tests for every mapping.
+- [ ] `ExpenseProblems.notAdmitted` delegates to the helper; the existing P4.2 controller and HTTP E2E tests pass unchanged (wire behavior identical). `ExpenseMutationProtocol` is not touched. Landed in the order agreed for Q6.
 
-**Suggested commit:** `P4.5-B: Share Finance admission and guard every Finance route`
+**Suggested commits:** `P4.5-B: Guard every Finance route with a route inventory test`, `P4.5-B: Share the Finance HTTP mapping of authorization failures`
 
 ## Phase C - Adoption by the other Finance routes
 
-**Scope:** D1 for reads, Settlements, balances and lifecycle; FA-02, FA-04 to FA-06.
+**Scope:** D1 for reads, Settlements, balances and lifecycle; FA-02, FA-04, FA-11, FA-12; FA-05 and FA-06 when P5.3 exists.
 
-- [ ] P4.3 and P5 owners use `FinanceAdmission`; P4.5 reviews each MR against matrix D1 (the route inventory test enforces the minimum automatically).
+- [ ] P4.3 and P5 operations call `GroupAuthorizationContext`/`GroupAuthorizationPort` directly and delegate the HTTP mapping to the shared helper; P4.5 reviews each MR against matrix D1 (the route inventory test enforces the minimum automatically).
+- [ ] Application-operation tests (FA-11): no synchronous authority call for reads and mutations, eligibility checked in the business transaction; with P5.3, archive denial or outage opens no Finance segment.
+- [ ] Statement-budget regressions for one read and one mutation (FA-12).
 - [ ] HTTP E2E with real issuance: read without actor (FA-02), removed member (FA-04); with P5.3: member on close (FA-05), demoted admin and authority outage on archive (FA-06).
 
 **Suggested commit:** `P4.5-C: Verify Finance read and lifecycle authorization`
@@ -65,6 +68,7 @@ flowchart LR
 - [ ] Extend `deploy/scripts/api-http-smoke.py` with the Finance flow; run `./deploy/scripts/test-compose.sh` (and on the eduDScloud host once P2.6c/d runs, Q4).
 - [ ] Manual acceptance (below) with a human, together with P4.4c if possible.
 - [ ] Documentation: [security design](../../../stack/security.md) and [distributed authorization](../../../architecture/distributed-authorization.md) list Finance as an implemented consumer with matrix D1.
+- [ ] Staged acceptance: Phase 4 acceptance with FA-05/FA-06 recorded as pending P5.3; final acceptance after P5.3. No document claims archive verification before then.
 - [ ] Independent review of the complete MR; backlog checkbox only after merge.
 
 **Suggested commit:** `P4.5-E: Accept Finance authorization live and deployed`
@@ -87,3 +91,5 @@ Accounts: A (group admin), B (member), C (not in the group). Browser profiles se
 | P4.3/P5 land close to the presentation | Route inventory test (Phase B) protects every new route automatically; Phase C reviews are small. |
 | Deployment host not ready | Q4: accept on the local production-style Compose stack first. |
 | Promoted member keeps a member attestation | Documented (D3); expiry within about two minutes, reload helps. |
+| Competing refactors of the mutation workflow | P5.1b alone evolves `ExpenseMutationProtocol`; P4.5 only touches the HTTP mapping, in the order agreed for Q6. |
+| P5.3 slips past the presentation | Staged acceptance; FA-05/FA-06 stay pending and are not claimed. |
