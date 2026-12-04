@@ -35,7 +35,7 @@ flowchart LR
 - [ ] `finance.internal.authorization.FinanceAdmission` (operation-scoped): `member`, `administrator`, `currentAdministrator` with typed results; Unit tests with a fake `GroupAuthorizationContext`/`GroupAuthorizationPort`, including `currentAdministrator` inside an active segment (rejected).
 - [ ] One HTTP helper for the Finance challenge and the denials (`group-membership`, `path_affine`; administrator `403` per Q1; `503 finance_authority_unavailable`).
 - [ ] Move P4.2's membership check onto the component; the existing P4.2 controller and HTTP E2E tests must pass unchanged (wire behavior identical).
-- [ ] `FinanceRouteAuthorizationTests`: enumerate all handler mappings below `/api/finance/` and assert the challenge without attestation and no effect.
+- [ ] `FinanceRouteAuthorizationE2E`: enumerate all handler mappings below `/api/finance/` and assert the challenge without attestation and no effect. Delivered first, independently of the refactoring (it only adds a test).
 
 **Suggested commit:** `P4.5-B: Share Finance admission and guard every Finance route`
 

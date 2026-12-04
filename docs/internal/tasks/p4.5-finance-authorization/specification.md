@@ -50,7 +50,7 @@ All Finance routes ask for the same credential (Group, `membership`, scope = gro
 
 ### D4 - Route inventory guard
 
-A Spring HTTP test enumerates every handler mapping below `/api/finance/` and asserts that each route, called with a valid bearer but without attestation, answers `401 attestation_required` with requirement ID `group-membership` and performs no effect. A new Finance route without authorization therefore fails the build, whoever adds it.
+An E2E test (`FinanceRouteAuthorizationE2E`) starts the real application with PostgreSQL, enumerates every handler mapping below `/api/finance/` and asserts that each route, called by a real member with an active actor and a valid bearer but without attestation, answers `401 attestation_required` with requirement ID `group-membership`, `path_affine` caching and `no-store`, and leaves the committed Finance state unchanged. Because it runs against the real beans, new routes need no test fakes. A new Finance route without authorization therefore fails the build, whoever adds it.
 
 ### D5 - Frontend
 
@@ -71,7 +71,7 @@ Finance requests keep using the shared transport; feature code never handles tok
 
 | ID | Requirement / scenario | Expected | Level |
 | --- | --- | --- | --- |
-| FA-01 | Route inventory (D4). | Every Finance route challenges without attestation; no effect. | Spring HTTP |
+| FA-01 | Route inventory (D4). | Every Finance route challenges without attestation; no effect. | HTTP E2E |
 | FA-02 | Read with member attestation, without Finance actor (new member before replication). | `200` on an activated root; not-ready only after admission. | HTTP E2E |
 | FA-03 | Attestation for another group, another user or session, expired, tampered. | `401` (`attestation_required` or `invalid_attestation`), no Finance information, no effect. | HTTP E2E |
 | FA-04 | Removed member: attestation still valid, actor already removed. | Mutation rejected with the actor outcome; read allowed until expiry (documented D1). | E2E |
