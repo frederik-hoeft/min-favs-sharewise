@@ -89,9 +89,9 @@ Class names are working names. The read port's shape is settled in Phase A and r
 
 **Covers:** QRY-A01 to A03, A06 (from admission onward), R02, R03, E03, J05; the order of the [failure table](specification.md#failures).
 
-- [ ] Add the operation-scoped read services and their typed failures (not admitted, group not ready, invalid revision, expense not found). Order: `requireMember`, caller identity, then one `Transactions.executeRead` segment with one port call, then readiness, bound range and not-found decided from its result.
-- [ ] Extract the shared steps of the five operations into one collaborator, so the order of checks exists once, as `ExpenseMutationProtocol` does for writes.
-- [ ] Unit tests with the recording fake: no port call before admission, exactly one port call after it, precedence of not ready over an out-of-range bound over not found, and a reader without an actor admitted.
+- [x] Add the operation-scoped read services and their typed failures (not admitted, group not ready, invalid revision, expense not found). Order: `requireMember`, caller identity, then one `Transactions.executeRead` segment with one port call, then readiness, bound range and not-found decided from its result.
+- [x] Extract the shared steps of the five operations into one collaborator, so the order of checks exists once, as `ExpenseMutationProtocol` does for writes.
+- [x] Unit tests with the recording fake: no port call before admission, exactly one port call after it, precedence of not ready over an out-of-range bound over not found, and a reader without an actor admitted.
 
 **Suggested commit:** `P4.3a-D: Add financial read operations`
 
@@ -315,3 +315,36 @@ Mutation checks against the Integration tests, each reverted afterwards: taking 
 - Integration on the development PostgreSQL: `JooqFinancialJournalReadsIT` (6) covers T10 at every bound from 0 to 8 with lifecycle entries, a rename, a share change and a removal, compared to the microsecond at a non-UTC offset; T11 for the key, another key, an unknown key and another group's key at every bound; T12 with a gap below the head; revision zero; missing, provisioning and exceeded reads; and one statement without `FOR UPDATE` for every outcome.
 - Integration, for the `SnapshotQuery` change and the moved kind mapping: `JooqFinancialReadStoreIT` (8), `JooqFinancialExpenseReadsIT` (13) and `JooqFinancialHistoryStoreIT` (8) pass.
 - Not run, because Phase C does not affect them: the remaining Integration and E2E classes and the full suites (Phase G).
+
+### Phase D - Read operations
+
+**State:** Complete. Gate D approved by the maintainer (2026-12-04), including this decision:
+
+| ID | Question | Decision |
+| --- | --- | --- |
+| D-D1 | What does a successful read return: a type nested in the port's `SnapshotRead`, or a top-level type? | The top-level `FinancialView<T>`, the snapshot and the projection it describes. It replaces the nested `SnapshotRead.Resolved`, so the port's resolution and the operations' success are the same type. |
+
+**Changes.**
+
+- `FinancialReadProtocol` holds the order of checks once, like `ExpenseMutationProtocol` for writes: `requireMember`, then the caller's identity, then one `Transactions.executeRead` segment with exactly one port call. From that call's `SnapshotRead` it decides readiness through the root's shared `requireReady`, then a ready root without a resolution as a bound above the head, then the operation's own outcome. The segment abstains on success and rolls back on an expected failure; unexpected port failures propagate unchanged.
+- `ExpenseReadService` (list, detail, history) and `GroupFinanceReadService` (journal, actors) are operation-scoped services over the protocol and the port. Their inputs are the immutable `GroupReadQuery` and `ExpenseReadQuery`; the actor list takes only the group. A successful read returns a `FinancialView`, the snapshot and the projection (D-D1). The detail is not found for an empty `Optional`, the history for an empty journal.
+- `FinancialReadFailure` has the variants `NotAdmitted`, `GroupNotReady`, `RevisionAboveHead` and `ExpenseNotFound`. `RevisionAboveHead` is the specification's out-of-range bound; malformed bounds are rejected by the HTTP adapter before admission (Phase E), and both map to `finance_invalid_revision`.
+- `FinancialView` is promoted from `SnapshotRead.Resolved`; `SnapshotRead` now holds the root lookup and an optional `FinancialView`. The adapter, the recording fake and their tests follow the rename without behavior change.
+- Reuse: `TestCaller` moves from the expense tests to `finance.internal.testing`, so the mutation and read operation tests share one identity and evidence fake.
+
+**Self-review.**
+
+| Severity | Finding | Disposition |
+| --- | --- | --- |
+| Medium | The first version of `FinancialReadServiceIT` bound the caller around the service call instead of the test invocation, so the operation scope saw an anonymous caller. | Fixed in the test; production code was unaffected. The test now confirms that the services resolve with the production identity, evidence and transaction ports. |
+| Low | The actor list can never be above the head, yet it runs through the same bound check. | Kept: one protocol for all five reads; the Unit test confirms that an ignored bound yields the current head. |
+
+Mutation checks against the Unit tests, each reverted afterwards: deciding the bound before readiness and making a port call before admission each make `FinancialReadOperationTests` fail.
+
+**Checks.**
+
+- Unit: `FinancialReadOperationTests` (27) covers, for all five operations, no port call or segment for an anonymous caller, a caller without evidence and evidence for another group, at an existing, provisioning and missing group; not ready before a bound above the head before not found; exactly `begin`, one port call and `ABSTAIN` for a reader without an actor; not found for an unknown key, a removal and a bound before creation, with the history kept after removal; propagation of a port failure. It also requires an authenticated caller once evidence admits.
+- Unit, for the moved `TestCaller`: `ExpenseCreationServiceTests` (12) and `ExpenseCorrectionAndRemovalServiceTests` (9) pass; `RecordingFinanceStoresTests` (7) and `ApplicationModuleStructureTests` (12) pass.
+- Integration on the development PostgreSQL: `FinancialReadServiceIT` (2) resolves both services in the operation scope, reads a detail as an admitted member without an actor, and rejects a caller without evidence.
+- After the `FinancialView` promotion, repeated: Unit `FinancialReadOperationTests` (27), `ReadValueTests` (3), `ExpenseReadValueTests` (5), `JournalValueTests` (3), `JournalQueryTests` (2), `RecordingFinanceStoresTests` (7) and `ApplicationModuleStructureTests` (12); Integration `JooqFinancialReadStoreIT` (8), `JooqFinancialExpenseReadsIT` (13), `JooqFinancialJournalReadsIT` (6) and `FinancialReadServiceIT` (2). All pass.
+- Not run, because Phase D does not affect them: the remaining Integration and E2E classes and the full suites (Phase G).

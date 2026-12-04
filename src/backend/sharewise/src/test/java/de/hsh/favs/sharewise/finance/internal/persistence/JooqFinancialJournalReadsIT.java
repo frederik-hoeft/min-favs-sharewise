@@ -19,6 +19,7 @@ import de.hsh.favs.sharewise.finance.internal.query.ChangeMetadata;
 import de.hsh.favs.sharewise.finance.internal.query.ExpenseJournalEntry;
 import de.hsh.favs.sharewise.finance.internal.query.FinancialReadStore;
 import de.hsh.favs.sharewise.finance.internal.query.FinancialSnapshot;
+import de.hsh.favs.sharewise.finance.internal.query.FinancialView;
 import de.hsh.favs.sharewise.finance.internal.query.GroupJournalEntry;
 import de.hsh.favs.sharewise.finance.internal.query.Journal;
 import de.hsh.favs.sharewise.finance.internal.query.JournalEntry;
@@ -64,7 +65,7 @@ class JooqFinancialJournalReadsIT extends IntegrationTestBase {
             scope.seed(history::seed);
             inSegment(scope, () -> {
                 for (int revision = 0; revision <= History.HEAD; revision++) {
-                    SnapshotRead.Resolved<Journal> read = reads.journal(history.group, at(revision)).resolved()
+                    FinancialView<Journal> read = reads.journal(history.group, at(revision)).resolved()
                             .orElseThrow();
                     assertEquals(new FinancialSnapshot(history.group, new FinancialRevision(revision),
                             History.stateAt(revision)), read.snapshot(), "bound " + revision);
@@ -92,7 +93,7 @@ class JooqFinancialJournalReadsIT extends IntegrationTestBase {
             inSegment(scope, () -> {
                 for (int revision = 0; revision <= History.HEAD; revision++) {
                     for (UUID key : List.of(history.key, history.otherKey)) {
-                        SnapshotRead.Resolved<Journal> read = reads.expenseHistory(history.group, key, at(revision))
+                        FinancialView<Journal> read = reads.expenseHistory(history.group, key, at(revision))
                                 .resolved().orElseThrow();
                         // The snapshot is the group's, even when the key's latest entry is older.
                         assertEquals(new FinancialSnapshot(history.group, new FinancialRevision(revision),
@@ -146,7 +147,7 @@ class JooqFinancialJournalReadsIT extends IntegrationTestBase {
             scope.seed(connection -> FinanceTestFixture.seedRoot(connection, group, FinancialGroupState.OPEN, 0));
             inSegment(scope, () -> {
                 for (RevisionBound bound : List.of(RevisionBound.current(), at(0))) {
-                    SnapshotRead.Resolved<Journal> read = reads.journal(group, bound).resolved().orElseThrow();
+                    FinancialView<Journal> read = reads.journal(group, bound).resolved().orElseThrow();
                     assertEquals(new FinancialSnapshot(group, new FinancialRevision(0), FinancialGroupState.OPEN),
                             read.snapshot());
                     assertEquals(List.of(), read.projection().entries());

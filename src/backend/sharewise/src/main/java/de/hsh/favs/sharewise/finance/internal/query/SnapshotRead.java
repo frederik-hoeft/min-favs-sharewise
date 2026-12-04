@@ -16,7 +16,7 @@ import java.util.Optional;
  * or missing root, or a revision above the head), so an operation never sees a snapshot that the
  * statement could not have produced.
  */
-public record SnapshotRead<T>(FinancialGroupLookup root, Optional<Resolved<T>> resolved) {
+public record SnapshotRead<T>(FinancialGroupLookup root, Optional<FinancialView<T>> resolved) {
 
     public SnapshotRead {
         Objects.requireNonNull(root, "root");
@@ -29,15 +29,6 @@ public record SnapshotRead<T>(FinancialGroupLookup root, Optional<Resolved<T>> r
                     || snapshot.revision().compareTo(group.currentRevision()) > 0) {
                 throw new IllegalArgumentException("Snapshot " + snapshot + " contradicts root " + group);
             }
-        }
-    }
-
-    /** The snapshot of a ready root at a bound within its head, and the projection at that snapshot. */
-    public record Resolved<T>(FinancialSnapshot snapshot, T projection) {
-
-        public Resolved {
-            Objects.requireNonNull(snapshot, "snapshot");
-            Objects.requireNonNull(projection, "projection");
         }
     }
 }

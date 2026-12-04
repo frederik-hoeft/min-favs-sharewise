@@ -10,6 +10,7 @@ import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.ChangeSubject;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.GroupState;
 import de.hsh.favs.sharewise.finance.internal.query.FinancialSnapshot;
+import de.hsh.favs.sharewise.finance.internal.query.FinancialView;
 import de.hsh.favs.sharewise.finance.internal.query.RevisionBound;
 import de.hsh.favs.sharewise.finance.internal.query.SnapshotRead;
 import java.util.ArrayList;
@@ -108,6 +109,6 @@ final class SnapshotQuery {
         }
         FinancialSnapshot snapshot = new FinancialSnapshot(root.id(), new FinancialRevision(row.get(resolvedRevision)),
                 PersistedStates.groupState(row.get(resolvedState)));
-        return new SnapshotRead<>(lookup, Optional.of(new SnapshotRead.Resolved<>(snapshot, mapping.apply(snapshot, row))));
+        return new SnapshotRead<>(lookup, Optional.of(new FinancialView<>(snapshot, mapping.apply(snapshot, row))));
     }
 }

@@ -23,6 +23,7 @@ import de.hsh.favs.sharewise.finance.internal.query.ExpenseList;
 import de.hsh.favs.sharewise.finance.internal.query.ExpenseSummary;
 import de.hsh.favs.sharewise.finance.internal.query.FinancialReadStore;
 import de.hsh.favs.sharewise.finance.internal.query.FinancialSnapshot;
+import de.hsh.favs.sharewise.finance.internal.query.FinancialView;
 import de.hsh.favs.sharewise.finance.internal.query.Journal;
 import de.hsh.favs.sharewise.finance.internal.query.JournalEntry;
 import de.hsh.favs.sharewise.finance.internal.query.RevisionBound;
@@ -422,7 +423,7 @@ public final class RecordingFinanceStores {
                 .map(group -> {
                     FinancialSnapshot snapshot = new FinancialSnapshot(group.id(),
                             bound.maximum().orElse(group.currentRevision()), group.state());
-                    return new SnapshotRead.Resolved<>(snapshot, projection.apply(snapshot));
+                    return new FinancialView<>(snapshot, projection.apply(snapshot));
                 }));
     }
 

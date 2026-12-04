@@ -55,13 +55,13 @@ class ReadValueTests {
         FinancialGroupLookup provisioning = new FinancialGroupLookup(Optional.of(
                 new FinancialGroup(GROUP, FinancialGroupState.PROVISIONING, new FinancialRevision(0))));
         assertThrows(IllegalArgumentException.class, () -> resolved(provisioning, GROUP, 0, FinancialGroupState.OPEN));
-        assertThrows(NullPointerException.class, () -> new SnapshotRead.Resolved<>(
+        assertThrows(NullPointerException.class, () -> new FinancialView<>(
                 new FinancialSnapshot(GROUP, new FinancialRevision(0), FinancialGroupState.OPEN), null));
     }
 
     private static SnapshotRead<String> resolved(FinancialGroupLookup root, UUID group, long revision,
             FinancialGroupState state) {
-        return new SnapshotRead<>(root, Optional.of(new SnapshotRead.Resolved<>(
+        return new SnapshotRead<>(root, Optional.of(new FinancialView<>(
                 new FinancialSnapshot(group, new FinancialRevision(revision), state), "projection")));
     }
 }

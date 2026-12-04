@@ -20,6 +20,7 @@ import de.hsh.favs.sharewise.finance.internal.query.ExpenseDetail;
 import de.hsh.favs.sharewise.finance.internal.query.ExpenseJournalEntry;
 import de.hsh.favs.sharewise.finance.internal.query.ExpenseList;
 import de.hsh.favs.sharewise.finance.internal.query.FinancialSnapshot;
+import de.hsh.favs.sharewise.finance.internal.query.FinancialView;
 import de.hsh.favs.sharewise.finance.internal.query.Journal;
 import de.hsh.favs.sharewise.finance.internal.query.RevisionBound;
 import de.hsh.favs.sharewise.finance.internal.query.SnapshotRead;
@@ -100,7 +101,7 @@ class RecordingFinanceStoresTests {
                 TransactionOutcome.abstain(stores.reads().currentActors(GROUP)));
 
         assertEquals(Optional.of(closed), read.root().group());
-        assertEquals(Optional.of(new SnapshotRead.Resolved<>(
+        assertEquals(Optional.of(new FinancialView<>(
                 new FinancialSnapshot(GROUP, new FinancialRevision(3), FinancialGroupState.CLOSED),
                 List.of(new ActorReference(removed, MembershipState.REMOVED),
                         new ActorReference(USER, MembershipState.ACTIVE)))), read.resolved());

@@ -21,6 +21,7 @@ import de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.SplitS
 import de.hsh.favs.sharewise.finance.internal.query.ActorReference;
 import de.hsh.favs.sharewise.finance.internal.query.FinancialReadStore;
 import de.hsh.favs.sharewise.finance.internal.query.FinancialSnapshot;
+import de.hsh.favs.sharewise.finance.internal.query.FinancialView;
 import de.hsh.favs.sharewise.finance.internal.query.RevisionBound;
 import de.hsh.favs.sharewise.finance.internal.query.SnapshotRead;
 import de.hsh.favs.sharewise.shared.infra.persistence.jooq.JooqAccess;
@@ -67,7 +68,7 @@ class JooqFinancialReadStoreIT extends IntegrationTestBase {
 
             assertEquals(Optional.of(new FinancialGroup(group, FinancialGroupState.OPEN, new FinancialRevision(0))),
                     read.root().group());
-            SnapshotRead.Resolved<List<ActorReference>> resolved = read.resolved().orElseThrow();
+            FinancialView<List<ActorReference>> resolved = read.resolved().orElseThrow();
             assertEquals(new FinancialSnapshot(group, new FinancialRevision(0), FinancialGroupState.OPEN),
                     resolved.snapshot());
             // Canonical order is the lexical order of the lowercase spelling.

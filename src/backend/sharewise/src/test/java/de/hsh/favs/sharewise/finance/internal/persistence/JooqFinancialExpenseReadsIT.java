@@ -25,6 +25,7 @@ import de.hsh.favs.sharewise.finance.internal.query.ExpenseList;
 import de.hsh.favs.sharewise.finance.internal.query.ExpenseSummary;
 import de.hsh.favs.sharewise.finance.internal.query.FinancialReadStore;
 import de.hsh.favs.sharewise.finance.internal.query.FinancialSnapshot;
+import de.hsh.favs.sharewise.finance.internal.query.FinancialView;
 import de.hsh.favs.sharewise.finance.internal.query.RevisionBound;
 import de.hsh.favs.sharewise.finance.internal.query.SnapshotRead;
 import de.hsh.favs.sharewise.shared.infra.persistence.jooq.JooqAccess;
@@ -89,7 +90,7 @@ class JooqFinancialExpenseReadsIT extends IntegrationTestBase {
                         Optional.of(history.v1), Optional.of(history.v3), Optional.of(history.v3), Optional.empty());
                 for (int revision = 0; revision <= 5; revision++) {
                     RevisionBound bound = at(revision);
-                    SnapshotRead.Resolved<ExpenseList> list = reads.expenses(history.group, bound, caller).resolved()
+                    FinancialView<ExpenseList> list = reads.expenses(history.group, bound, caller).resolved()
                             .orElseThrow();
                     assertEquals(new FinancialSnapshot(history.group, new FinancialRevision(revision),
                             FinancialGroupState.OPEN), list.snapshot(), "bound " + revision);
@@ -226,7 +227,7 @@ class JooqFinancialExpenseReadsIT extends IntegrationTestBase {
             });
             inSegment(scope, () -> {
                 for (RevisionBound bound : List.of(RevisionBound.current(), at(0))) {
-                    SnapshotRead.Resolved<ExpenseList> list = reads.expenses(group, bound, A).resolved().orElseThrow();
+                    FinancialView<ExpenseList> list = reads.expenses(group, bound, A).resolved().orElseThrow();
                     assertEquals(new FinancialSnapshot(group, new FinancialRevision(0), FinancialGroupState.OPEN),
                             list.snapshot());
                     assertEquals(new ExpenseList(List.of(), List.of(active(A))), list.projection());
