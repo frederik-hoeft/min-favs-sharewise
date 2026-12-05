@@ -22,7 +22,9 @@ import de.hsh.favs.sharewise.finance.internal.group.FinancialGroup;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupState;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
 import de.hsh.favs.sharewise.finance.internal.persistence.FinanceTestFixture;
+import de.hsh.favs.sharewise.groups.GroupRole;
 import de.hsh.favs.sharewise.groups.internal.persistence.GroupTestFixture;
+import de.hsh.favs.sharewise.testsupport.integration.IntegrationTestContext;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.ChangeRecordsRecord;
 import java.net.http.HttpResponse;
 import java.sql.Connection;
@@ -33,12 +35,14 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import org.jooq.SQLDialect;
+import org.jooq.impl.DSL;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
- * Close and reopen over real HTTP with attestations from the production Group issuer and PostgreSQL
- * (P5.3a LC-02 to LC-08, LC-12). Group membership and Finance state are committed directly; every rejection
+ * Close, reopen and archive over real HTTP with attestations from the production Group issuer, the
+ * production Group authority port and PostgreSQL (P5.3a LC-02 to LC-08, LC-12; P5.3b). Group membership and Finance state are committed directly; every rejection
  * is shown to leave the complete committed Finance state unchanged.
  */
 @Tag("e2e")
@@ -107,8 +111,6 @@ class LifecycleHttpE2E {
                 "finance_group_revision_conflict");
             assertProblem(server.send("POST", path, ALICE, body("open", "0000000000000000"), admin), 409,
                 "finance_invalid_transition");
-            assertProblem(server.send("POST", path, ALICE, body("archived", "0000000000000000"), admin), 409,
-                "finance_invalid_transition");
             assertEquals(List.of("newState", "expectedRevision"), fieldNames(assertProblem(
                 server.send("POST", path, ALICE, "{\"newState\":\"frozen\",\"expectedRevision\":\"1\"}", admin), 400,
                 "validation_failed")));
@@ -166,6 +168,93 @@ class LifecycleHttpE2E {
             for (UUID group : List.of(removed, unknown, archived, provisioning)) {
                 assertTrue(FinanceTestFixture.changeRecords(server.fixture(), group).isEmpty());
             }
+        });
+    }
+
+    @Test
+    void anUnsettledGroupIsArchivedOnlyAfterTheLastRepaymentAndThenStaysReadOnly() throws Exception {
+        withServer(server -> {
+            UUID group = server.openGroup(ALICE, BOB);
+            String admin = server.acquire(ALICE, group);
+            String member = server.acquire(BOB, group);
+            String path = transitions(group);
+            assertEquals(201, server.send("POST", expenses(group), BOB, """
+                {"name":"Dinner","totalAmountMinor":10,"splitStrategy":"equal","participantIds":["%s","%s"]}"""
+                .formatted(ALICE, BOB), member).statusCode());
+
+            FinanceTestFixture.CommittedState owing = server.committed();
+            assertProblem(server.send("POST", path, ALICE, body("archived", "0000000000000001"), admin), 409,
+                "finance_group_unsettled");
+            assertEquals(owing, server.committed());
+
+            HttpResponse<String> repaid = server.send("POST", SettlementHttpE2E.settlements(group), ALICE, """
+                {"senderId":"%s","recipientId":"%s","amountMinor":5}""".formatted(ALICE, BOB), admin);
+            assertEquals(201, repaid.statusCode(), repaid.body());
+            HttpResponse<String> archived = server.send("POST", path, ALICE, body("archived", "0000000000000002"), admin);
+            assertEquals(200, archived.statusCode(), archived.body());
+            assertNonCacheable(archived);
+            assertEquals(Map.of("groupId", group.toString(), "revision", "0000000000000003", "state", "archived"),
+                JsonPath.read(archived.body(), "$"));
+            assertEquals(new FinancialGroup(group, FinancialGroupState.ARCHIVED, new FinancialRevision(3)),
+                FinanceTestFixture.root(server.fixture(), group).orElseThrow());
+
+            FinanceTestFixture.CommittedState terminal = server.committed();
+            assertProblem(server.send("POST", path, ALICE, body("open", "0000000000000003"), admin), 409,
+                "finance_group_archived");
+            assertProblem(server.send("POST", path, ALICE, body("archived", "0000000000000003"), admin), 409,
+                "finance_group_archived");
+            assertProblem(server.send("POST", expenses(group), BOB, """
+                {"name":"Taxi","totalAmountMinor":4,"splitStrategy":"equal","participantIds":["%s"]}"""
+                .formatted(BOB), member), 409, "finance_group_not_open");
+            assertProblem(server.send("POST", SettlementHttpE2E.settlements(group), BOB, """
+                {"senderId":"%s","recipientId":"%s","amountMinor":1}""".formatted(BOB, ALICE), member), 409,
+                "finance_group_archived");
+            assertEquals(terminal, server.committed());
+
+            String balances = server.get("/api/finance/v1/groups/" + group + "/balances", BOB, member).body();
+            assertEquals("archived", JsonPath.read(balances, "$.state"));
+            assertEquals("0000000000000003", JsonPath.read(balances, "$.revision"));
+        });
+    }
+
+    @Test
+    void archivalAsksGroupManagementAndIgnoresAStillValidAdministratorAttestation() throws Exception {
+        withServer(server -> {
+            UUID group = server.openGroup(ALICE, BOB);
+            String admin = server.acquire(ALICE, group);
+            IntegrationTestContext.seedCommitted(server.fixture().database(), connection -> GroupTestFixture.changeRole(
+                DSL.using(connection, SQLDialect.POSTGRES), group, ALICE, GroupRole.MEMBER));
+            FinanceTestFixture.CommittedState before = server.committed();
+
+            assertProblem(server.send("POST", transitions(group), ALICE, body("archived", "0000000000000000"), admin),
+                403, "finance_administrator_required");
+            assertEquals(before, server.committed());
+            // Close and reopen accept the admitted evidence until it expires (P5.3a D1).
+            assertEquals(200, server.send("POST", transitions(group), ALICE, body("closed", "0000000000000000"), admin)
+                .statusCode());
+        });
+    }
+
+    @Test
+    void anArchivalQueuedBehindAnExpenseDoesNotCommitOverIt() throws Exception {
+        withServer(server -> {
+            UUID group = server.openGroup(ALICE, BOB);
+            String admin = server.acquire(ALICE, group);
+            String member = server.acquire(BOB, group);
+            try (ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor();
+                 Connection holder = FinanceTestFixture.lockRoot(server.fixture(), group)) {
+                Future<HttpResponse<String>> expense = queue(server, workers, holder, 1,
+                    () -> server.send("POST", expenses(group), BOB, """
+                        {"name":"Dinner","totalAmountMinor":10,"splitStrategy":"equal","participantIds":["%s","%s"]}"""
+                        .formatted(ALICE, BOB), member));
+                Future<HttpResponse<String>> archival = queue(server, workers, holder, 2,
+                    () -> server.send("POST", transitions(group), ALICE, body("archived", "0000000000000000"), admin));
+                holder.commit();
+                assertEquals(201, await(expense).statusCode());
+                assertProblem(await(archival), 409, "finance_group_revision_conflict");
+            }
+            assertEquals(new FinancialGroup(group, FinancialGroupState.OPEN, new FinancialRevision(1)),
+                FinanceTestFixture.root(server.fixture(), group).orElseThrow());
         });
     }
 

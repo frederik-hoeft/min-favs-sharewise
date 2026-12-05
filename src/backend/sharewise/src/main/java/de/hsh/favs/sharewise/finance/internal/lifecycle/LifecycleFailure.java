@@ -24,6 +24,15 @@ public sealed interface LifecycleFailure {
         }
     }
 
+    /**
+     * Archival only: Group Management's current state no longer makes the caller an administrator of
+     * the group, although the admitted attestation still did.
+     */
+    record AdministratorRevoked() implements LifecycleFailure { }
+
+    /** Archival only: Group Management could not confirm the caller's current authority. */
+    record AuthorityUnavailable() implements LifecycleFailure { }
+
     /** Finance has no activated root for the group yet. */
     record GroupNotReady() implements LifecycleFailure { }
 
@@ -41,4 +50,7 @@ public sealed interface LifecycleFailure {
 
     /** The requested transition is not available from the current state. */
     record InvalidTransition() implements LifecycleFailure { }
+
+    /** Archival only: at least one exact balance, possibly of a former member, is not zero. */
+    record GroupUnsettled() implements LifecycleFailure { }
 }
