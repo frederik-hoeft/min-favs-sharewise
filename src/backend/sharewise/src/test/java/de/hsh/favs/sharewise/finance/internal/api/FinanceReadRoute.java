@@ -10,6 +10,7 @@ enum FinanceReadRoute {
     SETTLEMENTS("/settlements", "settlement", false, false),
     SETTLEMENT("/settlements/%s", "settlement", true, false),
     SETTLEMENT_HISTORY("/settlements/%s/history", "settlement", true, true),
+    BALANCES("/balances", null, false, false),
     JOURNAL("/history", null, false, true),
     ACTORS("/actors", null, false, false);
 

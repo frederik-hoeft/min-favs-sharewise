@@ -9,7 +9,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * Group-wide Finance reads, each following the {@link FinancialReadProtocol}: the complete journal at
- * a revision bound and the current actors. A member is admitted whether or not Finance knows an actor
+ * a revision bound, exact balances and the current actors. A member is admitted whether or not Finance knows an actor
  * for them.
  */
 @Component
@@ -19,11 +19,21 @@ public class GroupFinanceReadService {
     private final FinancialReadProtocol protocol;
     private final FinancialActorReader reads;
     private final JournalReader journal;
+    private final BalanceReader balanceReader;
 
-    GroupFinanceReadService(FinancialReadProtocol protocol, FinancialActorReader reads, JournalReader journal) {
+    GroupFinanceReadService(FinancialReadProtocol protocol, FinancialActorReader reads, JournalReader journal,
+            BalanceReader balanceReader) {
         this.protocol = Objects.requireNonNull(protocol, "protocol");
         this.reads = Objects.requireNonNull(reads, "reads");
         this.journal = Objects.requireNonNull(journal, "journal");
+        this.balanceReader = Objects.requireNonNull(balanceReader, "balanceReader");
+    }
+
+    /** Exact monetary positions and totals at the resolved revision. */
+    public Result<FinancialView<Balances>, FinancialReadFailure> balances(GroupReadQuery query) {
+        Objects.requireNonNull(query, "query");
+        return protocol.read(query.groupId(), caller -> balanceReader.balances(query.groupId(), query.bound(), caller),
+            Result::ok);
     }
 
     /** Every journal entry from the resolved revision down to one, newest first. */

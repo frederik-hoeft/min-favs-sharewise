@@ -6,7 +6,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 /**
- * The committed financial coordinate a read describes: the group, the resolved revision and the
+ * The financial coordinate a read describes: the group, the resolved revision and the
  * group's business lifecycle at that revision. Technical provisioning is not part of the financial
  * timeline, so a snapshot is never provisioning.
  */

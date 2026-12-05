@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { FinanceApi } from '@/core/finance/finance-api.ts';
 import { FinancialRevision } from '@/core/finance/identifiers.ts';
 import { Money } from '@/core/finance/money.ts';
-import type { ExpenseInput, FinancialReadContext } from '@/core/finance/models/index.ts';
+import type { BalanceView, ExpenseInput, FinancialReadContext } from '@/core/finance/models/index.ts';
 import { ApiError } from '@/lib/api';
 import { DeployedAccount } from './account-fixture.ts';
 
@@ -21,12 +21,25 @@ async function register() {
     return { account, api: scoped.api, finance: new FinanceApi(scoped.api), userId: (await scoped.account.getAccount()).userId };
 }
 
+/** The exact balance view through the production client, including revision and both actors. */
+async function assertBalances(finance: FinanceApi, context: FinancialReadContext, revision: FinancialRevision,
+    senderId: string, recipientId: string, total: number, senderBalance: number): Promise<void> {
+    const view: BalanceView = await finance.getBalances(context);
+    expect(view).toMatchObject({ groupId: context.groupId, revision, state: 'open',
+        totalExpenses: { amountMinor: BigInt(total) }, remaining: { amountMinor: BigInt(Math.abs(senderBalance)) } });
+    expect(view.items).toHaveLength(2);
+    expect(view.items).toEqual(expect.arrayContaining([
+        expect.objectContaining({ userId: senderId, status: 'active', balance: expect.objectContaining({ amountMinor: BigInt(senderBalance) }) }),
+        expect.objectContaining({ userId: recipientId, status: 'active', balance: expect.objectContaining({ amountMinor: BigInt(-senderBalance) }) }),
+    ]));
+}
+
 afterEach(async () => {
     for (const account of accounts.splice(0)) await account.dispose();
 });
 
 describe('deployed Settlement provider (real Finance client, HTTPS edge and PostgreSQL)', () => {
-    it('reports, corrects and removes a Settlement in a mixed, revision-aware journal', async () => {
+    it('reports, corrects, removes and settles payments with revision-aware balances and journal', async () => {
         const sender = await register();
         const recipient = await register();
         const groupId = (await sender.api.post<{ id: string }>(`${GROUPS}/groups`, { name: 'Settlement smoke' }, { expectedStatus: 201 })).id;
@@ -58,10 +71,13 @@ describe('deployed Settlement provider (real Finance client, HTTPS edge and Post
         expect(cold[2].credentials).toHaveLength(1);
         expect([200, 409]).toContain(cold[2].status);
 
+        const zero: FinancialRevision = FinancialRevision.parse('0000000000000000');
+        await assertBalances(sender.finance, context, zero, sender.userId, recipient.userId, 0, 0);
         const expense: ExpenseInput = { name: 'Dinner', description: null, total: new Money(BigInt(1000)),
             participantIds: [sender.userId, recipient.userId], split: { strategy: 'equal' } };
         const paid = await sender.finance.createExpense(groupId, expense);
         expect(await sender.finance.getExpense(context, paid.key)).toMatchObject({ revision: paid.revision, expense: { name: expense.name } });
+        await assertBalances(sender.finance, context, paid.revision, sender.userId, recipient.userId, 1000, 500);
         const created = await sender.finance.createSettlement(groupId, {
             senderId: sender.userId, recipientId: recipient.userId, amount: new Money(BigInt(500)),
         });
@@ -70,11 +86,14 @@ describe('deployed Settlement provider (real Finance client, HTTPS edge and Post
         expect(first.revision).toEqual(created.revision);
         expect(first.settlement).toMatchObject({ key: created.key, senderId: sender.userId, recipientId: recipient.userId,
             change: { actorId: sender.userId, revision: created.revision }, amount: { amountMinor: BigInt(500) } });
+        await assertBalances(sender.finance, context, created.revision, sender.userId, recipient.userId, 1000, 1000);
         const adjustedExpense = await sender.finance.correctExpense(groupId, paid.key, {
             ...expense, name: 'Lunch', expectedRevision: paid.revision,
         });
         expect(adjustedExpense.revision).toEqual(created.revision.successor());
         expect(await sender.finance.getExpense(context, paid.key)).toMatchObject({ revision: adjustedExpense.revision, expense: { name: 'Lunch' } });
+
+        await assertBalances(sender.finance, context, adjustedExpense.revision, sender.userId, recipient.userId, 1000, 1000);
 
         // The recipient is a distinct authenticated runtime with a cold Finance
         // credential cache. A mutation challenges once, acquires and replays.
@@ -90,6 +109,7 @@ describe('deployed Settlement provider (real Finance client, HTTPS edge and Post
             expect.objectContaining({ key: created.key, amount: expect.objectContaining({ amountMinor: BigInt(750) }),
                 change: expect.objectContaining({ actorId: recipient.userId, revision: corrected.revision }) }),
         ]);
+        await assertBalances(sender.finance, context, corrected.revision, sender.userId, recipient.userId, 1000, 1250);
         await expect(sender.finance.correctSettlement(groupId, created.key, {
             amount: new Money(BigInt(999)), expectedRevision: created.revision,
         })).rejects.toMatchObject({ status: 409, code: 'finance_settlement_version_conflict' });
@@ -126,6 +146,7 @@ describe('deployed Settlement provider (real Finance client, HTTPS edge and Post
         expect(current.revision).toEqual(removed);
         expect(current.items).toEqual([]);
         await expect(sender.finance.getSettlement(context, created.key)).rejects.toMatchObject({ status: 404, code: 'finance_settlement_not_found' });
+        await assertBalances(sender.finance, context, removed, sender.userId, recipient.userId, 1000, 500);
         const history = await sender.finance.getSettlementHistory(context, created.key);
         expect(history.revision).toEqual(removed);
         expect(history.items.map(entry => [entry.kind, entry.revision, entry.actorId])).toEqual([
@@ -141,5 +162,22 @@ describe('deployed Settlement provider (real Finance client, HTTPS edge and Post
             .toEqual([adjustedExpense.revision, paid.revision]);
         expect((await sender.finance.getSettlementHistory({ groupId, maxRevision: created.revision }, created.key)).items)
             .toEqual([history.items[2]]);
+
+        // The debtor now pays the creditor, so both exact net positions are zero.
+        const repayment = await recipient.finance.createSettlement(groupId, {
+            senderId: recipient.userId, recipientId: sender.userId, amount: new Money(BigInt(500)),
+        });
+        expect(repayment.revision).toEqual(removed.successor());
+        await assertBalances(sender.finance, context, repayment.revision, sender.userId, recipient.userId, 1000, 0);
+        await assertBalances(recipient.finance, context, repayment.revision, sender.userId, recipient.userId, 1000, 0);
+
+        const historical: readonly [FinancialRevision, number, number][] = [
+            [zero, 0, 0], [paid.revision, 1000, 500], [created.revision, 1000, 1000],
+            [adjustedExpense.revision, 1000, 1000], [corrected.revision, 1000, 1250], [removed, 1000, 500],
+        ];
+        for (const [revision, total, position] of historical) {
+            await assertBalances(sender.finance, { groupId, maxRevision: revision }, revision,
+                sender.userId, recipient.userId, total, position);
+        }
     });
 });
