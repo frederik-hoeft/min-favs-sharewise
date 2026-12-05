@@ -226,11 +226,12 @@ class LifecycleServiceTests {
 
     private void assertRejected(UUID caller, LifecycleCommand command, LifecycleFailure expected) {
         FinancialGroup before = stores.root(command.groupId()).orElseThrow();
+        List<LifecycleRecord> recordsBefore = stores.lifecycleRecords();
         stores.resetJournal();
         assertEquals(Result.err(expected), service(caller).transition(command));
         assertEquals("ROLLBACK", stores.journal().getLast());
         assertEquals(before, stores.root(command.groupId()).orElseThrow());
-        assertEquals(List.of(), stores.lifecycleRecords());
+        assertEquals(recordsBefore, stores.lifecycleRecords());
     }
 
     private LifecycleService service(UUID caller) {

@@ -197,6 +197,12 @@ class LifecycleHttpE2E {
                 JsonPath.read(archived.body(), "$"));
             assertEquals(new FinancialGroup(group, FinancialGroupState.ARCHIVED, new FinancialRevision(3)),
                 FinanceTestFixture.root(server.fixture(), group).orElseThrow());
+            List<ChangeRecordsRecord> entries = FinanceTestFixture.changeRecords(server.fixture(), group);
+            assertEquals(3, entries.size());
+            assertEquals(1, entries.stream().filter(entry -> ("group|update|archived|" + ALICE).equals(
+                entry.getSubject().getLiteral() + "|" + entry.getKind().getLiteral() + "|"
+                + (entry.getNewState() == null ? null : entry.getNewState().getLiteral()) + "|" + entry.getActorId()))
+                .count());
 
             FinanceTestFixture.CommittedState terminal = server.committed();
             assertProblem(server.send("POST", path, ALICE, body("open", "0000000000000003"), admin), 409,
