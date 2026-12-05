@@ -36,9 +36,9 @@ public sealed interface LifecycleFailure {
     /** The group is archived; no lifecycle transition is possible any more. */
     record GroupArchived() implements LifecycleFailure { }
 
-    /** The requested transition is not available from the current state. */
-    record InvalidTransition() implements LifecycleFailure { }
-
     /** The group head changed since the revision the caller reviewed. */
     record GroupRevisionConflict() implements LifecycleFailure { }
+
+    /** The requested transition is not available from the current state. */
+    record InvalidTransition() implements LifecycleFailure { }
 }

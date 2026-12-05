@@ -9,6 +9,9 @@ import static de.hsh.favs.sharewise.finance.internal.api.FinanceHttpFixture.asse
 import static de.hsh.favs.sharewise.finance.internal.api.FinanceHttpFixture.expenses;
 import static de.hsh.favs.sharewise.finance.internal.api.FinanceHttpFixture.fieldNames;
 import static de.hsh.favs.sharewise.finance.internal.api.FinanceHttpFixture.withServer;
+import static de.hsh.favs.sharewise.testsupport.postgres.PostgresLockWaits.WAIT;
+import static de.hsh.favs.sharewise.testsupport.postgres.PostgresLockWaits.await;
+import static de.hsh.favs.sharewise.testsupport.postgres.PostgresLockWaits.awaitLockWaiters;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -22,15 +25,20 @@ import de.hsh.favs.sharewise.finance.internal.persistence.FinanceTestFixture;
 import de.hsh.favs.sharewise.groups.internal.persistence.GroupTestFixture;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.ChangeRecordsRecord;
 import java.net.http.HttpResponse;
+import java.sql.Connection;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
  * Close and reopen over real HTTP with attestations from the production Group issuer and PostgreSQL
- * (P5.3a LC-02 to LC-08). Group membership and Finance state are committed directly; every rejection
+ * (P5.3a LC-02 to LC-08, LC-12). Group membership and Finance state are committed directly; every rejection
  * is shown to leave the complete committed Finance state unchanged.
  */
 @Tag("e2e")
@@ -117,6 +125,30 @@ class LifecycleHttpE2E {
     }
 
     @Test
+    void concurrentClosesAtTheSameHeadCommitOnce() throws Exception {
+        withServer(server -> {
+            UUID group = server.openGroup(ALICE, BOB);
+            String admin = server.acquire(ALICE, group);
+            String path = transitions(group);
+            try (ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor();
+                 Connection holder = FinanceTestFixture.lockRoot(server.fixture(), group)) {
+                Future<HttpResponse<String>> first = queue(server, workers, holder, 1,
+                    () -> server.send("POST", path, ALICE, body("closed", "0000000000000000"), admin));
+                Future<HttpResponse<String>> second = queue(server, workers, holder, 2,
+                    () -> server.send("POST", path, ALICE, body("closed", "0000000000000000"), admin));
+                holder.commit();
+                HttpResponse<String> winner = await(first);
+                assertEquals(200, winner.statusCode(), winner.body());
+                assertEquals("0000000000000001", JsonPath.read(winner.body(), "$.revision"));
+                assertProblem(await(second), 409, "finance_group_revision_conflict");
+            }
+            assertEquals(1, FinanceTestFixture.changeRecords(server.fixture(), group).size());
+            assertEquals(new FinancialGroup(group, FinancialGroupState.CLOSED, new FinancialRevision(1)),
+                FinanceTestFixture.root(server.fixture(), group).orElseThrow());
+        });
+    }
+
+    @Test
     void lockedPreconditionsAreCheckedForTheAdmittedAdministrator() throws Exception {
         withServer(server -> {
             UUID removed = adminGroup(server, FinancialGroupState.OPEN, MembershipState.REMOVED);
@@ -146,6 +178,13 @@ class LifecycleHttpE2E {
             FinanceTestFixture.seedActor(server.fixture(), new FinancialActor(group, CAROL, actor, 1));
         }
         return group;
+    }
+
+    private static <T> Future<T> queue(FinanceHttpFixture.Server server, ExecutorService workers, Connection holder,
+            int position, Callable<T> operation) throws Exception {
+        Future<T> result = workers.submit(operation);
+        awaitLockWaiters(server.fixture(), holder, position, WAIT);
+        return result;
     }
 
     private static String transitions(UUID group) {

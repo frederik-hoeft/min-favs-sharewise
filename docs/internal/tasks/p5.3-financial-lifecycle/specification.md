@@ -78,8 +78,8 @@ Archive extends D2 rather than adding a second command: before step 3, `GroupAut
 | LC-02 | Close at head 0 and at head n; reopen. | State, revision n+1, one `group/update` journal entry with `new_state`, actor = caller, all in one commit; Snapshot = successor and new state. | E2E |
 | LC-03 | Stale head; same-state; target `archived` (P5.3a); from `archived`. | `GroupRevisionConflict`, `InvalidTransition`, `InvalidTransition`, `GroupArchived`; state, head and journal unchanged. | Integration/E2E |
 | LC-04 | Member attestation; no attestation; removed caller actor; missing actor; provisioning root. Closes P4.5 FA-05 for close/reopen. | `403 finance_administrator_required`; `401` challenge; `finance_actor_inactive`; `finance_actor_not_ready`; `finance_group_not_ready`; no effect. | HTTP E2E |
-| LC-05 | Two closes with the same expected head (the root lock serializes concurrent ones). | One commits; the other gets `GroupRevisionConflict` (head checked before transition), never two entries. | HTTP E2E |
-| LC-06 | Failure after `append` before commit. | Rollback leaves state, head and journal unchanged. | E2E |
+| LC-05 | Two concurrent closes with the same expected head, queued behind a held root lock; the same close sent twice. | One commits; the other gets `GroupRevisionConflict` (head checked before transition), never two entries. | HTTP E2E |
+| LC-06 | Failure after `append` before commit. | Rollback leaves state, head and journal unchanged. | Unit (recording stores); PostgreSQL rollback of the shared segment is covered by the P4.1b ledger E2E |
 | LC-07 | Closed group: Expense write rejected `finance_group_not_open`, Settlement write accepted; after reopen Expense write accepted. | Lifecycle enforced through the materialized state. | HTTP E2E |
 | LC-08 | Journal and snapshots after transitions. | `GET /history` shows the group entries; read snapshots report the new state. | HTTP E2E |
 | LC-09 | Store contract D4/D5: mismatching snapshot, provisioning, unchanged state, journal state contradiction, no active segment. | Translated `InvalidDataAccessApiUsageException`, nothing written. | Integration |

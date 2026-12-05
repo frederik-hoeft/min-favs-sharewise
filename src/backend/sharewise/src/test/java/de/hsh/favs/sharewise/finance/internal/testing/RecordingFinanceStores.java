@@ -531,12 +531,12 @@ public final class RecordingFinanceStores {
         return List.copyOf(versions);
     }
 
-    /** All committed journal entries in append order. */
     /** All committed lifecycle journal entries in append order. */
     public List<LifecycleRecord> lifecycleRecords() {
         return List.copyOf(lifecycleRecords);
     }
 
+    /** All committed journal entries in append order. */
     public List<ChangeRecord> changeRecords() {
         return List.copyOf(changeRecords);
     }
