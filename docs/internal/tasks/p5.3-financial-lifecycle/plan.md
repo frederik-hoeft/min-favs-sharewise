@@ -6,7 +6,7 @@
 
 - [x] P3.4 root store, P4.1b ledger, P4.3a/P5.1c journal reads and P5.1b monetary lifecycle checks are merged.
 - [ ] Specification reviewed in the draft MR; coordination items confirmed by P5.1b/P5.4b (Frederik).
-- [ ] P5.2 in-segment balance capability agreed (needed for P5.3b only).
+- [x] P5.2 in-segment balance capability agreed (`BalanceReader`, merged with P4.3b/P5.2; needed for P5.3b only).
 - [ ] Validation per phase: `./mvnw clean verify` in the dev container, green GitLab pipeline.
 
 ```mermaid

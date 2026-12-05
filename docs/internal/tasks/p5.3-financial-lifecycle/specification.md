@@ -1,6 +1,6 @@
 # P5.3 - Financial lifecycle: specification
 
-**Status:** Draft for review; P5.3a (close/reopen) specified in full, P5.3b (archive) outlined and refined once P5.2 exists. **Scope:** [P5.3](../backlog.md#phase-5---settlements-and-financial-lifecycle-vertical-slice). **Plan:** [Implementation plan](plan.md). **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md).
+**Status:** Draft for review; P5.3a (close/reopen) specified in full, P5.3b (archive) outlined; P5.2's `BalanceReader` is merged and P5.3b is refined against it. **Scope:** [P5.3](../backlog.md#phase-5---settlements-and-financial-lifecycle-vertical-slice). **Plan:** [Implementation plan](plan.md). **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md).
 
 The binding contracts are the [Phase 5 foundation, financial lifecycle](../../integration/phase-5-foundation.md#financial-lifecycle) and its [REST handoffs](../../integration/phase-5-foundation.md#rest-and-frontend-handoffs), the [Phase 4 foundation](../../integration/phase-4-foundation.md), the [P4.5 authorization matrix](../p4.5-finance-authorization/specification.md#d1---authorization-matrix) and the [distributed authorization architecture](../../../architecture/distributed-authorization.md). This specification defines their lifecycle provider.
 
