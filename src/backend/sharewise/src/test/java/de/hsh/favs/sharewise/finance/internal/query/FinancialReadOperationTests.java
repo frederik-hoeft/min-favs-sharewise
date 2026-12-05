@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import de.hsh.favs.sharewise.finance.internal.accounting.Allocation;
 import de.hsh.favs.sharewise.finance.internal.accounting.ExpenseAmount;
+import de.hsh.favs.sharewise.finance.internal.accounting.Money;
 import de.hsh.favs.sharewise.finance.internal.actor.FinancialActor;
 import de.hsh.favs.sharewise.finance.internal.actor.MembershipState;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroup;
@@ -60,6 +61,8 @@ class FinancialReadOperationTests {
                 new SettlementReadQuery(target.group, target.key, target.bound))),
         SETTLEMENT_HISTORY("reads.settlementHistory", (services, target) -> services.settlements.history(
                 new SettlementReadQuery(target.group, target.key, target.bound))),
+        BALANCES("reads.balances", (services, target) -> services.group.balances(
+                new GroupReadQuery(target.group, target.bound))),
         JOURNAL("reads.journal", (services, target) -> services.group.journal(
                 new GroupReadQuery(target.group, target.bound))),
         ACTORS("reads.currentActors", (services, target) -> services.group.actors(target.group));
@@ -102,6 +105,8 @@ class FinancialReadOperationTests {
                 List.of(new Allocation(PAYER, new ExpenseAmount(10))));
         stores.seedVersion(created, ChangeKind.CREATE);
         stores.seedVersion(created.tombstoneAt(HEAD), ChangeKind.DELETE);
+        stores.seedBalances(GROUP, new FinancialRevision(1), CALLER, new Balances(Money.ofMinor(10), Money.ZERO,
+            List.of(new BalancePosition(new ActorReference(PAYER, MembershipState.ACTIVE), Money.ZERO))));
     }
 
     @ParameterizedTest
@@ -223,7 +228,7 @@ class FinancialReadOperationTests {
         FinancialReadProtocol protocol = new FinancialReadProtocol(caller.identity(), caller.authorization(),
                 stores.transactions());
         return new Services(new ExpenseReadService(protocol, stores.expenseReader(), stores.journalReader()),
-                new GroupFinanceReadService(protocol, stores.actorReader(), stores.journalReader()), new SettlementReadService(protocol, stores.settlementReader(), stores.journalReader()));
+                new GroupFinanceReadService(protocol, stores.actorReader(), stores.journalReader(), stores.balanceReader()), new SettlementReadService(protocol, stores.settlementReader(), stores.journalReader()));
     }
 
     private static <T> T success(Result<T, FinancialReadFailure> result) {

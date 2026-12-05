@@ -13,7 +13,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Group-wide Finance reads: the journal and the retained actors.
+ * Group-wide Finance reads: balances, the journal and the retained actors.
  *
  * <p>Like the expense routes, each handler requires a verified primary IAM bearer, rejects what the
  * request alone decides, and dispatches exactly one read operation through the request's ingress,
@@ -30,6 +30,15 @@ final class GroupFinanceController {
 
     GroupFinanceController(OperationIngressDispatcher ingress) {
         this.ingress = Objects.requireNonNull(ingress, "ingress");
+    }
+
+    /** Exact group balances at the requested revision, or the current head. */
+    @GetMapping("/balances")
+    ResponseEntity<?> balances(@PathVariable String groupId, @RequestParam MultiValueMap<String, String> parameters) {
+        return FinancialReadResponses.answer(
+            FinancialReadRequests.group(groupId, FinancialReadRequests.maxRevision(parameters)),
+            query -> ingress.dispatch(GroupFinanceReadService.class, service -> service.balances(query)),
+            FinancialReadBodies.BalanceViewDto::of);
     }
 
     /** Every journal entry from the bound down to the first, newest first. */

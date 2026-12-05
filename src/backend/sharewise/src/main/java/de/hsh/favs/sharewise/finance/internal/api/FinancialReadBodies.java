@@ -1,10 +1,14 @@
 package de.hsh.favs.sharewise.finance.internal.api;
 
 import de.hsh.favs.sharewise.finance.internal.accounting.Allocation;
+import de.hsh.favs.sharewise.finance.internal.accounting.Money;
+import de.hsh.favs.sharewise.finance.internal.actor.MembershipState;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupState;
 import de.hsh.favs.sharewise.finance.internal.history.ChangeKind;
 import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
 import de.hsh.favs.sharewise.finance.internal.query.ActorReference;
+import de.hsh.favs.sharewise.finance.internal.query.BalancePosition;
+import de.hsh.favs.sharewise.finance.internal.query.Balances;
 import de.hsh.favs.sharewise.finance.internal.query.ChangeMetadata;
 import de.hsh.favs.sharewise.finance.internal.query.ExpenseDetail;
 import de.hsh.favs.sharewise.finance.internal.query.ExpenseJournalEntry;
@@ -26,10 +30,10 @@ import java.util.UUID;
 
 /**
  * The wire bodies of the Finance read routes, named after the DTOs of the P4 and P5 read contracts:
- * {@code ActorList}, entity list/detail DTOs and {@code JournalView}. Each envelope
+ * {@code ActorList}, entity list/detail DTOs, {@code BalanceView} and {@code JournalView}. Each envelope
  * carries the snapshot's fields ({@code groupId}, {@code revision}, {@code state}) at its top level.
  *
- * <p>Revisions are canonical 16-digit tokens, amounts JSON integers, enum values lowercase, and
+ * <p>Revisions are canonical 16-digit tokens, constituent amounts JSON integers, aggregate Money decimal strings, enum values lowercase, and
  * {@code createdAt} an ISO 8601 instant in UTC with the {@code Z} designator. An absent description
  * is sent as JSON {@code null}. A journal entry has its change metadata at entry level and exactly one
  * payload, selected by its {@code subject}.
@@ -45,6 +49,33 @@ final class FinancialReadBodies {
             FinancialSnapshot snapshot = view.snapshot();
             return new ActorListDto(snapshot.groupId(), token(snapshot), stateName(snapshot.state()),
                 actorRefs(view.projection()));
+        }
+    }
+
+    record BalanceViewDto(UUID groupId, String revision, String state, MoneyDto totalExpenses, MoneyDto remaining,
+            List<BalancePositionDto> items) {
+
+        static BalanceViewDto of(FinancialView<Balances> view) {
+            FinancialSnapshot snapshot = view.snapshot();
+            Balances balances = view.projection();
+            return new BalanceViewDto(snapshot.groupId(), token(snapshot), stateName(snapshot.state()),
+                MoneyDto.of(balances.totalExpenses()), MoneyDto.of(balances.remaining()),
+                balances.items().stream().map(BalancePositionDto::of).toList());
+        }
+    }
+
+    record MoneyDto(String amountMinor) {
+
+        static MoneyDto of(Money money) {
+            return new MoneyDto(money.value().toString());
+        }
+    }
+
+    record BalancePositionDto(UUID userId, String status, MoneyDto balance) {
+
+        static BalancePositionDto of(BalancePosition position) {
+            return new BalancePositionDto(position.actor().userId(), statusName(position.actor().status()),
+                MoneyDto.of(position.balance()));
         }
     }
 
@@ -110,10 +141,7 @@ final class FinancialReadBodies {
     record ActorRefDto(UUID userId, String status) {
 
         static ActorRefDto of(ActorReference actor) {
-            return new ActorRefDto(actor.userId(), switch (actor.status()) {
-                case ACTIVE -> "active";
-                case REMOVED -> "inactive";
-            });
+            return new ActorRefDto(actor.userId(), statusName(actor.status()));
         }
     }
 
@@ -214,6 +242,13 @@ final class FinancialReadBodies {
 
     private static List<ActorRefDto> actorRefs(List<ActorReference> actors) {
         return actors.stream().map(ActorRefDto::of).toList();
+    }
+
+    private static String statusName(MembershipState status) {
+        return switch (status) {
+            case ACTIVE -> "active";
+            case REMOVED -> "inactive";
+        };
     }
 
     private static String stateName(FinancialGroupState state) {

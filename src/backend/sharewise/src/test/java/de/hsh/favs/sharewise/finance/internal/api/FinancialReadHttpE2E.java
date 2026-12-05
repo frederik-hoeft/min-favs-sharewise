@@ -187,6 +187,13 @@ class FinancialReadHttpE2E {
             assertEquals(List.of(Map.of("userId", ALICE.toString(), "status", "active"),
                 Map.of("userId", BOB.toString(), "status", "inactive")), JsonPath.read(actors, "$.items"));
 
+            String balances = read(server.get(base + "/balances", CAROL, carol));
+            assertSnapshot(balances, group, "0000000000000000", "open");
+            assertEquals("0", JsonPath.read(balances, "$.totalExpenses.amountMinor"));
+            assertEquals("0", JsonPath.read(balances, "$.remaining.amountMinor"));
+            assertEquals(List.of(Map.of("userId", ALICE.toString(), "status", "active",
+                "balance", Map.of("amountMinor", "0"))), JsonPath.read(balances, "$.items"));
+
             String list = read(server.get(expenses(group), CAROL, carol));
             assertEquals(List.of(), JsonPath.read(list, "$.items"));
             assertEquals(List.of(), JsonPath.read(list, "$.actors"));
@@ -213,7 +220,7 @@ class FinancialReadHttpE2E {
                     String route = readRoute.path(group, key);
                     // Tomcat's own query parsing: empty, noncanonical, out of domain, and repeated.
                     for (String query : List.of("?maxRevision=", "?maxRevision=000000000000000A",
-                            "?maxRevision=8000000000000000",
+                            "?maxRevision=8000000000000000", "?maxRevision=0000000000000000,0000000000000001",
                             "?maxRevision=0000000000000001&maxRevision=0000000000000001")) {
                         assertProblem(server.get(route + query, ALICE, attestation), 400, "finance_invalid_revision");
                     }

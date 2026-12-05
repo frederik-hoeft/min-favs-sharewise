@@ -16,6 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupState;
 import de.hsh.favs.sharewise.finance.internal.persistence.FinanceTestFixture;
 import de.hsh.favs.sharewise.groups.internal.persistence.GroupTestFixture;
+import java.math.BigInteger;
 import java.net.http.HttpResponse;
 import java.sql.Connection;
 import java.util.ArrayList;
@@ -68,7 +69,7 @@ class FinancialReadConsistencyE2E {
     }
 
     /**
-     * All eight routes overlap mixed monetary writes with stable membership. Compare each successful
+     * All nine routes overlap mixed monetary writes with stable membership. Compare each successful
      * bounded projection in full with a later read at its resolved revision, and require it to include
      * the acknowledgment floor observed before dispatch. Writers also verify their own exact changes.
      * The bounded connection pool is shared by ordinary requests; no worker waits at a barrier while
@@ -413,7 +414,9 @@ class FinancialReadConsistencyE2E {
             return;
         }
         JsonNode items = body.get("items");
-        if (route.list()) {
+        if (route == FinanceReadRoute.BALANCES) {
+            assertBalanceInvariants(body, path);
+        } else if (route.list()) {
             long previous = Long.MAX_VALUE;
             for (JsonNode item : items) {
                 long changed = revision(item.get("change").get("revision"));
@@ -454,6 +457,32 @@ class FinancialReadConsistencyE2E {
                 assertFalse(entity.get("senderId").equals(entity.get("recipientId")), path + ": " + body);
             }
         }
+    }
+
+    private static void assertBalanceInvariants(JsonNode body, String path) {
+        BigInteger sum = BigInteger.ZERO;
+        BigInteger positive = BigInteger.ZERO;
+        Set<String> actors = new HashSet<>();
+        for (JsonNode item : body.get("items")) {
+            assertTrue(actors.add(item.get("userId").asString()), path);
+            assertEquals("active", item.get("status").asString(), path);
+            BigInteger amount = exactMoney(item.get("balance"));
+            sum = sum.add(amount);
+            positive = positive.add(amount.max(BigInteger.ZERO));
+        }
+        assertEquals(MEMBERS.size(), actors.size(), path);
+        assertEquals(BigInteger.ZERO, sum, path);
+        assertEquals(positive, exactMoney(body.get("remaining")), path);
+        assertTrue(exactMoney(body.get("totalExpenses")).signum() >= 0, path);
+    }
+
+    private static BigInteger exactMoney(JsonNode money) {
+        JsonNode value = money.get("amountMinor");
+        assertTrue(value.isString(), money.toString());
+        String text = value.asString();
+        BigInteger integer = new BigInteger(text);
+        assertEquals(integer.toString(), text);
+        return integer;
     }
 
     private static void assertReflected(FinanceHttpFixture.Server server, String evidence, UUID group, String key,
