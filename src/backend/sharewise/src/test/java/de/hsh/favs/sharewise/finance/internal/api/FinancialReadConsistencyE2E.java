@@ -119,7 +119,7 @@ class FinancialReadConsistencyE2E {
             assertEquals(head, FinanceTestFixture.root(server.fixture(), group).orElseThrow().currentRevision()
                 .value());
             Map<FinanceReadRoute, Set<Long>> listRevisions = Map.of(FinanceReadRoute.EXPENSES, new HashSet<>(),
-                FinanceReadRoute.SETTLEMENTS, new HashSet<>());
+                FinanceReadRoute.SETTLEMENTS, new HashSet<>(), FinanceReadRoute.BALANCES, new HashSet<>());
             // Keyed by caller and bounded path: the actor sets include the caller.
             Map<Map.Entry<UUID, String>, List<JsonNode>> byResolvedRead = new HashMap<>();
             for (Observation observation : observations) {
@@ -136,7 +136,7 @@ class FinancialReadConsistencyE2E {
                 assertTrue(revision >= observation.floor(), observation.path() + " at " + revision
                     + " misses the acknowledged revision " + observation.floor());
                 assertConsistent(observation, body, revision);
-                if (observation.route().list()) {
+                if (observation.route().list() || observation.route() == FinanceReadRoute.BALANCES) {
                     listRevisions.get(observation.route()).add(revision);
                 }
                 if (observation.route().bounded()) {
@@ -174,12 +174,14 @@ class FinancialReadConsistencyE2E {
             String expense = expenses(group) + "/" + key;
             String revision = acknowledged.get("revision").asString();
             assertReflected(server, evidence, group, key, revision, "create", "Dinner");
+            assertBalances(server, group, evidence, null, revision, 1000, 666, -333, -333);
 
             HttpResponse<String> corrected = server.send("PUT", expense, ALICE, input("Lunch", 1200, revision),
                 evidence);
             assertEquals(200, corrected.statusCode(), corrected.body());
             revision = JSON.readTree(corrected.body()).get("revision").asString();
             assertReflected(server, evidence, group, key, revision, "update", "Lunch");
+            assertBalances(server, group, evidence, null, revision, 1200, 800, -400, -400);
 
             HttpResponse<String> removed = server.send("DELETE", expense + "?expectedRevision=" + revision, ALICE,
                 null, evidence);
@@ -187,6 +189,7 @@ class FinancialReadConsistencyE2E {
             revision = JSON.readTree(removed.body()).get("revision").asString();
             assertEquals(List.of(), keys(JSON.readTree(ok(server.get(expenses(group), ALICE, evidence))).get("items")));
             assertProblem(server.get(expense, ALICE, evidence), 404, "finance_expense_not_found");
+            assertBalances(server, group, evidence, null, revision, 0, 0, 0, 0);
             for (String path : List.of(journal, expense + "/history")) {
                 JsonNode view = JSON.readTree(ok(server.get(path, ALICE, evidence)));
                 assertEquals(revision, view.get("revision").asString(), path);
@@ -194,6 +197,60 @@ class FinancialReadConsistencyE2E {
                 assertEquals(revision, view.get("items").get(0).get("revision").asString(), path);
             }
         });
+    }
+
+    @Test
+    void mixedWritesChangeBalancesAtEveryAcknowledgedAndHistoricalRevision() throws Exception {
+        withServer(server -> {
+            UUID group = server.openGroup(ALICE, BOB, CAROL);
+            String evidence = server.acquire(ALICE, group);
+            String settlementPath = FinanceReadRoute.SETTLEMENTS.path(group, null);
+            String zero = "0000000000000000";
+            assertBalances(server, group, evidence, null, zero, 0, 0, 0, 0);
+            HttpResponse<String> expense = server.send("POST", expenses(group), ALICE, input("Dinner", 12000, null), evidence);
+            assertEquals(201, expense.statusCode(), expense.body());
+            String r1 = JSON.readTree(expense.body()).get("revision").asString();
+            assertBalances(server, group, evidence, null, r1, 12000, 8000, -4000, -4000);
+            HttpResponse<String> settlement = server.send("POST", settlementPath, ALICE, """
+                {"senderId":"%s","recipientId":"%s","amountMinor":3000}""".formatted(BOB, ALICE), evidence);
+            assertEquals(201, settlement.statusCode(), settlement.body());
+            JsonNode created = JSON.readTree(settlement.body());
+            String r2 = created.get("revision").asString();
+            String entity = settlementPath + "/" + created.get("key").asString();
+            assertBalances(server, group, evidence, null, r2, 12000, 5000, -1000, -4000);
+            HttpResponse<String> correction = server.send("PUT", entity, ALICE, """
+                {"amountMinor":5000,"expectedRevision":"%s"}""".formatted(r2), evidence);
+            assertEquals(200, correction.statusCode(), correction.body());
+            String r3 = JSON.readTree(correction.body()).get("revision").asString();
+            assertBalances(server, group, evidence, null, r3, 12000, 3000, 1000, -4000);
+            HttpResponse<String> removal = server.send("DELETE", entity + "?expectedRevision=" + r3, ALICE, null, evidence);
+            assertEquals(200, removal.statusCode(), removal.body());
+            String r4 = JSON.readTree(removal.body()).get("revision").asString();
+            assertBalances(server, group, evidence, null, r4, 12000, 8000, -4000, -4000);
+            assertBalances(server, group, evidence, zero, zero, 0, 0, 0, 0);
+            assertBalances(server, group, evidence, r1, r1, 12000, 8000, -4000, -4000);
+            assertBalances(server, group, evidence, r2, r2, 12000, 5000, -1000, -4000);
+            assertBalances(server, group, evidence, r3, r3, 12000, 3000, 1000, -4000);
+        });
+    }
+
+    private static void assertBalances(FinanceHttpFixture.Server server, UUID group, String evidence, String bound,
+            String revision, long total, long alice, long bob, long carol) throws Exception {
+        String path = FinanceReadRoute.BALANCES.path(group, null) + (bound == null ? "" : "?maxRevision=" + bound);
+        JsonNode body = JSON.readTree(ok(server.get(path, ALICE, evidence)));
+        assertEquals(group.toString(), body.get("groupId").asString());
+        assertEquals(revision, body.get("revision").asString());
+        assertEquals("open", body.get("state").asString());
+        assertBalanceInvariants(body, path);
+        assertEquals(BigInteger.valueOf(total), exactMoney(body.get("totalExpenses")));
+        Map<String, BigInteger> actual = new HashMap<>();
+        for (JsonNode item : body.get("items")) {
+            actual.put(item.get("userId").asString(), exactMoney(item.get("balance")));
+        }
+        assertEquals(Map.of(ALICE.toString(), BigInteger.valueOf(alice), BOB.toString(), BigInteger.valueOf(bob),
+            CAROL.toString(), BigInteger.valueOf(carol)), actual);
+        assertEquals(BigInteger.valueOf(Math.max(alice, 0) + Math.max(bob, 0) + Math.max(carol, 0)),
+            exactMoney(body.get("remaining")));
     }
 
     /**
@@ -341,6 +398,8 @@ class FinancialReadConsistencyE2E {
         FinanceReadRoute detailRoute = settlement ? FinanceReadRoute.SETTLEMENT : FinanceReadRoute.EXPENSE;
         HttpResponse<String> history = observe(server, group, historyRoute, key, writer, evidence, true,
             acknowledgedRevision, observed);
+        observe(server, group, FinanceReadRoute.BALANCES, null, writer, evidence, false,
+            acknowledgedRevision, observed);
         JsonNode newest = JSON.readTree(ok(history)).get("items").get(0);
         assertEquals(List.of(revision, kind, writer.toString(), subject), List.of(newest.get("revision").asString(),
             newest.get("kind").asString(), newest.get("actorId").asString(), newest.get("subject").asString()));
@@ -470,7 +529,7 @@ class FinancialReadConsistencyE2E {
             sum = sum.add(amount);
             positive = positive.add(amount.max(BigInteger.ZERO));
         }
-        assertEquals(MEMBERS.size(), actors.size(), path);
+        assertEquals(Set.copyOf(MEMBERS.stream().map(UUID::toString).toList()), actors, path);
         assertEquals(BigInteger.ZERO, sum, path);
         assertEquals(positive, exactMoney(body.get("remaining")), path);
         assertTrue(exactMoney(body.get("totalExpenses")).signum() >= 0, path);
