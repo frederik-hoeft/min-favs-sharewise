@@ -60,8 +60,8 @@ class FinancialReadConsistencyE2E {
         Pattern.compile("\\bfor\\s+(no\\s+key\\s+update|update|key\\s+share|share)\\b");
 
     /**
-     * A response observed by a reader: the caller, its route, status and body, whether the route's
-     * entity key had been acknowledged as created before the request was sent, and the highest
+     * A response observed by an independent reader or a writer: the caller, route, status and body,
+     * whether the entity key had been acknowledged as created before dispatch, and the highest
      * revision acknowledged to any writer before it was sent.
      */
     private record Observation(UUID caller, FinanceReadRoute route, String path, String key, int status,
@@ -69,7 +69,8 @@ class FinancialReadConsistencyE2E {
     }
 
     /**
-     * All nine routes overlap mixed monetary writes with stable membership. Compare each successful
+     * Independent readers sample multiple revisions of the list and balance routes during mixed monetary
+     * writes with stable membership. Compare each successful
      * bounded projection in full with a later read at its resolved revision, and require it to include
      * the acknowledgment floor observed before dispatch. Writers also verify their own exact changes.
      * The bounded connection pool is shared by ordinary requests; no worker waits at a barrier while
@@ -87,7 +88,8 @@ class FinancialReadConsistencyE2E {
                 "settlement", new CopyOnWriteArrayList<>());
             AtomicLong acknowledgedRevision = new AtomicLong();
             AtomicBoolean writing = new AtomicBoolean(true);
-            List<Observation> observations = new ArrayList<>();
+            List<Observation> writerObservations = new ArrayList<>();
+            List<Observation> readerObservations = new ArrayList<>();
             try (ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor()) {
                 List<Future<List<Observation>>> readers = new ArrayList<>();
                 for (int reader = 0; reader < READERS; reader++) {
@@ -105,21 +107,21 @@ class FinancialReadConsistencyE2E {
                 }
                 try {
                     for (Future<List<Observation>> writer : writers) {
-                        observations.addAll(writer.get(2, TimeUnit.MINUTES));
+                        writerObservations.addAll(writer.get(2, TimeUnit.MINUTES));
                     }
                 } finally {
                     writing.set(false);
                 }
                 for (Future<List<Observation>> reader : readers) {
-                    observations.addAll(reader.get(1, TimeUnit.MINUTES));
+                    readerObservations.addAll(reader.get(1, TimeUnit.MINUTES));
                 }
             }
 
             long head = MEMBERS.size() * ENTITIES_PER_WRITER * 3L;
             assertEquals(head, FinanceTestFixture.root(server.fixture(), group).orElseThrow().currentRevision()
                 .value());
-            Map<FinanceReadRoute, Set<Long>> listRevisions = Map.of(FinanceReadRoute.EXPENSES, new HashSet<>(),
-                FinanceReadRoute.SETTLEMENTS, new HashSet<>(), FinanceReadRoute.BALANCES, new HashSet<>());
+            List<Observation> observations = new ArrayList<>(writerObservations);
+            observations.addAll(readerObservations);
             // Keyed by caller and bounded path: the actor sets include the caller.
             Map<Map.Entry<UUID, String>, List<JsonNode>> byResolvedRead = new HashMap<>();
             for (Observation observation : observations) {
@@ -136,16 +138,22 @@ class FinancialReadConsistencyE2E {
                 assertTrue(revision >= observation.floor(), observation.path() + " at " + revision
                     + " misses the acknowledged revision " + observation.floor());
                 assertConsistent(observation, body, revision);
-                if (observation.route().list() || observation.route() == FinanceReadRoute.BALANCES) {
-                    listRevisions.get(observation.route()).add(revision);
-                }
                 if (observation.route().bounded()) {
                     byResolvedRead.computeIfAbsent(Map.entry(observation.caller(), observation.path()
                         + "?maxRevision=" + body.get("revision").asString()), read -> new ArrayList<>()).add(body);
                 }
             }
-            for (Map.Entry<FinanceReadRoute, Set<Long>> revisions : listRevisions.entrySet()) {
-                assertTrue(revisions.getValue().size() >= 3, "readers must overlap writes: " + revisions);
+            // Writer self-reads establish read-after-write visibility, not independent reader overlap.
+            Map<FinanceReadRoute, Set<Long>> readerRevisions = Map.of(FinanceReadRoute.EXPENSES, new HashSet<>(),
+                FinanceReadRoute.SETTLEMENTS, new HashSet<>(), FinanceReadRoute.BALANCES, new HashSet<>());
+            for (Observation observation : readerObservations) {
+                Set<Long> revisions = readerRevisions.get(observation.route());
+                if (revisions != null) {
+                    revisions.add(revision(JSON.readTree(observation.body()).get("revision")));
+                }
+            }
+            for (Map.Entry<FinanceReadRoute, Set<Long>> revisions : readerRevisions.entrySet()) {
+                assertTrue(revisions.getValue().size() >= 3, "independent readers must overlap writes: " + revisions);
             }
             for (Map.Entry<Map.Entry<UUID, String>, List<JsonNode>> read : byResolvedRead.entrySet()) {
                 UUID caller = read.getKey().getKey();
