@@ -1,0 +1,60 @@
+# P5.3 - Financial lifecycle: implementation plan
+
+**Status:** Draft for review, together with the [P5.3 specification](specification.md). Checkboxes mark verified and human-approved work. **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md).
+
+## Baseline and prerequisites
+
+- [x] P3.4 root store, P4.1b ledger, P4.3a/P5.1c journal reads and P5.1b monetary lifecycle checks are merged.
+- [ ] Specification reviewed in the draft MR; coordination items confirmed by P5.1b/P5.4b (Frederik).
+- [ ] P5.2 in-segment balance capability agreed (needed for P5.3b only).
+- [ ] Validation per phase: `./mvnw clean verify` in the dev container, green GitLab pipeline.
+
+```mermaid
+flowchart LR
+    A["A: Spec + plan"] --> B["B: Store + journal subject"]
+    B --> C["C: Lifecycle operation + REST"]
+    C --> D["D: Acceptance + docs (P5.3a)"]
+    D --> E["E: Archive (P5.3b, after P5.2)"]
+```
+
+## Phase A - Specification
+
+- [ ] Draft MR with specification and plan; announce in Discord.
+
+## Phase B - Root store transition and lifecycle journal subject
+
+**Scope:** D4, D5; LC-09.
+
+- [ ] `FinancialGroupStore.transition` and its jOOQ implementation (conditional update with `RETURNING`).
+- [ ] `LifecycleChange` permitted by `FinancialChange`; ledger adapter writes the `group/update` row and checks the stored state.
+- [ ] Integration tests for both store contracts.
+
+## Phase C - Lifecycle operation and REST
+
+**Scope:** D1–D3, D6; LC-01, LC-03, LC-04.
+
+- [ ] `finance.internal.lifecycle`: `LifecyclePolicy`, `LifecycleCommand`, `LifecycleFailure`, `LifecycleService`.
+- [ ] `LifecycleController` (`POST …/transitions`), request decoding after admission, `LifecycleProblems`; `FinanceProblems` maps `InsufficientPermissions` to `403 finance_administrator_required`.
+- [ ] Unit tests (policy), controller tests with recording stores.
+
+## Phase D - P5.3a acceptance and documentation
+
+**Scope:** LC-02, LC-05 to LC-08, LC-10, LC-11.
+
+- [ ] E2E: commit, rollback, concurrency, lifecycle effect on Expense/Settlement writes, journal and snapshots; HTTP E2E with real issuance.
+- [ ] Route inventory lists the new route (on the P4.5 branch or after its merge).
+- [ ] Persistence documentation; independent review; manual check with the P5.4b UI; backlog only after merge.
+
+## Phase E - P5.3b archive
+
+**Scope:** D7; after P5.2.
+
+- [ ] `verifyCurrent` before the segment with caller/group/role checks; balance guard under the lock; tests for denial, outage, mismatch, unsettled including inactive actors, races and terminal read-only behavior.
+
+## Risks
+
+| Risk | Mitigation |
+| --- | --- |
+| Parallel edits to `FinancialChange` and the ledger adapter (P5.1b follow-ups) | Small, additive change; coordinate merge order with Frederik. |
+| P5.2 late for the presentation | P5.3a is independent; archive stays `InvalidTransition` until P5.3b. |
+| Frontend contract drift | D6 copied from the implemented P5.4b client; LC-11 checks it manually. |
