@@ -9,6 +9,7 @@ import com.jayway.jsonpath.JsonPath;
 import de.hsh.favs.sharewise.ShareWiseApplication;
 import de.hsh.favs.sharewise.finance.internal.accounting.Allocation;
 import de.hsh.favs.sharewise.finance.internal.accounting.ExpenseAmount;
+import de.hsh.favs.sharewise.finance.internal.accounting.Money;
 import de.hsh.favs.sharewise.finance.internal.actor.FinancialActor;
 import de.hsh.favs.sharewise.finance.internal.actor.FinancialActorStore;
 import de.hsh.favs.sharewise.finance.internal.actor.MembershipState;
@@ -21,6 +22,10 @@ import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
 import de.hsh.favs.sharewise.finance.internal.history.FinancialLedgerStore;
 import de.hsh.favs.sharewise.finance.internal.history.SettlementVersion;
 import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
+import de.hsh.favs.sharewise.finance.internal.query.ActorReference;
+import de.hsh.favs.sharewise.finance.internal.query.BalancePosition;
+import de.hsh.favs.sharewise.finance.internal.query.BalanceReader;
+import de.hsh.favs.sharewise.finance.internal.query.Balances;
 import de.hsh.favs.sharewise.finance.internal.query.ChangeMetadata;
 import de.hsh.favs.sharewise.finance.internal.query.ExpenseJournalEntry;
 import de.hsh.favs.sharewise.finance.internal.query.ExpenseReader;
@@ -42,7 +47,9 @@ import de.hsh.favs.sharewise.testsupport.groups.GroupEvidenceTestConfiguration;
 import de.hsh.favs.sharewise.testsupport.groups.GroupEvidenceTestFixture;
 import de.hsh.favs.sharewise.testsupport.identity.TestAccessTokenConfiguration;
 import de.hsh.favs.sharewise.testsupport.identity.TestAccessTokens;
+import java.math.BigInteger;
 import java.time.Instant;
+import java.util.Arrays;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
@@ -125,6 +132,33 @@ class FinancialReadControllerTests {
         stores.seedVersion(new ExpenseVersion(GROUP, KEY, new FinancialRevision(3), CALLER, "Lunch", "With dessert",
             new ExpenseAmount(1200), SplitStrategy.EQUAL, false, List.of(new Allocation(CALLER, new ExpenseAmount(600)),
                 new Allocation(BOB, new ExpenseAmount(600)))), ChangeKind.UPDATE);
+    }
+
+    @Test
+    void balancesUseExactMoneyStringsAndTheResolvedSnapshot() throws Exception {
+        Money huge = Money.ofMinor(new BigInteger("922337203685477580812345"));
+        ActorReference caller = new ActorReference(CALLER, MembershipState.ACTIVE);
+        ActorReference bob = new ActorReference(BOB, MembershipState.ACTIVE);
+        ActorReference left = new ActorReference(LEFT, MembershipState.REMOVED);
+        stores.seedBalances(GROUP, new FinancialRevision(3), CALLER, new Balances(huge, huge, List.of(
+            new BalancePosition(caller, huge), new BalancePosition(bob, Money.ZERO),
+            new BalancePosition(left, huge.negate()))));
+        stores.seedBalances(GROUP, new FinancialRevision(0), CALLER, new Balances(Money.ZERO, Money.ZERO, List.of(
+            new BalancePosition(caller, Money.ZERO), new BalancePosition(bob, Money.ZERO))));
+        assertBody(member(get(GROUP_PATH + "/balances")), """
+            {"groupId":"{GROUP}","revision":"0000000000000003","state":"open",
+             "totalExpenses":{"amountMinor":"922337203685477580812345"},
+             "remaining":{"amountMinor":"922337203685477580812345"},"items":[
+              {"userId":"{CALLER}","status":"active","balance":{"amountMinor":"922337203685477580812345"}},
+              {"userId":"{BOB}","status":"active","balance":{"amountMinor":"0"}},
+              {"userId":"{LEFT}","status":"inactive","balance":{"amountMinor":"-922337203685477580812345"}}]}""");
+        assertBody(member(get(GROUP_PATH + "/balances").queryParam("maxRevision", "0000000000000000")), """
+            {"groupId":"{GROUP}","revision":"0000000000000000","state":"open",
+             "totalExpenses":{"amountMinor":"0"},"remaining":{"amountMinor":"0"},"items":[
+              {"userId":"{CALLER}","status":"active","balance":{"amountMinor":"0"}},
+              {"userId":"{BOB}","status":"active","balance":{"amountMinor":"0"}}]}""");
+        assertEquals(List.of("begin", "reads.balances", "ABSTAIN", "begin", "reads.balances", "ABSTAIN"),
+            stores.journal());
     }
 
     @Test
@@ -290,7 +324,7 @@ class FinancialReadControllerTests {
         }
 
         String upper = BASE + GROUP.toString().toUpperCase();
-        for (String route : List.of(upper + "/expenses", upper + "/history", upper + "/actors")) {
+        for (String route : List.of(upper + "/expenses", upper + "/history", upper + "/actors", upper + "/balances")) {
             assertEquals(List.of("groupId|invalid"), fieldErrors(assertProblem(nonMember(get(route)
                 .queryParam("maxRevision", "x")), 400, "validation_failed")));
         }
@@ -349,14 +383,12 @@ class FinancialReadControllerTests {
     }
 
     private static List<String> routes(UUID group, UUID key) {
-        return List.of(BASE + group + "/expenses", BASE + group + "/expenses/" + key,
-            BASE + group + "/expenses/" + key + "/history", BASE + group + "/history", BASE + group + "/actors",
-            BASE + group + "/settlements", BASE + group + "/settlements/" + key,
-            BASE + group + "/settlements/" + key + "/history");
+        return Arrays.stream(FinanceReadRoute.values()).map(route -> route.path(group, key)).toList();
     }
 
     private static List<String> boundedRoutes(UUID group, UUID key) {
-        return routes(group, key).stream().filter(route -> !route.endsWith("/actors")).toList();
+        return Arrays.stream(FinanceReadRoute.values()).filter(FinanceReadRoute::bounded)
+            .map(route -> route.path(group, key)).toList();
     }
 
     private void assertBody(MockHttpServletResponse response, String expected) throws Exception {
@@ -439,6 +471,11 @@ class FinancialReadControllerTests {
         @Bean @Primary @Scope("operation")
         FinancialActorReader recordingFinancialActorReader() {
             return STORES.get().actorReader();
+        }
+
+        @Bean @Primary @Scope("operation")
+        BalanceReader recordingBalanceReader() {
+            return STORES.get().balanceReader();
         }
 
         @Bean @Primary @Scope("operation")

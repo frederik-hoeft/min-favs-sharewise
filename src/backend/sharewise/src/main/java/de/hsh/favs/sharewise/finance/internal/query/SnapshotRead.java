@@ -14,9 +14,10 @@ import java.util.Optional;
  *
  * <p>Reader ports returning this type require an active caller-owned transaction segment. They
  * never start, commit or nest a segment. Each invocation executes exactly one SQL statement,
- * resolving root, revision, lifecycle and projection from the same committed snapshot even under
+ * resolving root, revision, lifecycle and projection from the same statement snapshot even under
  * {@code READ COMMITTED}. Reads take no row lock and do not wait for writers holding the root lock.
- * Projection evaluation is restricted to a ready root and a bound within its head.
+ * Projection evaluation is restricted to a ready root and a bound within its head. Ordinary read
+ * segments observe committed data; in a write segment the statement also sees its own prior writes.
  *
  * <p>Reader failures propagate through Spring repository exception translation as
  * {@code DataAccessException} subtypes; a violated stored-data contract reaches callers as

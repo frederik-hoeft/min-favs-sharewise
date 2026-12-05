@@ -1,0 +1,293 @@
+[INFO] Scanning for projects...
+[INFO] Loaded 24765 auto-discovered prefixes for remote repository central (prefixes-central.txt)
+[INFO] 
+[INFO] -----------------------< de.hsh.favs:sharewise >------------------------
+[INFO] Building sharewise 0.0.1-SNAPSHOT
+[INFO]   from pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] Loaded 24765 auto-discovered prefixes for remote repository maven-central (prefixes-maven-central.txt)
+[WARNING] Could not transfer metadata /.meta/prefixes.txt from/to flyway-community-db-support (https://maven.pkg.github.com/flyway/flyway-community-db-support): HTTP Status: 401
+[WARNING] Could not transfer metadata /.meta/prefixes.txt from/to MavenFeed (https://red-gate.pkgs.visualstudio.com/MavenFeed/_packaging/MavenFeed/maven/v1/): HTTP Status: 401
+[WARNING] Could not transfer metadata /.meta/prefixes.txt from/to spring-libs-milestone (https://repo.spring.io/libs-milestone): HTTP Status: 401
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ sharewise ---
+[INFO] Copying 2 resources from src/main/resources to target/classes
+[INFO] Copying 16 resources from src/main/resources to target/classes
+[INFO] 
+[INFO] --- compiler:3.16.0:compile (default-compile) @ sharewise ---
+[INFO] Loaded 64 auto-discovered prefixes for remote repository apache.snapshots (prefixes-apache.snapshots.txt)
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ sharewise ---
+[INFO] Copying 4 resources from src/test/resources to target/test-classes
+[INFO] 
+[INFO] --- compiler:3.16.0:testCompile (default-testCompile) @ sharewise ---
+[INFO] Recompiling the module because of changed source code.
+[INFO] Compiling 325 source files with javac [debug parameters release 25] to target/test-classes
+[INFO] /workspace/src/backend/sharewise/src/test/java/de/hsh/favs/sharewise/shared/infra/di/internal/OperationInputInitializationTests.java: /workspace/src/backend/sharewise/src/test/java/de/hsh/favs/sharewise/shared/infra/di/internal/OperationInputInitializationTests.java uses unchecked or unsafe operations.
+[INFO] /workspace/src/backend/sharewise/src/test/java/de/hsh/favs/sharewise/shared/infra/di/internal/OperationInputInitializationTests.java: Recompile with -Xlint:unchecked for details.
+[INFO] 
+[INFO] --- surefire:3.6.1:test (default-test) @ sharewise ---
+[INFO] Tests are skipped.
+[INFO] 
+[INFO] --- jar:3.5.1:jar (default-jar) @ sharewise ---
+[INFO] Building jar: /workspace/src/backend/sharewise/target/sharewise-0.0.1-SNAPSHOT.jar
+[INFO] 
+[INFO] --- spring-boot:4.2.0:repackage (repackage) @ sharewise ---
+[INFO] Loaded 50 auto-discovered prefixes for remote repository ow2-snapshot (prefixes-ow2-snapshot.txt)
+[INFO] Replacing main artifact /workspace/src/backend/sharewise/target/sharewise-0.0.1-SNAPSHOT.jar with repackaged archive, adding nested dependencies in BOOT-INF/.
+[INFO] The original artifact has been renamed to /workspace/src/backend/sharewise/target/sharewise-0.0.1-SNAPSHOT.jar.original
+[INFO] 
+[INFO] --- failsafe:3.6.1:integration-test (default) @ sharewise ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+[INFO] Running de.hsh.favs.sharewise.finance.internal.persistence.JooqBalancePlanE2E
+Balance plan: head, revision 405, 405 journal rows, 90 effective expenses, 45 effective settlements (committed, analyzed)
+Seq Scan on groups  (cost=0.00..93.49 rows=1 width=72) (actual time=0.429..0.432 rows=1.00 loops=1)
+  Filter: (id = '0e6decd8-edf5-4067-9232-86826981c225'::uuid)
+  Buffers: shared hit=33
+  SubPlan 1
+    ->  Limit  (cost=13.10..13.10 rows=1 width=12) (actual time=0.021..0.021 rows=0.00 loops=1)
+          Buffers: shared hit=6
+          ->  Sort  (cost=13.10..13.10 rows=1 width=12) (actual time=0.021..0.021 rows=0.00 loops=1)
+                Sort Key: change_records.revision DESC
+                Sort Method: quicksort  Memory: 25kB
+                Buffers: shared hit=6
+                ->  Seq Scan on change_records  (cost=0.00..13.09 rows=1 width=12) (actual time=0.018..0.018 rows=0.00 loops=1)
+                      Filter: (((revision)::bigint <= (groups.current_revision)::bigint) AND (group_id = groups.id) AND (subject = 'group'::finance.change_subject))
+                      Rows Removed by Filter: 405
+                      Buffers: shared hit=6
+  SubPlan 8
+    ->  Aggregate  (cost=79.36..79.37 rows=1 width=32) (actual time=0.399..0.401 rows=1.00 loops=1)
+          Buffers: shared hit=26
+          ->  Result  (cost=79.34..79.35 rows=1 width=96) (actual time=0.393..0.395 rows=1.00 loops=1)
+                One-Time Filter: ((groups.state <> 'provisioning'::finance.group_state) AND ((groups.current_revision)::bigint <= (groups.current_revision)::bigint))
+                Buffers: shared hit=26
+                CTE effective_expenses
+                  ->  Result  (cost=9.18..18.40 rows=59 width=88) (actual time=0.062..0.083 rows=90.00 loops=1)
+                        One-Time Filter: ((groups.state <> 'provisioning'::finance.group_state) AND ((groups.current_revision)::bigint <= (groups.current_revision)::bigint))
+                        Buffers: shared hit=8
+                        ->  Hash Anti Join  (cost=9.18..18.25 rows=59 width=64) (actual time=0.062..0.080 rows=90.00 loops=1)
+                              Hash Cond: (balance_expense.key = balance_expense_later.key)
+                              Join Filter: ((balance_expense_later.revision)::bigint > (balance_expense.revision)::bigint)
+                              Rows Removed by Join Filter: 180
+                              Buffers: shared hit=8
+                              ->  Seq Scan on expenses balance_expense  (cost=0.00..8.05 rows=80 width=64) (actual time=0.003..0.017 rows=240.00 loops=1)
+                                    Filter: ((NOT deleted) AND ((revision)::bigint <= (groups.current_revision)::bigint) AND (group_id = groups.id))
+                                    Rows Removed by Filter: 30
+                                    Buffers: shared hit=4
+                              ->  Hash  (cost=8.05..8.05 rows=90 width=40) (actual time=0.037..0.038 rows=270.00 loops=1)
+                                    Buckets: 1024  Batches: 1  Memory Usage: 27kB
+                                    Buffers: shared hit=4
+                                    ->  Seq Scan on expenses balance_expense_later  (cost=0.00..8.05 rows=90 width=40) (actual time=0.002..0.017 rows=270.00 loops=1)
+                                          Filter: (((revision)::bigint <= (groups.current_revision)::bigint) AND (group_id = groups.id))
+                                          Buffers: shared hit=4
+                CTE effective_settlements
+                  ->  Result  (cost=4.53..9.30 rows=30 width=64) (actual time=0.044..0.050 rows=45.00 loops=1)
+                        One-Time Filter: ((groups.state <> 'provisioning'::finance.group_state) AND ((groups.current_revision)::bigint <= (groups.current_revision)::bigint))
+                        Buffers: shared hit=4
+                        ->  Hash Right Anti Join  (cost=4.53..9.22 rows=30 width=40) (actual time=0.044..0.047 rows=45.00 loops=1)
+                              Hash Cond: (balance_settlement_later.key = balance_settlement.key)
+                              Join Filter: ((balance_settlement_later.revision)::bigint > (balance_settlement.revision)::bigint)
+                              Rows Removed by Join Filter: 180
+                              Buffers: shared hit=4
+                              ->  Seq Scan on settlements balance_settlement_later  (cost=0.00..4.03 rows=45 width=40) (actual time=0.002..0.007 rows=135.00 loops=1)
+                                    Filter: (((revision)::bigint <= (groups.current_revision)::bigint) AND (group_id = groups.id))
+                                    Buffers: shared hit=2
+                              ->  Hash  (cost=4.03..4.03 rows=40 width=80) (actual time=0.021..0.021 rows=120.00 loops=1)
+                                    Buckets: 1024  Batches: 1  Memory Usage: 22kB
+                                    Buffers: shared hit=2
+                                    ->  Seq Scan on settlements balance_settlement  (cost=0.00..4.03 rows=40 width=80) (actual time=0.002..0.009 rows=120.00 loops=1)
+                                          Filter: ((NOT deleted) AND ((revision)::bigint <= (groups.current_revision)::bigint) AND (group_id = groups.id))
+                                          Rows Removed by Filter: 15
+                                          Buffers: shared hit=2
+                CTE positions
+                  ->  HashAggregate  (cost=41.86..43.37 rows=121 width=48) (actual time=0.261..0.262 rows=4.00 loops=1)
+                        Group Key: effective_expenses.payer_id
+                        Batches: 1  Memory Usage: 32kB
+                        Buffers: shared hit=17
+                        ->  Append  (cost=0.00..41.25 rows=121 width=48) (actual time=0.001..0.222 rows=540.00 loops=1)
+                              Buffers: shared hit=17
+                              ->  CTE Scan on effective_expenses  (cost=0.00..1.18 rows=59 width=48) (actual time=0.000..0.005 rows=90.00 loops=1)
+                                    Storage: Memory  Maximum Storage: 24kB
+                              ->  Hash Join  (cost=2.21..38.19 rows=2 width=48) (actual time=0.068..0.136 rows=360.00 loops=1)
+                                    Hash Cond: ((allocations.group_id = effective_expenses_1.group_id) AND (allocations.expense_key = effective_expenses_1.key) AND ((allocations.expense_revision)::bigint = (effective_expenses_1.revision)::bigint))
+                                    Buffers: shared hit=13
+                                    ->  Seq Scan on allocations  (cost=0.00..23.80 rows=1080 width=64) (actual time=0.003..0.040 rows=1080.00 loops=1)
+                                          Buffers: shared hit=13
+                                    ->  Hash  (cost=1.18..1.18 rows=59 width=40) (actual time=0.014..0.014 rows=90.00 loops=1)
+                                          Buckets: 1024  Batches: 1  Memory Usage: 15kB
+                                          ->  CTE Scan on effective_expenses effective_expenses_1  (cost=0.00..1.18 rows=59 width=40) (actual time=0.000..0.003 rows=90.00 loops=1)
+                                                Storage: Memory  Maximum Storage: 24kB
+                              ->  CTE Scan on effective_settlements  (cost=0.00..0.60 rows=30 width=48) (actual time=0.045..0.057 rows=45.00 loops=1)
+                                    Storage: Memory  Maximum Storage: 19kB
+                                    Buffers: shared hit=4
+                              ->  CTE Scan on effective_settlements effective_settlements_1  (cost=0.00..0.67 rows=30 width=48) (actual time=0.000..0.003 rows=45.00 loops=1)
+                                    Storage: Memory  Maximum Storage: 19kB
+                InitPlan 5
+                  ->  Aggregate  (cost=1.33..1.34 rows=1 width=32) (actual time=0.106..0.106 rows=1.00 loops=1)
+                        Buffers: shared hit=8
+                        ->  CTE Scan on effective_expenses effective_expenses_2  (cost=0.00..1.18 rows=59 width=32) (actual time=0.063..0.095 rows=90.00 loops=1)
+                              Storage: Memory  Maximum Storage: 24kB
+                              Buffers: shared hit=8
+                InitPlan 6
+                  ->  Aggregate  (cost=3.03..3.04 rows=1 width=32) (actual time=0.265..0.265 rows=1.00 loops=1)
+                        Buffers: shared hit=17
+                        ->  CTE Scan on positions  (cost=0.00..2.42 rows=121 width=32) (actual time=0.261..0.263 rows=4.00 loops=1)
+                              Storage: Memory  Maximum Storage: 17kB
+                              Buffers: shared hit=17
+                InitPlan 7
+                  ->  Aggregate  (cost=3.88..3.89 rows=1 width=32) (actual time=0.021..0.021 rows=1.00 loops=1)
+                        Buffers: shared hit=1
+                        ->  Result  (cost=1.10..3.86 rows=4 width=49) (actual time=0.008..0.010 rows=4.00 loops=1)
+                              One-Time Filter: ((groups.state <> 'provisioning'::finance.group_state) AND ((groups.current_revision)::bigint <= (groups.current_revision)::bigint))
+                              Buffers: shared hit=1
+                              ->  Hash Right Join  (cost=1.10..3.86 rows=4 width=49) (actual time=0.008..0.009 rows=4.00 loops=1)
+                                    Hash Cond: (positions_1.actor_id = actors.user_id)
+                                    Filter: ((NOT actors.deleted) OR (positions_1.actor_id IS NOT NULL) OR (actors.user_id = '018f8706-7b6e-7acc-9061-c3e78a1be401'::uuid))
+                                    Buffers: shared hit=1
+                                    ->  CTE Scan on positions positions_1  (cost=0.00..2.42 rows=121 width=48) (actual time=0.000..0.001 rows=4.00 loops=1)
+                                          Storage: Memory  Maximum Storage: 17kB
+                                    ->  Hash  (cost=1.05..1.05 rows=4 width=17) (actual time=0.004..0.004 rows=4.00 loops=1)
+                                          Buckets: 1024  Batches: 1  Memory Usage: 9kB
+                                          Buffers: shared hit=1
+                                          ->  Seq Scan on actors  (cost=0.00..1.05 rows=4 width=17) (actual time=0.002..0.002 rows=4.00 loops=1)
+                                                Filter: (group_id = groups.id)
+                                                Buffers: shared hit=1
+Planning Time: 0.511 ms
+Execution Time: 0.497 ms
+Balance plan: historical, revision 180, 405 journal rows, 120 effective expenses, 60 effective settlements (committed, analyzed)
+Seq Scan on groups  (cost=0.00..97.48 rows=1 width=68) (actual time=0.403..0.405 rows=1.00 loops=1)
+  Filter: (id = '0e6decd8-edf5-4067-9232-86826981c225'::uuid)
+  Buffers: shared hit=33
+  SubPlan 1
+    ->  Limit  (cost=13.10..13.10 rows=1 width=12) (actual time=0.018..0.018 rows=0.00 loops=1)
+          Buffers: shared hit=6
+          ->  Sort  (cost=13.10..13.10 rows=1 width=12) (actual time=0.018..0.018 rows=0.00 loops=1)
+                Sort Key: change_records.revision DESC
+                Sort Method: quicksort  Memory: 25kB
+                Buffers: shared hit=6
+                ->  Seq Scan on change_records  (cost=0.00..13.09 rows=1 width=12) (actual time=0.016..0.016 rows=0.00 loops=1)
+                      Filter: (((revision)::bigint <= 180) AND (group_id = groups.id) AND (subject = 'group'::finance.change_subject))
+                      Rows Removed by Filter: 405
+                      Buffers: shared hit=6
+  SubPlan 8
+    ->  Aggregate  (cost=83.35..83.37 rows=1 width=32) (actual time=0.377..0.379 rows=1.00 loops=1)
+          Buffers: shared hit=26
+          ->  Result  (cost=83.34..83.35 rows=1 width=96) (actual time=0.373..0.375 rows=1.00 loops=1)
+                One-Time Filter: ((groups.state <> 'provisioning'::finance.group_state) AND (180 <= (groups.current_revision)::bigint))
+                Buffers: shared hit=26
+                CTE effective_expenses
+                  ->  Result  (cost=9.57..19.11 rows=72 width=88) (actual time=0.026..0.056 rows=120.00 loops=1)
+                        One-Time Filter: ((groups.state <> 'provisioning'::finance.group_state) AND (180 <= (groups.current_revision)::bigint))
+                        Buffers: shared hit=8
+                        ->  Hash Anti Join  (cost=9.57..18.93 rows=72 width=64) (actual time=0.025..0.048 rows=120.00 loops=1)
+                              Hash Cond: (balance_expense.key = balance_expense_later.key)
+                              Join Filter: ((balance_expense_later.revision)::bigint > (balance_expense.revision)::bigint)
+                              Rows Removed by Join Filter: 120
+                              Buffers: shared hit=8
+                              ->  Seq Scan on expenses balance_expense  (cost=0.00..8.05 rows=108 width=64) (actual time=0.003..0.014 rows=120.00 loops=1)
+                                    Filter: ((NOT deleted) AND ((revision)::bigint <= 180) AND (group_id = groups.id))
+                                    Rows Removed by Filter: 150
+                                    Buffers: shared hit=4
+                              ->  Hash  (cost=8.05..8.05 rows=121 width=40) (actual time=0.020..0.020 rows=120.00 loops=1)
+                                    Buckets: 1024  Batches: 1  Memory Usage: 17kB
+                                    Buffers: shared hit=4
+                                    ->  Seq Scan on expenses balance_expense_later  (cost=0.00..8.05 rows=121 width=40) (actual time=0.001..0.010 rows=120.00 loops=1)
+                                          Filter: (((revision)::bigint <= 180) AND (group_id = groups.id))
+                                          Rows Removed by Filter: 150
+                                          Buffers: shared hit=4
+                CTE effective_settlements
+                  ->  Result  (cost=4.77..9.53 rows=36 width=64) (actual time=0.014..0.029 rows=60.00 loops=1)
+                        One-Time Filter: ((groups.state <> 'provisioning'::finance.group_state) AND (180 <= (groups.current_revision)::bigint))
+                        Buffers: shared hit=4
+                        ->  Hash Anti Join  (cost=4.77..9.44 rows=36 width=40) (actual time=0.014..0.024 rows=60.00 loops=1)
+                              Hash Cond: (balance_settlement.key = balance_settlement_later.key)
+                              Join Filter: ((balance_settlement_later.revision)::bigint > (balance_settlement.revision)::bigint)
+                              Rows Removed by Join Filter: 60
+                              Buffers: shared hit=4
+                              ->  Seq Scan on settlements balance_settlement  (cost=0.00..4.03 rows=53 width=80) (actual time=0.002..0.007 rows=60.00 loops=1)
+                                    Filter: ((NOT deleted) AND ((revision)::bigint <= 180) AND (group_id = groups.id))
+                                    Rows Removed by Filter: 75
+                                    Buffers: shared hit=2
+                              ->  Hash  (cost=4.03..4.03 rows=59 width=40) (actual time=0.010..0.010 rows=60.00 loops=1)
+                                    Buckets: 1024  Batches: 1  Memory Usage: 13kB
+                                    Buffers: shared hit=2
+                                    ->  Seq Scan on settlements balance_settlement_later  (cost=0.00..4.03 rows=59 width=40) (actual time=0.002..0.007 rows=60.00 loops=1)
+                                          Filter: (((revision)::bigint <= 180) AND (group_id = groups.id))
+                                          Rows Removed by Filter: 75
+                                          Buffers: shared hit=2
+                CTE positions
+                  ->  HashAggregate  (cost=43.11..44.94 rows=146 width=48) (actual time=0.272..0.273 rows=4.00 loops=1)
+                        Group Key: effective_expenses.payer_id
+                        Batches: 1  Memory Usage: 32kB
+                        Buffers: shared hit=17
+                        ->  Append  (cost=0.00..42.38 rows=146 width=48) (actual time=0.001..0.221 rows=720.00 loops=1)
+                              Buffers: shared hit=17
+                              ->  CTE Scan on effective_expenses  (cost=0.00..1.44 rows=72 width=48) (actual time=0.000..0.006 rows=120.00 loops=1)
+                                    Storage: Memory  Maximum Storage: 27kB
+                              ->  Hash Join  (cost=2.70..38.68 rows=2 width=48) (actual time=0.021..0.147 rows=480.00 loops=1)
+                                    Hash Cond: ((allocations.group_id = effective_expenses_1.group_id) AND (allocations.expense_key = effective_expenses_1.key) AND ((allocations.expense_revision)::bigint = (effective_expenses_1.revision)::bigint))
+                                    Buffers: shared hit=13
+                                    ->  Seq Scan on allocations  (cost=0.00..23.80 rows=1080 width=64) (actual time=0.002..0.039 rows=1080.00 loops=1)
+                                          Buffers: shared hit=13
+                                    ->  Hash  (cost=1.44..1.44 rows=72 width=40) (actual time=0.016..0.016 rows=120.00 loops=1)
+                                          Buckets: 1024  Batches: 1  Memory Usage: 17kB
+                                          ->  CTE Scan on effective_expenses effective_expenses_1  (cost=0.00..1.44 rows=72 width=40) (actual time=0.000..0.006 rows=120.00 loops=1)
+                                                Storage: Memory  Maximum Storage: 27kB
+                              ->  CTE Scan on effective_settlements  (cost=0.00..0.72 rows=36 width=48) (actual time=0.015..0.037 rows=60.00 loops=1)
+                                    Storage: Memory  Maximum Storage: 20kB
+                                    Buffers: shared hit=4
+                              ->  CTE Scan on effective_settlements effective_settlements_1  (cost=0.00..0.81 rows=36 width=48) (actual time=0.000..0.004 rows=60.00 loops=1)
+                                    Storage: Memory  Maximum Storage: 20kB
+                InitPlan 5
+                  ->  Aggregate  (cost=1.62..1.63 rows=1 width=32) (actual time=0.081..0.081 rows=1.00 loops=1)
+                        Buffers: shared hit=8
+                        ->  CTE Scan on effective_expenses effective_expenses_2  (cost=0.00..1.44 rows=72 width=32) (actual time=0.027..0.071 rows=120.00 loops=1)
+                              Storage: Memory  Maximum Storage: 27kB
+                              Buffers: shared hit=8
+                InitPlan 6
+                  ->  Aggregate  (cost=3.65..3.66 rows=1 width=32) (actual time=0.275..0.275 rows=1.00 loops=1)
+                        Buffers: shared hit=17
+                        ->  CTE Scan on positions  (cost=0.00..2.92 rows=146 width=32) (actual time=0.272..0.273 rows=4.00 loops=1)
+                              Storage: Memory  Maximum Storage: 17kB
+                              Buffers: shared hit=17
+                InitPlan 7
+                  ->  Aggregate  (cost=4.44..4.46 rows=1 width=32) (actual time=0.016..0.016 rows=1.00 loops=1)
+                        Buffers: shared hit=1
+                        ->  Result  (cost=1.10..4.42 rows=4 width=49) (actual time=0.004..0.006 rows=4.00 loops=1)
+                              One-Time Filter: ((groups.state <> 'provisioning'::finance.group_state) AND (180 <= (groups.current_revision)::bigint))
+                              Buffers: shared hit=1
+                              ->  Hash Right Join  (cost=1.10..4.42 rows=4 width=49) (actual time=0.004..0.005 rows=4.00 loops=1)
+                                    Hash Cond: (positions_1.actor_id = actors.user_id)
+                                    Filter: ((NOT actors.deleted) OR (positions_1.actor_id IS NOT NULL) OR (actors.user_id = '018f8706-7b6e-7acc-9061-c3e78a1be401'::uuid))
+                                    Buffers: shared hit=1
+                                    ->  CTE Scan on positions positions_1  (cost=0.00..2.92 rows=146 width=48) (actual time=0.000..0.001 rows=4.00 loops=1)
+                                          Storage: Memory  Maximum Storage: 17kB
+                                    ->  Hash  (cost=1.05..1.05 rows=4 width=17) (actual time=0.002..0.002 rows=4.00 loops=1)
+                                          Buckets: 1024  Batches: 1  Memory Usage: 9kB
+                                          Buffers: shared hit=1
+                                          ->  Seq Scan on actors  (cost=0.00..1.05 rows=4 width=17) (actual time=0.001..0.001 rows=4.00 loops=1)
+                                                Filter: (group_id = groups.id)
+                                                Buffers: shared hit=1
+Planning:
+  Buffers: shared hit=3
+Planning Time: 0.388 ms
+Execution Time: 0.454 ms
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 17.62 s -- in de.hsh.favs.sharewise.finance.internal.persistence.JooqBalancePlanE2E
+[INFO] 
+[INFO] Results:
+[INFO] 
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+[INFO] 
+[INFO] 
+[INFO] --- failsafe:3.6.1:verify (default) @ sharewise ---
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD SUCCESS
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  01:16 min
+[INFO] Finished at: 2026-12-05T15:50:25Z
+[INFO] ------------------------------------------------------------------------

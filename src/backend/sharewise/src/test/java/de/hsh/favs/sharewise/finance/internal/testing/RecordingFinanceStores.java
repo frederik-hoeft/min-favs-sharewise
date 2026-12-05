@@ -19,6 +19,8 @@ import de.hsh.favs.sharewise.finance.internal.history.SettlementChange;
 import de.hsh.favs.sharewise.finance.internal.history.SettlementVersion;
 import de.hsh.favs.sharewise.finance.internal.query.ActorReference;
 import de.hsh.favs.sharewise.finance.internal.query.ActorSets;
+import de.hsh.favs.sharewise.finance.internal.query.BalanceReader;
+import de.hsh.favs.sharewise.finance.internal.query.Balances;
 import de.hsh.favs.sharewise.finance.internal.query.ChangeMetadata;
 import de.hsh.favs.sharewise.finance.internal.query.ExpenseDetail;
 import de.hsh.favs.sharewise.finance.internal.query.ExpenseJournalEntry;
@@ -86,6 +88,9 @@ public final class RecordingFinanceStores {
     /** The recording time of every journal entry; the fake has no clock. */
     public static final Instant RECORDED_AT = Instant.parse("2026-01-01T00:00:00Z");
 
+    private record BalanceKey(UUID groupId, FinancialRevision revision, UUID callerId) {}
+
+    private final Map<BalanceKey, Balances> balanceProjections = new HashMap<>();
     private final List<String> journal = new ArrayList<>();
     private final Map<UUID, FinancialGroup> roots = new HashMap<>();
     private final Map<ActorKey, FinancialActor> actors = new HashMap<>();
@@ -315,6 +320,12 @@ public final class RecordingFinanceStores {
         }
     };
 
+    private final BalanceReader balanceReader = (groupId, bound, callerId) -> {
+        call("reads.balances");
+        return resolve(groupId, bound, snapshot -> Objects.requireNonNull(balanceProjections.get(
+            new BalanceKey(groupId, snapshot.revision(), callerId)), "Missing seeded balance projection"));
+    };
+
     private final ExpenseReader expenseReader = new ExpenseReader() {
         @Override
         public SnapshotRead<ExpenseList> expenses(UUID groupId, RevisionBound bound, UUID callerId) {
@@ -422,6 +433,10 @@ public final class RecordingFinanceStores {
         return actorReader;
     }
 
+    public BalanceReader balanceReader() {
+        return balanceReader;
+    }
+
     public ExpenseReader expenseReader() {
         return expenseReader;
     }
@@ -447,6 +462,11 @@ public final class RecordingFinanceStores {
     public void failOn(String call, RuntimeException toThrow) {
         failingCall = Objects.requireNonNull(call, "call");
         failure = Objects.requireNonNull(toThrow, "toThrow");
+    }
+
+    /** Seed an explicit expected projection for the resolved coordinate and caller; no accounting fake. */
+    public void seedBalances(UUID groupId, FinancialRevision revision, UUID callerId, Balances balances) {
+        balanceProjections.put(new BalanceKey(groupId, revision, callerId), Objects.requireNonNull(balances));
     }
 
     public void seedRoot(FinancialGroup root) {
