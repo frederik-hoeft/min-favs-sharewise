@@ -31,6 +31,19 @@ final class ExpectedRevision {
         }
     }
 
+    /** The expected group head of a lifecycle transition; unlike an entity version, zero is valid. */
+    static Result<FinancialRevision, ValidationError> decodeHead(String token) {
+        if (token == null) {
+            return Result.err(new ValidationError(FIELD, "required",
+                "The group revision you last reviewed is required."));
+        }
+        try {
+            return Result.ok(FinancialRevisionCodec.decode(token));
+        } catch (IllegalArgumentException noncanonical) {
+            return Result.err(new ValidationError(FIELD, "invalid", "Expected a single revision token."));
+        }
+    }
+
     private static ValidationError invalidRevision() {
         return new ValidationError(FIELD, "invalid", "Expected a single positive revision token.");
     }

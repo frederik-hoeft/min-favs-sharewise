@@ -30,15 +30,12 @@ final class MonetaryProblems {
             case MonetaryFailure.GroupNotReady() -> FinanceProblems.groupNotReady();
             case MonetaryFailure.GroupNotOpen() -> ApiProblems.response(HttpStatus.CONFLICT, "finance_group_not_open",
                 "Group Not Open", "The finances of this group are not open for changes.");
-            case MonetaryFailure.ActorNotReady() -> ApiProblems.response(HttpStatus.CONFLICT, "finance_actor_not_ready",
-                "Actor Not Ready", "You or a participant are not known to the finances of this group yet.");
-            case MonetaryFailure.ActorInactive() -> ApiProblems.response(HttpStatus.CONFLICT, "finance_actor_inactive",
-                "Actor Inactive", "You or a participant are no longer active in this group.");
+            case MonetaryFailure.ActorNotReady() -> FinanceProblems.actorNotReady();
+            case MonetaryFailure.ActorInactive() -> FinanceProblems.actorInactive();
             case MonetaryFailure.ExpenseNotFound() -> FinanceProblems.expenseNotFound();
             case MonetaryFailure.PayerRequired() -> ApiProblems.response(HttpStatus.FORBIDDEN, "finance_payer_required",
                 "Payer Required", "Only the payer can change this expense.");
-            case MonetaryFailure.GroupArchived() -> ApiProblems.response(HttpStatus.CONFLICT, "finance_group_archived",
-                "Group Archived", "The finances of this group are archived and cannot be changed.");
+            case MonetaryFailure.GroupArchived() -> FinanceProblems.groupArchived();
             case MonetaryFailure.SettlementNotFound() -> FinanceProblems.settlementNotFound();
             case MonetaryFailure.SettlementPartyRequired() -> ApiProblems.response(HttpStatus.FORBIDDEN,
                 "finance_settlement_party_required", "Settlement Party Required",

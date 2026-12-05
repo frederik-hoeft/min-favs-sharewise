@@ -246,6 +246,7 @@ Use the existing typed `ProblemDetail`/attestation challenge and uncertainty con
 | `finance_group_revision_conflict` | 409 | Expected lifecycle group head is stale. |
 | `finance_invalid_transition` | 409 | Requested transition is not available from the current state. |
 | `finance_group_unsettled` | 409 | Archive rejected because at least one exact net position is nonzero. |
+| `finance_administrator_required` | 403 | Valid member evidence where Group administration is required (close, reopen, archive); a terminal denial, not a renewable challenge. Added by P5.3a. |
 | `finance_authority_unavailable` | 503 | Fresh Group authority verification failed before entering the mutation segment; no automatic command replay. |
 
 These mappings are target contracts approved for independent frontend implementation; provider conformance is pending. Reuse P4's scoped attestation/administrator-denial and validation protocol, including `validation_failed` for malformed inputs. No caller-not-party information is exposed before scoped admission.

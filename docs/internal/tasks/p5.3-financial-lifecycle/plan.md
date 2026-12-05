@@ -34,12 +34,13 @@ flowchart LR
 **Scope:** D1–D3, D6; LC-01, LC-03, LC-04.
 
 - [ ] `finance.internal.lifecycle`: `LifecyclePolicy`, `LifecycleCommand`, `LifecycleFailure`, `LifecycleService`.
-- [ ] `LifecycleController` (`POST …/transitions`), request decoding after admission, `LifecycleProblems`; `FinanceProblems` maps `InsufficientPermissions` to `403 finance_administrator_required`.
+- [ ] `LifecycleController` (`POST …/transitions`), field validation after admission, `LifecycleProblems`; `FinanceProblems` maps `InsufficientPermissions` to `403 finance_administrator_required` and owns the shared readiness, actor and archived mappings.
+- [ ] Phase 5 foundation error table: `finance_administrator_required | 403`.
 - [ ] Unit tests (policy), controller tests with recording stores.
 
 ## Phase D - P5.3a acceptance and documentation
 
-**Scope:** LC-02, LC-05 to LC-08, LC-10, LC-11.
+**Scope:** LC-02, LC-05 to LC-08, LC-10 to LC-12.
 
 - [ ] E2E: commit, rollback, concurrency, lifecycle effect on Expense/Settlement writes, journal and snapshots; HTTP E2E with real issuance.
 - [ ] Route inventory lists the new route (on the P4.5 branch or after its merge).
@@ -57,4 +58,4 @@ flowchart LR
 | --- | --- |
 | Parallel edits to `FinancialChange` and the ledger adapter (P5.1b follow-ups) | Small, additive change; coordinate merge order with Frederik. |
 | P5.2 late for the presentation | P5.3a is independent; archive stays `InvalidTransition` until P5.3b. |
-| Frontend contract drift | D6 copied from the implemented P5.4b client; LC-11 checks it manually. |
+| Frontend contract drift | D6 checked against the implemented P5.4b client and fixture; the fixture's admin code is aligned; LC-11 checks it manually. |

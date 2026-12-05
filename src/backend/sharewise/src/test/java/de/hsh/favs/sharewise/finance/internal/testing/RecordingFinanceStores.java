@@ -14,6 +14,7 @@ import de.hsh.favs.sharewise.finance.internal.history.ExpenseChange;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
 import de.hsh.favs.sharewise.finance.internal.history.FinancialChange;
 import de.hsh.favs.sharewise.finance.internal.history.FinancialLedgerStore;
+import de.hsh.favs.sharewise.finance.internal.history.LifecycleChange;
 import de.hsh.favs.sharewise.finance.internal.history.MonetaryChange;
 import de.hsh.favs.sharewise.finance.internal.history.SettlementChange;
 import de.hsh.favs.sharewise.finance.internal.history.SettlementVersion;
@@ -67,9 +68,10 @@ import java.util.function.Supplier;
  * and actor, revision and history access requires the group's root lock from the same segment.
  * Revision advancement and history appends reject the same snapshots and key lifecycle
  * violations as their adapters, with untranslated exceptions. Reads require an active segment but
- * no root lock, like their adapter, and select effective versions by the same rule; the fake has no
- * lifecycle journal, so a snapshot carries the root's current state and the journal holds expense
- * entries only, which must still form the complete prefix; it has no clock, so every journal entry is
+ * no root lock, like their adapter, and select effective versions by the same rule; lifecycle entries
+ * are recorded apart ({@link #lifecycleRecords()}) and not projected by the fake's journal, so a
+ * snapshot carries the root's current state and the journal holds monetary entries only, which must
+ * still form the complete prefix; it has no clock, so every journal entry is
  * recorded at {@link #RECORDED_AT}. PostgreSQL locking, snapshot and constraint semantics are covered
  * by the E2E and Integration suites.
  */
@@ -83,6 +85,10 @@ public final class RecordingFinanceStores {
         }
     }
 
+    /** A lifecycle journal entry, kept apart from the monetary journal that the fake's reads project. */
+    public record LifecycleRecord(UUID groupId, FinancialRevision revision, FinancialGroupState newState, UUID actorId) {
+    }
+
     /** The recording time of every journal entry; the fake has no clock. */
     public static final Instant RECORDED_AT = Instant.parse("2026-01-01T00:00:00Z");
 
@@ -92,6 +98,7 @@ public final class RecordingFinanceStores {
     private final List<ExpenseVersion> versions = new ArrayList<>();
     private final List<SettlementVersion> settlements = new ArrayList<>();
     private final List<ChangeRecord> changeRecords = new ArrayList<>();
+    private final List<LifecycleRecord> lifecycleRecords = new ArrayList<>();
     private final Set<UUID> locked = new HashSet<>();
     private boolean active;
     private boolean rollbackOnly;
@@ -110,6 +117,7 @@ public final class RecordingFinanceStores {
             List<ExpenseVersion> versionsAtStart = List.copyOf(versions);
             List<SettlementVersion> settlementsAtStart = List.copyOf(settlements);
             List<ChangeRecord> changeRecordsAtStart = List.copyOf(changeRecords);
+            List<LifecycleRecord> lifecycleRecordsAtStart = List.copyOf(lifecycleRecords);
             active = true;
             rollbackOnly = false;
             journal.add("begin");
@@ -138,6 +146,8 @@ public final class RecordingFinanceStores {
                     settlements.addAll(settlementsAtStart);
                     changeRecords.clear();
                     changeRecords.addAll(changeRecordsAtStart);
+                    lifecycleRecords.clear();
+                    lifecycleRecords.addAll(lifecycleRecordsAtStart);
                 }
                 locked.clear();
                 active = false;
@@ -198,6 +208,22 @@ public final class RecordingFinanceStores {
                     snapshot.currentRevision().next());
             roots.put(advanced.id(), advanced);
             return advanced;
+        }
+
+        @Override
+        public FinancialGroup transition(FinancialGroup advanced, FinancialGroupState newState) {
+            call("groups.transition");
+            requireLocked(advanced.id());
+            if (advanced.state() == FinancialGroupState.PROVISIONING || newState == FinancialGroupState.PROVISIONING
+                    || advanced.state() == newState) {
+                throw new IllegalArgumentException("provisioning or unchanged lifecycle state");
+            }
+            if (!advanced.equals(roots.get(advanced.id()))) {
+                throw new IllegalStateException("stored root differs");
+            }
+            FinancialGroup changed = new FinancialGroup(advanced.id(), newState, advanced.currentRevision());
+            roots.put(changed.id(), changed);
+            return changed;
         }
     };
 
@@ -267,9 +293,30 @@ public final class RecordingFinanceStores {
             requireLocked(advanced.id());
             switch (change) {
                 case MonetaryChange monetary -> appendMonetary(advanced, actorId, monetary);
+                case LifecycleChange lifecycle -> appendLifecycle(advanced, actorId, lifecycle);
             }
         }
     };
+
+    private void appendLifecycle(FinancialGroup advanced, UUID actorId, LifecycleChange change) {
+        if (!change.groupId().equals(advanced.id()) || !change.revision().equals(advanced.currentRevision())
+                || advanced.state() != change.newState()) {
+            throw new IllegalArgumentException("change does not match the transitioned root");
+        }
+        if (!advanced.equals(roots.get(advanced.id()))) {
+            throw new IllegalStateException("stored root differs from the recorded lifecycle state");
+        }
+        requireFreeRevision(change.groupId(), change.revision());
+        lifecycleRecords.add(new LifecycleRecord(change.groupId(), change.revision(), change.newState(), actorId));
+    }
+
+    private void requireFreeRevision(UUID groupId, FinancialRevision revision) {
+        if (changeRecords.stream().anyMatch(record -> record.groupId().equals(groupId) && record.revision().equals(revision))
+                || lifecycleRecords.stream().anyMatch(record -> record.groupId().equals(groupId)
+                    && record.revision().equals(revision))) {
+            throw new IllegalStateException("revision already occupied");
+        }
+    }
 
     private void appendMonetary(FinancialGroup advanced, UUID actorId, MonetaryChange change) {
         if (advanced.state() == FinancialGroupState.PROVISIONING
@@ -278,10 +325,7 @@ public final class RecordingFinanceStores {
                 || !advanced.equals(roots.get(advanced.id()))) {
             throw new IllegalArgumentException("change does not match the advanced root");
         }
-        if (changeRecords.stream().anyMatch(record -> record.groupId().equals(change.groupId())
-                && record.revision().equals(change.revision()))) {
-            throw new IllegalStateException("revision already occupied");
-        }
+        requireFreeRevision(change.groupId(), change.revision());
         switch (change) {
             case ExpenseChange(ExpenseVersion version, ChangeKind kind) -> {
                 Optional<ExpenseVersion> latest = latest(version.groupId(), version.key());
@@ -488,6 +532,11 @@ public final class RecordingFinanceStores {
     }
 
     /** All committed journal entries in append order. */
+    /** All committed lifecycle journal entries in append order. */
+    public List<LifecycleRecord> lifecycleRecords() {
+        return List.copyOf(lifecycleRecords);
+    }
+
     public List<ChangeRecord> changeRecords() {
         return List.copyOf(changeRecords);
     }

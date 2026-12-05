@@ -58,8 +58,9 @@ class FinancialReadResponsesTests {
             FinancialReadResponses.failure(new FinancialReadFailure.GroupNotReady()));
         assertEquals(MonetaryProblems.response(new MonetaryFailure.ExpenseNotFound()),
             FinancialReadResponses.failure(new FinancialReadFailure.ExpenseNotFound()));
-        assertThrows(IllegalStateException.class, () -> FinancialReadResponses.failure(
-            new FinancialReadFailure.NotAdmitted(new GroupAuthorizationFailure.InsufficientPermissions(GROUP))));
+        assertEquals(HttpStatus.FORBIDDEN, FinancialReadResponses.failure(
+            new FinancialReadFailure.NotAdmitted(new GroupAuthorizationFailure.InsufficientPermissions(GROUP)))
+            .getStatusCode());
     }
 
     @Test

@@ -216,7 +216,7 @@ final class FinancialReadBodies {
         return actors.stream().map(ActorRefDto::of).toList();
     }
 
-    private static String stateName(FinancialGroupState state) {
+    static String stateName(FinancialGroupState state) {
         return switch (state) {
             case OPEN -> "open";
             case CLOSED -> "closed";
