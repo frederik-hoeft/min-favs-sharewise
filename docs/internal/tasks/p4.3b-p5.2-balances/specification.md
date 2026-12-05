@@ -1,6 +1,6 @@
 # P4.3b / P5.2 - Complete balance projection
 
-**Status:** Proposed for maintainer approval. The architectural direction was agreed during task discussion; this specification and its accompanying [implementation plan](plan.md) require approval before implementation. P4.3b and P5.2 share one provider, task branch and acceptance boundary.
+**Status:** Maintainer-approved (2026-12-05). The [implementation plan](plan.md) records autonomous authorization and acceptance gates. P4.3b and P5.2 share one provider, task branch and acceptance boundary.
 
 ## Context and scope
 
