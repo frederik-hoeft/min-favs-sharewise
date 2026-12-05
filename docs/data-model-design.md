@@ -1,6 +1,6 @@
 # ShareWise domain model and financial history
 
-**Status:** Agreed conceptual model and business contracts. The IAM account, session and required display-name profiles, Group Management's group creation, metadata replacement, membership administration and invitations, and the Finance group/actor persistence foundation with its operations for applying Group creation and membership facts, which Group events deliver durably, are implemented. The pure monetary values and equal/fixed allocation calculator are implemented in Java and mirrored by the frontend preview. Expense and Settlement creation, correction and removal are implemented as persisted, attestation-protected HTTP operations, as are revision-aware reads of both entities, actors, the shared change journal and specialized entity histories. Balance and lifecycle providers and complete live Finance acceptance remain separate tasks. The [persistence architecture](architecture/persistence.md#finance-persistence) describes the physical Finance contract, the projection operations, the monetary mutation operations and the revision-aware reads; the wider business model below defines the target behavior. The approved [P4.0 design handoff](internal/integration/phase-4-foundation.md) defines the MVP refinements described below. Specific policies in [open decisions](#open-decisions) remain unresolved.
+**Status:** Agreed conceptual model and business contracts. The IAM account, session and required display-name profiles, Group Management's group creation, metadata replacement, membership administration and invitations, and the Finance group/actor persistence foundation with its operations for applying Group creation and membership facts, which Group events deliver durably, are implemented. The pure monetary values and equal/fixed allocation calculator are implemented in Java and mirrored by the frontend preview. Expense and Settlement creation, correction and removal are implemented as persisted, attestation-protected HTTP operations, as are revision-aware reads of both entities, actors, the shared change journal, specialized entity histories and exact group and per-actor balances. Lifecycle providers and complete live Finance acceptance remain separate tasks. The [persistence architecture](architecture/persistence.md#finance-persistence) describes the physical Finance contract, the projection operations, the monetary mutation operations and the revision-aware reads; the wider business model below defines the target behavior. The approved [P4.0 design handoff](internal/integration/phase-4-foundation.md) defines the MVP refinements described below. Specific policies in [open decisions](#open-decisions) remain unresolved.
 
 ## Domain scope and diagrams
 
@@ -60,7 +60,7 @@ A Settlement records money exchanged *outside* ShareWise from a sending Financia
 
 ### Current balances
 
-A group's financial positions are derived from the **latest non-deleted logical revisions** of expenses and settlements:
+A group's financial positions are derived from the latest version of each Expense and Settlement at the selected financial revision. A key contributes only if that selected version is not a deletion:
 
 ```text
 balance = paid expense totals - assigned expense shares
@@ -68,6 +68,8 @@ balance = paid expense totals - assigned expense shares
 ```
 
 A positive balance indicates a member is owed money; a negative balance indicates they owe money. Group balances sum to zero. A settlement can overpay or reverse a balance; suggested future settlements are recommendations only, not authoritative debts. An archived group remains readable.
+
+Total expenses sum only effective Expense totals. The remaining amount sums positive net positions, not individual transfers or matched debts. A balance view includes all currently active actors, retained actors contributing to the selected financial state (even through a zero share or a net-zero position), and the caller if retained. Membership status is current rather than historical; an unreplicated caller has no invented personal balance. The [balance projection](architecture/persistence.md#balance-projection) derives these amounts from stored history, without replaying allocation algorithms.
 
 ## Financial lifecycle
 
