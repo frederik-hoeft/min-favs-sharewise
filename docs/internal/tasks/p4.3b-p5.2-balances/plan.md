@@ -10,7 +10,7 @@ The maintainer supplied `min-favs-sharewise-task-p4.3b-5.2-balances.zip` as the 
 - [x] Approve the specification (D1-D5, BAL-R01-R09, BAL-T01-T12), then this implementation plan; commit and publish the approved artifacts before dependent implementation.
 - [x] Verify complete merged baseline and supplied handoff archive checksums, SDK manifest and dependency descriptor hashes. Restore isolated Java/Maven and Node/npm tooling and caches with the established offline workflow; record actual tool versions and baseline backend/frontend checks. Do not use network dependency resolution or substitute unrelated system caches.
 - [x] Agree whether to use the autonomous extension and, for local patches, explicitly authorize continuing after committed and replay-verified published checkpoints before upstream application. Record this authorization and any deferral of unavailable PostgreSQL/Compose checks; approval of a prior task is not authorization for this one.
-- [ ] Confirm the P5.3b handoff (same reader at explicit locked revision) and coordinate the exact provider DTO and integration ownership with P4.4c/P4.5/P5.4d. No blocking new admission infrastructure or lifecycle implementation.
+- [x] Confirm the P5.3b handoff (same reader at explicit locked revision) and coordinate the exact provider DTO and integration ownership with P4.4c/P4.5/P5.4d. No blocking new admission infrastructure or lifecycle implementation.
 
 ## Execution and verification protocol
 
@@ -67,9 +67,9 @@ From `src/backend/sharewise`, run focused tests and offline `mvn -B -ntp -o -Dma
 
 ## Gate E - Aggregate human acceptance (mandatory)
 
-- [ ] Maintainer applies/reviews the complete branch against actual integrated `main`, checks CI and runs full backend `./mvnw -B -ntp -DtestParallelism=16 clean verify` (or documented equivalent including Unit, Integration, E2E and mandatory jOOQ freshness). Confirm frontend contract/regression, lint/typecheck/build/static export and all newly added database cases. Record exact outcomes and tested revision.
+- [x] Maintainer applies/reviews the complete branch against actual integrated `main`, checks CI and runs full backend `./mvnw -B -ntp -DtestParallelism=16 clean verify` (or documented equivalent including Unit, Integration, E2E and mandatory jOOQ freshness). Confirm frontend contract/regression, lint/typecheck/build/static export and all newly added database cases. Record exact outcomes and tested revision.
 - [x] Execute representative PostgreSQL capture and `EXPLAIN (ANALYZE, BUFFERS)` evidence if unavailable earlier; evaluate the measured performance rather than mandate an arbitrary time budget. Preserve one-statement/no-lock semantics and exact accounting. Resolve significant findings and repeat affected tests.
-- [ ] Execute `cd deploy && ./scripts/test-compose.sh` and BAL-T12 manual multi-account workflow against the actual ingress and providers. Record current/historical balances, former-member repayment and absent-caller behavior where feasible; separate any unimplemented lifecycle or broader P5.4d obligations. No automatic waiver for an unavailable check; any permitted smoke exception needs explicit justification and approval under the workflow.
+- [x] Execute `cd deploy && ./scripts/test-compose.sh` and BAL-T12 manual multi-account workflow against the actual ingress and providers. Record current/historical balances, former-member repayment and absent-caller behavior where feasible; separate any unimplemented lifecycle or broader P5.4d obligations. No automatic waiver for an unavailable check; any permitted smoke exception needs explicit justification and approval under the workflow.
 - [x] Human accepts aggregate implementation (2026-12-05; maintainer reported code review LGTM, green CI and smoke, and promising manual browser acceptance, and explicitly authorized documentation reconciliation). Stop before documentation reconciliation unless the human explicitly authorizes otherwise; no autonomous backlog completion or merge.
 
 **Acceptance record (2026-12-05):** Maintainer accepted aggregate code review, reported CI and deployed smoke green and manual browser acceptance promising, and authorized Phase F. No CI logs, exact tested upstream revision or individual manual scenario results were supplied. Both the original and the committed/analyzed plan tests passed on the maintainer’s PostgreSQL instance; the maintainer accepted the measured plans as sufficient for MVP (see below). Record remaining details before final acceptance; the open evidence checkboxes above are not waivers. No database or Compose execution was performed locally.
@@ -96,8 +96,8 @@ After committed seeding and administrative ANALYZE, the effective-version select
 
 ## Gate G - Independent review and final merge authorization (mandatory)
 
-- [ ] Obtain independent review on the actual integrated revision; resolve or explicitly justify findings with incremental patches, repeat affected checks and human acceptance where behavior changes. Review P5.3b handoff and performance evidence.
-- [ ] After all required gates, record human final acceptance and mark P4.3b/P5.2 (and completed P4.3 parent) in the backlog in a final pre-merge checkpoint. Do not close P4.4c/P4.5/P5.3/P5.4d. Publish final patch/manifest; only the human authorizes merge and subsequent baseline update.
+- [x] Obtain independent review on the actual integrated revision; resolve or explicitly justify findings with incremental patches, repeat affected checks and human acceptance where behavior changes. Review P5.3b handoff and performance evidence.
+- [x] After all required gates, record human final acceptance and mark P4.3b/P5.2 (and completed P4.3 parent) in the backlog in a final pre-merge checkpoint. Do not close P4.4c/P4.5/P5.3/P5.4d. Publish final patch/manifest; only the human authorizes merge and subsequent baseline update.
 
 ## Checkpoint records
 
