@@ -49,4 +49,14 @@ public interface FinancialGroupStore {
      * with this increment, or roll back the entire segment. This method never commits or provisions.
      */
     FinancialGroup advanceRevision(FinancialGroup locked);
+
+    /**
+     * Change the materialized lifecycle state of a locked root that was just advanced for this
+     * transition, leaving its revision unchanged, and return the resulting snapshot. The caller must
+     * hold the root lock and append the matching lifecycle journal entry at the same revision in the
+     * same segment; the store does not verify lock ownership and decides no business transition.
+     * Provisioning as source or target and an unchanged state are rejected; a stored root that no
+     * longer matches the snapshot fails rather than being reported as an outcome. Never commits.
+     */
+    FinancialGroup transition(FinancialGroup advanced, FinancialGroupState newState);
 }

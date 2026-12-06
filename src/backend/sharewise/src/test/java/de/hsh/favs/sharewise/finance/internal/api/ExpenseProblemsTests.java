@@ -64,14 +64,14 @@ class ExpenseProblemsTests {
     }
 
     @Test
-    void unauthenticatedCallersAreAskedToAuthenticateAndAnUnexpectedRoleDenialIsADefect() {
+    void unauthenticatedCallersAreAskedToAuthenticateAndRoleDenialsAreTerminal() {
         ResponseEntity<ProblemDetail> response = MonetaryProblems.response(new MonetaryFailure.NotAdmitted(
             new GroupAuthorizationFailure.Unauthenticated()));
         assertEquals(HttpStatus.UNAUTHORIZED, response.getStatusCode());
         assertEquals("Bearer", response.getHeaders().getFirst(HttpHeaders.WWW_AUTHENTICATE));
         assertEquals(Map.of("code", "authentication_required"), properties(response));
-        assertThrows(IllegalStateException.class, () -> MonetaryProblems.response(new MonetaryFailure.NotAdmitted(
-            new GroupAuthorizationFailure.InsufficientPermissions(GROUP))));
+        assertProblem(new MonetaryFailure.NotAdmitted(new GroupAuthorizationFailure.InsufficientPermissions(GROUP)),
+            HttpStatus.FORBIDDEN, "finance_administrator_required");
     }
 
     private static void assertProblem(MonetaryFailure failure, HttpStatus status, String code) {
