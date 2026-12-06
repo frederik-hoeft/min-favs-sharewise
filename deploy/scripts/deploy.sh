@@ -414,7 +414,9 @@ command_verify_backup() {
     restore_container="sharewise-restore-check-$$"
     local name="$restore_container"
     password="$(openssl rand -hex 16)"
-    trap 'docker rm --force "$restore_container" >/dev/null 2>&1 || true' EXIT
+    # --volumes: the restored copy lives in the image's anonymous data volume, which a forced
+    # removal would otherwise leave behind under the Docker root.
+    trap 'docker rm --force --volumes "$restore_container" >/dev/null 2>&1 || true' EXIT
     note "Restoring $file into the disposable container $name"
     printf 'POSTGRES_PASSWORD=%s\n' "$password" |
         docker run --detach --rm --name "$name" --network none --env-file /dev/stdin "$postgres_image" >/dev/null

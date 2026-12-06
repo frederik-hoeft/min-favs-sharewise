@@ -83,13 +83,13 @@ class FakeIam:
 
 
 class IamHttpSmokeTests(unittest.TestCase):
-    def run_smoke(self, fake, fixture_status=404):
+    def run_smoke(self, fake, fixture_status=404, project="sharewise-p26ab-smoke"):
         with (patch.object(smoke, "compose_exec", side_effect=fake.compose_exec),
               patch.object(smoke, "curl", side_effect=fake.curl),
               patch.object(smoke, "verify_es256", return_value={"sid": SESSION_ID, "sub": SESSION_ID}),
               patch.object(smoke, "exercise_groups") as groups,
               patch.object(smoke, "json_request", return_value=(fixture_status, {})),
-              patch.dict(os.environ, {"COMPOSE_PROJECT_NAME": "sharewise-p26ab-smoke", "COMPOSE_FILE": "compose.yaml"}),
+              patch.dict(os.environ, {"COMPOSE_PROJECT_NAME": project, "COMPOSE_FILE": "compose.yaml"}),
               patch.object(smoke.subprocess, "run", return_value=SimpleNamespace(stdout="public.pem")),
               patch.object(sys, "argv", ["api-http-smoke.py", "--host", "localhost", "--port", "18443",
                                          "--issuer", "https://localhost:18443", "--audience", "sw-api-v1"])):
@@ -127,13 +127,21 @@ class IamHttpSmokeTests(unittest.TestCase):
             self.run_smoke(FakeIam(deny_after_logout=False))
 
     def test_standalone_execution_refuses_non_disposable_project(self):
-        with (patch.dict(os.environ, {"COMPOSE_PROJECT_NAME": "sharewise-p26ab-local", "COMPOSE_FILE": "compose.yaml"}),
-              patch.object(sys, "argv", ["api-http-smoke.py", "--host", "localhost", "--port", "18443",
-                                         "--issuer", "https://localhost:18443", "--audience", "sw-api-v1"]),
-              patch.object(smoke, "compose_exec") as compose):
-            with self.assertRaisesRegex(RuntimeError, "disposable Compose project"):
-                smoke.main()
-            compose.assert_not_called()
+        for project, compose_file in (("sharewise-p26ab-local", "compose.yaml"), ("sharewise", "compose.yaml"),
+                                      ("sharewise-rehearsal-2", "compose.yaml"), ("", "compose.yaml"),
+                                      ("sharewise-rehearsal", "compose.override.yaml")):
+            with (self.subTest(project=project, compose_file=compose_file),
+                  patch.dict(os.environ, {"COMPOSE_PROJECT_NAME": project, "COMPOSE_FILE": compose_file}),
+                  patch.object(sys, "argv", ["api-http-smoke.py", "--host", "localhost", "--port", "18443",
+                                             "--issuer", "https://localhost:18443", "--audience", "sw-api-v1"]),
+                  patch.object(smoke, "compose_exec") as compose):
+                with self.assertRaisesRegex(RuntimeError, "disposable Compose project"):
+                    smoke.main()
+                compose.assert_not_called()
+
+    def test_rehearsal_project_is_admitted(self):
+        output = self.run_smoke(FakeIam(), project="sharewise-rehearsal")
+        self.assertIn("ES256 verification passed", output)
 
     def test_empty_204_response_is_supported(self):
         with patch.object(smoke, "compose_exec", return_value="\n204") as invoke:

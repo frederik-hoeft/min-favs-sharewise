@@ -33,8 +33,8 @@ if [[ "$context" == local ]]; then
     generated_tls='Generated 365-day local self-signed TLS certificate.'
     kept_tls='Preserving existing local certificate.'
 else
-    partial_secrets="Partial database credentials in $asset_dir/secrets; restore the missing files from your copy. New credentials would not match the existing volumes."
-    partial_tls="Partial TLS material in $asset_dir/tls; restore both files from your copy."
+    partial_secrets="Partial database credentials in $asset_dir/secrets; copy them back from the Docker volumes (deploy/host/README.md). New credentials would not match the existing volumes."
+    partial_tls="Partial TLS material in $asset_dir/tls; copy it back from the Docker volume (deploy/host/README.md)."
     wrong_host="TLS certificate in $asset_dir/tls does not cover $host; the configured hostname has changed. Replacing a host certificate is a manual procedure (deploy/host/README.md)."
     expired="TLS certificate in $asset_dir/tls has expired. Replacing a host certificate is a manual procedure (deploy/host/README.md)."
     generated_secrets='Generated database credentials.'

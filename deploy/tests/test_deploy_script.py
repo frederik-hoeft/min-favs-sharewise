@@ -51,6 +51,8 @@ elif args[:2] == ["image", "inspect"]:
         sys.exit(1)
     if "--format" in args:
         print(json.loads((state / "labels.json").read_text())[args[-1]])
+elif args[:1] == ["exec"] and "psql" in args:
+    print(os.environ.get("FAKE_FLYWAY_COUNT", "3"))
 elif args[:1] == ["compose"]:
     sub = args[1]
     if sub == "config":
@@ -415,6 +417,21 @@ class DeployScriptTests(unittest.TestCase):
         self.assertNotEqual(completed.returncode, 0)
         self.assertIn("another bootstrap or deployment is running", completed.stderr)
         self.assertEqual(self.calls(), [])
+
+    def test_verify_backup_removes_the_restored_copy_in_every_outcome(self):
+        backup = self.host / "backups/sharewise.dump"
+        backup.write_text("PGDMP-fake")
+        for count, expected in (("3", 0), ("0", 1)):
+            with self.subTest(flyway_rows=count):
+                self.reset_calls()
+                completed = self.run_deploy("verify-backup", str(backup), operator=None, FAKE_FLYWAY_COUNT=count)
+                self.assertEqual(completed.returncode, expected, completed.stderr)
+                run = [record["args"] for record in self.calls() if record["args"][:1] == ["run"]]
+                self.assertEqual(len(run), 1)
+                self.assertTrue({"--rm", "--network"} <= set(run[0]) and "none" in run[0])
+                name = run[0][run[0].index("--name") + 1]
+                removal = [record["args"] for record in self.calls() if record["args"][:1] == ["rm"]]
+                self.assertEqual(removal, [["rm", "--force", "--volumes", name]])
 
     def test_invalid_versions_are_rejected_before_any_host_access(self):
         for version in ("../x", "0.1.1;rm", "latest"):

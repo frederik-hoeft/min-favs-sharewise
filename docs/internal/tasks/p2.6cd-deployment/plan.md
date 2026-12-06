@@ -363,15 +363,15 @@ Self-review:
 
 **Agent:**
 
-- [ ] **Rehearsal image** `deploy/rehearsal/Dockerfile`, based on `ubuntu:26.04`. It installs Docker Engine 29.9 and Compose 5.6, pinned from Docker's apt repository to the versions recorded in A.2, plus `git`, `curl`, `openssl` and `python3`. Its entry point starts `dockerd`, and the inner Docker data lives on a dedicated volume.
-- [ ] **Launcher** `deploy/rehearsal/rehearsal.sh` with three commands:
+- [x] **Rehearsal image** `deploy/rehearsal/Dockerfile`, based on `ubuntu:26.04`. It installs Docker Engine 29.9 and Compose 5.6, pinned from Docker's apt repository to the versions recorded in A.2, plus `git`, `curl`, `openssl` and `python3`. Its entry point starts `dockerd`, and the inner Docker data lives on a dedicated volume.
+- [x] **Launcher** `deploy/rehearsal/rehearsal.sh` with three commands:
     - `start` builds the image and starts the privileged container `sharewise-rehearsal`. It publishes only `127.0.0.1:9080` and `127.0.0.1:9443` on the maintainer's machine, without a workspace mount, the host's Docker socket or credentials. It refuses to start when a rehearsal container already exists, so every rehearsal begins empty.
     - `shell` opens a shell inside the container.
     - `destroy` removes the container and its volumes after confirmation.
 
     Inside the rehearsal, the operator follows the VM procedure. The bootstrap runs with `app --installation rehearsal --public-host sharewise-rehearsal.internal --bind-address 0.0.0.0 --http-port 9080 --https-port 9443`. The outer and inner ports are equal, so redirects and the issuer match the browser's origin. The browser reaches the rehearsal through the hosts entry `127.0.0.1 sharewise-rehearsal.internal`, without SOCKS.
-- [ ] **Smoke probe guard.** `api-http-smoke.py` accepts the Compose project `sharewise-rehearsal`, in addition to the disposable acceptance projects, and keeps refusing `sharewise`. The runbook gives the exact command for R-03. The probe's tests cover both names.
-- [ ] **Operator runbook** `deploy/host/README.md`, the single guide for the VM and the rehearsal. It covers:
+- [x] **Smoke probe guard.** `api-http-smoke.py` accepts the Compose project `sharewise-rehearsal`, in addition to the disposable acceptance projects, and keeps refusing `sharewise`. The runbook gives the exact command for R-03. The probe's tests cover both names.
+- [x] **Operator runbook** `deploy/host/README.md`, the single guide for the VM and the rehearsal. It covers:
     - access through the SSH template, and browser setup with the hosts entry and local name resolution (A.4);
     - the bootstrap, `deploy`, `rollback`, `status` and backup verification;
     - the manual restore of a backup into the live database;
@@ -380,7 +380,7 @@ Self-review:
     - a troubleshooting table that follows [localizing VM failures](#localizing-vm-failures-with-the-rehearsal), including the DNS failure found in A.3.
 
     Phase G reconciles the other deployment documents with it.
-- [ ] **Tests and validation:** an offline launcher test with a fake `docker` checks:
+- [x] **Tests and validation:** an offline launcher test with a fake `docker` checks:
     - `--privileged` and loopback-only port publishing;
     - no bind mount of the workspace or the Docker socket;
     - the refusal on an existing container;
@@ -389,6 +389,38 @@ Self-review:
     Docker is available in the agent environment, so the agent also builds the image once, starts it, compares the inner `docker version` and `docker compose version` with the pins, and destroys it.
 
 **Gate D, part 1:** the tooling patch is reviewed and accepted. Its commit is the tooling revision for the rehearsal.
+
+**Phase D tooling record (December 6, 2026), approved by the maintainer.** Implemented in `deploy/rehearsal/Dockerfile`, `deploy/rehearsal/entrypoint.sh`, `deploy/rehearsal/rehearsal.sh` and the runbook `deploy/host/README.md`, with the probe guard in `deploy/scripts/api-http-smoke.py` and tests in `deploy/tests/test_rehearsal_launcher.py` and `deploy/tests/test_api_http_smoke.py`. Beyond the plan text:
+
+- The image verifies Docker's repository signing key by its fingerprint, pins `docker-ce`, `docker-ce-cli` and `docker-compose-plugin` through an apt preference, and fails its build if the installed versions differ from the pins. It also installs `sudo`, so the runbook's commands work unchanged inside the rehearsal.
+- The entry point moves the container's processes into a leaf cgroup before it starts `dockerd`, as `docker:dind` does, so that the inner engine can delegate cgroup controllers under cgroup v2. `rehearsal.sh` runs the container with `--init` and on the default bridge network, so the inner engine inherits a working resolver.
+- `start` also refuses a leftover Docker data volume, and a failed start removes both the container and the volume, so a retry is not blocked.
+- `verify-backup` from Phase C left the disposable container's anonymous data volume behind, which held a full restored copy of the database. It now removes the container with `--volumes`; a new test covers both outcomes.
+- The runbook documents four manual procedures: the live restore, the certificate replacement, the recovery of the credential files from the volumes and a deliberate change of the host configuration. Script messages point to them.
+
+Validation:
+
+- `python3 -m unittest test_api_http_smoke test_rehearsal_launcher test_deploy_script` in `deploy/tests`: 41 tests, all passing. The launcher test checks `--privileged`, loopback-only publishing of exactly ports 9080 and 9443, the named Docker data volume as the only mount, no Docker socket, environment or network options, the refusal on an existing container or volume, the cleanup after a failed start and the confirmation before `destroy`. The probe tests admit `sharewise-rehearsal` and refuse `sharewise`, `sharewise-rehearsal-2`, an empty name and a different Compose file.
+- After the message change in `generate-assets.sh`, `python3 -m unittest test_host_bootstrap test_asset_import`: 16 tests, all passing.
+- Mutation check: without `--volumes` in the `verify-backup` cleanup, the new test fails.
+- `python3 scripts/ci/check-script-modes.py`: passed (33 shebang scripts). `bash -n` on all three changed shell scripts: passed. All links and anchors in the runbook resolve.
+- Real Docker (local engine 28.5.1):
+    - `rehearsal.sh start` builds the image, and the inner engine reports Docker Engine 29.9.0 and Compose v5.6.0.
+    - Inside, a container pulls `nginx:alpine` and publishes a port that answers `200`. Inner containers resolve `gitlab.gwdg.de` and reach HTTPS endpoints, and the host reaches the GitLab API.
+    - A second `start` is refused. `destroy` keeps everything when declined, and after confirmation leaves neither the container nor its volume.
+    - `verify-backup` with a dump holding a Flyway history restores, reports two migrations and leaves no volume behind. The six volumes that the Phase C validation had leaked were removed.
+- The live-restore command `pg_restore --clean --create` was tested on a disposable `postgres:18-trixie` with the real role layout: data written after the dump is reverted, newer tables disappear, the database grants survive, and `sharewise_app` can still connect and read.
+- Not run: ShellCheck (not installed). The runbook's procedures as a whole are exercised by the rehearsal (R-01 to R-04); the certificate replacement and the configuration change are not part of the rehearsal scenarios.
+
+Self-review:
+
+| Severity | Finding | Disposition |
+| --- | --- | --- |
+| High | `verify-backup` (Phase C) left each disposable container's anonymous volume, a full restored copy of the database, under the Docker root. | Fixed with `docker rm --volumes`, covered by a test, and verified with real Docker. |
+| Medium | The probe guard reads `COMPOSE_PROJECT_NAME` from the environment, whereas the release's `.env` names the project for Compose. | Compose gives the environment precedence over `.env`, so the guard checks the project that the probe's commands reach. On the VM, setting the rehearsal name makes those commands target a nonexistent project and fail, without writes. |
+| Note | The host messages of `generate-assets.sh` from Phase B said "restore the missing files from your copy", but no decision provides a copy of the host's secrets outside the host. | The maintainer decided against an off-host copy: the secrets are useful only with the volumes on the same host. The messages point to a runbook procedure that copies the files back from the volumes; its commands were tested with real Docker, including the stop on a missing volume. |
+| Note | Through `docker exec`, an attached `docker run` inside the rehearsal host printed nothing when it first had to pull its image; later runs printed normally. | A Docker CLI behavior outside the tooling: no script relies on attached output after an implicit pull. |
+| Note | Inside the container, the inner engine uses the `cgroupfs` driver, whereas a systemd host such as the VM normally uses `systemd`. | Neither Compose behavior nor the tooling depends on the cgroup driver. |
 
 **Maintainer:**
 
