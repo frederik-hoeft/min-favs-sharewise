@@ -48,7 +48,8 @@ class AssetImportTests(unittest.TestCase):
             deploy = root / "deploy"
             (deploy / "scripts").mkdir(parents=True)
             shutil.copy2(DEPLOY / ".env.example", deploy / ".env.example")
-            for name in ("lib-compose.sh", "import-assets.sh", "prepare-local.sh", "bootstrap.sh"):
+            for name in ("lib-compose.sh", "import-assets.sh", "prepare-local.sh", "bootstrap.sh",
+                         "generate-assets.sh", "lib-hostname.sh"):
                 shutil.copy2(DEPLOY / "scripts" / name, deploy / "scripts" / name)
             docker = root / "mock-docker"
             docker.write_text(MOCK_DOCKER)
@@ -95,7 +96,8 @@ class AssetImportTests(unittest.TestCase):
             deploy = root / "deploy"
             (deploy / "scripts").mkdir(parents=True)
             shutil.copy2(DEPLOY / ".env.example", deploy / ".env.example")
-            for name in ("lib-compose.sh", "prepare-local.sh", "import-assets.sh", "bootstrap.sh", "iam-keys.sh", "jwt-keys.sh"):
+            for name in ("lib-compose.sh", "prepare-local.sh", "import-assets.sh", "bootstrap.sh", "iam-keys.sh", "jwt-keys.sh",
+                         "generate-assets.sh", "lib-hostname.sh"):
                 shutil.copy2(DEPLOY / "scripts" / name, deploy / "scripts" / name)
             docker = root / "mock-docker"
             docker.write_text(MOCK_DOCKER)

@@ -216,9 +216,9 @@ All releases share one Compose project name, so the named volumes for data, secr
 
 **Purpose:** everything needed to prepare a host up to, but not including, the first deployment (D4, D5, D6, D9). **Prerequisites:** Gate A, this plan approved. **Affected contracts:** the local bootstrap keeps its behavior, files and messages; `lib-compose.sh` gains an optional environment-file path; Compose definitions do not change.
 
-- [ ] **Shared asset generation.** Move credential and TLS generation out of `prepare-local.sh` into `deploy/scripts/generate-assets.sh <asset-dir> <public-host>`, together with the hostname validation. `prepare-local.sh` calls it for `deploy/.local`, and the bootstrap for `/opt/sharewise/assets`. One implementation then owns password format, partial-fixture refusals, certificate names and validity, and the hostname and expiry checks. The local stack keeps its 365-day certificate; that also covers the course period on the VM.
-- [ ] **Environment file for Compose helpers.** `lib-compose.sh` accepts `SHAREWISE_ENV_FILE` and then calls Compose with `--env-file`, so `import-assets.sh` and `jwt-keys.sh` run against the host configuration from the tooling checkout without writing into it. Without the variable, the helpers keep requiring `deploy/.env`.
-- [ ] **Production configuration template** `deploy/host/production.env.template`. The bootstrap renders it from a few validated inputs: the installation name (`production` or `rehearsal`), the public hostname, the bind address and the HTTP and HTTPS ports. The template derives everything else:
+- [x] **Shared asset generation.** Move credential and TLS generation out of `prepare-local.sh` into `deploy/scripts/generate-assets.sh <asset-dir> <public-host>`. The hostname validation moves into the sourced `deploy/scripts/lib-hostname.sh`, because `prepare-local.sh` and the bootstrap also validate names before generating anything. `prepare-local.sh` calls the generator for `deploy/.local`, and the bootstrap for `/opt/sharewise/assets`. One implementation then owns password format, partial-fixture refusals, certificate names and validity, and the hostname and expiry checks. The local stack keeps its 365-day certificate; that also covers the course period on the VM.
+- [x] **Environment file for Compose helpers.** `lib-compose.sh` accepts `SHAREWISE_ENV_FILE` and then calls Compose with `--env-file`, so `import-assets.sh` and `jwt-keys.sh` run against the host configuration from the tooling checkout without writing into it. Without the variable, the helpers keep requiring `deploy/.env`.
+- [x] **Production configuration template** `deploy/host/production.env.template`. The bootstrap renders it from a few validated inputs: the installation name (`production` or `rehearsal`), the public hostname, the bind address and the HTTP and HTTPS ports. The template derives everything else:
     - the Compose project name `sharewise` or `sharewise-rehearsal`;
     - the IAM issuer `https://<host>`, with `:<port>` only when the HTTPS port is not 443;
     - the audience `sw-api-v1`, and the Group issuer derived from the IAM issuer as today;
@@ -226,24 +226,24 @@ All releases share one Compose project name, so the named volumes for data, secr
     - both key modes set to `require-existing`.
 
     The VM uses `production`, `sharewise.internal`, `192.168.180.2`, `80` and `443`.
-- [ ] **Bootstrap script** `deploy/host/bootstrap-host.sh`, run with `sudo` and idempotent, with two separately selectable stages (D5):
+- [x] **Bootstrap script** `deploy/host/bootstrap-host.sh`, run with `sudo` and idempotent, with two separately selectable stages (D5):
     - **`os`:** checks the OS release and installs `git`, `curl`, `openssl` and `python3` if missing. It applies pending security updates once and confirms that unattended upgrades are enabled. It changes no accounts, SSH settings, firewall rules or network interfaces.
     - **`app --installation <name> --public-host <host> --bind-address <ipv4> [--http-port <n>] [--https-port <n>]`:** runs these steps in order. Each step verifies existing state instead of replacing it:
         1. **Preflight:** creates the directory layout with root ownership if missing, because the rehearsal skips the `os` stage. It then checks root, the lock, the Docker Engine and Compose versions the stack needs, at least 5 GB free for Docker, and name resolution and HTTPS access to `gitlab.gwdg.de` and `docker.gitlab.gwdg.de`. A resolution failure is reported as a DNS problem, because A.3 showed it can occur while HTTPS works.
         2. **Credential:** without a token file, the script prompts for the token without echo. It verifies the token with a GitLab API call and a registry login followed by a logout, then stores it with mode `0600`. An existing token is verified again. `--replace-token` renews it before its expiry (D4). A token that fails verification is never stored.
         3. **Configuration:** renders the template into a temporary file. It installs the file if none exists, keeps an identical one, and refuses a differing one, listing the changed keys, because a changed hostname or project would strand the certificate, issuers or volumes.
         4. **Assets:** generates the credentials and certificate with `generate-assets.sh`.
-        5. **Volumes and keys:** runs `docker compose config` with the host configuration as a capability check, then imports the assets with the existing `import-assets.sh`. It builds the key-init images from the tooling checkout. If neither authority's key volumes exist yet, it runs both key-init jobs once with `generate-if-absent` exported for that run only. It then always verifies both authorities with `require-existing` (D9).
+        5. **Volumes and keys:** runs `docker compose config` with the host configuration as a capability check, then imports the assets with the existing `import-assets.sh`. It builds the key-init images from the tooling checkout. Until a marker `state/keys-provisioned` exists, it runs both key-init jobs with `generate-if-absent` exported for that run only; this also completes an interrupted first provisioning. It then always verifies both authorities with `require-existing` and writes the marker. Afterwards, a lost key volume fails closed instead of creating a new identity (D9).
         6. **Report:** prints the certificate's SHA-256 fingerprint, the hosts-file line for team members and the next command to run.
 
     A second run with the same arguments changes nothing and preserves secrets, keys and data (R-01, C-01).
-- [ ] **SSH configuration template** `deploy/host/ssh-config.example` with three entries:
+- [x] **SSH configuration template** `deploy/host/ssh-config.example` with three entries:
     - `edudscloud_hsh` for `ssh.inform.hs-hannover.de`, without its own SOCKS forward, so it no longer competes for port 1080 (A.1).
     - `edudscloud_lab` for the lab hop: SOCKS on port 1080, OpenVPN forward and no shell.
     - `sharewise-vm` for `student@192.168.180.2` through `ProxyJump edudscloud_lab`.
 
     Comments explain which session the browser needs and which one the administration uses.
-- [ ] **Tests** in `deploy/tests/test_host_bootstrap.py`, in the existing style with fake `docker`, `curl`, `git` and `apt-get` commands on `PATH` and a temporary host root:
+- [x] **Tests** in `deploy/tests/test_host_bootstrap.py`, in the existing style with fake `docker`, `curl`, `git` and `apt-get` commands on `PATH` and a temporary host root:
     - template rendering for both installations, with and without a port in the issuer;
     - rejection of invalid hostnames, addresses, ports and installation names;
     - an identical configuration kept and a differing one refused;
@@ -254,10 +254,31 @@ All releases share one Compose project name, so the named volumes for data, secr
     - a lock held by another process causing an immediate failure;
     - a resolution failure producing the DNS message.
 
-    The existing tests for the local bootstrap, asset import and key initialization keep passing unchanged.
-- [ ] **Validation:** `python3 scripts/ci/check-script-modes.py`, `bash -n` on the changed scripts, and the affected test classes with `python3 -m unittest`. ShellCheck is not installed in the agent environment. Running the local Compose acceptance (`deploy/scripts/test-compose.sh`) after the `prepare-local.sh` refactor is left to the maintainer or CI.
+    The existing tests for the local bootstrap, asset import and key initialization keep passing; they only copy the two new helper scripts into their temporary trees.
+- [x] **Validation:** `python3 scripts/ci/check-script-modes.py`, `bash -n` on the changed scripts, and the affected test classes with `python3 -m unittest`. ShellCheck is not installed in the agent environment. Running the local Compose acceptance (`deploy/scripts/test-compose.sh`) after the `prepare-local.sh` refactor is left to the maintainer or CI.
 
 **Gate B:** the phase patch is reviewed and accepted by the maintainer, its offline tests pass, and the self-review record is in this plan.
+
+**Phase B record (December 6, 2026), approved by the maintainer.** Implemented in `deploy/host/bootstrap-host.sh`, `deploy/host/lib-host.sh` (layout, lock, preflight and token handling, shared with Phase C), `deploy/host/production.env.template`, `deploy/host/ssh-config.example`, `deploy/scripts/generate-assets.sh` and `deploy/scripts/lib-hostname.sh`. The patch also changes `prepare-local.sh`, `lib-compose.sh` and the success message of `import-assets.sh`, which no longer calls host assets local.
+
+Validation:
+
+- `python3 scripts/ci/check-script-modes.py`: passed (29 shebang scripts).
+- `bash -n` on all changed scripts: passed.
+- `python3 -m unittest test_host_bootstrap test_asset_import test_production_compose test_iam_keys test_compose_lifecycle test_cleanup` in `deploy/tests`: 61 tests. All new tests pass. Two `test_iam_keys` tests fail with `PermissionError` in this environment; they failed identically before any Phase B change and are unrelated.
+- Real Compose check: the rendered production configuration resolves to project `sharewise`, Nginx as the only service publishing ports, on `192.168.180.2:80` and `:443`, issuer `https://sharewise.internal`, and key IDs `iam-production-1` and `groups-production-1`. An exported key mode overrides the file's `require-existing`, as the first provisioning requires.
+- Real Docker run of the application stage with the `rehearsal` installation, with GitLab, DNS and registry login faked: the first run imported the assets and generated both signing identities, and the second run verified everything without regenerating anything, with the same certificate. The test volumes were removed afterwards.
+- Not run: ShellCheck (not installed) and the local Compose acceptance `deploy/scripts/test-compose.sh`, which is left to the maintainer.
+
+Self-review:
+
+| Severity | Finding | Disposition |
+| --- | --- | --- |
+| Medium | The `os` stage refreshed the package lists only when a tool was missing, so `unattended-upgrade` could work from stale lists. | Fixed: the stage always runs `apt-get update` first; the test expects it. |
+| Low | The disk check failed with a bare `df` error when the Docker daemon runs on another machine, as in this devcontainer. | Fixed: the preflight names the cause and says to run the tooling on the Docker host. |
+| Low | The shared hostname check accepted a label ending in a hyphen (`a-.b`), because a pattern lacked its trailing wildcard. | Fixed in `lib-hostname.sh`, with a test; the local bootstrap gains the same stricter check. |
+| Low | Key provisioning keyed on missing key volumes, which would silently create a new identity after a lost volume. | Changed to a provisioning marker, as described above. |
+| Note | Messages point to `deploy/host/README.md`, which Phase D writes. | Accepted for the phase sequence. |
 
 ## Phase C - Deployment, rollback and backup (agent)
 

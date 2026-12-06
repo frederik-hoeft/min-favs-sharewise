@@ -175,7 +175,8 @@ class ProductionComposeContractTests(unittest.TestCase):
             scripts = deploy / "scripts"
             scripts.mkdir(parents=True)
             shutil.copy2(ROOT / "deploy/.env.example", deploy / ".env.example")
-            shutil.copy2(ROOT / "deploy/scripts/prepare-local.sh", scripts / "prepare-local.sh")
+            for name in ("prepare-local.sh", "generate-assets.sh", "lib-hostname.sh"):
+                shutil.copy2(ROOT / "deploy/scripts" / name, scripts / name)
 
             command = ["bash", str(scripts / "prepare-local.sh")]
             first = subprocess.run(command, capture_output=True, text=True)
@@ -197,7 +198,8 @@ class ProductionComposeContractTests(unittest.TestCase):
             scripts = root / "deploy/scripts"
             scripts.mkdir(parents=True)
             shutil.copy2(ROOT / "deploy/.env.example", root / "deploy/.env.example")
-            shutil.copy2(ROOT / "deploy/scripts/prepare-local.sh", scripts / "prepare-local.sh")
+            for name in ("prepare-local.sh", "generate-assets.sh", "lib-hostname.sh"):
+                shutil.copy2(ROOT / "deploy/scripts" / name, scripts / name)
             script = scripts / "prepare-local.sh"
             completed = subprocess.run(["bash", str(script)], capture_output=True, text=True)
             self.assertEqual(completed.returncode, 0, completed.stderr)
