@@ -34,14 +34,45 @@ def service_container(cli: str, service: str) -> str:
     return _service_containers[service]
 
 
+INPUT_TRANSFER_INCOMPLETE = 97
+RUN_WITH_INPUT = (
+    'f="$1"; n="$2"; shift 2; '
+    '[ "$(($(wc -c < "$f")))" -eq "$n" ] || { rm -f "$f"; exit %d; }; '
+    '"$@" < "$f"; status=$?; rm -f "$f"; exit "$status"' % INPUT_TRANSFER_INCOMPLETE
+)
+
+
+def discard_staged(cli: str, container: str, staged: str) -> None:
+    subprocess.run([cli, "exec", "-i", container, "rm", "-f", staged], input="", text=True,
+                   capture_output=True, check=False)
+
+
 def compose_exec(*args: str, input_body: str | None = None, service: str = "backend") -> str:
-    # `compose exec -T` intermittently returned an empty stdout for short commands with Docker
-    # Desktop (Compose v5.7.1); `exec -i` on the service's container returned it every time.
+    # With Docker Desktop (Compose v5.7.1), `compose exec -T` returned an empty stdout for one of
+    # ten identical short commands, and `exec -i` lost the output of two of three commands that
+    # read a request body from stdin. Commands therefore run through `exec -i` on the service's
+    # container with an empty stdin, and a body first goes into a private file in the container
+    # (a step whose output is not needed), which the command then reads as its stdin.
     cli = os.environ.get("CONTAINER_CLI", "docker")
+    container = service_container(cli, service)
+    command = list(args)
+    staged = None
+    if input_body is not None:
+        staged = f"/tmp/sharewise-input-{secrets.token_hex(12)}"
+        stage = subprocess.run([cli, "exec", "-i", container, "sh", "-c", 'umask 077; cat > "$1"', "sh", staged],
+                               input=input_body, text=True, capture_output=True, check=False)
+        if stage.returncode != 0:
+            discard_staged(cli, container, staged)
+            raise RuntimeError(f"Compose smoke could not stage input in {service}")
+        command = ["sh", "-c", RUN_WITH_INPUT, "sh", staged, str(len(input_body.encode())), *args]
     result = subprocess.run(
-        [cli, "exec", "-i", service_container(cli, service), *args],
-        input="" if input_body is None else input_body, text=True, capture_output=True, check=False,
+        [cli, "exec", "-i", container, *command],
+        input="", text=True, capture_output=True, check=False,
     )
+    if staged is not None and result.returncode != 0:
+        discard_staged(cli, container, staged)  # In case sh never ran; it removes the file itself otherwise.
+    if result.returncode == INPUT_TRANSFER_INCOMPLETE and staged is not None:
+        raise RuntimeError(f"Compose smoke input transfer to {service} was incomplete")
     if result.returncode != 0:
         # Do not propagate curl/HTTP debug output: it may contain secrets.
         raise RuntimeError(f"Compose smoke command failed in {service}")

@@ -3,10 +3,13 @@
 import contextlib
 import importlib.util
 import io
+import json
 import os
 from pathlib import Path
 from types import SimpleNamespace
+import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -339,14 +342,29 @@ class ContainerExecTests(unittest.TestCase):
             return SimpleNamespace(returncode=0, stdout="ok")
 
         with (patch.dict(os.environ, {"CONTAINER_CLI": "docker"}),
-              patch.object(smoke.subprocess, "run", side_effect=run)):
+              patch.object(smoke.subprocess, "run", side_effect=run),
+              patch.object(smoke.secrets, "token_hex", return_value="feed")):
             self.assertEqual(smoke.compose_exec("true"), "ok")
             self.assertEqual(smoke.compose_exec("cat", input_body="body"), "ok")
+        staged = "/tmp/sharewise-input-feed"
         self.assertEqual(calls, [
             (["docker", "compose", "ps", "-q", "backend"], None),
             (["docker", "exec", "-i", "0123456789ab", "true"], ""),
-            (["docker", "exec", "-i", "0123456789ab", "cat"], "body"),
+            # The body is staged first; the command then reads it as stdin, with its own stdin empty.
+            (["docker", "exec", "-i", "0123456789ab", "sh", "-c", 'umask 077; cat > "$1"', "sh", staged], "body"),
+            (["docker", "exec", "-i", "0123456789ab", "sh", "-c", smoke.RUN_WITH_INPUT, "sh", staged, "4", "cat"], ""),
         ])
+        self.assertNotIn("body", json.dumps([argv for argv, _ in calls]))
+
+    def test_staged_input_is_checked_and_removed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            staged = Path(directory) / "input"
+            for content, expected_status, expected_output in (("body", 0, "body"), ("bod", 97, "")):
+                staged.write_text(content)
+                result = subprocess.run(["sh", "-c", smoke.RUN_WITH_INPUT, "sh", str(staged), "4", "cat"],
+                                        text=True, capture_output=True, check=False)
+                self.assertEqual((result.returncode, result.stdout), (expected_status, expected_output))
+                self.assertFalse(staged.exists())
 
     def test_a_missing_service_container_fails_without_running_the_command(self):
         with (patch.dict(os.environ, {"CONTAINER_CLI": "docker"}),
