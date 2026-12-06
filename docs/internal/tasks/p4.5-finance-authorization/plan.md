@@ -64,7 +64,7 @@ flowchart LR
 **Scope:** D6; FA-03, FA-09, FA-10.
 
 - [ ] HTTP E2E for the credential cases of FA-03 against one read and one expense mutation.
-- [ ] Extend `deploy/scripts/api-http-smoke.py` with the Finance flow (`finance_lifecycle`, delivered); run `./deploy/scripts/test-compose.sh`. The script only runs against disposable Compose projects; on the eduDScloud host, the P2.6 deployment smoke and the manual checklist cover acceptance (Q4).
+- [ ] Extend `deploy/scripts/api-http-smoke.py` with the Finance flow (`finance_lifecycle`, delivered); run `./deploy/scripts/test-compose.sh` (passed 06.12. on Windows/Docker Desktop, after collecting exec results through container files). The script only runs against disposable Compose projects; on the eduDScloud host, the P2.6 deployment smoke and the manual checklist cover acceptance (Q4).
 - [ ] Manual acceptance (below) with a human, together with P4.4c if possible.
 - [ ] Documentation: [security design](../../../stack/security.md) and [distributed authorization](../../../architecture/distributed-authorization.md) list Finance as an implemented consumer with matrix D1.
 - [ ] Staged acceptance: Phase 4 acceptance with FA-05/FA-06 recorded as pending P5.3; final acceptance after P5.3. No document claims archive verification before then.
