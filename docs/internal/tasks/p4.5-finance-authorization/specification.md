@@ -121,7 +121,7 @@ Where each acceptance case is verified. Most cases were delivered by the provide
 | FA-06 | `LifecycleServiceTests` (demoted, ineligible, unavailable, other caller or group; no segment) and `LifecycleHttpE2E` (demotion with a still-valid attestation). | In review (P5.3b) |
 | FA-07 | `finance-api.test.ts`: cold 3, warm (same method and path) 1, another route of the group 2 requests, no second issuance. | Delivered |
 | FA-08 | `finance-pages.test.tsx`: denial clears protected data, entity-level outcomes stay local, lifecycle actions hidden for members, `503` distinguished from denial, uncertain outcomes reconciled without replay. | On `main` |
-| FA-09 | `api-http-smoke.py` Finance flow on the Compose stack, then on the eduDScloud host (P2.6c/d, Q4). | Open |
+| FA-09 | `api-http-smoke.py` `finance_lifecycle`, run by `test-compose.sh` on the production-style Compose stack: challenge, attestation issuance, projection of both actors, expense creation, list, balances, foreign attestation rejected, member close `403`, administrator close and reopen. The script refuses non-disposable projects, so the eduDScloud host is accepted with the P2.6 deployment smoke and the manual checklist (Q4). | Script delivered; Compose run pending |
 | FA-10 | Manual checklist (plan). | Open |
 | FA-11 | `FinanceRemovedMemberHttpE2E` asserts that reads and mutations execute no statement on Group Management's tables; operation unit tests use `TestCaller` without any authority port; with P5.3b (in review), `LifecycleServiceTests` shows that only archival calls the port. | Delivered |
 | FA-12 | `FinancialReadConsistencyE2E` (one statement per read), `ExpenseHttpE2E`/`SettlementHttpE2E` (`assertStatements`), `LifecycleHttpE2E` (six statements per close). | On `main` |
