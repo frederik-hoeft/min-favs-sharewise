@@ -25,9 +25,15 @@ Phases B and C build the tooling, and Phase D rehearses it locally. Only then do
 ### A.1 Access to the VM
 
 - [ ] Find your group's eduDScloud network details in the course material (Exercise 6): the VM's private address, how SSH reaches it through `ssh.inform.hs-hannover.de` and the pfSense gateway, and the initial `student` credentials.
-- [ ] Log in from your machine, typically with `ssh -J <hsh-user>@ssh.inform.hs-hannover.de student@<vm-address>`, adjusted to what the guide prescribes. Record the working command without credentials.
-- [ ] Immediately replace the default `student` password with `passwd`. Keep password authentication enabled for now: it is disabled by the bootstrap only after at least two members' keys work (C-06).
+- [x] Log in from your machine, typically with `ssh -J <hsh-user>@ssh.inform.hs-hannover.de student@<vm-address>`, adjusted to what the guide prescribes. Record the working command without credentials.
+- [x] Ask the course staff whether SSH password authentication may be disabled on the VM once personal key-based accounts work, given that the `student` password must stay unchanged (Q10).
 - [ ] Ask every team member whether their HsH account can log in to `ssh.inform.hs-hannover.de` with a key (Q7).
+
+**Evidence (December 6, 2026).** `ssh -J edudscloud_lab student@192.168.180.2` logs in to the VM directly from the maintainer's machine; `192.168.180.2` is the VM's private address. The maintainer's SSH config defines the two hops. `edudscloud_hsh` is `ssh.inform.hs-hannover.de`. `edudscloud_lab` is the lab hop `10.0.30.180`, presumably the group's pfSense gateway, reached with `ProxyJump edudscloud_hsh`. The lab entry opens no shell. It only forwards: a SOCKS proxy on local port 1080 and the gateway's OpenVPN port 1194 to local port 1194.
+
+The lab hop's forwards exist only while `ssh edudscloud_lab` runs as its own session. Used as a jump host with `-J`, the lab entry passes the SSH connection through and opens no SOCKS proxy. Browser access to the eduDScloud network therefore needs that session. This includes the Proxmox web interface, which shows the gateway and the `docker-01` VM and offers a console on the VM, a way in if SSH access breaks. The `edudscloud_hsh` entry forwards local port 1080 as well, so two such sessions compete for the browser's proxy port.
+
+**Contradiction:** the course does not permit changing the default `student` password, and SSH password authentication stays enabled (Q10). The team accepts the resulting risk because the course is the first project to use the eduDScloud setup. D2, D5 and C-04 assumed the opposite and are revised accordingly.
 
 ### A.2 Host facts
 
@@ -46,16 +52,50 @@ Phases B and C build the tooling, and Phase D rehearses it locally. Only then do
     ls /etc/apt/apt.conf.d/ | grep -i proxy
     ```
 
-These outputs establish the Debian release that the rehearsal container must match (D12) and the resources (Q6). They also show the Compose version, the existing firewall tooling and any preconfigured proxy (Q3).
+These outputs establish the OS release that the rehearsal container must match (D12) and the resources (Q6). They also show the Compose version, the existing firewall tooling and any preconfigured proxy (Q3).
+
+**Evidence (December 6, 2026)**, confirmed by a second identical run:
+
+- **OS and resources:** Ubuntu 26.04.1 LTS (`resolute`), `x86_64`, 2 vCPUs, 3.3 GiB RAM, 2.9 GiB swap. The root logical volume `ubuntu--vg-ubuntu--lv` has 15 GB, of which 7.2 GB are used and 6.8 GB are free. `/var/lib/docker` is on the root filesystem.
+- **Docker:** Docker Engine - Community 29.9.0 (API 1.56), containerd 2.4.2, runc 1.5.2, Docker Compose v5.6.0. The `docker` and `ssh` services are active.
+- **Accounts:** `student` (uid 1001) belongs to `sudo` and `docker`; `sudo` asks for a password. The account `favsadmin` belongs to both groups as well.
+- **Listening sockets:** only SSH on `0.0.0.0:22` and `[::]:22`, held by `sshd` and by systemd (socket activation), plus the `systemd-resolved` stub on loopback port 53. Ports 80 and 443 are free.
+- **Network:** hostname `docker-01`; `hostname -f` returns the same single-label name. `ens19` has `192.168.180.2/25` from DHCP (lease about 100 minutes); the default route goes to `192.168.180.1`. A WireGuard interface `wg0` has `10.200.202.10/32` with a route to `10.200.202.0/24`. `docker0` uses `172.17.0.0/16`. DNS goes through the `systemd-resolved` stub with no search domain.
+- **Firewall:** `ufw`, `nft` and `iptables` are installed. UFW is inactive, and the ruleset contains only Docker's `iptables-nft` tables, so incoming traffic to the host is not filtered.
+- **Proxy:** no proxy variables in the shell, no `Environment` on the Docker service and no proxy file in `/etc/apt/apt.conf.d/`.
+
+**Contradiction:** the VM runs Ubuntu 26.04 LTS, not Debian as the specification assumed. The specification's context, D12 and Q9 are revised accordingly; the rehearsal container uses `ubuntu:26.04` with Docker Engine 29.9 and Compose 5.6 from Docker's repository.
+
+**Follow-up checks** that refine Q6, D5 and D6 (`wg show` prints no private key):
+
+```bash
+sudo ufw status verbose; sudo nft list ruleset | tail -n +41
+sudo vgs; sudo lvs; lsblk
+docker system df; cat /etc/docker/daemon.json 2>/dev/null
+sudo wg show; systemctl list-units --all | grep -i -e wg -e wireguard
+getent passwd favsadmin; sudo test -s /home/favsadmin/.ssh/authorized_keys && echo favsadmin-has-keys
+ls /etc/ssh/sshd_config.d/; sudo sshd -T | grep -E -i '^(passwordauthentication|pubkeyauthentication|kbdinteractiveauthentication|permitrootlogin) '
+```
+
+**Evidence (December 6, 2026):**
+
+- **Disk:** the volume group `ubuntu-vg` has 30 GB on `sda3`, of which only 15 GB are allocated to the root volume; **15 GB are unallocated** (Q6).
+- **Docker:** no `/etc/docker/daemon.json`. Existing data is small and not ShareWise's: 2 images (506 MB), 1 stopped container and 1 empty volume.
+- **WireGuard:** `wg-quick@wg0` is active and listens on UDP port 50097. Its single peer is at an external public address with allowed IPs `10.200.202.0/24`; the last handshake was six days ago.
+- **`favsadmin`:** uid 1000, the VM's first account, with authorized SSH keys.
+- **SSH:** the only drop-in is `50-cloud-init.conf`; effective settings are `passwordauthentication yes`, `pubkeyauthentication yes`, `kbdinteractiveauthentication no` and `permitrootlogin prohibit-password`.
+
+- [x] Find out what `favsadmin` and `wg0` are for. The maintainer does not know; both look like infrastructure that the course or its operators own. The tooling leaves them untouched (D5).
+- [x] Find out whether `192.168.180.2` is fixed. The maintainer confirmed that the address stays the same (D6).
 
 ### A.3 Network egress (Q3)
 
-- [ ] Find the registry hostname: in GitLab, open **Deploy → Container Registry**. The `docker login <host>` command shown there names it.
+- [x] Find the registry hostname: in GitLab, open **Deploy → Container Registry**. The `docker login <host>` command shown there names it: `docker.gitlab.gwdg.de`.
 - [ ] Run these checks on the VM. An HTTP `401` from a `/v2/` endpoint means the registry is reachable and only asks for authentication:
 
     ```bash
     curl -sSI https://gitlab.gwdg.de/ | head -1
-    curl -sS -o /dev/null -w '%{http_code}\n' https://<registry-host>/v2/
+    curl -sS -o /dev/null -w '%{http_code}\n' https://docker.gitlab.gwdg.de/v2/
     curl -sS -o /dev/null -w '%{http_code}\n' https://registry-1.docker.io/v2/
     curl -sSI https://dl-cdn.alpinelinux.org/alpine/ | head -1
     git ls-remote https://gitlab.gwdg.de/min-favs/sharewise.git 2>&1 | head -3
@@ -64,10 +104,31 @@ These outputs establish the Debian release that the rehearsal container must mat
 
 The last line checks that the Docker daemon itself has egress to Docker Hub. The `curl` lines only test the shell's network path. If anything works only through an HTTP proxy, record the proxy host and port. The host's Git client, Docker daemon and Docker builds each need it configured.
 
+**Evidence (December 6, 2026).** Every check failed at name resolution: `curl` and `git` reported `Could not resolve host` for `gitlab.gwdg.de`, `registry-1.docker.io` and `dl-cdn.alpinelinux.org`. The Docker daemon's lookup of `registry-1.docker.io` timed out at the local `systemd-resolved` stub (`127.0.0.53`), which means no upstream DNS server answered. The registry check did not run, because the command still held the `<registry-host>` placeholder. The run does not yet show whether the VM has outbound HTTPS at all.
+
+**Diagnosis** separates DNS from routing. It shows which DNS server the VM uses and whether the gateway and a public address answer by IP. The last two lines resolve names over HTTPS (DoH) through `1.1.1.1` and so bypass the VM's DNS:
+
+```bash
+resolvectl status | head -40
+resolvectl query gitlab.gwdg.de
+ping -c 2 -W 2 192.168.180.1; ping -c 2 -W 2 1.1.1.1
+curl -sS -o /dev/null -w '%{http_code}\n' --connect-timeout 5 https://1.1.1.1/
+curl -sS -o /dev/null -w '%{http_code}\n' --connect-timeout 5 --doh-url https://1.1.1.1/dns-query https://gitlab.gwdg.de/
+curl -sS -o /dev/null -w '%{http_code}\n' --connect-timeout 5 --doh-url https://1.1.1.1/dns-query https://docker.gitlab.gwdg.de/v2/
+```
+
+**Evidence (December 6, 2026).** The VM has **direct outbound access**, and the gateway `192.168.180.1` and `1.1.1.1` answer ping. With names resolved over DoH, `https://1.1.1.1/` returns `301`, `https://gitlab.gwdg.de/` returns `302` and `https://docker.gitlab.gwdg.de/v2/` returns `401`, so the registry is reachable and only asks for authentication. No proxy is needed.
+
+**Name resolution is broken by `wg0`.** `systemd-resolved` lists `192.168.180.1` as the DNS server of `ens19`. It also lists `10.200.202.1` as the DNS server of `wg0`, with the routing domain `~.`. That domain sends **every** lookup to `10.200.202.1` through the tunnel, whose peer last answered six days ago (A.2). `resolvectl query gitlab.gwdg.de` therefore times out. `wg-quick` presumably applies this DNS setting from the tunnel's configuration, which the team does not own.
+
+- [x] Confirm that the gateway resolves names: `resolvectl query -i ens19 gitlab.gwdg.de` returns `134.76.8.53` through `ens19` in 7 ms, so only the `wg0` setting is at fault.
+- [ ] Report the `wg0` DNS setting to the course staff, and ask them to remove the `DNS` entry from the tunnel or to restore its peer. Until then the VM cannot resolve any name, so neither Git, Docker pulls nor `apt` updates work.
+- [ ] Rerun the A.3 checks once the staff have fixed the tunnel. The team does not work around the setting on the VM, not even temporarily, because the tunnel is course infrastructure.
+
 ### A.4 Hostname and browser access (D6, Q2)
 
-- [ ] Open the SOCKS proxy as described in the course's Chrome SOCKS guide, and record the command. A SOCKS proxy opened with `ssh -D` normally resolves hostnames on the jump host, so check what the jump host can resolve: on `ssh.inform.hs-hannover.de`, run `getent hosts <vm-hostname>` with the name from A.2.
-- [ ] Serve a temporary page on the VM, for example `sudo python3 -m http.server 80`, and stop it afterwards. In the proxied browser, try `http://<vm-address>/` and `http://<vm-hostname>/`. Record which works. If only the address works, record which browser you use; the hostname mapping then comes from a browser host-resolver rule or a local hosts entry (D6).
+- [ ] Open the SOCKS proxy with `ssh edudscloud_lab` alone, without an `edudscloud_hsh` session holding the same port, and point the browser at `localhost:1080` as in the course's Chrome SOCKS guide. With remote DNS, the proxy resolves hostnames at the lab hop, where the session opens no shell; the browser test below shows what resolves there.
+- [ ] Serve a temporary page on the VM, for example `sudo python3 -m http.server 80`, and stop it afterwards. In the proxied browser, try `http://192.168.180.2/` and `http://docker-01/`. Record which works. If only the address works, record which browser you use; the hostname mapping then comes from a browser host-resolver rule or a local hosts entry (D6).
 
 ### A.5 GitLab prerequisites
 
@@ -112,9 +173,10 @@ The last line checks that the Docker daemon itself has egress to Docker Hub. The
 **Maintainer:**
 
 - [ ] Create the **production** project access token, with the same scopes and an expiry covering the course. Enter it only at the bootstrap's interactive prompt on the VM.
-- [ ] Create personal VM accounts for the team members and install their public SSH keys (D2). Confirm that two members can log in independently before password authentication is disabled (C-06).
+- [ ] Extend the root volume into the volume group's unallocated 15 GB (Q6) with `sudo lvextend --resizefs -l +100%FREE ubuntu-vg/ubuntu-lv`, and check the result with `df -h /`.
+- [ ] Create personal VM accounts for the team members and install their public SSH keys (D2). Confirm that two members can log in independently with their keys (C-06).
 - [ ] Clone the repository at the rehearsed tooling revision and run `bootstrap-host.sh` with both stages, twice (C-01).
-- [ ] From another machine in the eduDScloud network, for example the gateway, check that only ports 22, 80 and 443 answer (`nc -zv <vm-address> 22 80 443 8080 5432`). Confirm that a password SSH login is rejected (C-04).
+- [ ] From another machine in the eduDScloud network, for example the gateway, check that only ports 22, 80 and 443 answer (`nc -zv <vm-address> 22 80 443 8080 5432`). (C-04).
 - [ ] Record the certificate fingerprint printed by the bootstrap, and trust the certificate in the proxied browser (D6).
 
 **Gate E:** C-01, C-04 and C-06 pass; the host configuration matches the rehearsed revision.
@@ -146,4 +208,4 @@ The rehearsal and the VM run the same tooling revision against the same releases
 | Auxiliary image build | Yes | Docker Hub or Alpine mirror egress from the VM, anonymous pull limits |
 | Stack start or smoke check | Yes | Ports already in use, VM resources, edits to `.env` or files under the deployment directory |
 | Browser access, TLS errors | Yes | Hostname mapping and SOCKS resolution (A.4), certificate trust, the configured `SHAREWISE_PUBLIC_HOST` |
-| SSH, firewall, accounts | Not rehearsed | The bootstrap OS stage and manual host changes |
+| SSH access, accounts | Not rehearsed | The bootstrap OS stage and manual host changes |
