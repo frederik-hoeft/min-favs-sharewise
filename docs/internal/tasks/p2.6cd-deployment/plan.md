@@ -178,7 +178,7 @@ Whether the tunnel stays down after a reboot is confirmed with `systemctl is-act
 
 ### A.6 Decisions and approval
 
-- [ ] Discuss Q1–Q9 of the specification with the team and record the answers. Decide whether Doco-CD gets a closer look (D10, Q4) given the A.3 egress results.
+- [ ] Discuss the open questions of the specification with the team and record the answers. Decided on December 6, 2026: Q4 (the script; Doco-CD optional later), Q5 (no CI publication of auxiliary images) and Q7 (the shared `student` account). Q1 and Q9 remain open.
 - [ ] Review the revised specification; once its decisions reflect the recorded facts, approve it.
 
 **Gate A:** Facts recorded, contradictions resolved in the specification, specification approved and pushed.
@@ -212,7 +212,7 @@ Whether the tunnel stays down after a reboot is confirmed with `systemctl is-act
 
 - [ ] Create the **production** project access token, with the same scopes and an expiry covering the course. Enter it only at the bootstrap's interactive prompt on the VM.
 - [ ] Extend the root volume into the volume group's unallocated 15 GB (Q6) with `sudo lvextend --resizefs -l +100%FREE ubuntu-vg/ubuntu-lv`, and check the result with `df -h /`.
-- [ ] Create personal VM accounts for the team members and install their public SSH keys (D2). Confirm that two members can log in independently with their keys (C-06).
+- [ ] Confirm that two team members can log in independently, each from their own machine through their own HsH account (C-06).
 - [ ] Clone the repository at the rehearsed tooling revision and run `bootstrap-host.sh` with both stages, twice (C-01).
 - [ ] From another machine in the eduDScloud network, for example the gateway, check that only ports 22, 80 and 443 answer (`nc -zv <vm-address> 22 80 443 8080 5432`). (C-04).
 - [ ] Record the certificate fingerprint printed by the bootstrap, and trust the certificate in the proxied browser (D6).
@@ -225,7 +225,6 @@ Whether the tunnel stays down after a reboot is confirmed with `systemctl is-act
 - [ ] Run the upgrade, automatic rollback, manual rollback and restore scenarios with the same releases as in Phase D (D-01 to D-04).
 - [ ] Register and log in with a team acceptance account in the browser (D-05).
 - [ ] Inspect the repository, `.env`, script output and deployment log for secrets (C-05).
-- [ ] Record the Doco-CD evaluation result (D10).
 - [ ] After merge, deploy the first stable `main` release to confirm the production path.
 
 **Gate F:** All C and D cases pass on the VM, or a deviation is recorded and accepted.
