@@ -75,6 +75,19 @@ render_configuration() {
         -e "s|@ORIGIN@|$origin|" "$deploy_dir/host/production.env.template"
 }
 
+# Prints the keys whose settings differ between two environment files. Plain awk,
+# because diff's output format differs between GNU and BusyBox.
+changed_keys() {
+    awk -F= '
+        /^#/ || !NF { next }
+        FILENAME == ARGV[1] { old[$1] = $0; next }
+        { new[$1] = $0 }
+        END {
+            for (key in old) if (!(key in new) || old[key] != new[key]) print key
+            for (key in new) if (!(key in old)) print key
+        }' "$1" "$2" | sort
+}
+
 # A changed hostname, project or key ID would strand the certificate, issuers or volumes.
 install_configuration() {
     local rendered key
@@ -91,11 +104,12 @@ install_configuration() {
         printf 'Keeping identical host configuration.\n'
         return
     fi
-    printf 'Error: the existing host configuration %s differs in:\n' "$config_file" >&2
-    while IFS= read -r key; do
-        printf '  %s\n' "$key" >&2
-    done < <(diff <(grep -v '^#' "$config_file" 2>/dev/null) <(grep -v '^#' "$rendered") |
-        sed -n 's/^[<>] \([A-Z_]*\)=.*/\1/p' | sort -u)
+    if [[ -f "$config_file" && ! -L "$config_file" ]]; then
+        printf 'Error: the existing host configuration %s differs in:\n' "$config_file" >&2
+        changed_keys "$config_file" "$rendered" | sed 's/^/  /' >&2
+    else
+        printf 'Error: the existing host configuration %s is not a regular file.\n' "$config_file" >&2
+    fi
     rm -f "$rendered"
     fail 'refusing to change it; changing these values needs a manual migration (deploy/host/README.md)'
 }
