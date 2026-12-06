@@ -1,6 +1,6 @@
 # P2.6c/d: Deployment host and scripted deployment implementation plan
 
-**Status:** Phases B to D detailed for approval; Phase A is complete. The [specification](specification.md) was approved on December 6, 2026. Phases E to G stay as maintainer and documentation steps; they are refined only when the rehearsal or the VM gives reason to. **Scope:** [P2.6c and P2.6d](../backlog.md#p26---production-packaging-deployment-and-cicd). **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md).
+**Status:** Approved by the maintainer on December 6, 2026, with Phases B to D detailed; Phase A is complete. The [specification](specification.md) was approved on December 6, 2026. Phases E to G stay as maintainer and documentation steps; they are refined only when the rehearsal or the VM gives reason to. **Scope:** [P2.6c and P2.6d](../backlog.md#p26---production-packaging-deployment-and-cicd). **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md).
 
 ## Working conventions
 
@@ -14,7 +14,7 @@ Some results contradict a specification decision, for example no egress to GitLa
 
 - [x] **Agent:** merge `main` (`27aa1a38`) into `task/p2.6cd-deployment` and push (December 6, 2026). Revise the draft specification against current `main` and add the local rehearsal (D12).
 - [x] **Maintainer:** complete Phase A, then review and approve the specification. Commit and push the approved specification (approved December 6, 2026).
-- [ ] **Agent:** detail Phases B–D after specification approval; **Maintainer:** approve this plan, then commit and push it before dependent implementation.
+- [x] **Agent:** detail Phases B–D after specification approval; **Maintainer:** approve this plan, then commit and push it before dependent implementation (approved December 6, 2026).
 
 Phases B and C build the tooling, and Phase D rehearses it locally. Only then does Phase E touch the VM. Each phase ends with a human-reviewed gate. The VM phases deliberately follow a successful rehearsal of the same tooling revision, so that a VM failure can be localized (see [localizing VM failures](#localizing-vm-failures-with-the-rehearsal)).
 
