@@ -8,6 +8,7 @@ import static de.hsh.favs.sharewise.finance.internal.expense.ExpenseTestValues.s
 import static de.hsh.favs.sharewise.finance.internal.expense.ExpenseTestValues.version;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import de.hsh.favs.sharewise.finance.internal.accounting.Allocation;
 import de.hsh.favs.sharewise.finance.internal.accounting.ExpenseAmount;
 import de.hsh.favs.sharewise.finance.internal.actor.FinancialActor;
 import de.hsh.favs.sharewise.finance.internal.actor.MembershipState;
@@ -17,7 +18,11 @@ import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
 import de.hsh.favs.sharewise.finance.internal.history.ChangeKind;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
 import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
+import de.hsh.favs.sharewise.finance.internal.mutation.CommittedMutation;
+import de.hsh.favs.sharewise.finance.internal.mutation.MonetaryFailure;
+import de.hsh.favs.sharewise.finance.internal.mutation.MonetaryMutationProtocol;
 import de.hsh.favs.sharewise.finance.internal.testing.RecordingFinanceStores;
+import de.hsh.favs.sharewise.finance.internal.testing.TestCaller;
 import de.hsh.favs.sharewise.groups.GroupAuthorizationFailure;
 import de.hsh.favs.sharewise.groups.GroupRole;
 import de.hsh.favs.sharewise.shared.result.Result;
@@ -26,6 +31,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -59,8 +65,8 @@ class ExpenseCorrectionAndRemovalServiceTests {
             List.of(share(C, 334), share(A, 333), share(B, 333)));
     private static final int SEEDED_VERSIONS = 4;
     private static final List<String> EXPENSE_READ =
-            List.of("begin", "groups.lockExisting", "actors.find", "history.latestExpenseVersion");
-    private static final List<String> PARTICIPANTS_CHECKED = List.of("begin", "groups.lockExisting", "actors.find",
+            List.of("begin", "groups.lockExisting", "actors.findStates", "history.latestExpenseVersion");
+    private static final List<String> PARTICIPANTS_CHECKED = List.of("begin", "groups.lockExisting", "actors.findStates",
             "history.latestExpenseVersion", "actors.findStates");
 
     private final RecordingFinanceStores stores = new RecordingFinanceStores();
@@ -84,18 +90,27 @@ class ExpenseCorrectionAndRemovalServiceTests {
 
     @Test
     void anEquivalentCorrectionKeepsTheStoredSharesAndAnInactiveFormerParticipant() {
-        CommittedExpense committed = success(correct(PAYER, KEY, LATEST,
+        CommittedMutation committed = success(correct(PAYER, KEY, LATEST,
                 equal("Dinner", "Friday", 1000, List.of(C, B, A))));
 
-        assertEquals(new CommittedExpense(GROUP, KEY, HEAD.next()), committed);
-        // Every participant stays, so no actor is read.
-        assertEquals(List.of("begin", "groups.lockExisting", "actors.find", "history.latestExpenseVersion",
+        assertEquals(new CommittedMutation(GROUP, KEY, HEAD.next()), committed);
+        // Every participant stays, so only the caller is read.
+        assertEquals(List.of("begin", "groups.lockExisting", "actors.findStates", "history.latestExpenseVersion",
                 "groups.advanceRevision", "history.append", "COMMIT"), stores.journal());
         assertEquals(new ExpenseVersion(GROUP, KEY, HEAD.next(), PAYER, "Dinner", "Friday", new ExpenseAmount(1000),
                 SplitStrategy.EQUAL, false, CURRENT.shares()), stores.versions().getLast());
         assertEquals(new RecordingFinanceStores.ChangeRecord(GROUP, HEAD.next(), ChangeKind.UPDATE, PAYER, KEY),
                 stores.changeRecords().getLast());
         assertEquals(HEAD.next(), stores.root(GROUP).orElseThrow().currentRevision());
+    }
+
+    @Test
+    void addingTheAlreadyActivePayerDoesNotReadTheirStateAgain() {
+        success(correct(PAYER, KEY, LATEST, equal(1000, List.of(A, B, PAYER))));
+        assertEquals(List.of("begin", "groups.lockExisting", "actors.findStates", "history.latestExpenseVersion",
+                "groups.advanceRevision", "history.append", "COMMIT"), stores.journal());
+        assertEquals(Set.of(A, B, PAYER), Set.copyOf(stores.versions().getLast().shares().stream()
+                .map(Allocation::participantId).toList()));
     }
 
     @Test
@@ -107,11 +122,11 @@ class ExpenseCorrectionAndRemovalServiceTests {
 
     @Test
     void formerParticipantsOfTheLatestVersionMayStayButEveryOtherParticipantMustBeActive() {
-        assertRejected(new ExpenseFailure.ActorInactive(), PARTICIPANTS_CHECKED,
+        assertRejected(new MonetaryFailure.ActorInactive(), PARTICIPANTS_CHECKED,
                 correct(PAYER, KEY, LATEST, equal(1000, List.of(A, E))));
-        assertRejected(new ExpenseFailure.ActorNotReady(), PARTICIPANTS_CHECKED,
+        assertRejected(new MonetaryFailure.ActorNotReady(), PARTICIPANTS_CHECKED,
                 correct(PAYER, KEY, LATEST, equal(1000, List.of(A, UNKNOWN))));
-        assertRejected(new ExpenseFailure.ActorNotReady(), PARTICIPANTS_CHECKED,
+        assertRejected(new MonetaryFailure.ActorNotReady(), PARTICIPANTS_CHECKED,
                 correct(PAYER, KEY, LATEST, equal(1000, List.of(E, UNKNOWN))));
 
         // C stays with a changed share, the active D is introduced, A and B are dropped.
@@ -122,24 +137,24 @@ class ExpenseCorrectionAndRemovalServiceTests {
     @Test
     void aRemovedOrUnknownExpenseIsNotFoundWhateverTheExpectedRevision() {
         for (FinancialRevision expected : List.of(new FinancialRevision(4), new FinancialRevision(5))) {
-            assertRejected(new ExpenseFailure.ExpenseNotFound(), EXPENSE_READ,
+            assertRejected(new MonetaryFailure.ExpenseNotFound(), EXPENSE_READ,
                     correct(PAYER, REMOVED_KEY, expected, equal(7, List.of(A))));
-            assertRejected(new ExpenseFailure.ExpenseNotFound(), EXPENSE_READ, remove(PAYER, REMOVED_KEY, expected));
+            assertRejected(new MonetaryFailure.ExpenseNotFound(), EXPENSE_READ, remove(PAYER, REMOVED_KEY, expected));
         }
         UUID unknown = UUID.fromString("30000000-0000-7000-8000-0000000000ff");
-        assertRejected(new ExpenseFailure.ExpenseNotFound(), EXPENSE_READ,
+        assertRejected(new MonetaryFailure.ExpenseNotFound(), EXPENSE_READ,
                 correct(PAYER, unknown, LATEST, equal(7, List.of(A))));
-        assertRejected(new ExpenseFailure.ExpenseNotFound(), EXPENSE_READ, remove(PAYER, unknown, LATEST));
+        assertRejected(new MonetaryFailure.ExpenseNotFound(), EXPENSE_READ, remove(PAYER, unknown, LATEST));
     }
 
     @Test
     void aCallerWhoDidNotPayIsRejectedBeforeTheRevisionIsCompared() {
         FinancialRevision stale = new FinancialRevision(2);
-        assertRejected(new ExpenseFailure.PayerRequired(), EXPENSE_READ,
+        assertRejected(new MonetaryFailure.PayerRequired(), EXPENSE_READ,
                 correct(OTHER, KEY, stale, equal(1000, List.of(A))));
-        assertRejected(new ExpenseFailure.PayerRequired(), EXPENSE_READ, remove(OTHER, KEY, stale));
+        assertRejected(new MonetaryFailure.PayerRequired(), EXPENSE_READ, remove(OTHER, KEY, stale));
         TestCaller administrator = new TestCaller(Optional.of(OTHER), Map.of(GROUP, GroupRole.ADMIN));
-        assertRejected(new ExpenseFailure.PayerRequired(), EXPENSE_READ,
+        assertRejected(new MonetaryFailure.PayerRequired(), EXPENSE_READ,
                 remove(administrator, KEY, LATEST));
     }
 
@@ -147,25 +162,25 @@ class ExpenseCorrectionAndRemovalServiceTests {
     void onlyTheLatestRevisionOfTheExpenseIsExpectedNotTheGroupHead() {
         for (long expected : List.of(2L, 4L, HEAD.value(), HEAD.value() + 1)) {
             FinancialRevision revision = new FinancialRevision(expected);
-            assertRejected(new ExpenseFailure.VersionConflict(), EXPENSE_READ,
+            assertRejected(new MonetaryFailure.ExpenseVersionConflict(), EXPENSE_READ,
                     correct(PAYER, KEY, revision, equal(1000, List.of(A))));
-            assertRejected(new ExpenseFailure.VersionConflict(), EXPENSE_READ, remove(PAYER, KEY, revision));
+            assertRejected(new MonetaryFailure.ExpenseVersionConflict(), EXPENSE_READ, remove(PAYER, KEY, revision));
         }
     }
 
     @Test
     void groupAndCallerStateArePrecedingTheExpenseChecks() {
         stores.seedActor(new FinancialActor(GROUP, PAYER, MembershipState.REMOVED, 3));
-        List<String> callerChecked = List.of("begin", "groups.lockExisting", "actors.find");
-        assertRejected(new ExpenseFailure.ActorInactive(), callerChecked,
+        List<String> callerChecked = List.of("begin", "groups.lockExisting", "actors.findStates");
+        assertRejected(new MonetaryFailure.ActorInactive(), callerChecked,
                 correct(PAYER, REMOVED_KEY, new FinancialRevision(1), equal(1000, List.of(UNKNOWN))));
-        assertRejected(new ExpenseFailure.ActorInactive(), callerChecked,
+        assertRejected(new MonetaryFailure.ActorInactive(), callerChecked,
                 remove(PAYER, REMOVED_KEY, new FinancialRevision(1)));
 
         stores.seedRoot(new FinancialGroup(GROUP, FinancialGroupState.CLOSED, HEAD));
-        assertRejected(new ExpenseFailure.GroupNotOpen(), List.of("begin", "groups.lockExisting"),
+        assertRejected(new MonetaryFailure.GroupNotOpen(), List.of("begin", "groups.lockExisting"),
                 correct(PAYER, KEY, LATEST, equal(1000, List.of(A))));
-        assertRejected(new ExpenseFailure.GroupNotOpen(), List.of("begin", "groups.lockExisting"),
+        assertRejected(new MonetaryFailure.GroupNotOpen(), List.of("begin", "groups.lockExisting"),
                 remove(PAYER, KEY, LATEST));
     }
 
@@ -180,17 +195,17 @@ class ExpenseCorrectionAndRemovalServiceTests {
                 fieldErrors(correction(TestCaller.member(PAYER, GROUP), KEY, invalid, input)));
         assertEquals(List.of("expectedRevision:invalid"),
                 fieldErrors(removal(TestCaller.member(PAYER, GROUP), KEY, invalid)));
-        assertEquals(Result.err(new ExpenseFailure.NotAdmitted(new GroupAuthorizationFailure.AttestationRequired(
+        assertEquals(Result.err(new MonetaryFailure.NotAdmitted(new GroupAuthorizationFailure.AttestationRequired(
                 TestCaller.requirement(GROUP)))), removal(TestCaller.withoutEvidence(PAYER), KEY, invalid));
         assertEquals(List.of(), stores.journal());
     }
 
     @Test
     void removalAppendsACompleteDeletedCopyWithoutCheckingParticipantsAndIsFinal() {
-        CommittedExpense committed = success(remove(PAYER, KEY, LATEST));
+        CommittedMutation committed = success(remove(PAYER, KEY, LATEST));
 
-        assertEquals(new CommittedExpense(GROUP, KEY, HEAD.next()), committed);
-        assertEquals(List.of("begin", "groups.lockExisting", "actors.find", "history.latestExpenseVersion",
+        assertEquals(new CommittedMutation(GROUP, KEY, HEAD.next()), committed);
+        assertEquals(List.of("begin", "groups.lockExisting", "actors.findStates", "history.latestExpenseVersion",
                 "groups.advanceRevision", "history.append", "COMMIT"), stores.journal());
         assertEquals(CURRENT.tombstoneAt(HEAD.next()), stores.versions().getLast());
         assertEquals(new RecordingFinanceStores.ChangeRecord(GROUP, HEAD.next(), ChangeKind.DELETE, PAYER, KEY),
@@ -199,44 +214,44 @@ class ExpenseCorrectionAndRemovalServiceTests {
         stores.resetJournal();
         FinancialRevision head = stores.root(GROUP).orElseThrow().currentRevision();
         for (FinancialRevision expected : List.of(LATEST, head)) {
-            assertEquals(Result.err(new ExpenseFailure.ExpenseNotFound()), remove(PAYER, KEY, expected));
-            assertEquals(Result.err(new ExpenseFailure.ExpenseNotFound()),
+            assertEquals(Result.err(new MonetaryFailure.ExpenseNotFound()), remove(PAYER, KEY, expected));
+            assertEquals(Result.err(new MonetaryFailure.ExpenseNotFound()),
                     correct(PAYER, KEY, expected, equal(1000, List.of(A))));
         }
         assertEquals(head, stores.root(GROUP).orElseThrow().currentRevision());
     }
 
-    private Result<CommittedExpense, ExpenseFailure> correct(UUID caller, UUID key, FinancialRevision expected,
+    private Result<CommittedMutation, MonetaryFailure> correct(UUID caller, UUID key, FinancialRevision expected,
             ExpenseInput input) {
         return correction(TestCaller.member(caller, GROUP), key, Result.ok(expected), input);
     }
 
-    private Result<CommittedExpense, ExpenseFailure> remove(UUID caller, UUID key, FinancialRevision expected) {
+    private Result<CommittedMutation, MonetaryFailure> remove(UUID caller, UUID key, FinancialRevision expected) {
         return remove(TestCaller.member(caller, GROUP), key, expected);
     }
 
-    private Result<CommittedExpense, ExpenseFailure> remove(TestCaller caller, UUID key, FinancialRevision expected) {
+    private Result<CommittedMutation, MonetaryFailure> remove(TestCaller caller, UUID key, FinancialRevision expected) {
         return removal(caller, key, Result.ok(expected));
     }
 
-    private Result<CommittedExpense, ExpenseFailure> correction(TestCaller caller, UUID key,
+    private Result<CommittedMutation, MonetaryFailure> correction(TestCaller caller, UUID key,
             Result<FinancialRevision, ValidationError> expected, ExpenseInput input) {
-        return new ExpenseCorrectionService(protocol(caller))
+        return new ExpenseCorrectionService(protocol(caller), new ExpenseMutationRules(stores.actors(), stores.history()))
                 .correct(new CorrectExpenseCommand(GROUP, key, expected, input));
     }
 
-    private Result<CommittedExpense, ExpenseFailure> removal(TestCaller caller, UUID key,
+    private Result<CommittedMutation, MonetaryFailure> removal(TestCaller caller, UUID key,
             Result<FinancialRevision, ValidationError> expected) {
-        return new ExpenseRemovalService(protocol(caller)).remove(new RemoveExpenseCommand(GROUP, key, expected));
+        return new ExpenseRemovalService(protocol(caller), new ExpenseMutationRules(stores.actors(), stores.history())).remove(new RemoveExpenseCommand(GROUP, key, expected));
     }
 
-    private ExpenseMutationProtocol protocol(TestCaller caller) {
-        return new ExpenseMutationProtocol(caller.identity(), caller.authorization(), stores.transactions(),
-                stores.groups(), stores.actors(), stores.history());
+    private MonetaryMutationProtocol protocol(TestCaller caller) {
+        return new MonetaryMutationProtocol(caller.identity(), caller.authorization(), stores.transactions(),
+                stores.groups(), stores.history());
     }
 
-    private void assertRejected(ExpenseFailure expected, List<String> checks,
-            Result<CommittedExpense, ExpenseFailure> result) {
+    private void assertRejected(MonetaryFailure expected, List<String> checks,
+            Result<CommittedMutation, MonetaryFailure> result) {
         assertEquals(Result.err(expected), result);
         List<String> journal = new ArrayList<>(checks);
         journal.add("ROLLBACK");

@@ -3,9 +3,6 @@ package de.hsh.favs.sharewise.finance.internal.history;
 import de.hsh.favs.sharewise.finance.internal.accounting.Allocation;
 import de.hsh.favs.sharewise.finance.internal.accounting.ExpenseAmount;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
-import de.hsh.favs.sharewise.shared.infra.identifiers.UuidComparators;
-import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -26,9 +23,6 @@ public record ExpenseVersion(UUID groupId, UUID key, FinancialRevision revision,
         String description, ExpenseAmount total, SplitStrategy splitStrategy, boolean deleted,
         List<Allocation> shares) {
 
-    private static final Comparator<Allocation> BY_PARTICIPANT =
-            Comparator.comparing(Allocation::participantId, UuidComparators.CANONICAL);
-
     public ExpenseVersion {
         Objects.requireNonNull(groupId, "groupId");
         Objects.requireNonNull(key, "key");
@@ -40,7 +34,7 @@ public record ExpenseVersion(UUID groupId, UUID key, FinancialRevision revision,
         if (total.value() == 0) {
             throw new IllegalArgumentException("Expense total must be positive");
         }
-        shares = canonicalShares(shares, total);
+        shares = Allocation.canonicalShares(shares, total);
     }
 
     /**
@@ -57,29 +51,5 @@ public record ExpenseVersion(UUID groupId, UUID key, FinancialRevision revision,
         }
         return new ExpenseVersion(groupId, key, deletionRevision, payerId, name, description, total, splitStrategy,
                 true, shares);
-    }
-
-    private static List<Allocation> canonicalShares(List<Allocation> shares, ExpenseAmount total) {
-        Objects.requireNonNull(shares, "shares");
-        if (shares.isEmpty()) {
-            throw new IllegalArgumentException("Expense version needs at least one share");
-        }
-        List<Allocation> sorted = new ArrayList<>(shares.size());
-        for (Allocation share : shares) {
-            sorted.add(Objects.requireNonNull(share, "share"));
-        }
-        sorted.sort(BY_PARTICIPANT);
-        long sum = 0;
-        for (int index = 0; index < sorted.size(); index++) {
-            Allocation share = sorted.get(index);
-            if (index > 0 && sorted.get(index - 1).participantId().equals(share.participantId())) {
-                throw new IllegalArgumentException("Duplicate expense participant: " + share.participantId());
-            }
-            sum += share.amount().value();
-        }
-        if (sum != total.value()) {
-            throw new IllegalArgumentException("Expense shares sum to " + sum + " instead of " + total.value());
-        }
-        return List.copyOf(sorted);
     }
 }

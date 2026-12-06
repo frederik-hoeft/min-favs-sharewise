@@ -5,6 +5,7 @@ import static de.hsh.favs.sharewise.finance.internal.persistence.generated.table
 import static de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.ChangeRecords.CHANGE_RECORDS;
 import static de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Expenses.EXPENSES;
 import static de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Groups.GROUPS;
+import static de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Settlements.SETTLEMENTS;
 
 import de.hsh.favs.sharewise.finance.internal.accounting.Allocation;
 import de.hsh.favs.sharewise.finance.internal.accounting.ExpenseAmount;
@@ -16,6 +17,9 @@ import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
 import de.hsh.favs.sharewise.finance.internal.history.ChangeKind;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseChange;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
+import de.hsh.favs.sharewise.finance.internal.history.SettlementChange;
+import de.hsh.favs.sharewise.finance.internal.history.SettlementVersion;
+import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.SettlementsRecord;
 import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.ChangeSubject;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.GroupState;
@@ -56,11 +60,11 @@ public final class FinanceTestFixture {
 
     /** All committed Finance roots, actors and history rows, ordered by key, for whole-state comparisons. */
     public record CommittedState(List<GroupsRecord> roots, List<ActorsRecord> actors, List<ExpensesRecord> expenses,
-            List<AllocationsRecord> allocations, List<ChangeRecordsRecord> changeRecords) {
+            List<AllocationsRecord> allocations, List<SettlementsRecord> settlements, List<ChangeRecordsRecord> changeRecords) {
 
         /** The state of a database in which nothing Finance-owned was committed. */
         public static CommittedState empty() {
-            return new CommittedState(List.of(), List.of(), List.of(), List.of(), List.of());
+            return new CommittedState(List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
         }
     }
 
@@ -125,6 +129,17 @@ public final class FinanceTestFixture {
 
     /** Seeds an expense version on the given connection; see {@link #seedExpense(IntegrationTestContext, ExpenseVersion, ChangeKind)}. */
     public static void seedExpense(Connection connection, ExpenseVersion version, ChangeKind kind) {
+        seedExpense(connection, version, kind, version.payerId(), SEEDED_AT);
+    }
+
+    /**
+     * Seeds an expense version on the given connection with a journal entry recorded for the given
+     * actor at the given time, for provenance that differs from the payer or between versions.
+     */
+    public static void seedExpense(Connection connection, ExpenseVersion version, ChangeKind kind, UUID actorId,
+            OffsetDateTime recordedAt) {
+        Objects.requireNonNull(actorId, "actorId");
+        Objects.requireNonNull(recordedAt, "recordedAt");
         ExpenseChange change = new ExpenseChange(version, kind);
         long revision = version.revision().value();
         DSLContext db = db(connection);
@@ -152,10 +167,79 @@ public final class FinanceTestFixture {
                 .set(CHANGE_RECORDS.REVISION, revision)
                 .set(CHANGE_RECORDS.SUBJECT, ChangeSubject.expense)
                 .set(CHANGE_RECORDS.KIND, toDatabase(change.kind()))
-                .set(CHANGE_RECORDS.ACTOR_ID, version.payerId())
+                .set(CHANGE_RECORDS.ACTOR_ID, actorId)
                 .set(CHANGE_RECORDS.EXPENSE_KEY, version.key())
-                .set(CHANGE_RECORDS.CREATED_AT, SEEDED_AT)
+                .set(CHANGE_RECORDS.CREATED_AT, recordedAt)
                 .execute();
+    }
+
+    /**
+     * Seeds a lifecycle journal entry on the given connection. The root is not changed: seed it at a
+     * revision of at least the entry's and with the state the journal implies, and seed the actor first.
+     */
+    public static void seedTransition(Connection connection, UUID groupId, long revision, UUID actorId,
+            FinancialGroupState newState, OffsetDateTime recordedAt) {
+        db(connection).insertInto(CHANGE_RECORDS)
+                .set(CHANGE_RECORDS.GROUP_ID, Objects.requireNonNull(groupId, "groupId"))
+                .set(CHANGE_RECORDS.REVISION, revision)
+                .set(CHANGE_RECORDS.SUBJECT, ChangeSubject.group)
+                .set(CHANGE_RECORDS.KIND,
+                        de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.ChangeKind.update)
+                .set(CHANGE_RECORDS.ACTOR_ID, Objects.requireNonNull(actorId, "actorId"))
+                .set(CHANGE_RECORDS.NEW_STATE, toDatabase(newState))
+                .set(CHANGE_RECORDS.CREATED_AT, Objects.requireNonNull(recordedAt, "recordedAt"))
+                .execute();
+    }
+
+    /** Seeds a committed Settlement with its journal entry; see the {@code Connection} variant. */
+    public static void seedSettlement(IntegrationTestContext fixture, UUID groupId, long revision, UUID sender,
+            UUID recipient) throws SQLException {
+        Objects.requireNonNull(fixture, "fixture");
+        IntegrationTestContext.seedCommitted(fixture.database(),
+                connection -> seedSettlement(connection, groupId, revision, sender, recipient));
+    }
+
+    /** Seeds a five-cent creation with a fresh key; the root and actors must be seeded already. */
+    public static void seedSettlement(Connection connection, UUID groupId, long revision, UUID sender,
+            UUID recipient) {
+        seedSettlement(connection, new SettlementVersion(groupId, UUID.randomUUID(), new FinancialRevision(revision),
+                sender, recipient, new ExpenseAmount(5), false), ChangeKind.CREATE, sender, SEEDED_AT);
+    }
+
+    /** Seeds an exact Settlement version and provenance without advancing the root. */
+    public static void seedSettlement(Connection connection, SettlementVersion version, ChangeKind kind, UUID author,
+            OffsetDateTime recordedAt) {
+        SettlementChange change = new SettlementChange(version, kind);
+        DSLContext db = db(connection);
+        db.insertInto(SETTLEMENTS)
+                .set(SETTLEMENTS.GROUP_ID, version.groupId())
+                .set(SETTLEMENTS.KEY, version.key())
+                .set(SETTLEMENTS.REVISION, version.revision().value())
+                .set(SETTLEMENTS.SENDER_ID, version.senderId())
+                .set(SETTLEMENTS.RECIPIENT_ID, version.recipientId())
+                .set(SETTLEMENTS.AMOUNT_MINOR, (long) version.amount().value())
+                .set(SETTLEMENTS.DELETED, version.deleted())
+                .execute();
+        db.insertInto(CHANGE_RECORDS)
+                .set(CHANGE_RECORDS.GROUP_ID, version.groupId())
+                .set(CHANGE_RECORDS.REVISION, version.revision().value())
+                .set(CHANGE_RECORDS.SUBJECT, ChangeSubject.settlement)
+                .set(CHANGE_RECORDS.KIND, toDatabase(change.kind()))
+                .set(CHANGE_RECORDS.ACTOR_ID, author)
+                .set(CHANGE_RECORDS.SETTLEMENT_KEY, version.key())
+                .set(CHANGE_RECORDS.CREATED_AT, recordedAt)
+                .execute();
+    }
+
+    public static List<SettlementVersion> settlementVersions(IntegrationTestContext fixture, UUID groupId)
+            throws SQLException {
+        try (Connection connection = fixture.connectAsApplication()) {
+            return db(connection).selectFrom(SETTLEMENTS).where(SETTLEMENTS.GROUP_ID.eq(groupId))
+                    .orderBy(SETTLEMENTS.KEY, SETTLEMENTS.REVISION)
+                    .fetch(row -> new SettlementVersion(row.getGroupId(), row.getKey(),
+                            new FinancialRevision(row.getRevision()), row.getSenderId(), row.getRecipientId(),
+                            ExpenseAmount.fromStored(row.getAmountMinor()), row.getDeleted()));
+        }
     }
 
     /** The group's committed expense versions with their shares, ordered by key and revision. */
@@ -224,6 +308,7 @@ public final class FinanceTestFixture {
                     db.selectFrom(EXPENSES).orderBy(EXPENSES.GROUP_ID, EXPENSES.KEY, EXPENSES.REVISION).fetch(),
                     db.selectFrom(ALLOCATIONS).orderBy(ALLOCATIONS.GROUP_ID, ALLOCATIONS.EXPENSE_KEY,
                             ALLOCATIONS.EXPENSE_REVISION, ALLOCATIONS.PARTICIPANT_ID).fetch(),
+                    db.selectFrom(SETTLEMENTS).orderBy(SETTLEMENTS.GROUP_ID, SETTLEMENTS.KEY, SETTLEMENTS.REVISION).fetch(),
                     db.selectFrom(CHANGE_RECORDS).orderBy(CHANGE_RECORDS.GROUP_ID, CHANGE_RECORDS.REVISION).fetch());
         }
     }

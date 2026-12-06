@@ -206,7 +206,7 @@ export class FinanceFixture {
         }
         if (resource === 'transitions' && method === 'POST' && !key) {
             this.requireActive(group, this.callerId);
-            if (!this.administrator) return reject(403, 'admin_required');
+            if (!this.administrator) return reject(403, 'finance_administrator_required');
             const input = object(body);
             const target = input.newState;
             if (target !== 'open' && target !== 'closed' && target !== 'archived') return invalid();

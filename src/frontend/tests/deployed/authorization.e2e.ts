@@ -1,8 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createIdentityRuntime, type IdentityRuntime } from '@/core/identity';
-import { type ApiClient } from '@/lib/api';
-import { ControlledLocks, deferred } from '../identity/support.ts';
+import { deferred } from '../identity/support.ts';
+import { DeployedAccount } from './account-fixture.ts';
 import { DeployedHttpsTransport, type Trace } from './https-transport.ts';
 
 const ROOT = '/smoke/v1';
@@ -10,34 +9,14 @@ const GROUPS = '/groups/v1';
 const ISSUANCE = '/api/groups/v1/domain-principal/attestations';
 const PRIMARY = '/api/iam/v1/auth/refresh';
 
-class Fixture {
-    readonly transport = new DeployedHttpsTransport();
-    readonly credentials = { email: `authorization-${randomUUID()}@example.invalid`, password: randomUUID() + randomUUID() };
-    readonly runtime: IdentityRuntime;
-    readonly api: ApiClient;
-    private offset: number = 0;
+class Fixture extends DeployedAccount {
     x!: string;
     y!: string;
-    constructor(options: { credentialCapacity?: number; requirementBucketCapacity?: number } = {}) {
-        const locks = new ControlledLocks();
-        this.runtime = createIdentityRuntime({ origin: this.transport.origin, fetchImpl: this.transport.fetch,
-            locks: () => locks.manager, channel: () => undefined, attestationCaches: { now: () => Date.now() + this.offset, ...options } });
-        this.api = this.runtime.api;
-    }
     async setup(): Promise<void> {
-        await this.runtime.auth.register({ ...this.credentials, displayName: "Authorization smoke" });
-        await this.api.post<void>(`${ROOT}/seed-user`, undefined, { expectedStatus: 204 });
+        await this.register();
         this.x = (await this.api.post<{ id: string }>(`${GROUPS}/groups`, { name: 'Authorization X' }, { expectedStatus: 201 })).id;
         this.y = (await this.api.post<{ id: string }>(`${GROUPS}/groups`, { name: 'Authorization Y' }, { expectedStatus: 201 })).id;
         this.transport.traces.length = 0;
-    }
-    get traces(): Trace[] { return this.transport.traces; }
-    async step(action: () => Promise<unknown>, statuses: readonly number[]): Promise<Trace[]> {
-        const from = this.traces.length;
-        await action();
-        const trace = this.traces.slice(from);
-        expect(trace.map(item => item.status)).toEqual(statuses);
-        return trace;
     }
     /** Advance only the client clock until a real issuance response is received. */
     async withExpiredAttestations<T>(action: () => Promise<T>): Promise<T> {
@@ -61,10 +40,7 @@ class Fixture {
     path(group = this.x): string { return `${ROOT}/path/${group}`; }
     read(group = this.x): Promise<unknown> { return this.api.get(this.path(group)); }
     mutate(group = this.x): Promise<unknown> { return this.api.post(this.path(group), {}); }
-    async dispose(): Promise<void> {
-        try { if (this.runtime.session.getSnapshot().status === 'authenticated') await this.runtime.auth.logout(); }
-        finally { this.runtime.dispose(); }
-    }
+
 }
 
 const fixtures: Fixture[] = [];

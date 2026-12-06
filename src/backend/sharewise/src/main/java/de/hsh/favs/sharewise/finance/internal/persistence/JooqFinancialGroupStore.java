@@ -75,20 +75,31 @@ class JooqFinancialGroupStore implements FinancialGroupStore {
         FinancialRevision next = locked.currentRevision().next();
         return db.update(GROUPS).set(GROUPS.CURRENT_REVISION, next.value())
                 .where(GROUPS.ID.eq(locked.id())
-                        .and(GROUPS.STATE.eq(databaseState(locked.state())))
+                        .and(GROUPS.STATE.eq(PersistedStates.databaseState(locked.state())))
                         .and(GROUPS.CURRENT_REVISION.eq(locked.currentRevision().value())))
                 .returningResult(GROUPS.ID, GROUPS.STATE, GROUPS.CURRENT_REVISION)
                 .fetchOptional(JooqFinancialGroupStore::snapshot)
                 .orElseThrow(() -> new IllegalStateException("Finance group no longer matches locked snapshot: " + locked));
     }
 
-    private static GroupState databaseState(FinancialGroupState state) {
-        return switch (state) {
-            case PROVISIONING -> GroupState.provisioning;
-            case OPEN -> GroupState.open;
-            case CLOSED -> GroupState.closed;
-            case ARCHIVED -> GroupState.archived;
-        };
+    @Override
+    public FinancialGroup transition(FinancialGroup advanced, FinancialGroupState newState) {
+        Objects.requireNonNull(advanced, "advanced");
+        Objects.requireNonNull(newState, "newState");
+        if (advanced.state() == FinancialGroupState.PROVISIONING || newState == FinancialGroupState.PROVISIONING) {
+            throw new IllegalArgumentException("Lifecycle transitions exclude provisioning: " + advanced.id());
+        }
+        if (advanced.state() == newState) {
+            throw new IllegalArgumentException("Lifecycle transition must change the state: " + advanced.id());
+        }
+        // Id, revision and previous state guard against a stale or foreign snapshot.
+        return database.dsl().update(GROUPS).set(GROUPS.STATE, PersistedStates.databaseState(newState))
+                .where(GROUPS.ID.eq(advanced.id())
+                        .and(GROUPS.STATE.eq(PersistedStates.databaseState(advanced.state())))
+                        .and(GROUPS.CURRENT_REVISION.eq(advanced.currentRevision().value())))
+                .returningResult(GROUPS.ID, GROUPS.STATE, GROUPS.CURRENT_REVISION)
+                .fetchOptional(JooqFinancialGroupStore::snapshot)
+                .orElseThrow(() -> new IllegalStateException("Finance group no longer matches locked snapshot: " + advanced));
     }
 
     private static Optional<FinancialGroup> lock(DSLContext db, UUID groupId) {
@@ -98,15 +109,7 @@ class JooqFinancialGroupStore implements FinancialGroupStore {
     }
 
     private static FinancialGroup snapshot(Record3<UUID, GroupState, Long> row) {
-        return new FinancialGroup(row.value1(), state(row.value2()), new FinancialRevision(row.value3()));
-    }
-
-    private static FinancialGroupState state(GroupState state) {
-        return switch (state) {
-            case provisioning -> FinancialGroupState.PROVISIONING;
-            case open -> FinancialGroupState.OPEN;
-            case closed -> FinancialGroupState.CLOSED;
-            case archived -> FinancialGroupState.ARCHIVED;
-        };
+        return new FinancialGroup(row.value1(), PersistedStates.groupState(row.value2()),
+                new FinancialRevision(row.value3()));
     }
 }

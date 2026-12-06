@@ -2,7 +2,7 @@
 
 ShareWise is a group expense-sharing and bookkeeping application. Members record expenses and settlements of payments made outside the application, calculate their current balances, and inspect the group's financial position at earlier revisions. It does **not** move money, verify external payments, or enforce debts.
 
-The repository is an **early implementation baseline**, not a finished product. The backend contains platform foundations, IAM account and session workflows, Group Management's group creation, metadata editing, membership administration and shareable invitations, and Finance group/actor persistence with transaction-bound root locking. The frontend has a selected visual design, the responsive, sign-in-gated group workspace and invitation acceptance, static demonstration routes and shared API transport. The architecture documents describe implemented components; the stack design and domain model describe the wider product contracts.
+The repository is an **early implementation baseline**, not a finished product. The backend contains platform foundations, IAM account and session workflows, Group Management's group creation, metadata editing, membership administration and shareable invitations, and Finance group/actor persistence with transaction-bound root locking, immutable Expense and Settlement mutations, revision-aware reads and exact net balance projections. Closing and reopening a group's finances is implemented; archiving remains separate work. The frontend has a selected visual design, the responsive, sign-in-gated group workspace and invitation acceptance, static demonstration routes and shared API transport. The architecture documents describe implemented components; the stack design and domain model describe the wider product contracts.
 
 ## Repository layout
 
@@ -56,6 +56,6 @@ For setup and application builds, consult the [development guide](docs/developme
 
 ## Architecture and contribution guidance
 
-ShareWise is a modular monolith designed around five bounded contexts: **User & Identity**, **Group**, **Financial**, **File**, and **Notification Management**. The design anticipates independently deployed services, with published module APIs, durable integration events, and independent data ownership. Finance owns a group-scoped root-locking boundary on which the planned immutable revision history builds.
+ShareWise is a modular monolith designed around five bounded contexts: **User & Identity**, **Group**, **Financial**, **File**, and **Notification Management**. The design anticipates independently deployed services, with published module APIs, durable integration events, and independent data ownership. Finance owns a group-scoped root-locking boundary and an immutable revision ledger shared by Expenses and Settlements.
 
 Start with the [technical stack overview](docs/stack/overview.md) to see where the technologies fit. Read [architecture](docs/architecture.md) and [domain model](docs/data-model-design.md) before implementing business features. Coding agents should also read [AGENTS.md](AGENTS.md); its associated [engineering-quality skill](.agents/skills/engineering-quality/SKILL.md) provides reusable architectural and engineering-quality guidance.

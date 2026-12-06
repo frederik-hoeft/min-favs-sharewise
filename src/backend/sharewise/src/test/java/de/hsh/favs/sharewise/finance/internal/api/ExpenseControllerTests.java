@@ -20,13 +20,13 @@ import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupStore;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
 import de.hsh.favs.sharewise.finance.internal.history.ChangeKind;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
-import de.hsh.favs.sharewise.finance.internal.history.FinancialHistoryStore;
+import de.hsh.favs.sharewise.finance.internal.history.FinancialLedgerStore;
 import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
 import de.hsh.favs.sharewise.finance.internal.testing.RecordingFinanceStores;
 import de.hsh.favs.sharewise.groups.GroupRole;
 import de.hsh.favs.sharewise.shared.infra.health.ReadinessIndicator;
-import de.hsh.favs.sharewise.shared.test.ComponentTest;
 import de.hsh.favs.sharewise.shared.infra.transactions.Transactions;
+import de.hsh.favs.sharewise.shared.test.ComponentTest;
 import de.hsh.favs.sharewise.testsupport.configuration.DatabaseFreeContext;
 import de.hsh.favs.sharewise.testsupport.groups.GroupEvidenceTestConfiguration;
 import de.hsh.favs.sharewise.testsupport.groups.GroupEvidenceTestFixture;
@@ -364,7 +364,7 @@ class ExpenseControllerTests {
         }
 
         @Bean @Primary @Scope("operation")
-        FinancialHistoryStore recordingHistoryStore() {
+        FinancialLedgerStore recordingHistoryStore() {
             return STORES.get().history();
         }
     }

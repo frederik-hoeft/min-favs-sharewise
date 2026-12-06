@@ -16,9 +16,11 @@ import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
 import de.hsh.favs.sharewise.finance.internal.history.ChangeKind;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
 import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
+import de.hsh.favs.sharewise.finance.internal.mutation.CommittedMutation;
+import de.hsh.favs.sharewise.finance.internal.mutation.MonetaryFailure;
 import de.hsh.favs.sharewise.finance.internal.persistence.FinanceFaultTriggers;
-import de.hsh.favs.sharewise.finance.internal.persistence.FinanceTestFixture;
 import de.hsh.favs.sharewise.finance.internal.persistence.FinanceTestFixture.CommittedState;
+import de.hsh.favs.sharewise.finance.internal.persistence.FinanceTestFixture;
 import de.hsh.favs.sharewise.shared.result.Result;
 import de.hsh.favs.sharewise.testsupport.e2e.E2ETestBase;
 import de.hsh.favs.sharewise.testsupport.execution.TestCallbacks;
@@ -140,7 +142,7 @@ class ExpenseFailureE2E extends E2ETestBase {
         }
 
         /** Runs the operation as the payer; every operation writes two shares. */
-        Result<CommittedExpense, ExpenseFailure> run(Operation operation) {
+        Result<CommittedMutation, MonetaryFailure> run(Operation operation) {
             ExpenseInput input = equal(40, List.of(payer, participant));
             return switch (operation) {
                 case CREATE -> ExpenseDispatch.createAs(fixture, payer, id, input);

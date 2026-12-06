@@ -16,8 +16,10 @@ import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
 import de.hsh.favs.sharewise.finance.internal.history.ChangeKind;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
 import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
-import de.hsh.favs.sharewise.finance.internal.persistence.FinanceTestFixture;
+import de.hsh.favs.sharewise.finance.internal.mutation.CommittedMutation;
+import de.hsh.favs.sharewise.finance.internal.mutation.MonetaryFailure;
 import de.hsh.favs.sharewise.finance.internal.persistence.FinanceTestFixture.CommittedState;
+import de.hsh.favs.sharewise.finance.internal.persistence.FinanceTestFixture;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.ChangeRecordsRecord;
 import de.hsh.favs.sharewise.finance.internal.projection.MembershipOutcome;
 import de.hsh.favs.sharewise.finance.internal.projection.ProjectionDispatch;
@@ -56,13 +58,13 @@ class ExpenseCorrectionAndRemovalE2E extends E2ETestBase {
             ExpenseVersion seeded = group.expense(SplitStrategy.EQUAL, List.of(share(a, 450), share(b, 450)));
 
             // Every field, and the strategy from equal to fixed.
-            CommittedExpense first = success(correct(fixture, group, seeded.key(), SEEDED, new ExpenseInput(
+            CommittedMutation first = success(correct(fixture, group, seeded.key(), SEEDED, new ExpenseInput(
                     " Dinner ", "Friday\r\n", ExpenseTestValues.integer(1000), "fixed", null, List.of(
                             new ExpenseInput.Share(a.toString(), ExpenseTestValues.integer(600)),
                             new ExpenseInput.Share(c.toString(), ExpenseTestValues.integer(400))))));
-            assertEquals(new CommittedExpense(group.id, seeded.key(), new FinancialRevision(SEEDED + 1)), first);
+            assertEquals(new CommittedMutation(group.id, seeded.key(), new FinancialRevision(SEEDED + 1)), first);
             // Back from fixed to equal.
-            CommittedExpense second = success(correct(fixture, group, seeded.key(), SEEDED + 1,
+            CommittedMutation second = success(correct(fixture, group, seeded.key(), SEEDED + 1,
                     equal(999, List.of(a, b, c))));
             assertEquals(new FinancialRevision(SEEDED + 2), second.revision());
 
@@ -92,10 +94,10 @@ class ExpenseCorrectionAndRemovalE2E extends E2ETestBase {
             success(correct(fixture, group, key, SEEDED + 2, fixed(1000, List.of(share(a, 1000)))));
             CommittedState dropped = FinanceTestFixture.committedState(fixture);
 
-            assertEquals(Result.err(new ExpenseFailure.ActorInactive()),
+            assertEquals(Result.err(new MonetaryFailure.ActorInactive()),
                     correct(fixture, group, key, SEEDED + 3, equal(1000, List.of(a, former))),
                     "a participant dropped in the preceding version must be active to return");
-            assertEquals(Result.err(new ExpenseFailure.ActorInactive()),
+            assertEquals(Result.err(new MonetaryFailure.ActorInactive()),
                     correct(fixture, group, key, SEEDED + 3, equal(1000, List.of(a, inactive))));
             assertEquals(dropped, FinanceTestFixture.committedState(fixture));
             assertEquals(Set.of(share(a, 300), share(former, 700)),
@@ -111,7 +113,7 @@ class ExpenseCorrectionAndRemovalE2E extends E2ETestBase {
             UUID former = group.actor(MembershipState.REMOVED);
             ExpenseVersion seeded = group.expense(SplitStrategy.FIXED, List.of(share(a, 1), share(former, 899)));
 
-            CommittedExpense removed = success(remove(fixture, group, seeded.key(), SEEDED));
+            CommittedMutation removed = success(remove(fixture, group, seeded.key(), SEEDED));
 
             assertEquals(new FinancialRevision(SEEDED + 1), removed.revision());
             assertEquals(List.of(seeded, seeded.tombstoneAt(removed.revision())),
@@ -119,9 +121,9 @@ class ExpenseCorrectionAndRemovalE2E extends E2ETestBase {
             assertJournal(fixture, group, List.of("create", "delete"));
             CommittedState afterRemoval = FinanceTestFixture.committedState(fixture);
             for (long expected : List.of(SEEDED, SEEDED + 1)) {
-                assertEquals(Result.err(new ExpenseFailure.ExpenseNotFound()),
+                assertEquals(Result.err(new MonetaryFailure.ExpenseNotFound()),
                         correct(fixture, group, seeded.key(), expected, equal(1000, List.of(a))));
-                assertEquals(Result.err(new ExpenseFailure.ExpenseNotFound()),
+                assertEquals(Result.err(new MonetaryFailure.ExpenseNotFound()),
                         remove(fixture, group, seeded.key(), expected));
             }
             assertEquals(afterRemoval, FinanceTestFixture.committedState(fixture));
@@ -133,9 +135,9 @@ class ExpenseCorrectionAndRemovalE2E extends E2ETestBase {
         runExpenseTest(fixture -> {
             Group missing = new Group(fixture, UUID.randomUUID());
             UUID key = UUID.randomUUID();
-            assertEquals(Result.err(new ExpenseFailure.GroupNotReady()),
+            assertEquals(Result.err(new MonetaryFailure.GroupNotReady()),
                     correct(fixture, missing, key, SEEDED, equal(1, List.of(missing.payer))));
-            assertEquals(Result.err(new ExpenseFailure.GroupNotReady()), remove(fixture, missing, key, SEEDED));
+            assertEquals(Result.err(new MonetaryFailure.GroupNotReady()), remove(fixture, missing, key, SEEDED));
             assertEquals(CommittedState.empty(), FinanceTestFixture.committedState(fixture));
 
             List<Group> groups = new ArrayList<>();
@@ -147,8 +149,8 @@ class ExpenseCorrectionAndRemovalE2E extends E2ETestBase {
                 keys.add(group.expense(SplitStrategy.FIXED, List.of(share(group.payer, 5))).key());
             }
             CommittedState before = FinanceTestFixture.committedState(fixture);
-            List<ExpenseFailure> expected = List.of(new ExpenseFailure.GroupNotReady(),
-                    new ExpenseFailure.GroupNotOpen(), new ExpenseFailure.GroupNotOpen());
+            List<MonetaryFailure> expected = List.of(new MonetaryFailure.GroupNotReady(),
+                    new MonetaryFailure.GroupNotOpen(), new MonetaryFailure.GroupNotOpen());
             for (int index = 0; index < groups.size(); index++) {
                 Group group = groups.get(index);
                 assertEquals(Result.err(expected.get(index)), correct(fixture, group, keys.get(index), SEEDED,
@@ -174,13 +176,13 @@ class ExpenseCorrectionAndRemovalE2E extends E2ETestBase {
             assertEquals(MembershipOutcome.SUPERSEDED,
                     ProjectionDispatch.apply(fixture, group.id, group.payer, 2, MembershipState.REMOVED));
             CommittedState removed = FinanceTestFixture.committedState(fixture);
-            assertEquals(Result.err(new ExpenseFailure.ActorInactive()),
+            assertEquals(Result.err(new MonetaryFailure.ActorInactive()),
                     correct(fixture, group, key, SEEDED, correction));
             assertEquals(removed, FinanceTestFixture.committedState(fixture));
 
             assertEquals(MembershipOutcome.SUPERSEDED,
                     ProjectionDispatch.apply(fixture, group.id, group.payer, 3, MembershipState.ACTIVE));
-            assertEquals(new CommittedExpense(group.id, key, new FinancialRevision(SEEDED + 1)),
+            assertEquals(new CommittedMutation(group.id, key, new FinancialRevision(SEEDED + 1)),
                     success(correct(fixture, group, key, SEEDED, correction)));
             assertJournal(fixture, group, List.of("create", "update"));
         });
@@ -191,12 +193,12 @@ class ExpenseCorrectionAndRemovalE2E extends E2ETestBase {
                 GroupEvidenceTestConfiguration.class);
     }
 
-    private static Result<CommittedExpense, ExpenseFailure> correct(IntegrationTestContext fixture, Group group,
+    private static Result<CommittedMutation, MonetaryFailure> correct(IntegrationTestContext fixture, Group group,
             UUID key, long expected, ExpenseInput input) {
         return ExpenseDispatch.correctAs(fixture, group.payer, group.id, key, expected, input);
     }
 
-    private static Result<CommittedExpense, ExpenseFailure> remove(IntegrationTestContext fixture, Group group,
+    private static Result<CommittedMutation, MonetaryFailure> remove(IntegrationTestContext fixture, Group group,
             UUID key, long expected) {
         return ExpenseDispatch.removeAs(fixture, group.payer, group.id, key, expected);
     }

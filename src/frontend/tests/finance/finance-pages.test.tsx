@@ -1043,7 +1043,7 @@ describe('P5 historical workspace', () => {
         expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
         historyRoute(); search += bound('0') + '&focusRevision=0000000000000000'; view.rerender(page());
         const initial = await screen.findByRole('link', { name: 'Initial financial state' });
-        expect(initial).toHaveFocus();
+        await waitFor(() => expect(initial).toHaveFocus());
         expect(initial).toHaveAttribute('href', `/app/groups/view/history?id=${GROUP}&focusRevision=0000000000000000${bound('0')}`);
         expect(screen.queryByRole('link', { name: 'View group at initial revision' })).not.toBeInTheDocument();
         expect(screen.queryByText('Revision date unavailable.')).not.toBeInTheDocument();

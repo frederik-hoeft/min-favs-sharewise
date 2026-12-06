@@ -1,10 +1,20 @@
 package de.hsh.favs.sharewise.finance.internal.api;
 
+import static de.hsh.favs.sharewise.finance.internal.api.FinanceHttpFixture.ALICE;
+import static de.hsh.favs.sharewise.finance.internal.api.FinanceHttpFixture.ATTESTATION_VALIDITY;
+import static de.hsh.favs.sharewise.finance.internal.api.FinanceHttpFixture.BOB;
+import static de.hsh.favs.sharewise.finance.internal.api.FinanceHttpFixture.CAROL;
+import static de.hsh.favs.sharewise.finance.internal.api.FinanceHttpFixture.answer;
+import static de.hsh.favs.sharewise.finance.internal.api.FinanceHttpFixture.assertNonCacheable;
+import static de.hsh.favs.sharewise.finance.internal.api.FinanceHttpFixture.assertProblem;
+import static de.hsh.favs.sharewise.finance.internal.api.FinanceHttpFixture.assertStatements;
+import static de.hsh.favs.sharewise.finance.internal.api.FinanceHttpFixture.expenses;
+import static de.hsh.favs.sharewise.finance.internal.api.FinanceHttpFixture.fieldNames;
+import static de.hsh.favs.sharewise.finance.internal.api.FinanceHttpFixture.withServer;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.jayway.jsonpath.JsonPath;
-import de.hsh.favs.sharewise.ShareWiseApplication;
 import de.hsh.favs.sharewise.finance.internal.accounting.Allocation;
 import de.hsh.favs.sharewise.finance.internal.accounting.ExpenseAmount;
 import de.hsh.favs.sharewise.finance.internal.actor.FinancialActor;
@@ -15,53 +25,27 @@ import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
 import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
 import de.hsh.favs.sharewise.finance.internal.persistence.FinanceFaultTriggers;
 import de.hsh.favs.sharewise.finance.internal.persistence.FinanceTestFixture;
-import de.hsh.favs.sharewise.groups.GroupRole;
 import de.hsh.favs.sharewise.groups.internal.persistence.GroupTestFixture;
-import de.hsh.favs.sharewise.shared.infra.web.AttestationTransport;
-import de.hsh.favs.sharewise.testsupport.execution.AdjustableClock;
-import de.hsh.favs.sharewise.testsupport.groups.GroupAttestationTestKeys;
-import de.hsh.favs.sharewise.testsupport.identity.TestAccessTokenConfiguration;
 import de.hsh.favs.sharewise.testsupport.identity.TestAccessTokens;
-import de.hsh.favs.sharewise.testsupport.integration.IntegrationTestContext;
-import de.hsh.favs.sharewise.testsupport.postgres.PostgresTestDatabase;
-import de.hsh.favs.sharewise.testsupport.postgres.ProductionEntityScanConfiguration;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.time.Duration;
-import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.web.server.servlet.context.ServletWebServerApplicationContext;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Primary;
 
 /**
  * The expense routes over real HTTP, with primary bearers, attestations acquired from the production
  * Group issuer, and PostgreSQL (EXM-T20, T21, the HTTP part of T19, EXM-A01 to A03). Group membership
  * and Finance state are committed directly, so no asynchronous projection runs. Every rejected request
  * is shown to leave the complete committed Finance state unchanged; each scenario owns a disposable
- * database.
+ * database through {@link FinanceHttpFixture}.
  */
 @Tag("e2e")
 class ExpenseHttpE2E {
 
-    private static final String ATTESTATIONS = "/api/groups/v1/domain-principal/attestations";
-    private static final String JSON = "application/json";
     private static final String FORM = "application/x-www-form-urlencoded";
-    private static final UUID ALICE = UUID.fromString("018f8706-7b6e-7acc-9061-c3e78a1be401");
-    private static final UUID BOB = UUID.fromString("018f8706-7b6e-7acc-9061-c3e78a1be402");
-    private static final UUID CAROL = UUID.fromString("018f8706-7b6e-7acc-9061-c3e78a1be403");
-    /** Attestation lifetime plus the default verification skew. */
-    private static final Duration ATTESTATION_VALIDITY = Duration.ofSeconds(120 + 15);
 
     @Test
     void aChallengedRequestHasNoEffectAndItsReplayWithAcquiredEvidenceCommitsOnce() throws Exception {
@@ -82,8 +66,10 @@ class ExpenseHttpE2E {
             assertEquals(before, server.committed());
 
             String evidence = server.acquire(ALICE, group);
+            server.statements().clear();
             HttpResponse<String> created = server.send("POST", expenses, ALICE, input, evidence);
             assertEquals(201, created.statusCode(), created.body());
+            assertStatements(server, 7);
             assertNonCacheable(created);
             String key = JsonPath.read(created.body(), "$.key");
             assertEquals(expenses + "/" + key, created.headers().firstValue("Location").orElseThrow());
@@ -97,17 +83,21 @@ class ExpenseHttpE2E {
 
             // Correction and removal admit the same evidence; the removal names the corrected version.
             String expense = expenses + "/" + key;
+            server.statements().clear();
             HttpResponse<String> corrected = server.send("PUT", expense, ALICE,
                 input.replace("\"Dinner\"", "\"Lunch\"").replaceFirst("\\{", "{\"expectedRevision\":\"0000000000000001\","),
                 evidence);
             assertEquals(200, corrected.statusCode(), corrected.body());
+            assertStatements(server, 8);
             assertNonCacheable(corrected);
             assertEquals(Optional.empty(), corrected.headers().firstValue("Location"));
             assertEquals(Map.of("groupId", group.toString(), "key", key, "revision", "0000000000000002"),
                 JsonPath.read(corrected.body(), "$"));
+            server.statements().clear();
             HttpResponse<String> removed = server.send("DELETE", expense + "?expectedRevision=0000000000000002", ALICE,
                 null, evidence);
             assertEquals(200, removed.statusCode(), removed.body());
+            assertStatements(server, 8);
             assertNonCacheable(removed);
             assertEquals(Map.of("groupId", group.toString(), "key", key, "revision", "0000000000000003"),
                 JsonPath.read(removed.body(), "$"));
@@ -279,146 +269,5 @@ class ExpenseHttpE2E {
             assertEquals(201, created.statusCode(), created.body());
             assertEquals("0000000000000001", JsonPath.read(created.body(), "$.revision"));
         });
-    }
-
-    private static String expenses(UUID group) {
-        return "/api/finance/v1/groups/" + group + "/expenses";
-    }
-
-    /** Status, the headers a client may observe, and the body with the path's group ID neutralized. */
-    private static String answer(HttpResponse<String> response, UUID group) {
-        return response.statusCode() + "|" + response.headers().firstValue("Content-Type").orElse("")
-            + "|" + response.headers().firstValue("Cache-Control").orElse("")
-            + "|" + response.headers().allValues("WWW-Authenticate")
-            + "|" + response.body().replace(group.toString(), "{groupId}");
-    }
-
-    private static HttpResponse<String> assertProblem(HttpResponse<String> response, int status, String code) {
-        assertEquals(status, response.statusCode(), response.body());
-        assertEquals("application/problem+json", response.headers().firstValue("Content-Type").orElse(""));
-        assertEquals(code, JsonPath.read(response.body(), "$.code"));
-        assertNonCacheable(response);
-        return response;
-    }
-
-    private static List<String> fieldNames(HttpResponse<String> response) {
-        return JsonPath.read(response.body(), "$.fieldErrors[*].field");
-    }
-
-    private static void assertNonCacheable(HttpResponse<String> response) {
-        String cacheControl = response.headers().firstValue("Cache-Control").orElse("");
-        assertTrue(cacheControl.contains("no-store"), cacheControl);
-    }
-
-    private static void withServer(ServerTest test) throws Exception {
-        withServer(database -> { }, test);
-    }
-
-    private static void withServer(IntegrationTestContext.DatabasePreparation preparation, ServerTest test)
-            throws Exception {
-        try (IntegrationTestContext fixture = IntegrationTestContext.startServlet(
-                PostgresTestDatabase.ConnectionSettings.fromEnvironment(), preparation,
-                GroupAttestationTestKeys.settings(), ShareWiseApplication.class,
-                ProductionEntityScanConfiguration.class, TestAccessTokenConfiguration.class, AttestationClock.class);
-             HttpClient client = HttpClient.newHttpClient()) {
-            int port = ((ServletWebServerApplicationContext) fixture.context()).getWebServer().getPort();
-            GroupTestFixture.provision(fixture, ALICE, BOB, CAROL);
-            test.run(new Server(fixture, client, URI.create("http://127.0.0.1:" + port)));
-        }
-    }
-
-    @FunctionalInterface
-    private interface ServerTest {
-        void run(Server server) throws Exception;
-    }
-
-    @FunctionalInterface
-    private interface Request<T> {
-        T send() throws Exception;
-    }
-
-    private record Server(IntegrationTestContext fixture, HttpClient client, URI base) {
-
-        /** A Group with these members, the first as administrator, and an open Finance root with active actors. */
-        UUID openGroup(UUID administrator, UUID... members) throws Exception {
-            UUID group = GroupTestFixture.seedGroup(fixture, "Trip", administrator);
-            FinanceTestFixture.seedRoot(fixture, group, FinancialGroupState.OPEN, 0);
-            FinanceTestFixture.seedActor(fixture, new FinancialActor(group, administrator, MembershipState.ACTIVE, 1));
-            for (UUID member : members) {
-                GroupTestFixture.addMember(fixture, group, member, GroupRole.MEMBER);
-                FinanceTestFixture.seedActor(fixture, new FinancialActor(group, member, MembershipState.ACTIVE, 1));
-            }
-            return group;
-        }
-
-        /** Acquires membership evidence from the production issuer, as the frontend does after a challenge. */
-        String acquire(UUID caller, UUID group) throws Exception {
-            HttpResponse<String> issued = send("POST", ATTESTATIONS, caller,
-                "{\"kind\":\"membership\",\"scope\":\"" + group + "\"}", null);
-            assertEquals(200, issued.statusCode(), issued.body());
-            return JsonPath.read(issued.body(), "$.attestation");
-        }
-
-        AdjustableClock clock() {
-            return fixture.context().getBean(AdjustableClock.class);
-        }
-
-        FinanceTestFixture.CommittedState committed() throws Exception {
-            return FinanceTestFixture.committedState(fixture);
-        }
-
-        <T> T unchecked(Request<T> request) {
-            try {
-                return request.send();
-            } catch (Exception failure) {
-                throw new IllegalStateException("Request failed", failure);
-            }
-        }
-
-        HttpResponse<String> send(String method, String path, UUID caller, String json, String attestation)
-                throws Exception {
-            return send(method, path, caller, JSON, json, attestation);
-        }
-
-        HttpResponse<String> send(String method, String path, UUID caller, String contentType, String body,
-                String attestation) throws Exception {
-            return send(method, path, Optional.of(TestAccessTokens.bearer(caller)), contentType, body, attestation);
-        }
-
-        HttpResponse<String> send(String method, String path, Optional<String> authorization, String json,
-                String attestation) throws Exception {
-            return send(method, path, authorization, JSON, json, attestation);
-        }
-
-        /** Sends the body, if any, with the content type; without a body, no content type is sent. */
-        private HttpResponse<String> send(String method, String path, Optional<String> authorization,
-                String contentType, String body, String attestation) throws Exception {
-            HttpRequest.Builder request = HttpRequest.newBuilder(base.resolve(path)).timeout(Duration.ofSeconds(20))
-                .method(method, body == null
-                    ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body));
-            if (body != null) {
-                request.header("Content-Type", contentType);
-            }
-            authorization.ifPresent(value -> request.header("Authorization", value));
-            if (attestation != null) {
-                request.header(AttestationTransport.HEADER, attestation);
-            }
-            return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
-        }
-    }
-
-    /**
-     * Replaces the clock of Group attestation issuance and verification, so a test can let evidence
-     * expire. It is not a default candidate: unqualified clocks of the application stay unchanged.
-     */
-    @TestConfiguration(proxyBeanMethods = false)
-    static class AttestationClock {
-
-        @Bean(defaultCandidate = false)
-        @Primary
-        @Qualifier("groupAuthorizationClock")
-        AdjustableClock testGroupAuthorizationClock() {
-            return new AdjustableClock(Instant.now().truncatedTo(ChronoUnit.MICROS));
-        }
     }
 }

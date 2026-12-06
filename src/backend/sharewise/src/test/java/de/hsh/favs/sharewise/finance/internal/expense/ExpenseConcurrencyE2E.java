@@ -17,8 +17,10 @@ import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
 import de.hsh.favs.sharewise.finance.internal.history.ChangeKind;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
 import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
-import de.hsh.favs.sharewise.finance.internal.persistence.FinanceTestFixture;
+import de.hsh.favs.sharewise.finance.internal.mutation.CommittedMutation;
+import de.hsh.favs.sharewise.finance.internal.mutation.MonetaryFailure;
 import de.hsh.favs.sharewise.finance.internal.persistence.FinanceTestFixture.CommittedState;
+import de.hsh.favs.sharewise.finance.internal.persistence.FinanceTestFixture;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.ChangeRecordsRecord;
 import de.hsh.favs.sharewise.finance.internal.projection.MembershipOutcome;
 import de.hsh.favs.sharewise.finance.internal.projection.ProjectionDispatch;
@@ -61,21 +63,21 @@ class ExpenseConcurrencyE2E extends E2ETestBase {
         runConcurrencyTest(fixture -> {
             Group group = Group.open(fixture);
             UUID key = group.expense(SEEDED).key();
-            Result<CommittedExpense, ExpenseFailure> first;
-            Result<CommittedExpense, ExpenseFailure> second;
+            Result<CommittedMutation, MonetaryFailure> first;
+            Result<CommittedMutation, MonetaryFailure> second;
             try (ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor();
                  Connection holder = FinanceTestFixture.lockRoot(fixture, group.id)) {
-                Future<Result<CommittedExpense, ExpenseFailure>> queuedFirst = queue(fixture, workers, holder, 1,
+                Future<Result<CommittedMutation, MonetaryFailure>> queuedFirst = queue(fixture, workers, holder, 1,
                         () -> correct(fixture, group, key, SEEDED, equal("First", null, 10, List.of(group.payer))));
-                Future<Result<CommittedExpense, ExpenseFailure>> queuedSecond = queue(fixture, workers, holder, 2,
+                Future<Result<CommittedMutation, MonetaryFailure>> queuedSecond = queue(fixture, workers, holder, 2,
                         () -> correct(fixture, group, key, SEEDED, equal("Second", null, 10, List.of(group.payer))));
                 holder.commit();
                 first = await(queuedFirst);
                 second = await(queuedSecond);
             }
 
-            assertEquals(Result.ok(new CommittedExpense(group.id, key, new FinancialRevision(SEEDED + 1))), first);
-            assertEquals(Result.err(new ExpenseFailure.VersionConflict()), second);
+            assertEquals(Result.ok(new CommittedMutation(group.id, key, new FinancialRevision(SEEDED + 1))), first);
+            assertEquals(Result.err(new MonetaryFailure.ExpenseVersionConflict()), second);
             assertEquals(List.of("Lunch", "First"),
                     FinanceTestFixture.expenseVersions(fixture, group.id).stream().map(ExpenseVersion::name).toList());
             assertEquals(List.of(SEEDED, SEEDED + 1), group.journalRevisions());
@@ -88,12 +90,12 @@ class ExpenseConcurrencyE2E extends E2ETestBase {
         runConcurrencyTest(fixture -> {
             Group correctedFirst = Group.open(fixture);
             UUID corrected = correctedFirst.expense(SEEDED).key();
-            List<Result<CommittedExpense, ExpenseFailure>> results = queueBehindRootLock(fixture, correctedFirst.id,
+            List<Result<CommittedMutation, MonetaryFailure>> results = queueBehindRootLock(fixture, correctedFirst.id,
                     List.of(() -> correct(fixture, correctedFirst, corrected, SEEDED,
                                     equal(10, List.of(correctedFirst.payer))),
                             () -> remove(fixture, correctedFirst, corrected, SEEDED)));
-            assertEquals(List.of(Result.ok(new CommittedExpense(correctedFirst.id, corrected,
-                    new FinancialRevision(SEEDED + 1))), Result.err(new ExpenseFailure.VersionConflict())), results);
+            assertEquals(List.of(Result.ok(new CommittedMutation(correctedFirst.id, corrected,
+                    new FinancialRevision(SEEDED + 1))), Result.err(new MonetaryFailure.ExpenseVersionConflict())), results);
             assertEquals(List.of(false, false), correctedFirst.deletedFlags());
 
             Group removedFirst = Group.open(fixture);
@@ -102,8 +104,8 @@ class ExpenseConcurrencyE2E extends E2ETestBase {
                     List.of(() -> remove(fixture, removedFirst, removed, SEEDED),
                             () -> correct(fixture, removedFirst, removed, SEEDED,
                                     equal(10, List.of(removedFirst.payer)))));
-            assertEquals(List.of(Result.ok(new CommittedExpense(removedFirst.id, removed,
-                    new FinancialRevision(SEEDED + 1))), Result.err(new ExpenseFailure.ExpenseNotFound())), results);
+            assertEquals(List.of(Result.ok(new CommittedMutation(removedFirst.id, removed,
+                    new FinancialRevision(SEEDED + 1))), Result.err(new MonetaryFailure.ExpenseNotFound())), results);
             assertEquals(List.of(false, true), removedFirst.deletedFlags());
 
             for (Group group : List.of(correctedFirst, removedFirst)) {
@@ -120,14 +122,14 @@ class ExpenseConcurrencyE2E extends E2ETestBase {
             UUID first = group.expense(SEEDED).key();
             UUID second = group.expense(SEEDED + 1).key();
 
-            List<Result<CommittedExpense, ExpenseFailure>> results = queueBehindRootLock(fixture, group.id, List.of(
+            List<Result<CommittedMutation, MonetaryFailure>> results = queueBehindRootLock(fixture, group.id, List.of(
                     () -> correct(fixture, group, first, SEEDED, equal(10, List.of(group.payer))),
                     () -> remove(fixture, group, second, SEEDED + 1),
                     () -> create(fixture, group, equal(20, List.of(group.payer)))));
 
-            assertEquals(new CommittedExpense(group.id, first, new FinancialRevision(SEEDED + 2)),
+            assertEquals(new CommittedMutation(group.id, first, new FinancialRevision(SEEDED + 2)),
                     success(results.get(0)));
-            assertEquals(new CommittedExpense(group.id, second, new FinancialRevision(SEEDED + 3)),
+            assertEquals(new CommittedMutation(group.id, second, new FinancialRevision(SEEDED + 3)),
                     success(results.get(1)));
             assertEquals(new FinancialRevision(SEEDED + 4), success(results.get(2)).revision());
             assertEquals(List.of(SEEDED, SEEDED + 1, SEEDED + 2, SEEDED + 3, SEEDED + 4), group.journalRevisions());
@@ -141,14 +143,14 @@ class ExpenseConcurrencyE2E extends E2ETestBase {
             Group locked = Group.open(fixture);
             UUID key = locked.expense(SEEDED).key();
             Group other = Group.open(fixture);
-            Result<CommittedExpense, ExpenseFailure> waited;
+            Result<CommittedMutation, MonetaryFailure> waited;
             try (ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor();
                  Connection holder = FinanceTestFixture.lockRoot(fixture, locked.id)) {
-                Future<Result<CommittedExpense, ExpenseFailure>> waiting = queue(fixture, workers, holder, 1,
+                Future<Result<CommittedMutation, MonetaryFailure>> waiting = queue(fixture, workers, holder, 1,
                         () -> correct(fixture, locked, key, SEEDED, equal(10, List.of(locked.payer))));
 
                 // A bounded wait fails the test if the other group's creation were blocked by the held lock.
-                CommittedExpense created = success(await(workers.submit(() ->
+                CommittedMutation created = success(await(workers.submit(() ->
                         create(fixture, other, equal(20, List.of(other.payer))))));
                 assertEquals(new FinancialRevision(SEEDED + 1), created.revision());
                 assertEquals(SEEDED + 1, other.head());
@@ -159,7 +161,7 @@ class ExpenseConcurrencyE2E extends E2ETestBase {
                 holder.commit();
                 waited = await(waiting);
             }
-            assertEquals(Result.ok(new CommittedExpense(locked.id, key, new FinancialRevision(SEEDED + 1))), waited);
+            assertEquals(Result.ok(new CommittedMutation(locked.id, key, new FinancialRevision(SEEDED + 1))), waited);
         });
     }
 
@@ -173,11 +175,11 @@ class ExpenseConcurrencyE2E extends E2ETestBase {
         runConcurrencyTest(fixture -> {
             Group creationFirst = Group.open(fixture);
             UUID leaving = creationFirst.actor();
-            Result<CommittedExpense, ExpenseFailure> created;
+            Result<CommittedMutation, MonetaryFailure> created;
             MembershipOutcome removal;
             try (ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor();
                  Connection holder = FinanceTestFixture.lockRoot(fixture, creationFirst.id)) {
-                Future<Result<CommittedExpense, ExpenseFailure>> creation = queue(fixture, workers, holder, 1,
+                Future<Result<CommittedMutation, MonetaryFailure>> creation = queue(fixture, workers, holder, 1,
                         () -> create(fixture, creationFirst, equal(20, List.of(creationFirst.payer, leaving))));
                 Future<MembershipOutcome> leave = queue(fixture, workers, holder, 2, () -> ProjectionDispatch.apply(
                         fixture, creationFirst.id, leaving, 2, MembershipState.REMOVED));
@@ -194,19 +196,19 @@ class ExpenseConcurrencyE2E extends E2ETestBase {
             Group removalFirst = Group.open(fixture);
             UUID left = removalFirst.actor();
             CommittedState before = FinanceTestFixture.committedState(fixture);
-            Result<CommittedExpense, ExpenseFailure> rejected;
+            Result<CommittedMutation, MonetaryFailure> rejected;
             try (ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor();
                  Connection holder = FinanceTestFixture.lockRoot(fixture, removalFirst.id)) {
                 Future<MembershipOutcome> leave = queue(fixture, workers, holder, 1, () -> ProjectionDispatch.apply(
                         fixture, removalFirst.id, left, 2, MembershipState.REMOVED));
-                Future<Result<CommittedExpense, ExpenseFailure>> creation = queue(fixture, workers, holder, 2,
+                Future<Result<CommittedMutation, MonetaryFailure>> creation = queue(fixture, workers, holder, 2,
                         () -> create(fixture, removalFirst, equal(20, List.of(removalFirst.payer, left))));
                 holder.commit();
                 removal = await(leave);
                 rejected = await(creation);
             }
             assertEquals(MembershipOutcome.SUPERSEDED, removal);
-            assertEquals(Result.err(new ExpenseFailure.ActorInactive()), rejected);
+            assertEquals(Result.err(new MonetaryFailure.ActorInactive()), rejected);
             CommittedState after = FinanceTestFixture.committedState(fixture);
             assertEquals(before.roots(), after.roots(), "the removal leaves the head unchanged");
             assertEquals(before.expenses(), after.expenses());
@@ -247,17 +249,17 @@ class ExpenseConcurrencyE2E extends E2ETestBase {
         }
     }
 
-    private static Result<CommittedExpense, ExpenseFailure> create(IntegrationTestContext fixture, Group group,
+    private static Result<CommittedMutation, MonetaryFailure> create(IntegrationTestContext fixture, Group group,
             ExpenseInput input) {
         return ExpenseDispatch.createAs(fixture, group.payer, group.id, input);
     }
 
-    private static Result<CommittedExpense, ExpenseFailure> correct(IntegrationTestContext fixture, Group group,
+    private static Result<CommittedMutation, MonetaryFailure> correct(IntegrationTestContext fixture, Group group,
             UUID key, long expected, ExpenseInput input) {
         return ExpenseDispatch.correctAs(fixture, group.payer, group.id, key, expected, input);
     }
 
-    private static Result<CommittedExpense, ExpenseFailure> remove(IntegrationTestContext fixture, Group group,
+    private static Result<CommittedMutation, MonetaryFailure> remove(IntegrationTestContext fixture, Group group,
             UUID key, long expected) {
         return ExpenseDispatch.removeAs(fixture, group.payer, group.id, key, expected);
     }

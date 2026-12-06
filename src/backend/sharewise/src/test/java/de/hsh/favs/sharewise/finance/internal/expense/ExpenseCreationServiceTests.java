@@ -18,7 +18,11 @@ import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
 import de.hsh.favs.sharewise.finance.internal.history.ChangeKind;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
 import de.hsh.favs.sharewise.finance.internal.history.SplitStrategy;
+import de.hsh.favs.sharewise.finance.internal.mutation.CommittedMutation;
+import de.hsh.favs.sharewise.finance.internal.mutation.MonetaryFailure;
+import de.hsh.favs.sharewise.finance.internal.mutation.MonetaryMutationProtocol;
 import de.hsh.favs.sharewise.finance.internal.testing.RecordingFinanceStores;
+import de.hsh.favs.sharewise.finance.internal.testing.TestCaller;
 import de.hsh.favs.sharewise.groups.GroupAuthorizationFailure;
 import de.hsh.favs.sharewise.groups.GroupRole;
 import de.hsh.favs.sharewise.identity.UnauthenticatedCallerException;
@@ -56,9 +60,9 @@ class ExpenseCreationServiceTests {
     private static final Clock KEY_CLOCK = Clock.fixed(Instant.parse("2026-12-02T12:00:00Z"), ZoneOffset.UTC);
     private static final UuidV7Generator KEYS = new UuidV7Generator(KEY_CLOCK);
     private static final List<String> CALLER_CHECKED =
-            List.of("begin", "groups.lockExisting", "actors.find");
+            List.of("begin", "groups.lockExisting", "actors.findStates");
     private static final List<String> PARTICIPANTS_CHECKED =
-            List.of("begin", "groups.lockExisting", "actors.find", "actors.findStates");
+            List.of("begin", "groups.lockExisting", "actors.findStates");
 
     private final RecordingFinanceStores stores = new RecordingFinanceStores();
 
@@ -78,13 +82,13 @@ class ExpenseCreationServiceTests {
         ExpenseInput input = new ExpenseInput("  Groceries ", " \n", integer(1001), "equal",
                 List.of(BOB.toString(), ALICE.toString()), null);
 
-        CommittedExpense committed = success(create(TestCaller.member(CALLER, GROUP), input));
+        CommittedMutation committed = success(create(TestCaller.member(CALLER, GROUP), input));
 
         UUID key = committed.key();
         assertEquals(7, key.version());
         assertEquals(KEY_CLOCK.millis(), key.getMostSignificantBits() >>> 16, "the key comes from the shared generator");
-        assertEquals(new CommittedExpense(GROUP, key, HEAD.next()), committed);
-        assertEquals(List.of("begin", "groups.lockExisting", "actors.find", "actors.findStates",
+        assertEquals(new CommittedMutation(GROUP, key, HEAD.next()), committed);
+        assertEquals(List.of("begin", "groups.lockExisting", "actors.findStates",
                 "groups.advanceRevision", "history.append", "COMMIT"), stores.journal());
         // The caller pays without participating; the calculator gives the remainder to the lowest ID, not the first.
         assertEquals(List.of(new ExpenseVersion(GROUP, key, HEAD.next(), CALLER, "Groceries", null,
@@ -102,7 +106,7 @@ class ExpenseCreationServiceTests {
                         new ExpenseInput.Share(ALICE.toString(), integer(900))));
         TestCaller administrator = new TestCaller(Optional.of(CALLER), Map.of(GROUP, GroupRole.ADMIN));
 
-        CommittedExpense committed = success(create(administrator, input));
+        CommittedMutation committed = success(create(administrator, input));
 
         assertEquals(List.of(new ExpenseVersion(GROUP, committed.key(), HEAD.next(), CALLER, "Rent",
                 "Flat, December", new ExpenseAmount(900), SplitStrategy.FIXED, false,
@@ -111,8 +115,8 @@ class ExpenseCreationServiceTests {
 
     @Test
     void consecutiveCreationsReceiveDistinctKeysAndConsecutiveRevisions() {
-        CommittedExpense first = success(create(TestCaller.member(CALLER, GROUP), equal(ALICE)));
-        CommittedExpense second = success(create(TestCaller.member(CALLER, GROUP), equal(ALICE)));
+        CommittedMutation first = success(create(TestCaller.member(CALLER, GROUP), equal(ALICE)));
+        CommittedMutation second = success(create(TestCaller.member(CALLER, GROUP), equal(ALICE)));
 
         assertEquals(HEAD.next(), first.revision());
         assertEquals(HEAD.next().next(), second.revision());
@@ -124,9 +128,9 @@ class ExpenseCreationServiceTests {
         ExpenseInput invalid = new ExpenseInput(null, null, null, null, null, null);
         stores.seedRoot(new FinancialGroup(GROUP, FinancialGroupState.PROVISIONING, HEAD));
 
-        assertEquals(Result.err(new ExpenseFailure.NotAdmitted(new GroupAuthorizationFailure.AttestationRequired(
+        assertEquals(Result.err(new MonetaryFailure.NotAdmitted(new GroupAuthorizationFailure.AttestationRequired(
                 TestCaller.requirement(GROUP)))), create(TestCaller.member(CALLER, OTHER_GROUP), invalid));
-        assertEquals(Result.err(new ExpenseFailure.NotAdmitted(new GroupAuthorizationFailure.Unauthenticated())),
+        assertEquals(Result.err(new MonetaryFailure.NotAdmitted(new GroupAuthorizationFailure.Unauthenticated())),
                 create(TestCaller.anonymous(), invalid));
         assertEquals(List.of(), stores.journal());
     }
@@ -135,10 +139,10 @@ class ExpenseCreationServiceTests {
     void invalidInputIsReportedBeforeAnyStateAndWithoutASegment() {
         stores.seedRoot(new FinancialGroup(GROUP, FinancialGroupState.PROVISIONING, HEAD));
 
-        Result<CommittedExpense, ExpenseFailure> result = create(TestCaller.member(CALLER, GROUP),
+        Result<CommittedMutation, MonetaryFailure> result = create(TestCaller.member(CALLER, GROUP),
                 new ExpenseInput("Lunch", null, integer(0), "equal", List.of(UNKNOWN.toString()), null));
 
-        ExpenseFailure.InvalidInput invalid = assertInstanceOf(ExpenseFailure.InvalidInput.class, failure(result));
+        MonetaryFailure.InvalidInput invalid = assertInstanceOf(MonetaryFailure.InvalidInput.class, failure(result));
         assertEquals(List.of("totalAmountMinor:out_of_range"), invalid.errors().errors().stream()
                 .map(error -> error.field() + ":" + error.code()).toList());
         assertEquals(List.of(), stores.journal());
@@ -147,12 +151,12 @@ class ExpenseCreationServiceTests {
     @Test
     void aMissingOrProvisioningRootIsNotReadyBeforeEveryOtherStateCheck() {
         UUID missing = UUID.fromString("10000000-0000-4000-8000-000000000009");
-        assertRejected(new ExpenseFailure.GroupNotReady(), List.of("begin", "groups.lockExisting"),
+        assertRejected(new MonetaryFailure.GroupNotReady(), List.of("begin", "groups.lockExisting"),
                 createIn(missing, TestCaller.member(UNKNOWN, missing), equal(UNKNOWN)));
         assertEquals(Optional.empty(), stores.root(missing), "Operations never create a root");
 
         seedRoot(FinancialGroupState.PROVISIONING);
-        assertRejected(new ExpenseFailure.GroupNotReady(), List.of("begin", "groups.lockExisting"),
+        assertRejected(new MonetaryFailure.GroupNotReady(), List.of("begin", "groups.lockExisting"),
                 create(TestCaller.member(LEFT, GROUP), equal(UNKNOWN)));
     }
 
@@ -161,32 +165,32 @@ class ExpenseCreationServiceTests {
     void aGroupThatIsNotOpenRejectsCreationBeforeActorChecks(FinancialGroupState state) {
         seedRoot(state);
 
-        assertRejected(new ExpenseFailure.GroupNotOpen(), List.of("begin", "groups.lockExisting"),
+        assertRejected(new MonetaryFailure.GroupNotOpen(), List.of("begin", "groups.lockExisting"),
                 create(TestCaller.member(LEFT, GROUP), equal(UNKNOWN)));
     }
 
     @Test
     void theCallerMustBeAnActiveActorBeforeParticipantsAreChecked() {
-        assertRejected(new ExpenseFailure.ActorNotReady(), CALLER_CHECKED,
+        assertRejected(new MonetaryFailure.ActorNotReady(), CALLER_CHECKED,
                 create(TestCaller.member(UNKNOWN, GROUP), equal(LEFT)));
-        assertRejected(new ExpenseFailure.ActorInactive(), CALLER_CHECKED,
+        assertRejected(new MonetaryFailure.ActorInactive(), CALLER_CHECKED,
                 create(TestCaller.member(LEFT, GROUP), equal(UNKNOWN)));
         // An active actor of another group is not an actor of this one.
-        assertRejected(new ExpenseFailure.ActorNotReady(), CALLER_CHECKED,
+        assertRejected(new MonetaryFailure.ActorNotReady(), CALLER_CHECKED,
                 create(TestCaller.member(ELSEWHERE, GROUP), equal(ALICE)));
     }
 
     @Test
     void everyParticipantMustBeAnActiveActorOfTheGroupAndUnknownTakesPrecedence() {
-        assertRejected(new ExpenseFailure.ActorNotReady(), PARTICIPANTS_CHECKED,
+        assertRejected(new MonetaryFailure.ActorNotReady(), PARTICIPANTS_CHECKED,
                 create(TestCaller.member(CALLER, GROUP), equal(ALICE, UNKNOWN)));
-        assertRejected(new ExpenseFailure.ActorNotReady(), PARTICIPANTS_CHECKED,
+        assertRejected(new MonetaryFailure.ActorNotReady(), PARTICIPANTS_CHECKED,
                 create(TestCaller.member(CALLER, GROUP), equal(ELSEWHERE)));
-        assertRejected(new ExpenseFailure.ActorInactive(), PARTICIPANTS_CHECKED,
+        assertRejected(new MonetaryFailure.ActorInactive(), PARTICIPANTS_CHECKED,
                 create(TestCaller.member(CALLER, GROUP), equal(ALICE, LEFT)));
-        assertRejected(new ExpenseFailure.ActorNotReady(), PARTICIPANTS_CHECKED,
+        assertRejected(new MonetaryFailure.ActorNotReady(), PARTICIPANTS_CHECKED,
                 create(TestCaller.member(CALLER, GROUP), equal(LEFT, UNKNOWN)));
-        assertRejected(new ExpenseFailure.ActorNotReady(), PARTICIPANTS_CHECKED,
+        assertRejected(new MonetaryFailure.ActorNotReady(), PARTICIPANTS_CHECKED,
                 create(TestCaller.member(CALLER, GROUP), equal(UNKNOWN, LEFT)));
     }
 
@@ -198,7 +202,7 @@ class ExpenseCreationServiceTests {
         assertSame(failure, assertThrows(IllegalStateException.class,
                 () -> create(TestCaller.member(CALLER, GROUP), equal(ALICE))));
 
-        assertEquals(List.of("begin", "groups.lockExisting", "actors.find", "actors.findStates",
+        assertEquals(List.of("begin", "groups.lockExisting", "actors.findStates",
                 "groups.advanceRevision", "history.append", "failed"), stores.journal());
         assertUnchanged();
     }
@@ -206,28 +210,28 @@ class ExpenseCreationServiceTests {
     @Test
     void admittedEvidenceWithoutAnIdentityIsAContractViolation() {
         TestCaller inconsistent = new TestCaller(Optional.empty(), Map.of(GROUP, GroupRole.MEMBER));
-        ExpenseMutationProtocol protocol = new ExpenseMutationProtocol(inconsistent.identity(),
+        MonetaryMutationProtocol protocol = new MonetaryMutationProtocol(inconsistent.identity(),
                 new TestCaller(Optional.of(CALLER), Map.of(GROUP, GroupRole.MEMBER)).authorization(),
-                stores.transactions(), stores.groups(), stores.actors(), stores.history());
+                stores.transactions(), stores.groups(), stores.history());
 
         assertThrows(UnauthenticatedCallerException.class, () ->
-                new ExpenseCreationService(protocol, KEYS).create(new CreateExpenseCommand(GROUP,
+                new ExpenseCreationService(protocol, new ExpenseMutationRules(stores.actors(), stores.history()), KEYS).create(new CreateExpenseCommand(GROUP,
                         equal(ALICE))));
         assertEquals(List.of(), stores.journal());
     }
 
-    private Result<CommittedExpense, ExpenseFailure> create(TestCaller caller, ExpenseInput input) {
+    private Result<CommittedMutation, MonetaryFailure> create(TestCaller caller, ExpenseInput input) {
         return createIn(GROUP, caller, input);
     }
 
-    private Result<CommittedExpense, ExpenseFailure> createIn(UUID group, TestCaller caller, ExpenseInput input) {
-        ExpenseMutationProtocol protocol = new ExpenseMutationProtocol(caller.identity(), caller.authorization(),
-                stores.transactions(), stores.groups(), stores.actors(), stores.history());
-        return new ExpenseCreationService(protocol, KEYS).create(new CreateExpenseCommand(group, input));
+    private Result<CommittedMutation, MonetaryFailure> createIn(UUID group, TestCaller caller, ExpenseInput input) {
+        MonetaryMutationProtocol protocol = new MonetaryMutationProtocol(caller.identity(), caller.authorization(),
+                stores.transactions(), stores.groups(), stores.history());
+        return new ExpenseCreationService(protocol, new ExpenseMutationRules(stores.actors(), stores.history()), KEYS).create(new CreateExpenseCommand(group, input));
     }
 
-    private void assertRejected(ExpenseFailure expected, List<String> checks, Result<CommittedExpense,
-            ExpenseFailure> result) {
+    private void assertRejected(MonetaryFailure expected, List<String> checks, Result<CommittedMutation,
+            MonetaryFailure> result) {
         assertEquals(Result.err(expected), result);
         List<String> journal = new ArrayList<>(checks);
         journal.add("ROLLBACK");

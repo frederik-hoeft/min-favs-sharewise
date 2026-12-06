@@ -4,7 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-import de.hsh.favs.sharewise.finance.internal.expense.ExpenseFailure;
+import de.hsh.favs.sharewise.finance.internal.mutation.MonetaryFailure;
 import de.hsh.favs.sharewise.groups.GroupAuthorizationFailure;
 import de.hsh.favs.sharewise.shared.infra.claims.CredentialRequirement;
 import de.hsh.favs.sharewise.shared.infra.web.AttestationAffinityPolicy;
@@ -31,19 +31,19 @@ class ExpenseProblemsTests {
 
     @Test
     void stateDependentFailuresUseTheContractStatusAndCodeOnly() {
-        assertProblem(new ExpenseFailure.GroupNotReady(), HttpStatus.CONFLICT, "finance_group_not_ready");
-        assertProblem(new ExpenseFailure.GroupNotOpen(), HttpStatus.CONFLICT, "finance_group_not_open");
-        assertProblem(new ExpenseFailure.ActorNotReady(), HttpStatus.CONFLICT, "finance_actor_not_ready");
-        assertProblem(new ExpenseFailure.ActorInactive(), HttpStatus.CONFLICT, "finance_actor_inactive");
-        assertProblem(new ExpenseFailure.ExpenseNotFound(), HttpStatus.NOT_FOUND, "finance_expense_not_found");
-        assertProblem(new ExpenseFailure.PayerRequired(), HttpStatus.FORBIDDEN, "finance_payer_required");
-        assertProblem(new ExpenseFailure.VersionConflict(), HttpStatus.CONFLICT, "finance_expense_version_conflict");
+        assertProblem(new MonetaryFailure.GroupNotReady(), HttpStatus.CONFLICT, "finance_group_not_ready");
+        assertProblem(new MonetaryFailure.GroupNotOpen(), HttpStatus.CONFLICT, "finance_group_not_open");
+        assertProblem(new MonetaryFailure.ActorNotReady(), HttpStatus.CONFLICT, "finance_actor_not_ready");
+        assertProblem(new MonetaryFailure.ActorInactive(), HttpStatus.CONFLICT, "finance_actor_inactive");
+        assertProblem(new MonetaryFailure.ExpenseNotFound(), HttpStatus.NOT_FOUND, "finance_expense_not_found");
+        assertProblem(new MonetaryFailure.PayerRequired(), HttpStatus.FORBIDDEN, "finance_payer_required");
+        assertProblem(new MonetaryFailure.ExpenseVersionConflict(), HttpStatus.CONFLICT, "finance_expense_version_conflict");
     }
 
     @Test
     void invalidInputKeepsEveryFieldErrorInOrder() {
         RequestValidationException rejected = assertThrows(RequestValidationException.class,
-            () -> ExpenseProblems.response(new ExpenseFailure.InvalidInput(new ValidationErrors(List.of(
+            () -> MonetaryProblems.response(new MonetaryFailure.InvalidInput(new ValidationErrors(List.of(
                 new ValidationError("name", "required", "Enter an expense name."),
                 new ValidationError("allocations[1].amountMinor", "out_of_range", "Enter a smaller amount."))))));
         assertEquals(List.of(new FieldErrorDetail("name", "required", "Enter an expense name."),
@@ -54,7 +54,7 @@ class ExpenseProblemsTests {
     @Test
     void missingEvidenceIsTheStandardChallengeWithAStableRequirementAndPathAffinity() {
         CredentialRequirement requirement = new CredentialRequirement("groups", "membership", GROUP.toString());
-        ResponseEntity<ProblemDetail> response = ExpenseProblems.response(new ExpenseFailure.NotAdmitted(
+        ResponseEntity<ProblemDetail> response = MonetaryProblems.response(new MonetaryFailure.NotAdmitted(
             new GroupAuthorizationFailure.AttestationRequired(requirement)));
         assertEquals(HttpStatus.UNAUTHORIZED, response.getStatusCode());
         assertEquals("Bearer", response.getHeaders().getFirst(HttpHeaders.WWW_AUTHENTICATE));
@@ -64,18 +64,18 @@ class ExpenseProblemsTests {
     }
 
     @Test
-    void unauthenticatedCallersAreAskedToAuthenticateAndAnUnexpectedRoleDenialIsADefect() {
-        ResponseEntity<ProblemDetail> response = ExpenseProblems.response(new ExpenseFailure.NotAdmitted(
+    void unauthenticatedCallersAreAskedToAuthenticateAndRoleDenialsAreTerminal() {
+        ResponseEntity<ProblemDetail> response = MonetaryProblems.response(new MonetaryFailure.NotAdmitted(
             new GroupAuthorizationFailure.Unauthenticated()));
         assertEquals(HttpStatus.UNAUTHORIZED, response.getStatusCode());
         assertEquals("Bearer", response.getHeaders().getFirst(HttpHeaders.WWW_AUTHENTICATE));
         assertEquals(Map.of("code", "authentication_required"), properties(response));
-        assertThrows(IllegalStateException.class, () -> ExpenseProblems.response(new ExpenseFailure.NotAdmitted(
-            new GroupAuthorizationFailure.InsufficientPermissions(GROUP))));
+        assertProblem(new MonetaryFailure.NotAdmitted(new GroupAuthorizationFailure.InsufficientPermissions(GROUP)),
+            HttpStatus.FORBIDDEN, "finance_administrator_required");
     }
 
-    private static void assertProblem(ExpenseFailure failure, HttpStatus status, String code) {
-        ResponseEntity<ProblemDetail> response = ExpenseProblems.response(failure);
+    private static void assertProblem(MonetaryFailure failure, HttpStatus status, String code) {
+        ResponseEntity<ProblemDetail> response = MonetaryProblems.response(failure);
         assertEquals(status, response.getStatusCode());
         assertEquals(MediaType.APPLICATION_PROBLEM_JSON, response.getHeaders().getContentType());
         assertEquals(Set.of("code"), properties(response).keySet());
