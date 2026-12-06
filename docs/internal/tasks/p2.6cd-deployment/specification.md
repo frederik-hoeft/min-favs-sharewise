@@ -1,6 +1,6 @@
 # P2.6c/d: Deployment host and scripted deployment specification
 
-**Status:** Draft for review; not yet approved. Revised on December 6, 2026 against `main` at `27aa1a38`. Host facts marked *to verify* are collected by the maintainer actions in [plan Phase A](plan.md#phase-a---host-discovery-and-gitlab-prerequisites-maintainer); a fact that contradicts a decision returns to this specification before dependent work continues. **Scope:** [P2.6c and P2.6d](../backlog.md#p26---production-packaging-deployment-and-cicd). **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md). **Plan:** [draft implementation plan](plan.md), completed after this specification is approved.
+**Status:** Approved by the maintainer on December 6, 2026. Revised against `main` at `27aa1a38`, with the host facts and team decisions recorded in [plan Phase A](plan.md#phase-a---host-discovery-and-gitlab-prerequisites-maintainer). A later fact that contradicts a decision returns to this specification before dependent work continues. **Scope:** [P2.6c and P2.6d](../backlog.md#p26---production-packaging-deployment-and-cicd). **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md). **Plan:** [implementation plan](plan.md).
 
 ## Starting point and objective
 

@@ -13,7 +13,7 @@ Some results contradict a specification decision, for example no egress to GitLa
 ## Baseline and sequencing
 
 - [x] **Agent:** merge `main` (`27aa1a38`) into `task/p2.6cd-deployment` and push (December 6, 2026). Revise the draft specification against current `main` and add the local rehearsal (D12).
-- [ ] **Maintainer:** complete Phase A, then review and approve the specification. Commit and push the approved specification.
+- [x] **Maintainer:** complete Phase A, then review and approve the specification. Commit and push the approved specification (approved December 6, 2026).
 - [ ] **Agent:** detail Phases B–D after specification approval; **Maintainer:** approve this plan, then commit and push it before dependent implementation.
 
 Phases B and C build the tooling, and Phase D rehearses it locally. Only then does Phase E touch the VM. Each phase ends with a human-reviewed gate. The VM phases deliberately follow a successful rehearsal of the same tooling revision, so that a VM failure can be localized (see [localizing VM failures](#localizing-vm-failures-with-the-rehearsal)).
@@ -184,7 +184,7 @@ Whether the tunnel stays down after a reboot is confirmed with `systemctl is-act
     - **Q5:** CI does not publish the auxiliary images.
     - **Q7:** all members share the `student` account. The team assumes that creating accounts on the VM is not permitted, so the bootstrap creates none; the deployment directory and credential file belong to `root`.
     - **Q9:** the rehearsal runs in a privileged `ubuntu:26.04` container.
-- [ ] Review the revised specification; once its decisions reflect the recorded facts, approve it.
+- [x] Review the revised specification; once its decisions reflect the recorded facts, approve it. The maintainer approved it on December 6, 2026.
 
 **Gate A:** Facts recorded, contradictions resolved in the specification, specification approved and pushed.
 
