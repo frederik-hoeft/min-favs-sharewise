@@ -178,7 +178,12 @@ Whether the tunnel stays down after a reboot is confirmed with `systemctl is-act
 
 ### A.6 Decisions and approval
 
-- [ ] Discuss the open questions of the specification with the team and record the answers. Decided on December 6, 2026: Q4 (the script; Doco-CD optional later), Q5 (no CI publication of auxiliary images) and Q7 (the shared `student` account). Q1 and Q9 remain open.
+- [x] Discuss the open questions of the specification with the team and record the answers. Decided on December 6, 2026:
+    - **Q1:** no staging VM. The network contains a second VM, `docker-02` (`192.168.180.3`), which the team does not plan to use.
+    - **Q4:** the script; Doco-CD may be added later but is not required.
+    - **Q5:** CI does not publish the auxiliary images.
+    - **Q7:** all members share the `student` account. The team assumes that creating accounts on the VM is not permitted, so the bootstrap creates none; the deployment directory and credential file belong to `root`.
+    - **Q9:** the rehearsal runs in a privileged `ubuntu:26.04` container.
 - [ ] Review the revised specification; once its decisions reflect the recorded facts, approve it.
 
 **Gate A:** Facts recorded, contradictions resolved in the specification, specification approved and pushed.
