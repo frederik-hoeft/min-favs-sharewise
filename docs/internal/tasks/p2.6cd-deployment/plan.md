@@ -85,20 +85,20 @@ ls /etc/ssh/sshd_config.d/; sudo sshd -T | grep -E -i '^(passwordauthentication|
 - **`favsadmin`:** uid 1000, the VM's first account, with authorized SSH keys.
 - **SSH:** the only drop-in is `50-cloud-init.conf`; effective settings are `passwordauthentication yes`, `pubkeyauthentication yes`, `kbdinteractiveauthentication no` and `permitrootlogin prohibit-password`.
 
-- [x] Find out what `favsadmin` and `wg0` are for. The maintainer does not know; both look like infrastructure that the course or its operators own. The tooling leaves them untouched (D5).
+- [x] Find out what `favsadmin` and `wg0` are for. The maintainer does not know; `favsadmin` looks like an account of the course operators, and the tooling leaves it untouched (D5). The team later disabled `wg0` (A.3).
 - [x] Find out whether `192.168.180.2` is fixed. The maintainer confirmed that the address stays the same (D6).
 
 ### A.3 Network egress (Q3)
 
 - [x] Find the registry hostname: in GitLab, open **Deploy → Container Registry**. The `docker login <host>` command shown there names it: `docker.gitlab.gwdg.de`.
-- [ ] Run these checks on the VM. An HTTP `401` from a `/v2/` endpoint means the registry is reachable and only asks for authentication:
+- [x] Run these checks on the VM. An HTTP `401` from a `/v2/` endpoint means the registry is reachable and only asks for authentication:
 
     ```bash
     curl -sSI https://gitlab.gwdg.de/ | head -1
     curl -sS -o /dev/null -w '%{http_code}\n' https://docker.gitlab.gwdg.de/v2/
     curl -sS -o /dev/null -w '%{http_code}\n' https://registry-1.docker.io/v2/
     curl -sSI https://dl-cdn.alpinelinux.org/alpine/ | head -1
-    git ls-remote https://gitlab.gwdg.de/min-favs/sharewise.git 2>&1 | head -3
+    GIT_TERMINAL_PROMPT=0 git ls-remote https://gitlab.gwdg.de/min-favs/sharewise.git 2>&1 | head -3
     sudo docker pull alpine:3.24 && sudo docker image rm alpine:3.24
     ```
 
@@ -122,8 +122,26 @@ curl -sS -o /dev/null -w '%{http_code}\n' --connect-timeout 5 --doh-url https://
 **Name resolution is broken by `wg0`.** `systemd-resolved` lists `192.168.180.1` as the DNS server of `ens19`. It also lists `10.200.202.1` as the DNS server of `wg0`, with the routing domain `~.`. That domain sends **every** lookup to `10.200.202.1` through the tunnel, whose peer last answered six days ago (A.2). `resolvectl query gitlab.gwdg.de` therefore times out. `wg-quick` presumably applies this DNS setting from the tunnel's configuration, which the team does not own.
 
 - [x] Confirm that the gateway resolves names: `resolvectl query -i ens19 gitlab.gwdg.de` returns `134.76.8.53` through `ens19` in 7 ms, so only the `wg0` setting is at fault.
-- [ ] Report the `wg0` DNS setting to the course staff, and ask them to remove the `DNS` entry from the tunnel or to restore its peer. Until then the VM cannot resolve any name, so neither Git, Docker pulls nor `apt` updates work.
-- [ ] Rerun the A.3 checks once the staff have fixed the tunnel. The team does not work around the setting on the VM, not even temporarily, because the tunnel is course infrastructure.
+- [x] Remove the `wg0` DNS setting. The team decided to disable the tunnel, which ShareWise does not use: `sudo systemctl stop wg-quick@wg0` and `sudo systemctl disable wg-quick@wg0` (December 6, 2026). Inform the course staff, in case they rely on it.
+- [x] Confirm that the tunnel stays down and names resolve, then rerun the A.3 checks:
+
+    ```bash
+    systemctl is-enabled wg-quick@wg0; systemctl is-active wg-quick@wg0; ip -br link show wg0
+    resolvectl status | head -20; resolvectl query gitlab.gwdg.de
+    ```
+
+**Evidence after disabling `wg0` (December 6, 2026).** `wg-quick@wg0` is `disabled` and `inactive`, and the `wg0` device no longer exists. `systemd-resolved` uses only `192.168.180.1` on `ens19`, and `gitlab.gwdg.de` resolves to `134.76.8.53`. All A.3 checks pass without a proxy:
+
+| Check | Result |
+| --- | --- |
+| `https://gitlab.gwdg.de/` | `HTTP/1.1 302 Found` |
+| `https://docker.gitlab.gwdg.de/v2/` | `401`: reachable, asks for authentication |
+| `https://registry-1.docker.io/v2/` | `401`: reachable, asks for authentication |
+| `https://dl-cdn.alpinelinux.org/alpine/` | `HTTP/2 200` |
+| `git ls-remote` of the project | asks for credentials (`terminal prompts disabled`): reachable, private |
+| `docker pull alpine:3.24` by the daemon | pulled and removed |
+
+Whether the tunnel stays down after a reboot is confirmed with `systemctl is-active wg-quick@wg0` after the VM's next restart.
 
 ### A.4 Hostname and browser access (D6, Q2)
 
