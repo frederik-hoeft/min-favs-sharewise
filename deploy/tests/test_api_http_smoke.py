@@ -327,48 +327,61 @@ class GroupHttpSmokeTests(unittest.TestCase):
             self.assertEqual(compose.call_args_list[-1].args, ("rm", "-f", "/tmp/guest-jar"))
 
 
+LOSSY_DOCKER = r"""#!/bin/sh
+# `compose ps -q <service>` names a container; `exec [-i] <id> cmd...` runs cmd here, but drops
+# the stdout of every second exec, as Docker Desktop did intermittently.
+if [ "$1" = compose ] && [ "$2" = ps ]; then echo container-id; exit 0; fi
+[ "$1" = exec ] || exit 1
+shift; [ "$1" = -i ] && shift; shift
+count=$(($(cat "$LOSSY_COUNTER" 2>/dev/null || echo 0) + 1)); echo "$count" > "$LOSSY_COUNTER"
+if [ $((count % 2)) -eq 0 ]; then "$@" > /dev/null; else "$@"; fi
+"""
+
+
 class ContainerExecTests(unittest.TestCase):
     def setUp(self):
         smoke._service_containers.clear()
         self.addCleanup(smoke._service_containers.clear)
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        cli = self.root / "docker"
+        cli.write_text(LOSSY_DOCKER)
+        cli.chmod(0o755)
+        self.env = patch.dict(os.environ, {"CONTAINER_CLI": str(cli), "LOSSY_COUNTER": str(self.root / "count")})
+        self.env.start()
+        self.addCleanup(self.env.stop)
+        self.prefix = patch.object(smoke.secrets, "token_hex", return_value="feed")
+        self.prefix.start()
+        self.addCleanup(self.prefix.stop)
 
-    def test_commands_run_in_the_service_container_with_closed_stdin(self):
-        calls = []
+    def leftovers(self):
+        return sorted(Path("/tmp").glob("sharewise-exec-feed*"))
 
-        def run(argv, **kwargs):
-            calls.append((argv, kwargs.get("input")))
-            if argv[1:3] == ["compose", "ps"]:
-                return SimpleNamespace(returncode=0, stdout="0123456789ab\n")
-            return SimpleNamespace(returncode=0, stdout="ok")
+    def test_results_survive_lost_exec_output(self):
+        for _ in range(4):
+            self.assertEqual(smoke.compose_exec("echo", "hi"), "hi\n")
+            self.assertEqual(smoke.compose_exec("sh", "-c", 'cat; printf "\\n201"', input_body='{"secret":"x"}'),
+                             '{"secret":"x"}\n201')
+        self.assertEqual(self.leftovers(), [])
 
-        with (patch.dict(os.environ, {"CONTAINER_CLI": "docker"}),
-              patch.object(smoke.subprocess, "run", side_effect=run),
-              patch.object(smoke.secrets, "token_hex", return_value="feed")):
-            self.assertEqual(smoke.compose_exec("true"), "ok")
-            self.assertEqual(smoke.compose_exec("cat", input_body="body"), "ok")
-        staged = "/tmp/sharewise-input-feed"
-        self.assertEqual(calls, [
-            (["docker", "compose", "ps", "-q", "backend"], None),
-            (["docker", "exec", "0123456789ab", "true"], None),
-            # The body is staged first; the command then reads it as stdin, with its own stdin empty.
-            (["docker", "exec", "-i", "0123456789ab", "sh", "-c", 'umask 077; cat > "$1"', "sh", staged], "body"),
-            (["docker", "exec", "0123456789ab", "sh", "-c", smoke.RUN_WITH_INPUT, "sh", staged, "4", "cat"], None),
-        ])
-        self.assertNotIn("body", json.dumps([argv for argv, _ in calls]))
+    def test_failures_are_reported_and_files_removed(self):
+        with self.assertRaisesRegex(RuntimeError, "Compose smoke command failed in backend"):
+            smoke.compose_exec("false")
+        with self.assertRaisesRegex(RuntimeError, "Compose smoke command failed in postgres"):
+            smoke.compose_exec("sh", "-c", "cat > /dev/null; exit 3", input_body="SELECT 1;", service="postgres")
+        self.assertEqual(self.leftovers(), [])
 
-    def test_staged_input_is_checked_and_removed(self):
+    def test_an_incomplete_staged_body_is_detected(self):
         with tempfile.TemporaryDirectory() as directory:
-            staged = Path(directory) / "input"
-            for content, expected_status, expected_output in (("body", 0, "body"), ("bod", 97, "")):
-                staged.write_text(content)
-                result = subprocess.run(["sh", "-c", smoke.RUN_WITH_INPUT, "sh", str(staged), "4", "cat"],
-                                        text=True, capture_output=True, check=False)
-                self.assertEqual((result.returncode, result.stdout), (expected_status, expected_output))
-                self.assertFalse(staged.exists())
+            prefix = Path(directory) / "p"
+            prefix.with_suffix(".in").write_text("bod")
+            subprocess.run(["sh", "-c", smoke.RUN_TO_FILES, "sh", str(prefix), "4", "cat"], check=True)
+            self.assertEqual(Path(str(prefix) + ".status").read_text().strip(), "97")
+            self.assertFalse(prefix.with_suffix(".in").exists())
 
     def test_a_missing_service_container_fails_without_running_the_command(self):
-        with (patch.dict(os.environ, {"CONTAINER_CLI": "docker"}),
-              patch.object(smoke.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout="")) as run):
+        with (patch.object(smoke.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout="")) as run):
             with self.assertRaisesRegex(RuntimeError, "No running Compose container for backend"):
                 smoke.compose_exec("true")
         self.assertEqual(run.call_count, 1)

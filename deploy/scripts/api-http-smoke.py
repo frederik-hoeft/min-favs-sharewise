@@ -35,48 +35,66 @@ def service_container(cli: str, service: str) -> str:
 
 
 INPUT_TRANSFER_INCOMPLETE = 97
-RUN_WITH_INPUT = (
-    'f="$1"; n="$2"; shift 2; '
-    '[ "$(($(wc -c < "$f")))" -eq "$n" ] || { rm -f "$f"; exit %d; }; '
-    '"$@" < "$f"; status=$?; rm -f "$f"; exit "$status"' % INPUT_TRANSFER_INCOMPLETE
+RESULT_END = "#sharewise-exec-end"
+# Runs a command inside the service container and leaves its exit status and stdout in private
+# files: "$1.status" appears only once the command has finished. A staged body ("$1.in") must
+# have the expected byte count ("$2"); -1 means no body.
+RUN_TO_FILES = (
+    'p="$1"; n="$2"; shift 2; umask 077; '
+    'if [ "$n" -ge 0 ]; then '
+    '[ "$(($(wc -c < "$p.in")))" -eq "$n" ] || { rm -f "$p.in"; echo %d > "$p.status"; exit 0; }; '
+    '"$@" < "$p.in" > "$p.out" 2>/dev/null; s=$?; rm -f "$p.in"; '
+    'else "$@" < /dev/null > "$p.out" 2>/dev/null; s=$?; fi; '
+    'echo "$s" > "$p.status.tmp" && mv "$p.status.tmp" "$p.status"' % INPUT_TRANSFER_INCOMPLETE
 )
+READ_RESULT = 'test -f "$1.status" || exit 3; cat "$1.status" "$1.out"; printf %%s "%s"' % RESULT_END
 
 
-def discard_staged(cli: str, container: str, staged: str) -> None:
-    subprocess.run([cli, "exec", container, "rm", "-f", staged], stdin=subprocess.DEVNULL, text=True,
-                   capture_output=True, check=False)
+def container_run(cli: str, container: str, *args: str, input_body: str | None = None):
+    return subprocess.run([cli, "exec", *(["-i"] if input_body is not None else []), container, *args],
+                          input=input_body, stdin=None if input_body is not None else subprocess.DEVNULL,
+                          text=True, capture_output=True, check=False)
 
 
-def compose_exec(*args: str, input_body: str | None = None, service: str = "backend") -> str:
-    # With Docker Desktop in a dev container, `compose exec -T` and `exec -i` lost the stdout of
-    # some commands, apparently when the client half-closed the attached stdin before a slower
-    # command (such as a registration) answered. Commands therefore run through plain `exec`,
-    # without attaching stdin at all; a body first goes into a private file in the container
-    # (a step whose output is not needed), which the command then reads as its stdin.
+def compose_exec(*args: str, input_body: str | None = None, service: str = "backend",
+                 timeout: float = 45.0) -> str:
+    # With Docker Desktop in a dev container, `compose exec -T` and `exec` intermittently returned
+    # an empty stdout, reliably so for slower commands such as a registration. The command's
+    # result therefore never travels on its own exec stream: it runs exactly once and leaves its
+    # exit status and stdout in private files in the container, which a separate, idempotent
+    # read collects (retried until complete) before a last exec removes them. A body is staged
+    # into such a file first. Secrets stay out of argv.
     cli = os.environ.get("CONTAINER_CLI", "docker")
     container = service_container(cli, service)
-    command = list(args)
-    staged = None
-    if input_body is not None:
-        staged = f"/tmp/sharewise-input-{secrets.token_hex(12)}"
-        stage = subprocess.run([cli, "exec", "-i", container, "sh", "-c", 'umask 077; cat > "$1"', "sh", staged],
-                               input=input_body, text=True, capture_output=True, check=False)
-        if stage.returncode != 0:
-            discard_staged(cli, container, staged)
-            raise RuntimeError(f"Compose smoke could not stage input in {service}")
-        command = ["sh", "-c", RUN_WITH_INPUT, "sh", staged, str(len(input_body.encode())), *args]
-    result = subprocess.run(
-        [cli, "exec", container, *command],
-        stdin=subprocess.DEVNULL, text=True, capture_output=True, check=False,
-    )
-    if staged is not None and result.returncode != 0:
-        discard_staged(cli, container, staged)  # In case sh never ran; it removes the file itself otherwise.
-    if result.returncode == INPUT_TRANSFER_INCOMPLETE and staged is not None:
-        raise RuntimeError(f"Compose smoke input transfer to {service} was incomplete")
-    if result.returncode != 0:
-        # Do not propagate curl/HTTP debug output: it may contain secrets.
-        raise RuntimeError(f"Compose smoke command failed in {service}")
-    return result.stdout
+    prefix = f"/tmp/sharewise-exec-{secrets.token_hex(12)}"
+    expected = -1
+    try:
+        if input_body is not None:
+            stage = container_run(cli, container, "sh", "-c", 'umask 077; cat > "$1"', "sh", prefix + ".in",
+                                  input_body=input_body)
+            if stage.returncode != 0:
+                raise RuntimeError(f"Compose smoke could not stage input in {service}")
+            expected = len(input_body.encode())
+        # Neither the output nor the exit code of this exec is relied upon.
+        container_run(cli, container, "sh", "-c", RUN_TO_FILES, "sh", prefix, str(expected), *args)
+        deadline = time.monotonic() + timeout
+        while True:
+            read = container_run(cli, container, "sh", "-c", READ_RESULT, "sh", prefix)
+            if read.returncode == 0 and read.stdout.endswith(RESULT_END):
+                break
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"Compose smoke could not collect a command result in {service}")
+            time.sleep(0.5)
+        status, _, output = read.stdout[:-len(RESULT_END)].partition("\n")
+        if status == str(INPUT_TRANSFER_INCOMPLETE) and input_body is not None:
+            raise RuntimeError(f"Compose smoke input transfer to {service} was incomplete")
+        if status != "0":
+            # Do not propagate curl/HTTP debug output: it may contain secrets.
+            raise RuntimeError(f"Compose smoke command failed in {service}")
+        return output
+    finally:
+        container_run(cli, container, "rm", "-f", prefix + ".in", prefix + ".out", prefix + ".status",
+                      prefix + ".status.tmp")
 
 
 def edge_options(host: str, port: str) -> list[str]:
