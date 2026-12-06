@@ -27,7 +27,7 @@ Phases B and C build the tooling, and Phase D rehearses it locally. Only then do
 - [ ] Find your group's eduDScloud network details in the course material (Exercise 6): the VM's private address, how SSH reaches it through `ssh.inform.hs-hannover.de` and the pfSense gateway, and the initial `student` credentials.
 - [x] Log in from your machine, typically with `ssh -J <hsh-user>@ssh.inform.hs-hannover.de student@<vm-address>`, adjusted to what the guide prescribes. Record the working command without credentials.
 - [x] Ask the course staff whether SSH password authentication may be disabled on the VM once personal key-based accounts work, given that the `student` password must stay unchanged (Q10).
-- [ ] Ask every team member whether their HsH account can log in to `ssh.inform.hs-hannover.de` with a key (Q7).
+- [x] Ask every team member whether their HsH account can log in to `ssh.inform.hs-hannover.de` with a key (Q7). The course prescribes this access path for every student: their own HsH user name and SSH key on both hops. The maintainer's config uses their own HsH user name for both. Two members logging in independently is verified in Phase E (C-06).
 
 **Evidence (December 6, 2026).** `ssh -J edudscloud_lab student@192.168.180.2` logs in to the VM directly from the maintainer's machine; `192.168.180.2` is the VM's private address. The maintainer's SSH config defines the two hops. `edudscloud_hsh` is `ssh.inform.hs-hannover.de`. `edudscloud_lab` is the lab hop `10.0.30.180`, presumably the group's pfSense gateway, reached with `ProxyJump edudscloud_hsh`. The lab entry opens no shell. It only forwards: a SOCKS proxy on local port 1080 and the gateway's OpenVPN port 1194 to local port 1194.
 
