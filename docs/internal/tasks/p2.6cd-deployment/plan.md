@@ -37,7 +37,7 @@ The lab hop's forwards exist only while `ssh edudscloud_lab` runs as its own ses
 
 ### A.2 Host facts
 
-- [ ] Run the following on the VM and record the output:
+- [x] Run the following on the VM and record the output:
 
     ```bash
     cat /etc/os-release; uname -m
@@ -145,8 +145,16 @@ Whether the tunnel stays down after a reboot is confirmed with `systemctl is-act
 
 ### A.4 Hostname and browser access (D6, Q2)
 
-- [ ] Open the SOCKS proxy with `ssh edudscloud_lab` alone, without an `edudscloud_hsh` session holding the same port, and point the browser at `localhost:1080` as in the course's Chrome SOCKS guide. With remote DNS, the proxy resolves hostnames at the lab hop, where the session opens no shell; the browser test below shows what resolves there.
-- [ ] Serve a temporary page on the VM, for example `sudo python3 -m http.server 80`, and stop it afterwards. In the proxied browser, try `http://192.168.180.2/` and `http://docker-01/`. Record which works. If only the address works, record which browser you use; the hostname mapping then comes from a browser host-resolver rule or a local hosts entry (D6).
+- [x] Open the SOCKS proxy with `ssh edudscloud_lab` alone, without an `edudscloud_hsh` session holding the same port, and point the browser at `localhost:1080` as in the course's Chrome SOCKS guide. With remote DNS, the proxy resolves hostnames at the lab hop, where the session opens no shell; the browser test below shows what resolves there.
+- [x] Serve a temporary page on the VM, for example `sudo python3 -m http.server 80`, and stop it afterwards. In the proxied browser, try `http://192.168.180.2/` and `http://docker-01/`. Record which works. If only the address works, record which browser you use; the hostname mapping then comes from a browser host-resolver rule or a local hosts entry (D6).
+
+**Evidence (December 6, 2026).** With only the `ssh edudscloud_lab` session open on the maintainer's machine, the server ran on the VM from the Proxmox console. In the browser behind the SOCKS proxy, `http://192.168.180.2/` loads, and `http://docker-01/` does not. The lab hop, which resolves names for the proxy, does not know the VM's name, so the hostname mapping has to come from the browser's machine (D6).
+
+- [x] Test the hostname mapping with the proposed name `sharewise.internal` (Q2), with the temporary server running again, and record the browser, the operating system and which method works. Each method maps the name locally, so the browser sends the proxy an address instead of a name:
+    - **Chrome host-resolver rule**, which needs no administrator rights: start a separate Chrome instance with its own profile directory, so that the flags take effect even while Chrome is already open, for example `chrome --user-data-dir=<temporary directory> --proxy-server="socks5://localhost:1080" --host-resolver-rules="MAP sharewise.internal 192.168.180.2"`. Open `http://sharewise.internal/`.
+    - **Hosts entry** `192.168.180.2 sharewise.internal` on the local machine, which needs administrator rights. The browser must resolve names itself: in Chrome use `socks4://localhost:1080` as the proxy, and in Firefox clear **Proxy DNS when using SOCKS v5**.
+
+**Evidence (December 6, 2026).** On Windows with Firefox Developer Edition, the hosts entry `192.168.180.2 sharewise.internal` with **Proxy DNS when using SOCKS v5** cleared loads `http://sharewise.internal/` through the SOCKS proxy. The Chrome host-resolver rule was not tested.
 
 ### A.5 GitLab prerequisites
 
