@@ -228,8 +228,11 @@ class LifecycleHttpE2E {
         withServer(server -> {
             UUID group = server.openGroup(ALICE, BOB);
             String admin = server.acquire(ALICE, group);
-            IntegrationTestContext.seedCommitted(server.fixture().database(), connection -> GroupTestFixture.changeRole(
-                DSL.using(connection, SQLDialect.POSTGRES), group, ALICE, GroupRole.MEMBER));
+            // As a real handover would: Bob becomes administrator first, so the group keeps one.
+            IntegrationTestContext.seedCommitted(server.fixture().database(), connection -> {
+                GroupTestFixture.changeRole(DSL.using(connection, SQLDialect.POSTGRES), group, BOB, GroupRole.ADMIN);
+                GroupTestFixture.changeRole(DSL.using(connection, SQLDialect.POSTGRES), group, ALICE, GroupRole.MEMBER);
+            });
             FinanceTestFixture.CommittedState before = server.committed();
 
             assertProblem(server.send("POST", transitions(group), ALICE, body("archived", "0000000000000000"), admin),

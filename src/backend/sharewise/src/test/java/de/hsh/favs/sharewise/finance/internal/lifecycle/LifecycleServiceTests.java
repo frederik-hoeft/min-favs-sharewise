@@ -11,6 +11,10 @@ import de.hsh.favs.sharewise.finance.internal.actor.MembershipState;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroup;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupState;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
+import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
+import de.hsh.favs.sharewise.finance.internal.history.FinancialChange;
+import de.hsh.favs.sharewise.finance.internal.history.FinancialLedgerStore;
+import de.hsh.favs.sharewise.finance.internal.history.SettlementVersion;
 import de.hsh.favs.sharewise.finance.internal.query.ActorReference;
 import de.hsh.favs.sharewise.finance.internal.query.BalancePosition;
 import de.hsh.favs.sharewise.finance.internal.query.BalanceReader;
@@ -29,6 +33,7 @@ import de.hsh.favs.sharewise.shared.validation.ValidationError;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -46,10 +51,15 @@ class LifecycleServiceTests {
     private static final Balances SETTLED = new Balances(Money.ofMinor(30), Money.ZERO, List.of(
         new BalancePosition(new ActorReference(ADMIN, MembershipState.ACTIVE), Money.ZERO),
         new BalancePosition(new ActorReference(REMOVED, MembershipState.REMOVED), Money.ZERO)));
-    /** Only the former member still owes: inactive actors' positions decide archival too. */
-    private static final Balances FORMER_MEMBER_OWES = new Balances(Money.ofMinor(30), Money.ofMinor(5), List.of(
-        new BalancePosition(new ActorReference(ADMIN, MembershipState.ACTIVE), Money.ofMinor(5)),
-        new BalancePosition(new ActorReference(REMOVED, MembershipState.REMOVED), Money.ofMinor(-5))));
+    private static final UUID FORMER = UUID.randomUUID();
+    /**
+     * Every active actor is settled; only two former members still owe each other. A check of active
+     * positions alone would archive this group.
+     */
+    private static final Balances FORMER_MEMBERS_OWE = new Balances(Money.ofMinor(30), Money.ofMinor(5), List.of(
+        new BalancePosition(new ActorReference(ADMIN, MembershipState.ACTIVE), Money.ZERO),
+        new BalancePosition(new ActorReference(REMOVED, MembershipState.REMOVED), Money.ofMinor(5)),
+        new BalancePosition(new ActorReference(FORMER, MembershipState.REMOVED), Money.ofMinor(-5))));
 
     private final RecordingFinanceStores stores = new RecordingFinanceStores();
     /** Every fresh authority check, in order, and the answer Group Management gives next. */
@@ -125,9 +135,33 @@ class LifecycleServiceTests {
     @Test
     void aFailureAfterTheJournalEntryRollsTheWholeTransitionBack() {
         IllegalStateException injected = new IllegalStateException("injected");
-        stores.failOn("history.append", injected);
+        List<LifecycleRecord> appended = new ArrayList<>();
+        // Appends for real, then fails: state, head and journal entry are all written when the failure arrives.
+        FinancialLedgerStore failingAfterAppend = new FinancialLedgerStore() {
+            @Override
+            public Optional<ExpenseVersion> latestExpenseVersion(UUID groupId, UUID key) {
+                return stores.history().latestExpenseVersion(groupId, key);
+            }
+
+            @Override
+            public Optional<SettlementVersion> latestSettlementVersion(UUID groupId, UUID key) {
+                return stores.history().latestSettlementVersion(groupId, key);
+            }
+
+            @Override
+            public void append(FinancialGroup advanced, UUID actorId, FinancialChange change) {
+                stores.history().append(advanced, actorId, change);
+                appended.addAll(stores.lifecycleRecords());
+                throw injected;
+            }
+        };
         assertSame(injected, assertThrows(IllegalStateException.class,
-            () -> service(ADMIN).transition(command("closed", ZERO))));
+            () -> service(TestCaller.administrator(ADMIN, GROUP), failingAfterAppend, stores.balanceReader())
+                .transition(command("closed", ZERO))));
+        assertEquals(List.of(new LifecycleRecord(GROUP, ONE, FinancialGroupState.CLOSED, ADMIN)), appended,
+            "The entry was written before the failure");
+        assertEquals(List.of("begin", "groups.lockExisting", "actors.findStates", "groups.advanceRevision",
+            "groups.transition", "history.append", "failed"), stores.journal());
         assertEquals(new FinancialGroup(GROUP, FinancialGroupState.OPEN, ZERO), stores.root(GROUP).orElseThrow());
         assertEquals(List.of(), stores.lifecycleRecords());
     }
@@ -157,7 +191,7 @@ class LifecycleServiceTests {
 
     @Test
     void anyNonZeroPositionKeepsTheGroupUnarchived() {
-        stores.seedBalances(GROUP, ZERO, ADMIN, FORMER_MEMBER_OWES);
+        stores.seedBalances(GROUP, ZERO, ADMIN, FORMER_MEMBERS_OWE);
         assertRejected(ADMIN, command("archived", ZERO), new LifecycleFailure.GroupUnsettled());
         assertEquals(List.of("begin", "groups.lockExisting", "actors.findStates", "reads.balances", "ROLLBACK"),
             stores.journal(), "Nothing is written after the balance check");
@@ -206,9 +240,7 @@ class LifecycleServiceTests {
         // A settled projection, but of an older revision than the locked head.
         BalanceReader stale = (groupId, bound, callerId) ->
             stores.balanceReader().balances(groupId, RevisionBound.at(ZERO), callerId);
-        TestCaller caller = TestCaller.administrator(ADMIN, GROUP);
-        LifecycleService service = new LifecycleService(caller.identity(), caller.authorization(), stores.transactions(),
-            stores.groups(), stores.actors(), stores.history(), groupId -> authority, stale);
+        LifecycleService service = service(TestCaller.administrator(ADMIN, GROUP), stores.history(), stale);
         assertThrows(IllegalStateException.class, () -> service.transition(command("archived", ONE)));
         assertEquals("failed", stores.journal().getLast());
         assertEquals(new FinancialGroup(GROUP, FinancialGroupState.OPEN, ONE), stores.root(GROUP).orElseThrow());
@@ -239,12 +271,16 @@ class LifecycleServiceTests {
     }
 
     private LifecycleService service(TestCaller caller) {
+        return service(caller, stores.history(), stores.balanceReader());
+    }
+
+    private LifecycleService service(TestCaller caller, FinancialLedgerStore ledger, BalanceReader reader) {
         GroupAuthorizationPort port = groupId -> {
             verified.add(groupId);
             return authority;
         };
         return new LifecycleService(caller.identity(), caller.authorization(), stores.transactions(), stores.groups(),
-            stores.actors(), stores.history(), port, stores.balanceReader());
+            stores.actors(), ledger, port, reader);
     }
 
     private static LifecycleCommand command(String newState, FinancialRevision expected) {

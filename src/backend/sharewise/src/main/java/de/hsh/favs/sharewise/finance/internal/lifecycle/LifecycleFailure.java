@@ -6,7 +6,9 @@ import java.util.Objects;
 
 /**
  * Expected outcomes that reject a lifecycle transition without any effect, in the order in which they
- * are evaluated. All outcomes after {@link InvalidInput} depend on state read under the root lock.
+ * are evaluated. Archival's {@link AdministratorRevoked} and {@link AuthorityUnavailable} come from
+ * Group Management before the Finance segment; every later outcome depends on state read under the
+ * root lock.
  */
 public sealed interface LifecycleFailure {
 
