@@ -82,6 +82,9 @@ class FakeIam:
         return {"accessToken": token, "tokenType": "Bearer", "sessionId": SESSION_ID}
 
 
+PUBLIC_PEM = "-----BEGIN PUBLIC KEY-----\nfixture\n-----END PUBLIC KEY-----\n"
+
+
 class IamHttpSmokeTests(unittest.TestCase):
     def run_smoke(self, fake, fixture_status=404):
         with (patch.object(smoke, "compose_exec", side_effect=fake.compose_exec),
@@ -90,7 +93,7 @@ class IamHttpSmokeTests(unittest.TestCase):
               patch.object(smoke, "exercise_groups") as groups,
               patch.object(smoke, "json_request", return_value=(fixture_status, {})),
               patch.dict(os.environ, {"COMPOSE_PROJECT_NAME": "sharewise-p26ab-smoke", "COMPOSE_FILE": "compose.yaml"}),
-              patch.object(smoke.subprocess, "run", return_value=SimpleNamespace(stdout="public.pem")),
+              patch.object(smoke.subprocess, "run", return_value=SimpleNamespace(stdout=PUBLIC_PEM)),
               patch.object(sys, "argv", ["api-http-smoke.py", "--host", "localhost", "--port", "18443",
                                          "--issuer", "https://localhost:18443", "--audience", "sw-api-v1"])):
             output = io.StringIO()
@@ -304,11 +307,13 @@ class GroupHttpSmokeTests(unittest.TestCase):
               patch.object(smoke, "provision_group_users") as provision,
               patch.object(smoke, "refresh_cookie", return_value=None),
               patch.object(smoke, "group_lifecycle") as lifecycle,
+              patch.object(smoke, "finance_lifecycle") as finance,
               contextlib.redirect_stdout(io.StringIO()) as output):
             smoke.exercise_groups(args, args.issuer, "public.pem", "owner", OWNER_ID)
             profiles.assert_called_once_with("localhost", "18443", "owner", OWNER_ID, "guest", GUEST_ID)
             provision.assert_called_once_with(OWNER_ID, GUEST_ID)
             lifecycle.assert_called_once_with("localhost", "18443", "owner", OWNER_ID, "guest", GUEST_ID)
+            finance.assert_called_once_with("localhost", "18443", "owner", OWNER_ID, "guest", GUEST_ID)
             self.assertEqual(mutate.call_args_list[1].args[2:5], ("/tmp/guest-jar", "logout", args.issuer))
             self.assertEqual(compose.call_args_list[-1].args, ("rm", "-f", "/tmp/guest-jar"))
             self.assertNotIn("guest-jar", output.getvalue())
@@ -318,6 +323,37 @@ class GroupHttpSmokeTests(unittest.TestCase):
                 smoke.exercise_groups(args, args.issuer, "public.pem", "owner", OWNER_ID)
             self.assertEqual(compose.call_args_list[-1].args, ("rm", "-f", "/tmp/guest-jar"))
 
+
+class ContainerExecTests(unittest.TestCase):
+    def setUp(self):
+        smoke._service_containers.clear()
+        self.addCleanup(smoke._service_containers.clear)
+
+    def test_commands_run_in_the_service_container_with_closed_stdin(self):
+        calls = []
+
+        def run(argv, **kwargs):
+            calls.append((argv, kwargs.get("input")))
+            if argv[1:3] == ["compose", "ps"]:
+                return SimpleNamespace(returncode=0, stdout="0123456789ab\n")
+            return SimpleNamespace(returncode=0, stdout="ok")
+
+        with (patch.dict(os.environ, {"CONTAINER_CLI": "docker"}),
+              patch.object(smoke.subprocess, "run", side_effect=run)):
+            self.assertEqual(smoke.compose_exec("true"), "ok")
+            self.assertEqual(smoke.compose_exec("cat", input_body="body"), "ok")
+        self.assertEqual(calls, [
+            (["docker", "compose", "ps", "-q", "backend"], None),
+            (["docker", "exec", "-i", "0123456789ab", "true"], ""),
+            (["docker", "exec", "-i", "0123456789ab", "cat"], "body"),
+        ])
+
+    def test_a_missing_service_container_fails_without_running_the_command(self):
+        with (patch.dict(os.environ, {"CONTAINER_CLI": "docker"}),
+              patch.object(smoke.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout="")) as run):
+            with self.assertRaisesRegex(RuntimeError, "No running Compose container for backend"):
+                smoke.compose_exec("true")
+        self.assertEqual(run.call_count, 1)
 
 if __name__ == "__main__":
     unittest.main()

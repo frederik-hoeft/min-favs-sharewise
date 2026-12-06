@@ -21,11 +21,26 @@ import uuid
 REFRESH_COOKIE = "__Host-sharewise-refresh"
 
 
+_service_containers: dict[str, str] = {}
+
+
+def service_container(cli: str, service: str) -> str:
+    if service not in _service_containers:
+        found = subprocess.run([cli, "compose", "ps", "-q", service], text=True, capture_output=True, check=False)
+        container = found.stdout.strip()
+        if found.returncode != 0 or not re.fullmatch(r"\S+", container):
+            raise RuntimeError(f"No running Compose container for {service}")
+        _service_containers[service] = container
+    return _service_containers[service]
+
+
 def compose_exec(*args: str, input_body: str | None = None, service: str = "backend") -> str:
+    # `compose exec -T` intermittently returned an empty stdout for short commands with Docker
+    # Desktop (Compose v5.7.1); `exec -i` on the service's container returned it every time.
     cli = os.environ.get("CONTAINER_CLI", "docker")
     result = subprocess.run(
-        [cli, "compose", "exec", "-T", service, *args],
-        input=input_body, text=True, capture_output=True, check=False,
+        [cli, "exec", "-i", service_container(cli, service), *args],
+        input="" if input_body is None else input_body, text=True, capture_output=True, check=False,
     )
     if result.returncode != 0:
         # Do not propagate curl/HTTP debug output: it may contain secrets.
@@ -435,6 +450,8 @@ def main() -> None:
         origin = f"https://{args.host}:{args.port}"
         public = subprocess.run([str(Path(__file__).resolve().parent / "iam-keys.sh"), "export"],
                                 capture_output=True, text=True, check=True).stdout
+        # The export also runs through the Compose CLI; fail clearly if its output was lost.
+        require("-----BEGIN PUBLIC KEY-----" in public, "IAM public key export returned no PEM public key")
         registered_user_id = None
         for operation, expected in (("register", 201), ("login", 200)):
             status, response = mutate(args.host, args.port, cookie_file, operation, origin, {**payload, "displayName": SMOKE_DISPLAY_NAME} if operation == "register" else payload)
