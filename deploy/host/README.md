@@ -92,7 +92,7 @@ Never delete or edit `/opt/sharewise/assets`. Every bootstrap run compares its f
 
 ## Deploying a release
 
-Every pipeline that publishes images defines a release version from its pipeline IID, which GitLab shows as `#<IID>` on the pipeline page:
+Every pipeline that publishes images defines a release version from its pipeline IID, the project's own pipeline counter. The number GitLab shows as `#<number>` on a pipeline page is the instance-wide pipeline ID instead, so read the version from the pipeline's `release-images` job: its log prints `Verified complete image pair: <version>`, and its `image-release/release.json` artifact holds it in the `version` field.
 
 - `0.1.<IID>` is a release from `main`.
 - `0.1.<IID>-<slug>` is a **preview** release from the protected tag `dev-<slug>`. Deploying it requires `--preview`, so that a preview is never deployed by mistake.

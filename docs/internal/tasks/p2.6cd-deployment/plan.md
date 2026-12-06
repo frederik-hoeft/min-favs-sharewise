@@ -355,7 +355,7 @@ Self-review:
 | High | `verify-backup`'s cleanup trap referred to a function-local variable, so every run ended with "unbound variable", exit 1 and a leftover container. | Fixed with a global container name; verified with real Docker. |
 | Medium | A stopped database or missing directory of the current release made `deploy` and `rollback` skip the backup silently. | Fixed: both fail closed with a message; a test covers it. |
 | Medium | `urllib` forwards the token header across redirects, for example to object storage for artifacts. | A redirect handler drops the token for another origin; a test confirms that plain `urllib` would leak it. |
-| Note | The registry user name `sharewise-deploy` and fetching a commit by its hash depend on GitLab behavior. | Verified only by the rehearsal (R-02). |
+| Note | The registry user name `sharewise-deploy` and fetching a commit by its hash depend on GitLab behavior. | Verified by the rehearsal (R-02): both work with the real GitLab. |
 
 ## Phase D - Local rehearsal (agent tooling, maintainer run)
 
@@ -425,14 +425,45 @@ Self-review:
 
 **Maintainer:**
 
-- [ ] Create a **rehearsal** project access token: Reporter role, scopes `read_api`, `read_registry`, `read_repository`, a short expiry. Keep it in your password manager. It is never used on the VM.
-- [ ] Create a preview release from the task branch. Push the reviewed tooling commit, then run `git tag dev-p26cd-1 <commit>` and `git push origin dev-p26cd-1`. Wait until the tag pipeline passes, including `release-images`, and record the version (`0.1.<IID>-p26cd-1`).
-- [ ] Run `deploy/rehearsal/rehearsal.sh start`, then `shell`. Inside, clone the repository to `/opt/sharewise/tooling` at the tooling revision, entering the rehearsal token only at Git's password prompt. Run the bootstrap application stage twice (R-01).
-- [ ] Deploy the preview release (R-02), then repeat the pull step with the token revoked or without it and confirm that it fails clearly. Run the smoke probe and open the front page in a browser (R-03).
-- [ ] Create a second preview release and the broken release `dev-p26cd-broken`, then run the upgrade, broken-release, manual-rollback and restore scenarios (R-04).
-- [ ] Record each result. A rehearsal failure points to the repository tooling, the release or GitLab settings; report it with the script output, and do not change anything by hand inside the rehearsal host to work around it. Finish with `rehearsal.sh destroy`, and revoke the rehearsal token.
+- [x] Create a **rehearsal** project access token: Reporter role, scopes `read_api`, `read_registry`, `read_repository`, a short expiry. Keep it in your password manager. It is never used on the VM.
+- [x] Create a preview release from the task branch. Push the reviewed tooling commit, then run `git tag dev-p26cd-1 <commit>` and `git push origin dev-p26cd-1`. Wait until the tag pipeline passes, including `release-images`, and record the version (`0.1.<IID>-p26cd-1`).
+- [x] Run `deploy/rehearsal/rehearsal.sh start`, then `shell`. Inside, clone the repository to `/opt/sharewise/tooling` at the tooling revision, entering the rehearsal token only at Git's password prompt. Run the bootstrap application stage twice (R-01).
+
+    **Evidence (December 6, 2026).**
+    - **Token:** the maintainer created the rehearsal token with the Reporter role and the three scopes.
+    - **Preview release:** the first tag pipeline, on commit `e20fffbe`, failed in `test-deployment-contract` on the BusyBox `diff` defect recorded in the Phase D self-review. After the fix, the tag `dev-p26cd-1` was recreated on the tooling revision `d4c47c02`. Its pipeline passed and published version `0.1.879-p26cd-1`.
+    - **Bootstrap, first run (R-01):** the bootstrap verified and stored the token, and wrote the host configuration. It generated the database credentials and a certificate for `sharewise-rehearsal.internal`, and imported them into new volumes. It built both key-init images and provisioned the signing keys `iam-rehearsal-1` and `groups-rehearsal-1`.
+    - **Bootstrap, second run (R-01):** it asked for no token and only verified the stored token, the identical configuration, the existing credentials and certificate, and both keys. Both runs printed the same certificate fingerprint, `D0:02:0D:…:24:8E:66`.
+    - **Image cache:** `rehearsal.sh start` finished in seconds, because the outer image was still in the maintainer's Docker build cache. The inner engine nevertheless started empty: it pulled `alpine:3.24` and built the key-init images.
+- [x] Deploy the preview release (R-02), then repeat the pull step with the token revoked or without it and confirm that it fails clearly. Run the smoke probe and open the front page in a browser (R-03).
+
+    **Evidence (December 6, 2026).**
+    - **Deployment (R-02):** `deploy 0.1.879-p26cd-1 --preview` resolved the descriptor and fetched commit `d4c47c02` by its hash. It pulled the backend `…/backend@sha256:04cc25e3…` and the frontend `…/frontend@sha256:6457a506…` with the registry user name `sharewise-deploy`, which settles both GitLab assumptions from Phase C. It then built the PostgreSQL and key-init images and started the stack, and every service became healthy within 30 seconds. The smoke check passed, and the log recorded the operator, both digests and `succeeded`, with no previous release. `status` showed the backend, frontend and PostgreSQL healthy, with only the frontend publishing ports 9080 and 9443.
+    - **Pull without credentials (R-02):** after the deployment, the registry refused a pull of the same backend digest with `access forbidden`, and Docker's configuration held no stored registry credentials. The removal of the local image before the pull was refused, because the running container uses it. The registry nevertheless answered the pull, so the check stands. After R-04, with the rehearsal token revoked in GitLab, `deploy 0.1.880-p26cd-2 --preview` failed with `GitLab rejected the token: it is invalid, expired or revoked` and exit code 1, and `status` was unchanged.
+    - **Probe and browser (R-03):** `api-http-smoke.py` passed its IAM checks (registration, login, refresh rotation, logout and ES256 verification) and its profile and group checks. In Firefox, `https://sharewise-rehearsal.internal:9443/` loaded with the bootstrap's certificate, and registering an account through the front end worked.
+- [x] Create a second preview release and the broken release `dev-p26cd-broken`, then run the upgrade, broken-release, manual-rollback and restore scenarios (R-04).
+
+    **Evidence (December 6, 2026).** The maintainer ran each scenario with the commands and expected results given in the session, and confirmed that every result matched; the outputs were not pasted. The releases, all of which Phase F uses again on the VM:
+
+    | Version | Tag | Commit | Purpose |
+    | --- | --- | --- | --- |
+    | `0.1.879-p26cd-1` | `dev-p26cd-1` | `d4c47c02` | First deployment |
+    | `0.1.880-p26cd-2` | `dev-p26cd-2` | `d4c47c02` | Upgrade target |
+    | `0.1.881-p26cd-broken` | `dev-p26cd-broken` | `1b5c4a96` | Failure injection |
+
+    - **Upgrade (D-01):** `deploy 0.1.880-p26cd-2` backed up the database of `0.1.879-p26cd-1` as `…-0.1.879-p26cd-1-before-0.1.880-p26cd-2.dump`, switched and passed the smoke check. `status` showed `0.1.880-p26cd-2` as current and `0.1.879-p26cd-1` as previous. The account registered during R-03 could still log in.
+    - **Broken release (D-02):** `deploy 0.1.881-p26cd-broken` backed up the database, started the release, and printed the services' state and logs; the backend log named `missing.pem`. The script returned to `0.1.880-p26cd-2`, reported that it was running again, and exited with code 1. The links were unchanged, and the log recorded the failed deployment and the successful automatic rollback.
+    - **Manual rollback (D-03):** `rollback` took a `before-rollback-0.1.879-p26cd-1` backup, printed the forward-only migration note, started `0.1.879-p26cd-1` and passed the smoke check. The links were swapped, and the account from before the upgrade could still log in.
+    - **Backup check (D-04):** `/opt/sharewise/backups` held three backups with mode `0600`. `verify-backup` restored the `before-0.1.880-p26cd-2` backup into the disposable container and reported its Flyway history.
+    - **Live restore (runbook):** after a manual backup, a second account was registered. The runbook's restore commands then restored the backup, and `deploy 0.1.879-p26cd-1` started the current release again and logged a repair. The second account could no longer log in, and the first one still could.
+    - **Scratch commit:** the broken release's commit `1b5c4a96` also contains documentation edits that were uncommitted in the shared checkout when it was created. They do not affect the release, whose failure comes only from the `deploy/compose.yaml` change, and the tag stays as it is.
+- [x] Record each result. A rehearsal failure points to the repository tooling, the release or GitLab settings; report it with the script output, and do not change anything by hand inside the rehearsal host to work around it. Finish with `rehearsal.sh destroy`, and revoke the rehearsal token.
+
+    **Evidence (December 6, 2026).** All results are recorded above. No change was made by hand inside the rehearsal host. The maintainer revoked the rehearsal token and removed the rehearsal host with `rehearsal.sh destroy`.
 
 **Gate D:** R-01 to R-04 pass for one tooling revision, which then becomes the revision used on the VM.
+
+**Gate D record (December 6, 2026).** R-01 to R-04 pass for the tooling revision `d4c47c02f6c6074aa4bf1243e079c7017778850f`, which is therefore the revision for the VM in Phases E and F. The rehearsal token is revoked.
 
 ## Phase E - Production host provisioning (maintainer, with agent support)
 
