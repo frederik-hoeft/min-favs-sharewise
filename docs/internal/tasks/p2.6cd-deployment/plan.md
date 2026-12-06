@@ -284,12 +284,12 @@ Self-review:
 
 **Purpose:** the single deployment command with smoke check, automatic and manual rollback, backups and the deployment log (D3, D7, D8, D11). **Prerequisites:** Gate B. **Affected contracts:** none outside the new files; the release descriptor format from P2.6b is consumed as is.
 
-- [ ] **Release descriptor resolution** in `deploy/scripts/release-descriptor.py`, using only the Python standard library. The version determines the release:
+- [x] **Release descriptor resolution** in `deploy/scripts/release-descriptor.py`, using only the Python standard library. The version determines the release:
     - `0.1.<iid>` is a `main` release;
     - `0.1.<iid>-<slug>` is a preview from the protected tag `dev-<slug>`, accepted only with `--preview` (D3).
 
     The helper looks up the successful pipeline with that IID on the matching ref through the GitLab API, including pagination. It finds that pipeline's `release-images` job and downloads `image-release/release.json`. It validates the descriptor by the trust rules above and writes it to a given path. HTTP 401 and 403 are reported as an invalid, expired or insufficiently scoped token, and 404 or a missing job as an unknown release. The token never appears in messages. The GitLab URL is configurable only so that tests can use a local fake server.
-- [ ] **Deployment script** `deploy/scripts/deploy.sh`, run with `sudo` from the tooling checkout, with these subcommands:
+- [x] **Deployment script** `deploy/scripts/deploy.sh`, run with `sudo` from the tooling checkout, with these subcommands:
     - `deploy <version> [--preview] [--operator <name>]`
     - `rollback [--operator <name>]`
     - `status`
@@ -314,8 +314,8 @@ Self-review:
     `rollback` redeploys `previous` the same way, with a backup first, and swaps the links. When the smoke check fails after a rollback, the message points to the restore procedure, because Flyway migrations are forward-only (D8). `verify-backup` restores a backup into a disposable `postgres:18-trixie` container without network, checks the Flyway history, and removes the container (D-04). `status` shows `current`, `previous`, the running services and the last log entries.
 
     Each log line is tab-separated: UTC time, operator, action, version, backend digest, frontend digest, previous version and result. It never contains a secret (C-05).
-- [ ] **Failure injection** for R-04 and D-02: a deliberately broken preview release, tagged `dev-p26cd-broken`. It comes from a scratch commit that is never merged. That commit changes the release's own `deploy/compose.yaml` so that the backend fails at startup in a way the generated `.env` cannot override, for example a literal, nonexistent key-file path. Phase C confirms that the tag pipeline still publishes such a release, and records the exact change in the runbook (Phase D).
-- [ ] **Tests:**
+- [x] **Failure injection** for R-04 and D-02: a deliberately broken preview release, tagged `dev-p26cd-broken`. It comes from a scratch commit that is never merged. That commit changes the release's own `deploy/compose.yaml` so that the backend fails at startup in a way the generated `.env` cannot override, for example a literal, nonexistent key-file path. Phase C confirms that the tag pipeline still publishes such a release, and records the exact change in the runbook (Phase D).
+- [x] **Tests:**
     - `deploy/tests/test_release_descriptor.py` runs against a local fake GitLab server. It covers both release kinds, pagination, the version and IID match, wrong registry paths and malformed digests, extra or missing fields, a missing job, 401 and 403 responses, and the token's absence from all output.
     - `deploy/tests/test_deploy_script.py` uses fake `docker`, `git` and `curl` commands. It covers:
         - no switching command when any first-part step fails, including a failed backup or label check;
@@ -327,9 +327,35 @@ Self-review:
         - registry logout after a failed pull;
         - the lock refusing a second run;
         - the token's absence from arguments, output and the log.
-- [ ] **Validation:** as in Phase B, with the new test classes.
+- [x] **Validation:** as in Phase B, with the new test classes.
 
 **Gate C:** the phase patch is reviewed and accepted, its offline tests pass, the failure-injection change is recorded, and the self-review record is in this plan.
+
+**Phase C record (December 6, 2026), approved by the maintainer.** The maintainer chose to verify the two GitLab-dependent assumptions in the rehearsal (R-02) rather than beforehand. Implemented in `deploy/scripts/release-descriptor.py` and `deploy/scripts/deploy.sh`, with tests in `deploy/tests/test_release_descriptor.py`, `deploy/tests/test_deploy_script.py` and the shared fake `deploy/tests/fake_gitlab.py`. Beyond the plan text:
+
+- When the requested version is already current but fails the smoke check, `deploy` starts it again and logs a `repair`, instead of reporting a no-op.
+- A current release whose database is not running, or whose directory is missing, blocks `deploy` and `rollback`, because the switch may run migrations on data without a backup.
+- `status` requires root, because the release directories are root-only.
+
+**Failure-injection release (R-04, D-02).** On a scratch branch from the tooling revision, change one line of the backend environment in `deploy/compose.yaml`, from `SHAREWISE_IAM_AUTH_KEYS_0_PUBLIC_KEY_FILE: /run/iam/public/active.pem` to `.../missing.pem`. Commit it, tag the commit `dev-p26cd-broken`, and push only the tag; never merge the branch. The generated `.env` cannot override this literal path. The backend loads its IAM keys when it starts, so it never becomes healthy, and the deployment takes the automatic-rollback path. With this change applied, all deployment contract tests that the tag pipeline runs still pass, and no other CI job reads `deploy/compose.yaml`, so the pipeline publishes the release.
+
+Validation:
+
+- `python3 -m unittest test_deploy_script test_release_descriptor test_host_bootstrap` in `deploy/tests`: 40 tests, all passing.
+- `python3 scripts/ci/check-script-modes.py`: passed (31 shebang scripts). `bash -n deploy/scripts/deploy.sh`: passed.
+- Mutation checks: removing the registry logout after a failed pull, or moving the backup after the switch, each makes the corresponding test fail.
+- Real Docker check of `verify-backup`: a dump with a Flyway history table restores into the disposable container (`exit 0`, three migrations reported), an invalid file fails, and no container remains.
+- The failure-injection change was applied temporarily: the full `deploy/tests` suite (125 tests) shows only the two known, unrelated `test_iam_keys` failures.
+- Not run: ShellCheck (not installed). The real GitLab, registry and Compose interaction is exercised by the rehearsal (Phase D).
+
+Self-review:
+
+| Severity | Finding | Disposition |
+| --- | --- | --- |
+| High | `verify-backup`'s cleanup trap referred to a function-local variable, so every run ended with "unbound variable", exit 1 and a leftover container. | Fixed with a global container name; verified with real Docker. |
+| Medium | A stopped database or missing directory of the current release made `deploy` and `rollback` skip the backup silently. | Fixed: both fail closed with a message; a test covers it. |
+| Medium | `urllib` forwards the token header across redirects, for example to object storage for artifacts. | A redirect handler drops the token for another origin; a test confirms that plain `urllib` would leak it. |
+| Note | The registry user name `sharewise-deploy` and fetching a commit by its hash depend on GitLab behavior. | Verified only by the rehearsal (R-02). |
 
 ## Phase D - Local rehearsal (agent tooling, maintainer run)
 
