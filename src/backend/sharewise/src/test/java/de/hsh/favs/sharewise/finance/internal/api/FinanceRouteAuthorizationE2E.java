@@ -53,11 +53,28 @@ class FinanceRouteAuthorizationE2E {
     private static final String FINANCE_PREFIX = "/api/finance/";
     private static final UUID ALICE = UUID.fromString("018f8706-7b6e-7acc-9061-c3e78a1be501");
     private static final UUID BOB = UUID.fromString("018f8706-7b6e-7acc-9061-c3e78a1be502");
-    /** Routes that exist on {@code main} today; the inventory must find at least these. */
+    /**
+     * Every Finance route, each reviewed against the authorization matrix (specification D1). The
+     * inventory must match exactly: a new route fails this test until it is added here, so its row
+     * in the matrix is decided in review, while the loop below already proves its challenge.
+     */
     private static final Set<String> KNOWN_ROUTES = Set.of(
+        "GET /api/finance/v1/groups/{groupId}/actors",
+        "GET /api/finance/v1/groups/{groupId}/balances",
+        "GET /api/finance/v1/groups/{groupId}/history",
+        "GET /api/finance/v1/groups/{groupId}/expenses",
         "POST /api/finance/v1/groups/{groupId}/expenses",
+        "GET /api/finance/v1/groups/{groupId}/expenses/{expenseKey}",
         "PUT /api/finance/v1/groups/{groupId}/expenses/{expenseKey}",
-        "DELETE /api/finance/v1/groups/{groupId}/expenses/{expenseKey}");
+        "DELETE /api/finance/v1/groups/{groupId}/expenses/{expenseKey}",
+        "GET /api/finance/v1/groups/{groupId}/expenses/{expenseKey}/history",
+        "GET /api/finance/v1/groups/{groupId}/settlements",
+        "POST /api/finance/v1/groups/{groupId}/settlements",
+        "GET /api/finance/v1/groups/{groupId}/settlements/{settlementKey}",
+        "PUT /api/finance/v1/groups/{groupId}/settlements/{settlementKey}",
+        "DELETE /api/finance/v1/groups/{groupId}/settlements/{settlementKey}",
+        "GET /api/finance/v1/groups/{groupId}/settlements/{settlementKey}/history",
+        "POST /api/finance/v1/groups/{groupId}/transitions");
 
     @Test
     void everyFinanceRouteChallengesForMembershipEvidenceBeforeAnyEffect() throws Exception {
@@ -77,7 +94,7 @@ class FinanceRouteAuthorizationE2E {
 
             Set<String> routes = financeRoutes(fixture.context().getBean("requestMappingHandlerMapping",
                 RequestMappingHandlerMapping.class));
-            assertTrue(routes.containsAll(KNOWN_ROUTES), () -> "Route inventory incomplete: " + routes);
+            assertEquals(new TreeSet<>(KNOWN_ROUTES), routes, "Finance routes changed: review them against matrix D1");
 
             FinanceTestFixture.CommittedState before = FinanceTestFixture.committedState(fixture);
             for (String route : routes) {

@@ -1,6 +1,6 @@
 # P4.5 - Downstream authorization integration: specification
 
-**Status:** Draft for review, revision 2 (D2 revised after the P2.2e lessons); not yet approved. **Scope:** [P4.5](../backlog.md#phase-4---expenses-history-and-balances-vertical-slice). **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md); see the [implementation plan](plan.md). **Contracts:** [distributed authorization](../../../architecture/distributed-authorization.md), [P2.5 specification](../p2.5-distributed-authorization/specification.md), [P2.2e specification](../p2.2e-authoritative-iam-lookup/specification.md), [Phase 4 foundation](../../integration/phase-4-foundation.md#mutation-authorization-and-failure-contracts) and [Phase 5 foundation](../../integration/phase-5-foundation.md#settlement-operations-and-authorization).
+**Status:** Revision 3: providers for every route of matrix D1 are on `main` or in review (P4.3a, P5.1b/c, P5.2, P5.3a; P5.3b in review); the [verification status](#verification-status) maps each acceptance case to its test. Not yet approved. **Scope:** [P4.5](../backlog.md#phase-4---expenses-history-and-balances-vertical-slice). **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md); see the [implementation plan](plan.md). **Contracts:** [distributed authorization](../../../architecture/distributed-authorization.md), [P2.5 specification](../p2.5-distributed-authorization/specification.md), [P2.2e specification](../p2.2e-authoritative-iam-lookup/specification.md), [Phase 4 foundation](../../integration/phase-4-foundation.md#mutation-authorization-and-failure-contracts) and [Phase 5 foundation](../../integration/phase-5-foundation.md#settlement-operations-and-authorization).
 
 ## Starting point
 
@@ -107,6 +107,25 @@ Finance requests keep using the shared transport; feature code never handles tok
 
 **Acceptance is staged.** P4.5 is *accepted for Phase 4* when FA-01 to FA-04 and FA-07 to FA-12 pass for the routes that exist, the pipeline is green, an independent review has no unresolved findings, and the [security design](../../../stack/security.md) and [distributed authorization](../../../architecture/distributed-authorization.md) documentation name Finance as an implemented consumer with this matrix. FA-05 and FA-06 are recorded as **pending P5.3** and verified when the lifecycle operations exist; until then no document claims archive verification.
 
+## Verification status
+
+Where each acceptance case is verified. Most cases were delivered by the provider tasks themselves, as D4 intended; P4.5 adds the route inventory, the removed-member scenario and the frontend request counts.
+
+| Case | Verified by | State |
+| --- | --- | --- |
+| FA-01 | `FinanceRouteAuthorizationE2E`: the inventory must equal the 16 reviewed routes (reads, expense and Settlement mutations, transitions); each challenges without effect. | Delivered |
+| FA-02 | `FinancialReadHttpE2E.aMemberWithoutAnActorIsAdmittedAndTheActorListIgnoresABound` (P4.3a). | On `main` |
+| FA-03 | Credential cases for every read route (`FinancialReadHttpE2E`), expense (`ExpenseHttpE2E`) and Settlement (`SettlementHttpE2E`) mutations. | On `main` |
+| FA-04 | `FinanceRemovedMemberHttpE2E`: removed caller with a valid attestation; expense and Settlement creation `409 finance_actor_inactive`, close `403`, no effect; reads `200` until expiry, then `401 invalid_attestation`. The workspace keeping its data on such entity-level outcomes is part of FA-08. | Delivered |
+| FA-05 | `LifecycleHttpE2E` (member evidence on close: `403`, no effect) and `FinanceRemovedMemberHttpE2E`. | On `main` (P5.3a) |
+| FA-06 | `LifecycleServiceTests` (demoted, ineligible, unavailable, other caller or group; no segment) and `LifecycleHttpE2E` (demotion with a still-valid attestation). | In review (P5.3b) |
+| FA-07 | `finance-api.test.ts`: cold 3, warm (same method and path) 1, another route of the group 2 requests, no second issuance. | Delivered |
+| FA-08 | `finance-pages.test.tsx`: denial clears protected data, entity-level outcomes stay local, lifecycle actions hidden for members, `503` distinguished from denial, uncertain outcomes reconciled without replay. | On `main` |
+| FA-09 | `api-http-smoke.py` Finance flow on the Compose stack, then on the eduDScloud host (P2.6c/d, Q4). | Open |
+| FA-10 | Manual checklist (plan). | Open |
+| FA-11 | `FinanceRemovedMemberHttpE2E` asserts that reads and mutations execute no statement on Group Management's tables; operation unit tests use `TestCaller` without any authority port; with P5.3b (in review), `LifecycleServiceTests` shows that only archival calls the port. | Delivered |
+| FA-12 | `FinancialReadConsistencyE2E` (one statement per read), `ExpenseHttpE2E`/`SettlementHttpE2E` (`assertStatements`), `LifecycleHttpE2E` (six statements per close). | On `main` |
+
 ## Coordination
 
 | Counterpart | Agreement |
@@ -121,9 +140,9 @@ Finance requests keep using the shared transport; feature code never handles tok
 
 | ID | Question | Proposal |
 | --- | --- | --- |
-| Q1 | Which code does the administrator denial use? | No HTTP mapping for `GroupAuthorizationFailure.InsufficientPermissions` exists yet; `ExpenseProblems` (and `FinanceProblems` on P4.3a) throw `IllegalStateException` for it. Proposal: `403` with code `finance_administrator_required` in `FinanceProblems`. The frontend already classifies `403` as a denial (`finance-problems.ts`); add the code to the P5 code table together with the P5.3 owner. |
+| Q1 | Which code does the administrator denial use? | **Resolved (P5.3a):** `403 finance_administrator_required` in `FinanceProblems`; the frontend fixture and the Phase 5 error table use it. |
 | Q2 | Does P4.5 move the check out of `ExpenseMutationProtocol`? | No (D2). P5.1b owns the protocol's evolution. Resolved after the P2.2e review. |
 | Q3 | Do reads need an actor? | No (foundation): authorized members read, including history before they joined. |
 | Q4 | Deployed acceptance target if the eduDScloud host is not ready before the presentation? | Run FA-09 on the local production-style Compose stack and repeat on the host later. |
 | Q5 | Should expense mutations use `verifyCurrent` after all? | No, keep P4.2 Q2b; only archive needs current authority. |
-| Q6 | When does P4.5 extend `FinanceProblems` relative to P4.3a and P5.1b? | Proposal: right after P4.3a merges; P5.1b rebases onto it. To be agreed. |
+| Q6 | When does P4.5 extend `FinanceProblems` relative to P4.3a and P5.1b? | **Resolved:** the lifecycle tasks needed the mappings first, so P5.3a added the administrator `403`; P5.3b (in review) adds the `503 finance_authority_unavailable` and maps `INELIGIBLE` to the same `403`. P4.5 adds no further mapping. |

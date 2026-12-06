@@ -1,6 +1,6 @@
 # P4.5 - Downstream authorization integration: implementation plan
 
-**Status:** Draft for review, revision 2 (no admission facade, see specification D2), together with the [P4.5 specification](specification.md). Checkboxes mark verified and human-approved work. **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md).
+**Status:** Revision 3, together with the [P4.5 specification](specification.md), whose [verification status](specification.md#verification-status) maps every acceptance case to its test. Checkboxes mark verified and human-approved work. **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md).
 
 ## Baseline and prerequisites
 
@@ -8,7 +8,7 @@
 - [ ] Specification and plan reviewed in the draft MR; matrix D1 confirmed by the P4.2/P4.3 owner and the P5 owners.
 - [x] P4.2 merged into `main`.
 - [ ] Integration order of the `FinanceProblems` extension with P4.3a and P5.1b agreed (Q6).
-- [ ] P4.3 routes available (needed to complete Phase C); P5.3 available for FA-05/FA-06.
+- [ ] P4.3 routes available (needed to complete Phase C); P5.3 available for FA-05/FA-06. P4.3a, P5.1b/c, P5.2 and P5.3a are merged; P5.3b is in review.
 - [ ] Validation per phase: `./mvnw clean verify`, frontend `npm test`, green GitLab pipeline.
 
 Phases B to E follow the providers as they land; nothing in this task blocks P4.2, P4.3 or P5.
@@ -34,8 +34,8 @@ flowchart LR
 
 **Scope:** D2, D3, D4; FA-01.
 
-- [ ] `FinanceRouteAuthorizationE2E`: enumerate all handler mappings below `/api/finance/` and assert the challenge without attestation and no effect. Delivered (passes locally), awaiting review. After P4.3a merges, add its read routes to `KNOWN_ROUTES`; when P5.1b lands, `FinanceTestFixture.CommittedState` must include Settlements so "no effect" covers them.
-- [ ] Extend P4.3a's `FinanceProblems` (D2): administrator `403 finance_administrator_required` (Q1) instead of the `IllegalStateException` branch, `INELIGIBLE` `403`, `UNAVAILABLE` and mismatching results `503 finance_authority_unavailable`. Unit tests for every mapping; existing controller and HTTP E2E tests pass unchanged. `ExpenseMutationProtocol` is not touched. Landed after P4.3a (Q6).
+- [ ] `FinanceRouteAuthorizationE2E`: enumerate all handler mappings below `/api/finance/` and assert the challenge without attestation and no effect. The inventory now equals the 16 reviewed routes, so a new route fails until it is reviewed against D1; `CommittedState` includes Settlements. Awaiting review.
+- [ ] Extend P4.3a's `FinanceProblems` (D2): administrator `403 finance_administrator_required` (Q1), `INELIGIBLE` `403`, `UNAVAILABLE` and mismatching results `503 finance_authority_unavailable`. The `403` is delivered by P5.3a; the `503` and `INELIGIBLE` mappings with `LifecycleProblemsTests` by P5.3b (in review, Q6). Nothing left for P4.5.
 
 **Suggested commits:** `P4.5-B: Guard every Finance route with a route inventory test`, `P4.5-B: Map every Finance authorization failure in FinanceProblems`
 
@@ -44,9 +44,9 @@ flowchart LR
 **Scope:** D1 for reads, Settlements, balances and lifecycle; FA-02, FA-04, FA-11, FA-12; FA-05 and FA-06 when P5.3 exists.
 
 - [ ] P4.3 and P5 operations call `GroupAuthorizationContext`/`GroupAuthorizationPort` directly and delegate the HTTP mapping to the shared helper; P4.5 reviews each MR against matrix D1 (the route inventory test enforces the minimum automatically).
-- [ ] Application-operation tests (FA-11): no synchronous authority call for reads and mutations, eligibility checked in the business transaction; with P5.3, archive denial or outage opens no Finance segment.
-- [ ] Statement-budget regressions for one read and one mutation (FA-12).
-- [ ] HTTP E2E with real issuance: read without actor (FA-02), removed member (FA-04); with P5.3: member on close (FA-05), demoted admin and authority outage on archive (FA-06).
+- [ ] Application-operation tests (FA-11): `FinanceRemovedMemberHttpE2E` shows no Group statement for reads and mutations; `LifecycleServiceTests` (P5.3b) shows that only archival calls the port and that denial or outage opens no segment.
+- [ ] Statement-budget regressions for one read and one mutation (FA-12): already on `main` (see the verification status).
+- [ ] HTTP E2E with real issuance: read without actor (FA-02, on `main`), removed member (FA-04, `FinanceRemovedMemberHttpE2E`); member on close (FA-05, P5.3a), demoted admin and authority outage on archive (FA-06, P5.3b).
 
 **Suggested commit:** `P4.5-C: Verify Finance read and lifecycle authorization`
 
@@ -54,7 +54,7 @@ flowchart LR
 
 **Scope:** D5; FA-07, FA-08.
 
-- [ ] Vitest for Finance requests: cold/warm/second route (3/1/2 requests), terminal denial clears data and disables actions, administrator-only actions hidden for members and `403` explained, `503 finance_authority_unavailable` and uncertain outcomes without automatic replay.
+- [ ] Vitest for Finance requests: cold/warm/second route (3/1/2 requests, added to `finance-api.test.ts`), terminal denial clears data and disables actions, administrator-only actions hidden for members and `403` explained, `503 finance_authority_unavailable` and uncertain outcomes without automatic replay (already in `finance-pages.test.tsx`).
 - [ ] Fix only what the tests show missing; no new transport or token handling in feature code.
 
 **Suggested commit:** `P4.5-D: Complete Finance authorization handling in the workspace`

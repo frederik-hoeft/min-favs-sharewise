@@ -133,6 +133,15 @@ describe('Finance REST contract', () => {
             await expect(api.createExpense(GROUP, equal)).resolves.toMatchObject({ revision: rev('1') });
             expect(trace).toEqual([`/api/finance/v1/groups/${GROUP}/expenses`, '/api/groups/v1/domain-principal/attestations', `/api/finance/v1/groups/${GROUP}/expenses`]);
             expect(fixture.requests).toHaveLength(1);
+
+            // P4.5 FA-07: the warm route (same method and path) takes 1 request; another route of the same
+            // group takes 2, reusing the cached group credential without a new issuance.
+            trace.length = 0;
+            await api.createExpense(GROUP, equal);
+            expect(trace).toEqual([`/api/finance/v1/groups/${GROUP}/expenses`]);
+            trace.length = 0;
+            await api.listActors(GROUP);
+            expect(trace).toEqual([`/api/finance/v1/groups/${GROUP}/actors`, `/api/finance/v1/groups/${GROUP}/actors`]);
         } finally { runtime.dispose(); }
     });
     it('rejects invalid local identities and revisions without dispatch', async () => {
