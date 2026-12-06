@@ -14,8 +14,8 @@ FAKE_DOCKER = r'''#!/bin/sh
 [ "${COMPOSE_FILE:-}" = compose.yaml ] || exit 42
 printf '%s\n' "$*" >> "$MOCK_DOCKER_CALLS"
 case "$1 $2" in
-    "exec -i") # Container exec by the Compose service's container ID, as `ps -q` reports it below.
-        shift 2; svc="${1#id-}"; shift; set -- compose exec -T "$svc" "$@" ;;
+    "exec id-"*) # Container exec by the Compose service's container ID, as `ps -q` reports it below.
+        shift; svc="${1#id-}"; shift; set -- compose exec -T "$svc" "$@" ;;
 esac
 case "$1 $2" in
     "volume inspect") exit 1 ;; # Fresh test project.

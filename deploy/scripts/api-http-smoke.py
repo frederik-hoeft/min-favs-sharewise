@@ -43,15 +43,15 @@ RUN_WITH_INPUT = (
 
 
 def discard_staged(cli: str, container: str, staged: str) -> None:
-    subprocess.run([cli, "exec", "-i", container, "rm", "-f", staged], input="", text=True,
+    subprocess.run([cli, "exec", container, "rm", "-f", staged], stdin=subprocess.DEVNULL, text=True,
                    capture_output=True, check=False)
 
 
 def compose_exec(*args: str, input_body: str | None = None, service: str = "backend") -> str:
-    # With Docker Desktop (Compose v5.7.1), `compose exec -T` returned an empty stdout for one of
-    # ten identical short commands, and `exec -i` lost the output of two of three commands that
-    # read a request body from stdin. Commands therefore run through `exec -i` on the service's
-    # container with an empty stdin, and a body first goes into a private file in the container
+    # With Docker Desktop in a dev container, `compose exec -T` and `exec -i` lost the stdout of
+    # some commands, apparently when the client half-closed the attached stdin before a slower
+    # command (such as a registration) answered. Commands therefore run through plain `exec`,
+    # without attaching stdin at all; a body first goes into a private file in the container
     # (a step whose output is not needed), which the command then reads as its stdin.
     cli = os.environ.get("CONTAINER_CLI", "docker")
     container = service_container(cli, service)
@@ -66,8 +66,8 @@ def compose_exec(*args: str, input_body: str | None = None, service: str = "back
             raise RuntimeError(f"Compose smoke could not stage input in {service}")
         command = ["sh", "-c", RUN_WITH_INPUT, "sh", staged, str(len(input_body.encode())), *args]
     result = subprocess.run(
-        [cli, "exec", "-i", container, *command],
-        input="", text=True, capture_output=True, check=False,
+        [cli, "exec", container, *command],
+        stdin=subprocess.DEVNULL, text=True, capture_output=True, check=False,
     )
     if staged is not None and result.returncode != 0:
         discard_staged(cli, container, staged)  # In case sh never ran; it removes the file itself otherwise.

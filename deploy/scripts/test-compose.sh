@@ -96,14 +96,14 @@ for service in postgres backend; do
     }
 done
 
-# Run a command in a service container. `compose exec -T` intermittently dropped a short
-# command's stdout with Docker Desktop (Compose v5.7.1); `exec -i` on the container did not.
+# Run a command in a service container without attaching stdin. With Docker Desktop in a dev
+# container, `compose exec -T` (and `exec -i`) intermittently dropped a command's stdout.
 service_exec() {
     local service="$1" id
     shift
     id="$("${compose[@]}" ps -q "$service")"
     [[ -n "$id" && "$id" != *[[:space:]]* ]] || { printf 'No running container for service %s\n' "$service" >&2; return 1; }
-    "$cli" exec -i "$id" "$@" </dev/null
+    "$cli" exec "$id" "$@" </dev/null
 }
 
 # Execute HTTP through the backend container on the same edge network, avoiding

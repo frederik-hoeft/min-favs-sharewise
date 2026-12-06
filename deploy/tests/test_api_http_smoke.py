@@ -349,10 +349,10 @@ class ContainerExecTests(unittest.TestCase):
         staged = "/tmp/sharewise-input-feed"
         self.assertEqual(calls, [
             (["docker", "compose", "ps", "-q", "backend"], None),
-            (["docker", "exec", "-i", "0123456789ab", "true"], ""),
+            (["docker", "exec", "0123456789ab", "true"], None),
             # The body is staged first; the command then reads it as stdin, with its own stdin empty.
             (["docker", "exec", "-i", "0123456789ab", "sh", "-c", 'umask 077; cat > "$1"', "sh", staged], "body"),
-            (["docker", "exec", "-i", "0123456789ab", "sh", "-c", smoke.RUN_WITH_INPUT, "sh", staged, "4", "cat"], ""),
+            (["docker", "exec", "0123456789ab", "sh", "-c", smoke.RUN_WITH_INPUT, "sh", staged, "4", "cat"], None),
         ])
         self.assertNotIn("body", json.dumps([argv for argv, _ in calls]))
 
