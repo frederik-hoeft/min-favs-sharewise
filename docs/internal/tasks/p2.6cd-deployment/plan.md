@@ -158,11 +158,23 @@ Whether the tunnel stays down after a reboot is confirmed with `systemctl is-act
 
 ### A.5 GitLab prerequisites
 
-- [ ] Confirm that you hold the **Maintainer** role in `min-favs/sharewise`; project access tokens and protected tags require it.
-- [ ] Open **Settings → Access tokens** and check that project access tokens can be created (Q8). Do not create one yet: Phases D and E each create their own.
-- [ ] Check under **Settings → Repository → Protected tags** that the `dev-*` rule still exists and that you may create such tags. Preview releases for the rehearsal depend on it.
-- [ ] Check the container registry cleanup policy under **Settings → Packages and registries**. Record whether it is enabled and which tags it keeps. Rollback pulls older releases by digest, so the policy must not delete the version tags of recent releases.
-- [ ] Open the latest successful `main` pipeline and download the `image-release/release.json` artifact from its `release-images` job. Record the version and both image references; they are not secret. This also contributes to the open P2.6b evidence (B-04).
+- [x] Confirm that you hold the **Maintainer** role in `min-favs/sharewise`; project access tokens and protected tags require it.
+- [x] Open **Settings → Access tokens** and check that project access tokens can be created (Q8). Do not create one yet: Phases D and E each create their own.
+- [x] Check under **Settings → Repository → Protected tags** that the `dev-*` rule still exists and that you may create such tags. Preview releases for the rehearsal depend on it.
+- [x] Check the container registry cleanup policy under **Settings → Packages and registries**. Record whether it is enabled and which tags it keeps. Rollback pulls older releases by digest, so the policy must not delete the version tags of recent releases.
+- [x] Open the latest successful `main` pipeline and download the `image-release/release.json` artifact from its `release-images` job. Record the version and both image references; they are not secret. This also contributes to the open P2.6b evidence (B-04).
+
+**Evidence (December 6, 2026).**
+
+- **Roles:** the maintainer is the project **Owner**; all other team members are Maintainers. Either role may create project access tokens and protected tags.
+- **Project access tokens** can be created (Q8).
+- **Protected tags:** the `dev-*` rule exists, and Maintainers may create such tags.
+- **Registry cleanup policy:** available but not enabled, so no tags are deleted and rollback targets stay available. Enabling it later must keep the version tags of recent releases (D8).
+- **Release descriptor** of `main` pipeline IID 859 (pipeline `912832`), version `0.1.859`, commit `7a0cc522` (the merge of `task/p5.3a-lifecycle` into `main`). Its references are digest-qualified paths on `docker.gitlab.gwdg.de`, as D3 expects:
+    - `backend`: `docker.gitlab.gwdg.de/min-favs/sharewise/backend@sha256:aa32480ffd2071121dc3424a7b4d756ef7019df039bb8e8348256e54cf23ff0d`
+    - `frontend`: `docker.gitlab.gwdg.de/min-favs/sharewise/frontend@sha256:218465b5c5cac8c1b9c17bf81141d9a43e0535cac663429bab23bef7d6000ec0`
+
+    The download covers the first half of B-04; pulling and starting these digests from a separate host follows in Phases D and F.
 
 ### A.6 Decisions and approval
 
