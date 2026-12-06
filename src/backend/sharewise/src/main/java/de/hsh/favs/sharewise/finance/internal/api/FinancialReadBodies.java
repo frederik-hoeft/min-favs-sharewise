@@ -251,7 +251,7 @@ final class FinancialReadBodies {
         };
     }
 
-    private static String stateName(FinancialGroupState state) {
+    static String stateName(FinancialGroupState state) {
         return switch (state) {
             case OPEN -> "open";
             case CLOSED -> "closed";

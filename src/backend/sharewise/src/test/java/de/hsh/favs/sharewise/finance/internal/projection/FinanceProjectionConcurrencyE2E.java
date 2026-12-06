@@ -379,6 +379,11 @@ class FinanceProjectionConcurrencyE2E extends E2ETestBase {
                 public FinancialGroup advanceRevision(FinancialGroup locked) {
                     return delegate.advanceRevision(locked);
                 }
+
+                @Override
+                public FinancialGroup transition(FinancialGroup advanced, FinancialGroupState newState) {
+                    return delegate.transition(advanced, newState);
+                }
             };
         }
     }

@@ -14,7 +14,8 @@ import java.util.UUID;
 /**
  * The caller of one unit-tested Finance operation and the Group evidence admitted for them,
  * interpreted like the production authorization context: evidence exists only for an authenticated
- * caller. Finance operations require membership only, so administrator checks fail the test.
+ * caller. Administrator checks follow the production context: member evidence without the
+ * administrator role is an insufficient permission, not a challenge.
  */
 public record TestCaller(Optional<UUID> userId, Map<UUID, GroupRole> roles) {
 
@@ -25,6 +26,10 @@ public record TestCaller(Optional<UUID> userId, Map<UUID, GroupRole> roles) {
 
     public static TestCaller member(UUID userId, UUID groupId) {
         return new TestCaller(Optional.of(userId), Map.of(groupId, GroupRole.MEMBER));
+    }
+
+    public static TestCaller administrator(UUID userId, UUID groupId) {
+        return new TestCaller(Optional.of(userId), Map.of(groupId, GroupRole.ADMIN));
     }
 
     public static TestCaller withoutEvidence(UUID userId) {
@@ -73,7 +78,8 @@ public record TestCaller(Optional<UUID> userId, Map<UUID, GroupRole> roles) {
 
             @Override
             public Result<GroupRole, GroupAuthorizationFailure> requireAdministrator(UUID groupId) {
-                throw new AssertionError("Finance operations require membership only");
+                return requireMember(groupId).flatMap(role -> role.isAdministrator() ? Result.ok(role)
+                        : Result.err(new GroupAuthorizationFailure.InsufficientPermissions(groupId)));
             }
         };
     }
