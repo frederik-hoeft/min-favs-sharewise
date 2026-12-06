@@ -1,6 +1,6 @@
 # P2.6c/d: Deployment host and scripted deployment implementation plan
 
-**Status:** Draft, not approved. The maintainer actions are recorded in detail, starting with Phase A, which precedes specification approval. Agent implementation phases are outlined only; they are detailed and approved after the [specification](specification.md) is approved. **Scope:** [P2.6c and P2.6d](../backlog.md#p26---production-packaging-deployment-and-cicd). **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md).
+**Status:** Phases B to D detailed for approval; Phase A is complete. The [specification](specification.md) was approved on December 6, 2026. Phases E to G stay as maintainer and documentation steps; they are refined only when the rehearsal or the VM gives reason to. **Scope:** [P2.6c and P2.6d](../backlog.md#p26---production-packaging-deployment-and-cicd). **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md).
 
 ## Working conventions
 
@@ -188,26 +188,169 @@ Whether the tunnel stays down after a reboot is confirmed with `systemctl is-act
 
 **Gate A:** Facts recorded, contradictions resolved in the specification, specification approved and pushed.
 
-## Phase B - Host bootstrap and production configuration (agent, outline)
+## Host design shared by Phases B to D
 
-**Agent:** `deploy/host/bootstrap-host.sh` with separately selectable OS and application stages (D5). It also needs a reviewed production `.env` template, TLS certificate generation for the chosen hostname (D6) and one-time provisioning of both signing authorities (D9). A `~/.ssh/config` template completes the phase (D2). Offline contract tests follow the existing `deploy/tests/` style. Details and the gate are added after specification approval.
+Phases B to D build one set of host tooling that the rehearsal (D12) and the VM run unchanged. This section fixes the host layout and the trust rules that all three phases rely on; the phases then add the parts in order.
 
-## Phase C - Deployment, rollback and backup (agent, outline)
+**Host layout.** Everything lives under `/opt/sharewise`, owned by `root`. Team members operate it as `student` through `sudo` (D2, Q7); the bootstrap creates no accounts (D5).
 
-**Agent:** `deploy/scripts/deploy.sh` with `deploy`, `rollback` and backup/restore support (D7, D8), the deployment log (D11) and the failure-injection method for D-02. Offline contract tests cover descriptor validation, digest handling, rollback selection and failure paths. Details and the gate are added after specification approval.
+| Path | Contents | Written by |
+| --- | --- | --- |
+| `tooling/` | Git checkout of the rehearsed tooling revision. Deployments never update it (D3). | Maintainer, with `git clone` |
+| `config/production.env` | Host configuration rendered from the template: Compose project name, hostname, bind address, ports, issuers, key IDs and key modes. No secrets. | Bootstrap |
+| `credentials/gitlab-token` | The installation's project access token (D4), mode `0600` | Bootstrap prompt |
+| `assets/secrets/`, `assets/tls/` | Generated database passwords and the self-signed certificate, the input of the existing volume import | Bootstrap |
+| `repo.git/` | Bare Git cache of fetched release commits | Deployment |
+| `releases/<version>/` | The validated `release.json`, the exported `deploy/` tree and its generated `deploy/.env` | Deployment |
+| `current`, `previous` | Symbolic links to release directories, switched atomically | Deployment |
+| `state/` | Lock file and `deployments.log` (D11) | Deployment |
+| `backups/` | `pg_dump` files in custom format, the last five kept (D8) | Deployment |
+
+All releases share one Compose project name, so the named volumes for data, secrets, TLS and signing keys persist across releases. Each release directory carries a **generated `deploy/.env`**: the host configuration plus the two digest references from its descriptor. Operators never edit it. Plain `docker compose` commands in `/opt/sharewise/current/deploy` therefore see the same images and settings as the deployment script. This refines D7, which exported the image variables over a shared `.env`; the specification is updated with this plan.
+
+**Trust rules.** Data from GitLab is used only after validation. The descriptor must name the requested version, its pipeline IID must match the version, the commit must be 40 lowercase hex characters, and each image reference must be `docker.gitlab.gwdg.de/min-favs/sharewise/<role>@sha256:<64 hex>`. After the pull, the images' OCI labels must carry the descriptor's version and commit, as CI checks them. Git verifies the exported commit by its hash. The token is read from its file and passed to `curl`, `git` and `docker login` only through standard input or a credential helper, never as a command argument, an environment variable or output.
+
+**Concurrency.** Every member uses the same account, so two people could deploy at once. A lock file under `state/` admits one bootstrap or deployment at a time; a second attempt fails immediately and names the lock.
+
+## Phase B - Host bootstrap and production configuration (agent)
+
+**Purpose:** everything needed to prepare a host up to, but not including, the first deployment (D4, D5, D6, D9). **Prerequisites:** Gate A, this plan approved. **Affected contracts:** the local bootstrap keeps its behavior, files and messages; `lib-compose.sh` gains an optional environment-file path; Compose definitions do not change.
+
+- [ ] **Shared asset generation.** Move credential and TLS generation out of `prepare-local.sh` into `deploy/scripts/generate-assets.sh <asset-dir> <public-host>`, together with the hostname validation. `prepare-local.sh` calls it for `deploy/.local`, and the bootstrap for `/opt/sharewise/assets`. One implementation then owns password format, partial-fixture refusals, certificate names and validity, and the hostname and expiry checks. The local stack keeps its 365-day certificate; that also covers the course period on the VM.
+- [ ] **Environment file for Compose helpers.** `lib-compose.sh` accepts `SHAREWISE_ENV_FILE` and then calls Compose with `--env-file`, so `import-assets.sh` and `jwt-keys.sh` run against the host configuration from the tooling checkout without writing into it. Without the variable, the helpers keep requiring `deploy/.env`.
+- [ ] **Production configuration template** `deploy/host/production.env.template`. The bootstrap renders it from a few validated inputs: the installation name (`production` or `rehearsal`), the public hostname, the bind address and the HTTP and HTTPS ports. The template derives everything else:
+    - the Compose project name `sharewise` or `sharewise-rehearsal`;
+    - the IAM issuer `https://<host>`, with `:<port>` only when the HTTPS port is not 443;
+    - the audience `sw-api-v1`, and the Group issuer derived from the IAM issuer as today;
+    - the key IDs `iam-<installation>-1` and `groups-<installation>-1`;
+    - both key modes set to `require-existing`.
+
+    The VM uses `production`, `sharewise.internal`, `192.168.180.2`, `80` and `443`.
+- [ ] **Bootstrap script** `deploy/host/bootstrap-host.sh`, run with `sudo` and idempotent, with two separately selectable stages (D5):
+    - **`os`:** checks the OS release and installs `git`, `curl`, `openssl` and `python3` if missing. It applies pending security updates once and confirms that unattended upgrades are enabled. It changes no accounts, SSH settings, firewall rules or network interfaces.
+    - **`app --installation <name> --public-host <host> --bind-address <ipv4> [--http-port <n>] [--https-port <n>]`:** runs these steps in order. Each step verifies existing state instead of replacing it:
+        1. **Preflight:** creates the directory layout with root ownership if missing, because the rehearsal skips the `os` stage. It then checks root, the lock, the Docker Engine and Compose versions the stack needs, at least 5 GB free for Docker, and name resolution and HTTPS access to `gitlab.gwdg.de` and `docker.gitlab.gwdg.de`. A resolution failure is reported as a DNS problem, because A.3 showed it can occur while HTTPS works.
+        2. **Credential:** without a token file, the script prompts for the token without echo. It verifies the token with a GitLab API call and a registry login followed by a logout, then stores it with mode `0600`. An existing token is verified again. `--replace-token` renews it before its expiry (D4). A token that fails verification is never stored.
+        3. **Configuration:** renders the template into a temporary file. It installs the file if none exists, keeps an identical one, and refuses a differing one, listing the changed keys, because a changed hostname or project would strand the certificate, issuers or volumes.
+        4. **Assets:** generates the credentials and certificate with `generate-assets.sh`.
+        5. **Volumes and keys:** runs `docker compose config` with the host configuration as a capability check, then imports the assets with the existing `import-assets.sh`. It builds the key-init images from the tooling checkout. If neither authority's key volumes exist yet, it runs both key-init jobs once with `generate-if-absent` exported for that run only. It then always verifies both authorities with `require-existing` (D9).
+        6. **Report:** prints the certificate's SHA-256 fingerprint, the hosts-file line for team members and the next command to run.
+
+    A second run with the same arguments changes nothing and preserves secrets, keys and data (R-01, C-01).
+- [ ] **SSH configuration template** `deploy/host/ssh-config.example` with three entries:
+    - `edudscloud_hsh` for `ssh.inform.hs-hannover.de`, without its own SOCKS forward, so it no longer competes for port 1080 (A.1).
+    - `edudscloud_lab` for the lab hop: SOCKS on port 1080, OpenVPN forward and no shell.
+    - `sharewise-vm` for `student@192.168.180.2` through `ProxyJump edudscloud_lab`.
+
+    Comments explain which session the browser needs and which one the administration uses.
+- [ ] **Tests** in `deploy/tests/test_host_bootstrap.py`, in the existing style with fake `docker`, `curl`, `git` and `apt-get` commands on `PATH` and a temporary host root:
+    - template rendering for both installations, with and without a port in the issuer;
+    - rejection of invalid hostnames, addresses, ports and installation names;
+    - an identical configuration kept and a differing one refused;
+    - the token prompt without echo, the token absent from every recorded argument and from all output, mode `0600`, and no file after a failed verification;
+    - stage separation: `os` never calls Docker, and `app` never calls `apt-get`;
+    - key provisioning: `generate-if-absent` only when no key volume exists, and always ending with `require-existing`;
+    - a second run issuing no changing commands;
+    - a lock held by another process causing an immediate failure;
+    - a resolution failure producing the DNS message.
+
+    The existing tests for the local bootstrap, asset import and key initialization keep passing unchanged.
+- [ ] **Validation:** `python3 scripts/ci/check-script-modes.py`, `bash -n` on the changed scripts, and the affected test classes with `python3 -m unittest`. ShellCheck is not installed in the agent environment. Running the local Compose acceptance (`deploy/scripts/test-compose.sh`) after the `prepare-local.sh` refactor is left to the maintainer or CI.
+
+**Gate B:** the phase patch is reviewed and accepted by the maintainer, its offline tests pass, and the self-review record is in this plan.
+
+## Phase C - Deployment, rollback and backup (agent)
+
+**Purpose:** the single deployment command with smoke check, automatic and manual rollback, backups and the deployment log (D3, D7, D8, D11). **Prerequisites:** Gate B. **Affected contracts:** none outside the new files; the release descriptor format from P2.6b is consumed as is.
+
+- [ ] **Release descriptor resolution** in `deploy/scripts/release-descriptor.py`, using only the Python standard library. The version determines the release:
+    - `0.1.<iid>` is a `main` release;
+    - `0.1.<iid>-<slug>` is a preview from the protected tag `dev-<slug>`, accepted only with `--preview` (D3).
+
+    The helper looks up the successful pipeline with that IID on the matching ref through the GitLab API, including pagination. It finds that pipeline's `release-images` job and downloads `image-release/release.json`. It validates the descriptor by the trust rules above and writes it to a given path. HTTP 401 and 403 are reported as an invalid, expired or insufficiently scoped token, and 404 or a missing job as an unknown release. The token never appears in messages. The GitLab URL is configurable only so that tests can use a local fake server.
+- [ ] **Deployment script** `deploy/scripts/deploy.sh`, run with `sudo` from the tooling checkout, with these subcommands:
+    - `deploy <version> [--preview] [--operator <name>]`
+    - `rollback [--operator <name>]`
+    - `status`
+    - `backup`
+    - `verify-backup <file>`
+
+    Without `--operator`, the script asks for a name, because the shared account cannot identify the operator (D11).
+
+    `deploy` runs in two parts. **The first part changes nothing that is running**, so a failure there leaves the current release untouched:
+    1. Preflight: the same checks as the bootstrap, plus a warning when the certificate expires within 30 days.
+    2. Resolve and validate the descriptor. If the version is already current and the smoke check passes, the run is logged as a no-op and ends (D7).
+    3. Fetch the commit into `repo.git` with the token through a credential helper, and export its `deploy/` tree into a temporary release directory, which is renamed when complete.
+    4. Generate the release's `deploy/.env` and run `docker compose config` as the capability check. The images must equal the digest references, and only Nginx may publish ports, on the configured address and ports. A release without production-capable Compose support fails here (D3).
+    5. Log in to the registry with the token on standard input, pull both digests, and always log out. Then check the images' OCI labels against the descriptor.
+    6. Build the PostgreSQL and key-init images from the release tree.
+    7. If a release is running, take a `pg_dump` backup through the current release directory. The script checks the backup with `pg_restore --list`, removes all but the five most recent backups, and aborts the deployment if the backup fails.
+
+    **The second part switches the stack.** `docker compose up -d --no-build --remove-orphans --wait` starts the new release. The smoke check then follows the approach of `test-compose.sh`: from the backend container, `curl --connect-to` reaches Nginx over HTTPS with the configured hostname, so SNI and `Host` match. `/api/system/v1/health` must report `"status":"UP"`, and the front page must return `200`.
+    - **On success**, `previous` and `current` are switched, the attempt is logged, and releases and application images that neither link uses are removed.
+    - **On failure**, the script prints `docker compose ps` and the last 100 log lines of each service. It then redeploys the previous release and runs the smoke check again, logs both outcomes, and exits non-zero (D8, D11). On a first deployment, there is no previous release, and the script says so.
+
+    `rollback` redeploys `previous` the same way, with a backup first, and swaps the links. When the smoke check fails after a rollback, the message points to the restore procedure, because Flyway migrations are forward-only (D8). `verify-backup` restores a backup into a disposable `postgres:18-trixie` container without network, checks the Flyway history, and removes the container (D-04). `status` shows `current`, `previous`, the running services and the last log entries.
+
+    Each log line is tab-separated: UTC time, operator, action, version, backend digest, frontend digest, previous version and result. It never contains a secret (C-05).
+- [ ] **Failure injection** for R-04 and D-02: a deliberately broken preview release, tagged `dev-p26cd-broken`. It comes from a scratch commit that is never merged. That commit changes the release's own `deploy/compose.yaml` so that the backend fails at startup in a way the generated `.env` cannot override, for example a literal, nonexistent key-file path. Phase C confirms that the tag pipeline still publishes such a release, and records the exact change in the runbook (Phase D).
+- [ ] **Tests:**
+    - `deploy/tests/test_release_descriptor.py` runs against a local fake GitLab server. It covers both release kinds, pagination, the version and IID match, wrong registry paths and malformed digests, extra or missing fields, a missing job, 401 and 403 responses, and the token's absence from all output.
+    - `deploy/tests/test_deploy_script.py` uses fake `docker`, `git` and `curl` commands. It covers:
+        - no switching command when any first-part step fails, including a failed backup or label check;
+        - the no-op redeploy;
+        - an automatic rollback after a failed smoke check, with a non-zero exit and log lines for both outcomes;
+        - no rollback on a first deployment;
+        - `rollback` swapping the links;
+        - backup pruning to five;
+        - registry logout after a failed pull;
+        - the lock refusing a second run;
+        - the token's absence from arguments, output and the log.
+- [ ] **Validation:** as in Phase B, with the new test classes.
+
+**Gate C:** the phase patch is reviewed and accepted, its offline tests pass, the failure-injection change is recorded, and the self-review record is in this plan.
 
 ## Phase D - Local rehearsal (agent tooling, maintainer run)
 
-**Agent:** the rehearsal launcher and its documentation (D12), outlined here and detailed after specification approval.
+**Purpose:** run the complete host workflow against the real GitLab project on a disposable host before the VM is touched (D12). **Prerequisites:** Gate C. **Affected contracts:** the smoke probe's guard admits the rehearsal project.
+
+**Agent:**
+
+- [ ] **Rehearsal image** `deploy/rehearsal/Dockerfile`, based on `ubuntu:26.04`. It installs Docker Engine 29.9 and Compose 5.6, pinned from Docker's apt repository to the versions recorded in A.2, plus `git`, `curl`, `openssl` and `python3`. Its entry point starts `dockerd`, and the inner Docker data lives on a dedicated volume.
+- [ ] **Launcher** `deploy/rehearsal/rehearsal.sh` with three commands:
+    - `start` builds the image and starts the privileged container `sharewise-rehearsal`. It publishes only `127.0.0.1:9080` and `127.0.0.1:9443` on the maintainer's machine, without a workspace mount, the host's Docker socket or credentials. It refuses to start when a rehearsal container already exists, so every rehearsal begins empty.
+    - `shell` opens a shell inside the container.
+    - `destroy` removes the container and its volumes after confirmation.
+
+    Inside the rehearsal, the operator follows the VM procedure. The bootstrap runs with `app --installation rehearsal --public-host sharewise-rehearsal.internal --bind-address 0.0.0.0 --http-port 9080 --https-port 9443`. The outer and inner ports are equal, so redirects and the issuer match the browser's origin. The browser reaches the rehearsal through the hosts entry `127.0.0.1 sharewise-rehearsal.internal`, without SOCKS.
+- [ ] **Smoke probe guard.** `api-http-smoke.py` accepts the Compose project `sharewise-rehearsal`, in addition to the disposable acceptance projects, and keeps refusing `sharewise`. The runbook gives the exact command for R-03. The probe's tests cover both names.
+- [ ] **Operator runbook** `deploy/host/README.md`, the single guide for the VM and the rehearsal. It covers:
+    - access through the SSH template, and browser setup with the hosts entry and local name resolution (A.4);
+    - the bootstrap, `deploy`, `rollback`, `status` and backup verification;
+    - the manual restore of a backup into the live database;
+    - token renewal and certificate trust;
+    - the failure-injection release;
+    - a troubleshooting table that follows [localizing VM failures](#localizing-vm-failures-with-the-rehearsal), including the DNS failure found in A.3.
+
+    Phase G reconciles the other deployment documents with it.
+- [ ] **Tests and validation:** an offline launcher test with a fake `docker` checks:
+    - `--privileged` and loopback-only port publishing;
+    - no bind mount of the workspace or the Docker socket;
+    - the refusal on an existing container;
+    - the confirmation before `destroy`.
+
+    Docker is available in the agent environment, so the agent also builds the image once, starts it, compares the inner `docker version` and `docker compose version` with the pins, and destroys it.
+
+**Gate D, part 1:** the tooling patch is reviewed and accepted. Its commit is the tooling revision for the rehearsal.
 
 **Maintainer:**
 
 - [ ] Create a **rehearsal** project access token: Reporter role, scopes `read_api`, `read_registry`, `read_repository`, a short expiry. Keep it in your password manager. It is never used on the VM.
 - [ ] Create a preview release from the task branch. Push the reviewed tooling commit, then run `git tag dev-p26cd-1 <commit>` and `git push origin dev-p26cd-1`. Wait until the tag pipeline passes, including `release-images`, and record the version (`0.1.<IID>-p26cd-1`).
-- [ ] Start the rehearsal host, clone the repository inside it with the rehearsal token, and run the bootstrap application stage twice (R-01).
+- [ ] Run `deploy/rehearsal/rehearsal.sh start`, then `shell`. Inside, clone the repository to `/opt/sharewise/tooling` at the tooling revision, entering the rehearsal token only at Git's password prompt. Run the bootstrap application stage twice (R-01).
 - [ ] Deploy the preview release (R-02), then repeat the pull step with the token revoked or without it and confirm that it fails clearly. Run the smoke probe and open the front page in a browser (R-03).
-- [ ] Create a second preview release, then run the upgrade, broken-release, manual-rollback and restore scenarios (R-04).
-- [ ] Record each result. A rehearsal failure points to the repository tooling, the release or GitLab settings; report it with the script output, and do not change anything by hand inside the rehearsal host to work around it.
+- [ ] Create a second preview release and the broken release `dev-p26cd-broken`, then run the upgrade, broken-release, manual-rollback and restore scenarios (R-04).
+- [ ] Record each result. A rehearsal failure points to the repository tooling, the release or GitLab settings; report it with the script output, and do not change anything by hand inside the rehearsal host to work around it. Finish with `rehearsal.sh destroy`, and revoke the rehearsal token.
 
 **Gate D:** R-01 to R-04 pass for one tooling revision, which then becomes the revision used on the VM.
 
@@ -215,10 +358,10 @@ Whether the tunnel stays down after a reboot is confirmed with `systemctl is-act
 
 **Maintainer:**
 
-- [ ] Create the **production** project access token, with the same scopes and an expiry covering the course. Enter it only at the bootstrap's interactive prompt on the VM.
+- [ ] Create the **production** project access token, with the same scopes and an expiry covering the course. Enter it only at interactive prompts on the VM: Git's password prompt for the tooling clone and the bootstrap's token prompt.
 - [ ] Extend the root volume into the volume group's unallocated 15 GB (Q6) with `sudo lvextend --resizefs -l +100%FREE ubuntu-vg/ubuntu-lv`, and check the result with `df -h /`.
 - [ ] Confirm that two team members can log in independently, each from their own machine through their own HsH account (C-06).
-- [ ] Clone the repository at the rehearsed tooling revision and run `bootstrap-host.sh` with both stages, twice (C-01).
+- [ ] Clone the repository to `/opt/sharewise/tooling` at the rehearsed tooling revision. Run `sudo deploy/host/bootstrap-host.sh os`, then `sudo deploy/host/bootstrap-host.sh app --installation production --public-host sharewise.internal --bind-address 192.168.180.2`, and repeat both to confirm that nothing changes (C-01).
 - [ ] From another machine in the eduDScloud network, for example the gateway, check that only ports 22, 80 and 443 answer (`nc -zv <vm-address> 22 80 443 8080 5432`). (C-04).
 - [ ] Record the certificate fingerprint printed by the bootstrap, and trust the certificate in the proxied browser (D6).
 
