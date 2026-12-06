@@ -17,3 +17,12 @@
     }
   }
 }
+
+.label {
+  padding: 0.5rem 0.75rem;
+  color: var(--sw-muted);
+  letter-spacing: 0.12em;
+  white-space: nowrap;
+  opacity: var(--sw-nav-label-opacity, 1);
+}
+.railMessage { visibility: var(--sw-rail-body-visibility, visible); }

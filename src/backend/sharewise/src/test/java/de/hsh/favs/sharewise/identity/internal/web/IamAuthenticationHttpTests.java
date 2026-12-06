@@ -23,26 +23,19 @@ import de.hsh.favs.sharewise.identity.internal.auth.LogoutStatus;
 import de.hsh.favs.sharewise.identity.internal.auth.SessionLifecycleFailure;
 import de.hsh.favs.sharewise.identity.internal.auth.SessionLifecycleService;
 import de.hsh.favs.sharewise.identity.internal.auth.credential.PasswordPolicy;
-import de.hsh.favs.sharewise.identity.internal.auth.session.RefreshCredentialGenerator;
 import de.hsh.favs.sharewise.identity.internal.auth.token.IssuedAccessToken;
+import de.hsh.favs.sharewise.shared.infra.security.ApplicationTokenGenerator;
 import de.hsh.favs.sharewise.shared.infra.di.OperationIngressDispatcher;
-import de.hsh.favs.sharewise.shared.infra.security.Es256JwtSignatureService;
-import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
-import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
-import de.hsh.favs.sharewise.shared.infra.security.JwtEcKey;
 import de.hsh.favs.sharewise.shared.result.Result;
 import de.hsh.favs.sharewise.shared.test.ComponentTest;
+import de.hsh.favs.sharewise.testsupport.configuration.DatabaseFreeContext;
+import de.hsh.favs.sharewise.testsupport.identity.TestAccessTokenConfiguration;
 import jakarta.servlet.http.Cookie;
-import java.security.KeyPair;
-import java.security.KeyPairGenerator;
-import java.security.spec.ECGenParameterSpec;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
-import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -50,6 +43,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -63,11 +57,7 @@ import org.springframework.test.web.servlet.request.RequestPostProcessor;
 /** HTTP-only security contract: real Spring filters/MVC, no PostgreSQL or fake operation commits. */
 @ComponentTest
 @SpringBootTest(classes = {ShareWiseApplication.class, IamAuthenticationHttpTests.Fixture.class}, properties = {
-    "spring.autoconfigure.exclude="
-        + "org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration,"
-        + "org.springframework.boot.hibernate.autoconfigure.HibernateJpaAutoConfiguration,"
-        + "org.springframework.boot.flyway.autoconfigure.FlywayAutoConfiguration,"
-        + "org.springframework.boot.jooq.autoconfigure.JooqAutoConfiguration",
+    DatabaseFreeContext.EXCLUDE_DATABASE_AUTOCONFIGURATION,
     "spring.main.lazy-initialization=true"
 })
 @AutoConfigureMockMvc
@@ -80,6 +70,7 @@ class IamAuthenticationHttpTests {
     private static final String CSRF = "/api/iam/v1/auth/csrf";
     private static final String REFRESH = "/api/iam/v1/auth/refresh";
     private static final String LOGOUT = "/api/iam/v1/auth/logout";
+    private static final String REGISTER_BODY = "{\"email\":\"user@example.com\",\"password\":\"strong-password\",\"displayName\":\"Test user\"}";
     private static final String BODY = "{\"email\":\"user@example.com\",\"password\":\"strong-password\"}";
 
     @Autowired MockMvc mvc;
@@ -105,21 +96,21 @@ class IamAuthenticationHttpTests {
 
     @Test
     void rejectsMissingCsrfOriginAndMismatchedPairBeforeDispatch() throws Exception {
-        mvc.perform(sameOrigin(post(REGISTER).contentType(MediaType.APPLICATION_JSON).content(BODY)))
+        mvc.perform(sameOrigin(post(REGISTER).contentType(MediaType.APPLICATION_JSON).content(REGISTER_BODY)))
             .andExpect(status().isForbidden())
             .andExpect(jsonPath("$.code").value("csrf_invalid"));
         MvcResult bootstrap = csrfBootstrap();
         Cookie cookie = requireCookie(bootstrap);
         String token = com.jayway.jsonpath.JsonPath.read(bootstrap.getResponse().getContentAsString(), "$.token");
-        mvc.perform(sameOrigin(post(REGISTER).contentType(MediaType.APPLICATION_JSON).content(BODY))
+        mvc.perform(sameOrigin(post(REGISTER).contentType(MediaType.APPLICATION_JSON).content(REGISTER_BODY))
                     .cookie(cookie).header("X-XSRF-TOKEN", "invalid"))
             .andExpect(status().isForbidden());
         mvc.perform(post(REGISTER).with(secureRequest()).contentType(MediaType.APPLICATION_JSON)
-                    .content(BODY).cookie(cookie).header("X-XSRF-TOKEN", token))
+                    .content(REGISTER_BODY).cookie(cookie).header("X-XSRF-TOKEN", token))
             .andExpect(status().isForbidden())
             .andExpect(jsonPath("$.code").value("invalid_origin"));
         mvc.perform(post(REGISTER).with(secureRequest()).header(HttpHeaders.ORIGIN, "https://attacker.example")
-                    .contentType(MediaType.APPLICATION_JSON).content(BODY)
+                    .contentType(MediaType.APPLICATION_JSON).content(REGISTER_BODY)
                     .cookie(cookie).header("X-XSRF-TOKEN", token))
             .andExpect(status().isForbidden())
             .andExpect(jsonPath("$.code").value("invalid_origin"));
@@ -153,7 +144,7 @@ class IamAuthenticationHttpTests {
         when(ingress.dispatch(eq(RegistrationService.class), any())).thenReturn(Result.ok(success()));
         MvcResult bootstrap = csrfBootstrap();
         String token = com.jayway.jsonpath.JsonPath.read(bootstrap.getResponse().getContentAsString(), "$.token");
-        MvcResult accepted = mvc.perform(sameOrigin(post(REGISTER).contentType(MediaType.APPLICATION_JSON).content(BODY))
+        MvcResult accepted = mvc.perform(sameOrigin(post(REGISTER).contentType(MediaType.APPLICATION_JSON).content(REGISTER_BODY))
                     .cookie(requireCookie(bootstrap)).header("X-XSRF-TOKEN", token))
             .andExpect(status().isCreated())
             .andExpect(jsonPath("$.accessToken").value("signed-token"))
@@ -185,7 +176,7 @@ class IamAuthenticationHttpTests {
         String token = com.jayway.jsonpath.JsonPath.read(bootstrap.getResponse().getContentAsString(), "$.token");
         Cookie cookie = requireCookie(bootstrap);
         mvc.perform(sameOrigin(post(REGISTER).contentType(MediaType.APPLICATION_JSON)
-                    .content("{\"email\":\"invalid\",\"password\":\"123\"}"))
+                    .content("{\"email\":\"invalid\",\"password\":\"123\",\"displayName\":\"Test user\"}"))
                     .cookie(cookie).header("X-XSRF-TOKEN", token))
             .andExpect(status().isBadRequest())
             .andExpect(jsonPath("$.code").value("validation_failed"))
@@ -230,7 +221,7 @@ class IamAuthenticationHttpTests {
                 && value.contains("Max-Age=0")));
         assertTrue(cookies.stream().anyMatch(value -> value.startsWith("__Host-sharewise-refresh=")
                 && value.contains("HttpOnly") && value.contains("SameSite=Strict")));
-        assertFalse(accepted.getResponse().getContentAsString().contains(issued.refreshCredential().cookieValue()));
+        assertFalse(accepted.getResponse().getContentAsString().contains(issued.refreshCredential().value()));
     }
 
     @Test
@@ -410,7 +401,7 @@ class IamAuthenticationHttpTests {
     }
 
     private static AuthenticationResult success() {
-        RefreshCredentialGenerator.GeneratedCredential refresh = new RefreshCredentialGenerator()
+        ApplicationTokenGenerator.GeneratedToken refresh = new ApplicationTokenGenerator()
                 .generate(UUID.randomUUID());
         return new AuthenticationResult(UUID.randomUUID(), UUID.randomUUID(),
                 new IssuedAccessToken("signed-token", NOW.plusSeconds(300)), refresh,
@@ -418,6 +409,7 @@ class IamAuthenticationHttpTests {
     }
 
     @TestConfiguration(proxyBeanMethods = false)
+    @Import(TestAccessTokenConfiguration.class)
     static class Fixture {
         @Bean
         IamAuthenticationController controller(OperationIngressDispatcher ingress,
@@ -425,18 +417,6 @@ class IamAuthenticationHttpTests {
             PasswordPolicy policy = PasswordPolicy.initial();
             return new IamAuthenticationController(ingress, new RegistrationCommandFactory(policy),
                     new LoginCommandFactory(policy), repository, CLOCK);
-        }
-
-        @Bean
-        JwtCredentialCodec iamPrimaryJwtCredentialCodec() throws Exception {
-            KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
-            generator.initialize(new ECGenParameterSpec("secp256r1"));
-            KeyPair pair = generator.generateKeyPair();
-            JwtCredentialProfile profile = new JwtCredentialProfile("iam-access", "https://iam.sharewise.test",
-                    "sw-iam-access+jwt", Set.of("sharewise-api"), JwtCredentialProfile.Kind.PRIMARY,
-                    Set.of(), Duration.ofMinutes(5), Duration.ofSeconds(30), 4096);
-            return new JwtCredentialCodec(profile,
-                    new Es256JwtSignatureService(List.of(JwtEcKey.signing("test", pair)), Optional.of("test")), CLOCK);
         }
     }
 }

@@ -33,21 +33,31 @@ The application uses **PostgreSQL 18**. The [persistence architecture](architect
 
 Flyway applies the migrations in `src/main/resources/db/migration/` at startup. Each bounded context owns one schema (`identity`, `groups`, `finance`, `files`, `notifications`); the Flyway history lives in schema `flyway`. Hibernate only validates its mappings (`spring.jpa.hibernate.ddl-auto=validate`). Migration files follow `db/migration/<context>/V<yyyyMMddHHmm>__<context>_<description>.sql` (cross-cutting migrations such as the schema baseline use `db/migration/platform/`) and are immutable once committed and pushed; local work-in-progress migrations may be edited after resetting the local database.
 
-The IAM persistence adapters use committed jOOQ schema classes generated against **migrated PostgreSQL**, not handwritten table definitions. After a Flyway schema change, regenerate them from the development container with the database running and migrated:
+Persistence adapters use committed jOOQ schema classes generated against **migrated PostgreSQL**, not handwritten table definitions. The opt-in `jooq-codegen` Maven profile declares one execution per context schema, each writing into its owning module's private `…persistence.generated` package. After a Flyway schema change, regenerate from the development container with the database running and migrated:
 
 ```bash
 cd src/backend/sharewise
-./mvnw -Pjooq-codegen-identity \
+./mvnw -Pjooq-codegen \
   -Djooq.codegen.jdbc.url=jdbc:postgresql://postgres:5432/sharewise \
   -Djooq.codegen.jdbc.user=sharewise_migrator \
-  org.jooq:jooq-codegen-maven:generate
+  generate-sources
 ```
 
-The development container supplies the development-only `JOOQ_CODEGEN_PASSWORD`; outside it, set that environment variable explicitly for the migration role. Review and commit the generated sources under `identity/internal/auth/persistence/generated/` alongside the Flyway change. Ordinary Maven builds use those checked-in sources and do not contact PostgreSQL for code generation. The generator profile is opt-in and requires its plugin artifacts, which are not included in the Maven-only offline handoff; CI generation-freshness checking is still planned.
+To regenerate a single context, replace `generate-sources` with `org.jooq:jooq-codegen-maven:generate@<execution-id>`, for example `generate@finance`. The executions and their generated package directories, relative to `src/main/java/de/hsh/favs/sharewise/`, are:
 
-`application.properties` contains dev-only defaults for the dev-container database. The production image uses the `production` profile and required password files via the [Compose runtime configuration](development/production-compose.md). Other non-production environments may override the dev values with `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`, `SPRING_FLYWAY_USER` and `SPRING_FLYWAY_PASSWORD`. To inspect the database, use the PostgreSQL extension installed in the dev container (server `postgres`) or `docker exec <folder>_devcontainer-postgres-1 psql -U postgres -d sharewise`, where `<folder>` is the name of your checkout folder (`docker ps --filter name=postgres` shows the exact name). To reset the local database, stop the dev container and remove the `<folder>_devcontainer_postgres-data` volume (`docker volume ls --filter name=postgres-data`); the roles are recreated on the next start.
+| Execution | Generated package directory |
+| --- | --- |
+| `identity` | `identity/internal/auth/persistence/generated/` |
+| `groups` | `groups/internal/persistence/generated/` |
+| `finance` | `finance/internal/persistence/generated/` |
 
-The backend has independent **Unit**, **Integration** and **E2E** test gates. Unit tests run offline; Integration and E2E tests require PostgreSQL 18. The [test architecture](architecture/tests.md) explains their isolation and evidence boundaries; [Backend testing](development/tests.md) documents local configuration, fixture APIs, CI and diagnostics. The deferred Smoke / system-level E2E suite has no execution gate yet.
+The development container supplies the development-only `JOOQ_CODEGEN_PASSWORD`; outside it, set that environment variable explicitly for the migration role and adjust the JDBC URL for the migrated database. Review the generated diff and commit it alongside the migration. The profile fails on jOOQ metadata problems, so a database that lacks a context schema stops the run with `No schemata were loaded` before any file is written or removed. Flyway normally migrates the development database at application startup. For an already bootstrapped database, the opt-in generation profile also exposes an explicit `org.flywaydb:flyway-maven-plugin:migrate` goal using the same JDBC connection and migration role. Run that goal before `generate-sources` (in the same Maven invocation if desired) to migrate without compiling or starting the application. It uses the same migration files and `flyway` history schema, with out-of-order execution disabled. Run `./mvnw -Punit-tests clean verify` to check compilation and module boundaries, and the applicable PostgreSQL suites to verify schema and adapter behavior. Ordinary Maven builds use the checked-in sources and do not contact PostgreSQL for code generation. The generator profile is opt-in and requires its plugin artifacts, which are not included in the Maven-only offline handoff.
+
+The mandatory GitLab job `verify-backend-jooq-codegen` bootstraps its own PostgreSQL 18 service using the existing role and database grants, applies Flyway migrations, removes tracked generated metadata in its disposable checkout, and invokes the actual Maven generation profile. It fails on any modification, deletion or untracked source under `src/main/java`, including stale files from an omitted generator execution. The job has a separate Maven cache; normal Unit, Integration and E2E builds do not resolve the generation or migration-tool plugins. See [CI and diagnostics](development/tests.md#ci-and-diagnostics).
+
+`application.properties` contains dev-only defaults for the dev-container database. The production image uses the `production` profile and required password files via the [Compose runtime configuration](development/production-compose.md). Other non-production environments may override the dev values with `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`, `SPRING_FLYWAY_USER` and `SPRING_FLYWAY_PASSWORD`. To inspect the database, use the PostgreSQL extension installed in the dev container (server `postgres`) or `docker exec <folder>_devcontainer-postgres-1 psql -U postgres -d sharewise`, where `<folder>` is the name of your checkout folder (`docker ps --filter name=postgres` shows the exact name). Rebuilding the dev container keeps this volume, so the database and its Flyway history survive a rebuild. To reset the local database, stop the dev container and remove the `<folder>_devcontainer_postgres-data` volume (`docker volume ls --filter name=postgres-data`); the roles are recreated on the next start.
+
+The backend has independent **Unit**, **Integration** and **E2E** test gates. Unit tests run offline; Integration and E2E tests require PostgreSQL 18. The [test architecture](architecture/tests.md) explains their isolation and evidence boundaries; [Backend testing](development/tests.md) documents local configuration, fixture APIs, CI and diagnostics. The separate [disposable Compose smoke](../deploy/README.md#disposable-end-to-end-acceptance) exercises deployment and frontend authorization interoperability locally; no automated deployed GitLab gate is configured.
 
 ## IAM authentication and session lifecycle
 
@@ -55,19 +65,84 @@ Production IAM password encoding and access-token signing are enabled only with 
 
 The production password encoder uses Spring Security's `Pbkdf2PasswordEncoder` and the JDK's PBKDF2-HMAC-SHA256 provider, with **600,000 iterations, a random 16-byte (128-bit) salt, and a 32-byte (256-bit) subkey**. Its fixed, unversioned stored format is 96 lowercase hex characters (`salt || subkey`); unknown/malformed formats fail verification. Registration accepts **8–256 UTF-16 code units**, consistent with Java `String.length()` and JavaScript `string.length`; login allows shorter previously issued passwords but enforces the same maximum. Passwords are neither trimmed nor normalized, and no bcrypt-style UTF-8 byte limit or truncation applies. Unpaired UTF-16 surrogates are rejected. Hash upgrading and alternate stored profiles are outside this WIP branch.
 
+Registration also requires a valid `displayName`; login does not. The registration form suggests a valid email local part until the user edits the name, and checks password confirmation locally without sending it to the API. Account editing requires a nonempty name. See the [IAM profile visibility and API contracts](stack/security.md#user-profile-visibility) and [frontend guide](development/frontend.md#resolving-user-profiles). For existing deployments, follow the [required-profile migration runbook](../deploy/README.md#upgrading-existing-account-profiles).
+
 The demo does not provision a common-password blocklist or implement an in-process hashing semaphore. PBKDF2 requires CPU time per verification, not Argon2-style working memory; benchmark concurrency before public exposure. Source/edge throttling or rate limiting can be supplied by a reverse proxy/WAF; account lockout remains implemented by IAM. Do not silently lower the configured PBKDF2 work factor to address load.
 
 In the local production-style Compose deployment, **IAM key provisioning is automated** by the one-shot `iam-key-init` service: it generates a P-256 ES256 key into a protected Docker private-key volume if explicitly permitted, stores the corresponding public key in an independent public-only volume, and blocks backend startup on missing or mismatched keys. Public verification material can be exported for other services without mounting or exporting the private volume. See [the deployment IAM key runbook](../deploy/README.md#iam-jwt-signing-key-provisioning-and-distribution) for first-use provisioning, production `require-existing` mode, export, permissions, backup and rotation constraints.
 
 Outside that Compose deployment, the application accepts **externally provisioned** unencrypted PKCS#8 P-256 PEM private keys and SPKI PEM public keys via `sharewise.iam.auth.keys[]`, along with the configured issuer, audience, active key ID and `sharewise.iam.auth.enabled=true`. Exactly one key is active for signing; additional configured keys may be public-only verification keys for rotation. The signer never generates production keys implicitly at application startup.
 
-The configured IAM issuer and audience must be the same trusted values used by bearer verification. The signed primary profile has `typ=sw-iam-access+jwt`, a default five-minute access lifetime (configurable below), 30-second clock skew and a 4 KiB token limit. The JWT profile maximum lifetime follows the configured access lifetime. Both issuance and verification use the same named `iamPrimaryJwtCredentialCodec` from the P2.1.0 infrastructure; a valid signature alone does not prove the current session is still eligible (P2.1d). No JWT signing key or fake credential fallback is bundled in the application image. Never log keys, raw credentials or hashes.
+The configured IAM issuer and audience must be the same trusted values used by bearer verification. The signed primary profile has `typ=sw-iam-access+jwt`, a default five-minute access lifetime (configurable below), 30-second clock skew and a 4 KiB token limit. The JWT profile maximum lifetime follows the configured access lifetime. Both issuance and verification use the same named `iamPrimaryJwtCredentialCodec` from the P2.1.0 infrastructure; a valid signature alone does not prove the current session is still eligible (P2.1d). No JWT signing key or fake credential fallback is bundled in the application image. The default IAM audience is `sw-api-v1`. Group attestation trust and signing use independent settings under `sharewise.groups.attestation` (enabled, issuer, audience, trusted-primary-issuer, active-key-id and keys); the Compose deployment provisions independent Group keys. See [distributed authorization](architecture/distributed-authorization.md) and the [Group key runbook](../deploy/README.md#group-attestation-signing-keys). Never log keys, raw credentials or hashes.
 
 Session and lockout settings are bound from `sharewise.iam.auth` and validated at startup. Defaults are `session.access-lifetime=5m`, `session.minimum-access-lifetime=1m`, `session.idle-lifetime=7d`, `session.absolute-lifetime=30d`, `lockout.threshold=5` and `lockout.duration=15m`. The minimum access lifetime may be configured but cannot fall below the two-second JWT timestamp-precision safety floor; `access-lifetime` must meet that minimum and cannot exceed one hour. The idle deadline must be at least the access lifetime and no longer than 90 days; the absolute deadline must be at least the idle lifetime and no longer than 365 days. The lockout threshold must be 1–100 and its duration greater than zero and at most one day. Invalid configuration prevents startup.
 
 **Browser credential entry.** `GET /api/iam/v1/auth/csrf` returns a masked request token with `Cache-Control: no-store` and a host-only `__Host-sharewise-csrf` cookie (`Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/`). Registration and login POSTs require the matching `X-XSRF-TOKEN` request header, CSRF cookie, and an exact same-origin `Origin` header. The Spring Security CSRF and Origin filters reject missing/invalid proof before the IAM operation is dispatched. Accepted registration returns `201` and login `200`, with a short-lived bearer JWT in JSON and a distinct `__Host-sharewise-refresh` cookie, also `Secure`, `HttpOnly`, `SameSite=Strict`, host-only, and `Path=/`. The refresh cookie expires no later than the committed session's idle/absolute deadline; its value is never sent in JSON. Successful authentication clears the CSRF cookie; the browser obtains a new token before any later mutation. Rejected credentials, invalid requests, and duplicate registrations never issue refresh cookies.
 
 Local HTTP test clients may inspect the `Secure` cookies, but actual browser cookie storage and sending must be verified through a real **HTTPS** origin. The production Nginx TLS terminator forwards the external origin through its trusted proxy network; Spring's production profile interprets only those proxy-provided forwarded headers. Do not enable forwarded-header trust for arbitrary untrusted client traffic. The same CSRF and Origin boundary protects `/api/iam/v1/auth/refresh` and `/api/iam/v1/auth/logout`. A valid refresh rotates its verifier generation and returns a new access JWT and cookie; logout revokes the session and clears refresh/CSRF cookies. Both operations accept a nullable `expectedSessionId` to bind subsequent mutations to the tab's known session; an unbound refresh is used only when restoring an unknown cookie context. Invalid/missing refresh credentials cannot renew, while a valid cookie belonging to another session returns `409 session_context_changed` without cookie mutation. Refresh/logout require no access bearer and never authenticate other API operations through cookies alone. See [the security architecture](stack/security.md#api-boundaries-and-client-behavior). Before public exposure, configure edge-level request size/rate limits and benchmark PBKDF2 load.
+
+## Provision local Group users
+
+Group Management maintains its local `groups.users` registry automatically: registration publishes `UserRegisteredV1`, and the Group listener provisions the user asynchronously. Accounts that existed before this integration are copied by bootstrap migration `V202611281010`. Group creation and invitation redemption also resolve a missing caller reference through authoritative IAM verification and idempotent provisioning, then retry the transaction once. No manual provisioning or waiting for the registration event is required. Membership-protected operations evaluate current Group membership; listing an account with no memberships returns an empty list. A failed authority check returns `403 group_identity_ineligible` or `503 group_identity_unavailable` rather than a registration-lag response. See [Group persistence](architecture/persistence.md#missing-caller-projection-reconciliation) for the transaction and recovery contract.
+
+To exercise membership administration and invitation acceptance, register two accounts (for example in separate browser profiles), create a group as one, issue an invitation from its group information panel and open the link as the other. Confirm the displayed group name and explicitly join, then use the administrator’s member controls to promote, demote or remove that membership.
+
+### Inspect the Finance projection of groups
+
+Finance mirrors every group and its members automatically: each group creation, join, leave and removal publishes an event, and Finance's listeners update `finance.groups` and `finance.actors` asynchronously, usually within milliseconds. Role changes do not affect Finance. To inspect the projection, connect as `sharewise_app` and compare it with Group's membership:
+
+```sql
+SELECT g.id, g.membership_revision, f.state, f.current_revision
+FROM groups.groups g LEFT JOIN finance.groups f ON f.id = g.id;
+
+SELECT group_id, user_id, deleted, upstream_revision, updated_at
+FROM finance.actors
+ORDER BY group_id, user_id;
+```
+
+Each actor's `upstream_revision` is the group's membership revision of that user's last join or departure; a departed member stays as a row with `deleted = true`. Groups that existed before this integration are initialized by the migration `V202611281110` on the next start. Stop the running backend before starting the upgraded one, because Flyway migrates during startup and no Group write may happen between the initialization and the start of the new listeners. With Compose, `docker compose up -d --build` replaces the backend container in this order.
+
+### Inspect and resubmit event publications
+
+Pending and failed deliveries are visible in the registry. Completed publications are deleted, so an empty table means everything was delivered. Connect as `sharewise_app` (password `sharewise_app_dev`) to database `sharewise` and run:
+
+```sql
+SELECT listener_id, event_type, status, completion_attempts, publication_date, last_resubmission_date
+FROM messaging.event_publication
+ORDER BY publication_date;
+```
+
+`FAILED` rows are resubmitted automatically by `FailedPublicationResubmitter` with exponential backoff (see [recovery](architecture/messaging.md#recovery)). To retry sooner, restart the backend: outstanding publications are republished on startup. Rows already in status `RESUBMITTED` are not republished; they become `FAILED` after the 10-minute staleness period and are then retried. Do not delete rows by hand unless the publication is deliberately resolved, as described for renamed or removed listeners and for a contradicting membership fact below.
+
+### Resolve a contradicting membership fact
+
+A `ConflictingMembershipFactException` in the backend log names the group, user and revision of two Group facts that disagree. Read the [contradiction contract](architecture/messaging.md#group-to-finance-membership-projection) first. Correct the Group producer defect and deploy the correction, then run [`resolve_membership_contradiction.sql`](../src/backend/sharewise/src/main/resources/db/recovery/resolve_membership_contradiction.sql) with `psql` as `sharewise_migrator`, passing the values from the exception:
+
+```sh
+psql -X -h <host> -U sharewise_migrator -d sharewise \
+  -v group_id=<group> -v user_id=<user> -v revision=<revision> \
+  -f src/backend/sharewise/src/main/resources/db/recovery/resolve_membership_contradiction.sql
+```
+
+If `psql` is available only in the PostgreSQL container, run it there with `docker exec -i`, omit `-h` and `-f`, and redirect the script to standard input.
+
+The script is one transaction that blocks membership changes and Finance writes of the group until it commits. Run it unmodified and as a whole. Do not replace it with a separate read and update: a membership event processed between them could be overwritten.
+
+After taking the locks, the script prints `contradiction_outstanding`. It is `false` if no outstanding publication contradicts the actor at this revision; the script then changes nothing and can be repeated safely. The results of `UPDATE` and `DELETE` show what happened; record them with the decision:
+
+| Actor updated | Publications deleted | Meaning |
+| --- | --- | --- |
+| yes | at least one | Finance retained the wrong state; it is corrected and the pair is settled. |
+| no | at least one | Finance already agreed with Group; only the pair's publications are removed. |
+| no | none | `contradiction_outstanding` is `false`: a newer fact superseded the pair, and its redelivery completes the publication, or the pair is already resolved. If the log still reports the contradiction, check the values. A remaining publication that agrees with the actor completes by itself or through redelivery. |
+
+Any reported error rolls the transaction back, so no actor or publication has changed. After a lock timeout, run the script again.
+
+`Group root … does not exist` or `Finance root … does not exist` means that the script could not lock both roots. Do not retry, create the missing root or edit the actor and publications by hand. Check the group ID against the exception first. If it is correct, investigate why the root is missing: ShareWise has no operation that deletes a group, and Finance creates the root before any actor, so a missing root indicates data loss or a manual change. The outstanding publications continue to be retried in the meantime, and a redelivery provisions a missing Finance root again; a root that reappears this way still needs the investigation.
+
+`Revision … exceeds membership revision … of group …` means that Group has not assigned the contradicted revision. Check the revision against the exception first. If it is correct, do not retry, delete the publications or lower the actor's revision by hand. Finance discards Group's real membership facts for this user as stale until Group reaches that revision, so establish which facts the producer published and whether other users or groups are affected, and have the maintainers decide on a correction. The outstanding publication continues to be retried in the meantime and keeps the problem visible in the log.
+
+A backend restart is not needed. Inspect the [Finance projection](#inspect-the-finance-projection-of-groups) and the registry afterwards. One further logged contradiction is possible if a delivery was already in progress; it changes nothing and is not retried.
 
 ## Build, test and run
 
@@ -108,8 +183,8 @@ The backend is divided into Spring Modulith application modules; the [applicatio
 A vertical slice that introduces a module creates its package directly below `de.hsh.favs.sharewise` and declares every module API or named interface that the module uses in its `package-info.java`:
 
 ```java
-// Example for a future module; no business modules exist yet.
-@ApplicationModule(allowedDependencies = { "shared :: di", "groups" })
+// Finance module declaration
+@ApplicationModule(allowedDependencies = { "shared::jooq" })
 package de.hsh.favs.sharewise.finance;
 
 import org.springframework.modulith.ApplicationModule;
@@ -129,12 +204,12 @@ The verification tests also run small fixture applications under `de.hsh.favs.mo
 
 ## Operation scope usage
 
-The backend provides an [explicit application-operation DI scope](architecture/dependency-injection.md), independent of Spring web request scope and physical transactions. Public contracts live in `de.hsh.favs.sharewise.shared.infra.di`, published to other modules as the named interface `shared::di`; Spring-specific wiring under `shared.infra.di.internal` is not published. The DI foundation, transaction manager and jOOQ/JPA accessors are implemented and tested; domain-specific business modules are not yet present.
+The backend provides an [explicit application-operation DI scope](architecture/dependency-injection.md), independent of Spring web request scope and physical transactions. Public contracts live in `de.hsh.favs.sharewise.shared.infra.di`, published to other modules as the named interface `shared::di`; Spring-specific wiring under `shared.infra.di.internal` is not published.
 
 Mark a Spring-managed service with `@Scope("operation")` when one operation needs a shared instance of its mutable state. Constructor dependencies are resolved by **Spring**, not by a custom activator. Inbound adapters dispatch an entry-service type rather than obtaining an operation-scoped bean during construction. HTTP controllers use the request-scoped `OperationIngressDispatcher`, which composes caller-side inputs; non-HTTP adapters may use the core `OperationDispatcher` directly or compose their own contributors. The example below illustrates a core dispatcher call:
 
 ```java
-// Example service types; no financial business modules exist yet.
+// Illustrative service types.
 @Component
 @Scope("operation")
 final class ExampleState {
@@ -231,6 +306,16 @@ Offline SDK/cache provisioning is an **external developer-environment workflow**
 
 For task specification, phased agent implementation, independent review and human acceptance, see the [AI-assisted development and QA workflow](development/ai-development-workflow.md). The [ChatGPT workspace guide](development/chatgpt-development-workflow.md) describes the hosted offline-toolchain and GitHub mirror workflow.
 
+### Failure handling and contract ownership
+
+Distinguish failures by whether they are possible in a correctly functioning system and by what the consumer needs for its own correctness (see [Vexing exceptions](https://ericlippert.com/2008/09/10/vexing-exceptions/)).
+
+- **Expected operational failures:** Handle relevant business rejections, invalid user input, concurrent changes and exogenous failures (for example unavailable services or interrupted connections) explicitly. Prefer typed outcomes for expected conditions, and provide graceful degradation or safe recovery where appropriate. An uncertain mutation outcome must not be interpreted as rollback.
+- **Violated implementation preconditions:** Assert assumptions on which the consumer directly relies, such as unique identities when constructing a keyed collection. Let existing library assertions do their work instead of duplicating them. Fail observably rather than silently repairing an impossible state; an exception and diagnostic stack trace through the normal error boundary are sufficient for the MVP. Retain simple existing error handling where useful; do not introduce elaborate recovery for programming or integration defects.
+- **Other semantic contract violations:** The owning component enforces its domain rules and verifies them in its tests. Consumers of trusted components must not redundantly validate, hide, or silently correct unexpected semantic values when their own operation does not depend on those invariants. A visualization can present inconsistent authoritative amounts without independently verifying the accounting behind them.
+
+Security and trust boundaries take precedence: validate transport representations, correlate responses with their originating requests and authenticated lifetimes, enforce authorization and preserve safe rendering. Correct consumer behavior includes mutation construction, not only rendering; never collapse ambiguous persisted values into an editable command. Keep diagnostics free of credentials and unnecessary private data. The [frontend validation guidelines](development/frontend.md#validation-at-frontend-boundaries) apply these principles to browser consumers.
+
 ## Portable offline dependency handoff
 
 The optional [`scripts/create-offline-handoff.sh`](../scripts/create-offline-handoff.sh) prepares a reusable **Linux x86-64 offline build environment**. It does **not** bundle Git history or project sources. It keeps the required official vendor archives for **Temurin JDK 25**, **Node.js 24**, and **Maven 3.10.0** intact, and separately compresses **Maven and/or npm dependency caches**, manifest checksums and a verification script. This prevents the large language SDKs from being recompressed into a single monolithic archive.
@@ -274,7 +359,7 @@ tar -xzf sharewise-offline-deps-linux-x64.tar.gz -C deps
 ./deps/verify-offline.sh verify deps --source /path/to/sharewise
 ```
 
-The Maven cache is populated by running the actual `-Punit-tests clean verify` lifecycle, including Spring Boot repackaging and Surefire/Failsafe plugins, rather than prefetching every plugin managed by the Spring Boot parent. The opt-in `jooq-codegen-identity` profile is excluded: generated sources are already committed, and the handoff does not provide PostgreSQL. Running code generation separately requires a migrated PostgreSQL schema and its plugin dependencies.
+The Maven cache is populated by running the actual `-Punit-tests clean verify` lifecycle, including Spring Boot repackaging and Surefire/Failsafe plugins, rather than prefetching every plugin managed by the Spring Boot parent. The opt-in `jooq-codegen` profile is excluded: generated sources are already committed, and the handoff does not provide PostgreSQL. Running code generation separately requires a migrated PostgreSQL schema and its plugin dependencies.
 
 The verifier hashes the required original toolchain archives, extracts them to temporary storage, checks the selected source dependency descriptors and runs the corresponding backend tests and/or frontend lint/build without network access. If the vendor archives live elsewhere, supply `--toolchains /path/to/archives`. Verification needs Linux x64, `tar` and basic Unix checksum utilities, plus Python 3 when verifying Maven builds (to unpack the original Maven ZIP), but not preinstalled language toolchains. See `README-OFFLINE.md` within the dependency archive for more information.
 

@@ -1,13 +1,14 @@
 package de.hsh.favs.sharewise.identity.internal.auth;
 
 import de.hsh.favs.sharewise.identity.internal.auth.session.LoginSession;
-import de.hsh.favs.sharewise.identity.internal.auth.session.RefreshCredentialGenerator;
 import de.hsh.favs.sharewise.identity.internal.auth.session.RefreshTokenRecord;
 import de.hsh.favs.sharewise.identity.internal.auth.session.RefreshTokenStore;
 import de.hsh.favs.sharewise.identity.internal.auth.session.SessionPolicy;
 import de.hsh.favs.sharewise.identity.internal.auth.session.SessionStore;
 import de.hsh.favs.sharewise.identity.internal.auth.token.AccessTokenIssuer;
 import de.hsh.favs.sharewise.identity.internal.auth.token.IssuedAccessToken;
+import de.hsh.favs.sharewise.shared.infra.identifiers.UuidV7Generator;
+import de.hsh.favs.sharewise.shared.infra.security.ApplicationTokenGenerator;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
@@ -17,14 +18,16 @@ public final class InitialAuthentication {
 
     private final SessionStore sessions;
     private final RefreshTokenStore refreshTokens;
-    private final RefreshCredentialGenerator secrets;
+    private final UuidV7Generator identifiers;
+    private final ApplicationTokenGenerator secrets;
     private final SessionPolicy policy;
     private final AccessTokenIssuer accessTokens;
 
     public InitialAuthentication(SessionStore sessions, RefreshTokenStore refreshTokens,
-            RefreshCredentialGenerator secrets, SessionPolicy policy, AccessTokenIssuer accessTokens) {
+            UuidV7Generator identifiers, ApplicationTokenGenerator secrets, SessionPolicy policy, AccessTokenIssuer accessTokens) {
         this.sessions = Objects.requireNonNull(sessions, "sessions");
         this.refreshTokens = Objects.requireNonNull(refreshTokens, "refreshTokens");
+        this.identifiers = Objects.requireNonNull(identifiers, "identifiers");
         this.secrets = Objects.requireNonNull(secrets, "secrets");
         this.policy = Objects.requireNonNull(policy, "policy");
         this.accessTokens = Objects.requireNonNull(accessTokens, "accessTokens");
@@ -38,8 +41,8 @@ public final class InitialAuthentication {
         if (!session.userId().equals(userId) || session.revokedAt() != null) {
             throw new IllegalStateException("New IAM session has inconsistent state");
         }
-        UUID tokenId = refreshTokens.newTokenId();
-        RefreshCredentialGenerator.GeneratedCredential credential = secrets.generate(tokenId);
+        UUID tokenId = identifiers.generate();
+        ApplicationTokenGenerator.GeneratedToken credential = secrets.generate(tokenId);
         refreshTokens.insert(new RefreshTokenRecord(tokenId, session.id(), credential.verifierHash(),
                 now, null));
         Instant expiry = policy.accessExpiresAt(now, session.deadlines());

@@ -99,6 +99,14 @@ public final class RollbackTransactions implements Transactions, TransactionSegm
         return observation;
     }
 
+    /** Fails once the operation's logical segment has started, so test setup cannot write into it. */
+    public void requireNotStarted() {
+        scopeLease.requireCurrent();
+        if (state != State.READY) {
+            throw new IllegalStateException("The logical transaction segment has already started");
+        }
+    }
+
     private void requireActiveSegment() {
         scopeLease.requireCurrent();
         if (state != State.ACTIVE) {

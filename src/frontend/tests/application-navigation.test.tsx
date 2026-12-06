@@ -1,44 +1,53 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { DEFAULT_THEME } from "@mantine/core";
 import axe from "axe-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { theme, cssVariablesResolver } from "@/lib/theme";
 import AppLayout from "@/app/(app)/app/layout";
+import StandardLayout from "@/app/(app)/app/(standard)/layout";
 import { IdentityProvider } from "@/app/identity-provider";
 import { createIdentityRuntime, type IdentityRuntime } from "@/core/identity";
-import { accountRoute, appBreadcrumbs, breadcrumbDemoRoutes } from "@/app/(app)/app/_components/app-routes";
-import DummyOnePage from "@/app/(app)/app/dummy1/page";
+import { accountRoute, appBreadcrumbs } from "@/app/(app)/app/_components/app-routes";
+import { financeRoutes } from "@/lib/navigation/group-routes";
 import { TestProviders } from "./support/TestProviders";
-import { authenticationResponse } from "./identity/support";
+import { deferred, json, summary, GROUP_ID } from "./groups/support";
+import { GroupsOverview } from "@/app/(app)/app/groups/_components/GroupsOverview";
+import { AppIndexRedirect } from "@/app/(app)/app/_components/AppIndexRedirect";
+import { type ReactNode } from "react";
+import { authenticationResponse, SESSION_TWO } from "./identity/support";
 
-let pathname = "/app/dummy1";
+const replace = vi.fn();
+let pathname = "/app/groups";
 let searchParams: URLSearchParams | null = null;
 vi.mock("next/navigation", async (importOriginal) => ({
   ...await importOriginal<typeof import("next/navigation")>(),
   usePathname: () => pathname,
   useSearchParams: () => searchParams,
-  useRouter: () => ({ replace: vi.fn() }),
+  useRouter: () => ({ replace }),
 }));
 
 const appRuntimes: IdentityRuntime[] = [];
 
-function renderApp() {
-  const runtime = createIdentityRuntime({ channel: () => undefined, fetchImpl: vi.fn() });
+function renderApp(children: ReactNode = <h1>Workspace content</h1>) {
+  const fetchImpl = vi.fn<typeof fetch>(async () => json(200, { items: [summary()] }));
+  const runtime = createIdentityRuntime({ channel: () => undefined, fetchImpl });
   runtime.session.accept(authenticationResponse("signed-in"));
   appRuntimes.push(runtime);
-  return render(
+  const view = render(
     <TestProviders>
-      <IdentityProvider runtime={runtime}><AppLayout><DummyOnePage /></AppLayout></IdentityProvider>
+      <IdentityProvider runtime={runtime}><AppLayout><StandardLayout>{children}</StandardLayout></AppLayout></IdentityProvider>
     </TestProviders>,
   );
+  return { ...view, fetchImpl };
 }
 
 afterEach(() => { for (const runtime of appRuntimes.splice(0)) runtime.dispose(); });
 
 beforeEach(() => {
-  pathname = "/app/dummy1";
+  pathname = "/app/groups";
   searchParams = null;
+  replace.mockReset();
 });
 
 describe("Application route shell", () => {
@@ -46,34 +55,64 @@ describe("Application route shell", () => {
     renderApp();
     expect(screen.getAllByRole("main")).toHaveLength(1);
     expect(screen.getByRole("link", { name: "Skip to content" })).toHaveAttribute("href", "#app-main");
-    expect(screen.getByRole("heading", { name: "Dummy 1", level: 1 })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Workspace content", level: 1 })).toBeInTheDocument();
 
     const navigation = screen.getByRole("navigation", { name: "Workspace navigation" });
-    expect(within(navigation).getByRole("link", { name: "Dummy 1" })).toHaveAttribute("aria-current", "page");
-    expect(within(navigation).getByRole("link", { name: "Dummy 2" })).toHaveAttribute("href", "/app/dummy2");
-    expect(within(navigation).getByRole("link", { name: "Dummy 3" })).toHaveAttribute("href", "/app/dummy3");
+    expect(within(navigation).getByRole("link", { name: "All groups" })).toHaveAttribute("aria-current", "page");
+    expect(within(navigation).queryByRole("link", { name: "Dummy 2" })).not.toBeInTheDocument();
+    expect(within(navigation).queryByRole("link", { name: "Dummy 3" })).not.toBeInTheDocument();
 
     const breadcrumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
-    const parentCrumb = within(breadcrumbs).getByRole("link", { name: "Workspace" });
-    const currentCrumb = within(breadcrumbs).getByText("Dummy 1");
-    expect(parentCrumb).toHaveAttribute("href", "/app");
-    expect(parentCrumb).toHaveAttribute("data-size", "sm");
+    const currentCrumb = within(breadcrumbs).getByText("Groups");
     expect(currentCrumb).toHaveAttribute("aria-current", "page");
     expect(currentCrumb).toHaveAttribute("data-size", "sm");
-    expect(screen.getByRole("link", { name: "ShareWise workspace" })).toHaveAttribute("href", "/app");
+    expect(screen.getByRole("link", { name: "ShareWise workspace" })).toHaveAttribute("href", "/app/groups");
+  });
+
+  it("shares one directory between the sidebar and the searchable index", async () => {
+    const { fetchImpl } = renderApp(<GroupsOverview />);
+    const navigation = screen.getByRole("navigation", { name: "Workspace navigation" });
+    const list = await screen.findByRole("list", { name: "Your groups" });
+    expect(within(navigation).getByRole("link", { name: "Flat share" })).toHaveAttribute("href", `/app/groups/view?id=${GROUP_ID}&entry=1`);
+    expect(within(list).getByRole("link", { name: "Flat share" })).toBeInTheDocument();
+    await userEvent.setup().type(screen.getByRole("textbox", { name: "Search groups" }), "nonexistent");
+    expect(screen.getByText("No groups match your search.")).toBeInTheDocument();
+    expect(within(navigation).getByRole("link", { name: "Flat share" })).toBeInTheDocument();
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops an older directory response after authenticated lifetime replacement", async () => {
+    const old = deferred<Response>();
+    const fetchImpl = vi.fn<typeof fetch>().mockReturnValueOnce(old.promise).mockImplementation(async () => json(200, { items: [summary({ name: "New session group" })] }));
+    const runtime = createIdentityRuntime({ channel: () => undefined, fetchImpl });
+    runtime.session.accept(authenticationResponse("first"));
+    appRuntimes.push(runtime);
+    render(<TestProviders><IdentityProvider runtime={runtime}><AppLayout><StandardLayout><GroupsOverview /></StandardLayout></AppLayout></IdentityProvider></TestProviders>);
+    await waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(1));
+    await act(async () => runtime.session.accept(authenticationResponse("second", undefined, SESSION_TWO)));
+    const list = await screen.findByRole("list", { name: "Your groups" });
+    expect(within(list).getByRole("link", { name: "New session group" })).toBeInTheDocument();
+    await act(async () => old.resolve(json(200, { items: [summary({ name: "Old session private group" })] })));
+    expect(screen.queryByRole("link", { name: "Old session private group" })).not.toBeInTheDocument();
+  });
+
+  it("replaces the authenticated index with the Groups route", async () => {
+    pathname = "/app";
+    renderApp(<AppIndexRedirect />);
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/app/groups"));
   });
 
   it("keeps deep routes navigable through collapsed breadcrumbs", async () => {
-    pathname = breadcrumbDemoRoutes.overview;
+    pathname = financeRoutes.detail;
     const user = userEvent.setup();
     renderApp();
 
     const breadcrumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
-    expect(within(breadcrumbs).getByRole("link", { name: "Workspace" })).toHaveAttribute("href", "/app");
-    expect(breadcrumbs.querySelector('[aria-current="page"]')).toHaveTextContent("Overview");
-    const disclosure = within(breadcrumbs).getByRole("button", { name: "Show 3 omitted breadcrumb locations" });
+    expect(within(breadcrumbs).getByRole("link", { name: "Groups" })).toHaveAttribute("href", "/app/groups");
+    expect(breadcrumbs.querySelector('[aria-current="page"]')).toHaveTextContent("Expense details");
+    const disclosure = within(breadcrumbs).getByRole("button", { name: "Show 1 omitted breadcrumb locations" });
     await user.click(disclosure);
-    expect(await screen.findByRole("menuitem", { name: "Dummy 3" })).toHaveAttribute("href", "/app/dummy3");
+    expect(await screen.findByRole("menuitem", { name: "Group" })).toHaveAttribute("href", "/app/groups/view");
   });
 
   it("uses a Mantine hamburger to open and close the accessible mobile flyout", async () => {
@@ -86,7 +125,7 @@ describe("Application route shell", () => {
     await user.click(toggle);
     const drawer = await screen.findByRole("dialog", { name: "Workspace navigation" });
     expect(drawer).toBeInTheDocument();
-    expect(within(drawer).getByRole("link", { name: "Dummy 2" })).toHaveAttribute("href", "/app/dummy2");
+    expect(within(drawer).getByRole("link", { name: "All groups" })).toHaveAttribute("href", "/app/groups");
     expect(within(drawer).getByText("sharewise")).toBeInTheDocument();
     await user.click(within(drawer).getByRole("button", { name: "Close workspace navigation" }));
     expect(screen.getByRole("button", { name: "Open navigation" })).toHaveAttribute("aria-expanded", "false");
@@ -103,7 +142,7 @@ describe("Application route shell", () => {
     const navigation = screen.getByRole("navigation", { name: "Workspace navigation" });
     const rail = navigation.querySelector("[data-expanded]");
     expect(rail).not.toBeNull();
-    const destination = within(navigation).getByRole("link", { name: "Dummy 2" });
+    const destination = within(navigation).getByRole("link", { name: "All groups" });
     // jsdom has no Next.js router: prevent document navigation while exercising onClick.
     destination.addEventListener("click", (event) => event.preventDefault());
 
@@ -166,7 +205,7 @@ describe("Application route shell", () => {
     const user = userEvent.setup();
     renderApp();
     const breadcrumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
-    expect(within(breadcrumbs).getByRole("link", { name: "Workspace" })).toHaveAttribute("href", "/app");
+    expect(within(breadcrumbs).getByRole("link", { name: "Groups" })).toHaveAttribute("href", "/app/groups");
     expect(within(breadcrumbs).getByText("Account")).toHaveAttribute("aria-current", "page");
 
     await user.click(screen.getByRole("button", { name: "Account menu" }));
@@ -186,7 +225,7 @@ describe("Application route shell", () => {
 
     await user.click(screen.getByRole("button", { name: "Open navigation" }));
     const drawer = await screen.findByRole("dialog", { name: "Workspace navigation" });
-    expect(within(drawer).getByRole("link", { name: "Dummy 1" })).toBeInTheDocument();
+    expect(within(drawer).getByRole("link", { name: "All groups" })).toBeInTheDocument();
   });
 
   it("keeps the header noninteractive outside explicit controls", async () => {
@@ -225,7 +264,7 @@ describe("Application route shell", () => {
       root: { alignItems: "center", justifyContent: "center", minHeight: "2.75rem" },
     });
     const selected = within(screen.getByRole("navigation", { name: "Workspace navigation" }))
-      .getByRole("link", { name: "Dummy 1" });
+      .getByRole("link", { name: "All groups" });
     expect(selected.style.getPropertyValue("--nl-bg")).toBe("var(--mantine-color-indigoBrand-filled)");
     expect(selected.style.getPropertyValue("--nl-color")).toBe("var(--sw-action-ink)");
     await user.click(screen.getByRole("button", { name: "Account menu" }));
@@ -241,20 +280,13 @@ describe("Application route shell", () => {
 
 describe("Application breadcrumbs", () => {
   it("reflects the application URL instead of the route-group directory", () => {
-    expect(appBreadcrumbs("/app")).toEqual([{ href: "/app", label: "Workspace" }]);
-    expect(appBreadcrumbs("/app/dummy2")).toEqual([
-      { href: "/app", label: "Workspace" },
-      { href: "/app/dummy2", label: "Dummy 2" },
-    ]);
-    expect(appBreadcrumbs(breadcrumbDemoRoutes.overview)).toEqual([
-      { href: "/app", label: "Workspace" },
-      { href: "/app/dummy3", label: "Dummy 3" },
-      { href: breadcrumbDemoRoutes.group, label: "International Collaboration Project" },
-      { href: breadcrumbDemoRoutes.history, label: "Shared Expenses And Settlement Revision History" },
-      { href: breadcrumbDemoRoutes.overview, label: "Overview" },
+    expect(appBreadcrumbs("/app")).toEqual([{ href: "/app/groups", label: "Groups" }]);
+    expect(appBreadcrumbs(financeRoutes.detail)).toEqual([
+      { href: "/app/groups", label: "Groups" },
+      { href: "/app/groups/view", label: "Group" },
+      { href: financeRoutes.detail, label: "Expense details" },
     ]);
     expect(appBreadcrumbs("/app/groups/group-history")).toEqual([
-      { href: "/app", label: "Workspace" },
       { href: "/app/groups", label: "Groups" },
       { href: "/app/groups/group-history", label: "Group History" },
     ]);

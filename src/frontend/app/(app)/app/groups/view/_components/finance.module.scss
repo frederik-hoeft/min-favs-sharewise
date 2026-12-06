@@ -1,0 +1,260 @@
+@use "@/styles/breakpoints";
+
+.navigationBar {
+  container-type: inline-size;
+  min-width: 0;
+  border-bottom: 1px solid var(--sw-border);
+}
+
+.navigationRow {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-sm);
+  min-width: 0;
+}
+
+.navigation {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.navigationStatus { flex: 0 0 auto; min-width: 0; max-width: 100%; }
+
+@container (max-width: 40rem) {
+  .navigationRow { flex-direction: column; align-items: stretch; gap: 0.25rem; }
+  .navigationStatus { order: -1; align-self: flex-start; }
+}
+
+.historyControls { flex-shrink: 0; }
+.historyNarrative { min-width: 0; flex: 1 1 16rem; overflow-wrap: anywhere; }
+.historyAmount { margin-inline-start: auto; text-align: end; font-variant-numeric: tabular-nums; max-width: 100%; overflow-wrap: anywhere; }
+
+.wrap {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.description {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.amount {
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.identity {
+  min-width: 0;
+  flex: 1 1 12rem;
+}
+
+// Native Scroller owns the overflow and navigation controls.
+.participantScroll {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.participantPills {
+  padding: 0.125rem;
+}
+
+.participantPill {
+  flex: 0 0 auto;
+  width: max-content;
+  max-width: 26rem;
+  height: auto;
+  min-height: var(--pill-height);
+  padding-block: 0.125rem;
+}
+
+.participantPillLabel { min-width: 0; }
+
+// Match the remove button's intrinsic width to its existing 2em minimum.
+// An auto width with a percentage-sized close icon inflates the pill's max-content size.
+.participantPillRemove { width: 2em; }
+
+:global([data-mantine-color-scheme='dark']) .participantPill {
+  background-color: var(--sw-interactive-hover);
+  color: var(--sw-ink);
+}
+
+.shareInput {
+  flex: 0 1 10rem;
+  min-width: min(100%, 10rem);
+  max-width: 10rem;
+  margin-inline-start: auto;
+}
+
+.wizardSteps {
+  min-width: 0;
+  max-width: 25rem;
+  margin-inline: auto;
+  gap: var(--mantine-spacing-xs);
+  padding-block: var(--mantine-spacing-md);
+}
+
+.wizardLabel {
+  white-space: normal;
+  text-align: center;
+  font-size: var(--mantine-font-size-xs);
+}
+
+// Net financial direction is not an error: retain the public preview's indigo/neutral vocabulary.
+.amount[data-position='credit'] {
+  color: var(--sw-accent);
+}
+
+.balanceRow:not(:last-child) {
+  border-bottom: 1px solid var(--sw-border);
+  padding-bottom: var(--mantine-spacing-sm);
+}
+
+.balanceAmount {
+  min-width: 0;
+  max-width: 100%;
+  text-align: end;
+  margin-inline-start: auto;
+}
+
+.balanceTrack {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  height: 0.5rem;
+  border-radius: var(--mantine-radius-sm);
+  overflow: hidden;
+  background: var(--sw-surface-subtle);
+  position: relative;
+}
+
+.balanceHalf {
+  display: flex;
+  min-width: 0;
+}
+
+.balanceTrack::after {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 50%;
+  width: 1px;
+  background: var(--sw-muted);
+  pointer-events: none;
+}
+
+.creditBar, .debitBar {
+  height: 100%;
+  border-radius: 0;
+}
+
+.creditBar { background: var(--sw-accent); border-start-end-radius: var(--mantine-radius-xs); border-end-end-radius: var(--mantine-radius-xs); }
+.debitBar { background: var(--sw-muted); margin-inline-start: auto; border-start-start-radius: var(--mantine-radius-xs); border-end-start-radius: var(--mantine-radius-xs); }
+
+.historyEntry { min-width: 0; flex: 1; }
+
+.ledgerRow, .ledgerHeader {
+  --record-columns: minmax(0, 1fr) fit-content(45%) 1rem;
+}
+.ledgerHeader {
+  --record-header-display: grid;
+  --record-header-end: 1rem;
+}
+.ledger .ledgerRow {
+  position: relative;
+  isolation: isolate;
+  row-gap: 0.5rem;
+  padding-block: 0.75rem;
+  align-items: start;
+}
+.ledgerName { grid-column: 1; grid-row: 1; min-width: 0; }
+// Stretch the real link over the record; identity previews remain independent
+// focus/touch targets above it instead of interactive descendants of a link.
+.ledgerLink { color: inherit; text-decoration: none; min-width: 0; }
+.ledgerLink::after { content: ''; position: absolute; inset: 0; z-index: 0; }
+.ledgerLink:focus-visible { outline: none; }
+.ledgerLink:focus-visible::after { outline: 2px solid var(--sw-accent); outline-offset: -2px; }
+.ledgerRow [data-identity-reference] { position: relative; z-index: 1; }
+.ledgerAmount { grid-column: 2; grid-row: 1 / 3; align-self: center; text-align: end; }
+.ledgerHeader .ledgerAmount { grid-row: 1; }
+.ledgerMetadata {
+  grid-column: 1;
+  grid-row: 2;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  color: var(--sw-muted);
+}
+.ledgerPayerLabel {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.ledgerRow .ledgerChevron {
+  display: block;
+  grid-column: 3;
+  grid-row: 1 / 3;
+  align-self: center;
+}
+
+.balanceIdentityRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(45%);
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+}
+.balanceIdentity { min-width: 0; }
+.formPayer { min-width: 0; max-width: 100%; }
+.payerLabel { flex-shrink: 0; }
+.expenseFields {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: var(--mantine-spacing-md);
+}
+@include breakpoints.down(mobile) {
+  .expenseFields { grid-template-columns: minmax(0, 1fr); }
+  .wizardSteps { padding-block: var(--mantine-spacing-xs); }
+}
+
+// Mantine autosizes the note; the compact layout retains a six-line cap.
+.expenseNoteInput {
+  max-height: calc(6lh + 2 * var(--input-padding-y, 0rem) + 2px);
+  overflow-y: auto;
+}
+
+.expenseFormLayout { container-type: inline-size; }
+.expenseFormColumns { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: var(--mantine-spacing-xl); }
+@container (min-width: 64rem) {
+  .expenseFormColumns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .expenseFields { grid-template-columns: minmax(0, 1fr); }
+  .expenseFormColumns .expenseNoteInput {
+    min-height: calc(5lh + 2 * var(--input-padding-y, 0rem) + 2px);
+    max-height: none;
+  }
+}
+.navigationLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  color: var(--sw-muted);
+  font-weight: 500;
+  font-size: var(--mantine-font-size-sm);
+  text-decoration: none;
+  border-bottom: 2px solid transparent;
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.navigationLink:hover { background: var(--sw-interactive-hover); color: var(--sw-ink); }
+.navigationLink[aria-current='page'] { color: var(--sw-ink); border-bottom-color: var(--sw-accent); font-weight: 600; }
+.navigationLink:focus-visible { outline: 2px solid var(--sw-accent); outline-offset: -2px; }

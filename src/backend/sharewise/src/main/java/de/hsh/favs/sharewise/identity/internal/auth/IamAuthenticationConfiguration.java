@@ -5,36 +5,38 @@ import de.hsh.favs.sharewise.identity.internal.auth.account.LoginLockoutPolicy;
 import de.hsh.favs.sharewise.identity.internal.auth.credential.Pbkdf2CredentialEncoder;
 import de.hsh.favs.sharewise.identity.internal.auth.credential.CredentialEncoder;
 import de.hsh.favs.sharewise.identity.internal.auth.credential.PasswordPolicy;
-import de.hsh.favs.sharewise.identity.internal.auth.session.RefreshCredentialGenerator;
 import de.hsh.favs.sharewise.identity.internal.auth.session.RefreshTokenStore;
 import de.hsh.favs.sharewise.identity.internal.auth.session.SessionPolicy;
 import de.hsh.favs.sharewise.identity.internal.auth.session.SessionLifecycleStore;
 import de.hsh.favs.sharewise.identity.internal.auth.session.SessionStore;
 import de.hsh.favs.sharewise.identity.internal.auth.token.AccessTokenIssuer;
-import de.hsh.favs.sharewise.identity.internal.auth.token.IamPemKeyLoader;
+import de.hsh.favs.sharewise.shared.infra.identifiers.UuidV7Generator;
+import de.hsh.favs.sharewise.shared.infra.security.JwtPemKeyConfiguration;
 import de.hsh.favs.sharewise.identity.internal.auth.token.PrimaryAccessTokenIssuer;
-import de.hsh.favs.sharewise.shared.infra.security.Es256JwtSignatureService;
+import de.hsh.favs.sharewise.shared.infra.security.ApplicationTokenGenerator;
+import de.hsh.favs.sharewise.shared.infra.security.ApplicationTokenParser;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
-import de.hsh.favs.sharewise.shared.infra.security.JwtEcKey;
 import de.hsh.favs.sharewise.shared.infra.transactions.Transactions;
 import de.hsh.favs.sharewise.identity.IdentityContext;
+import de.hsh.favs.sharewise.identity.internal.IamClockConfiguration;
 import de.hsh.favs.sharewise.identity.internal.profile.AccountProfileService;
+import de.hsh.favs.sharewise.identity.internal.profile.ProfileLookupService;
 import de.hsh.favs.sharewise.identity.internal.profile.AccountProfileStore;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.Base64;
-import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Scope;
 
 /**
@@ -45,12 +47,8 @@ import org.springframework.context.annotation.Scope;
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "sharewise.iam.auth", name = "enabled", havingValue = "true")
 @EnableConfigurationProperties(IamAuthenticationSettings.class)
+@Import(IamClockConfiguration.class)
 class IamAuthenticationConfiguration {
-
-    @Bean("iamClock")
-    Clock iamClock() {
-        return Clock.systemUTC();
-    }
 
     @Bean
     PasswordPolicy iamPasswordPolicy() {
@@ -82,28 +80,13 @@ class IamAuthenticationConfiguration {
                 || settings.keys() == null || settings.keys().isEmpty()) {
             throw new IllegalStateException("IAM primary JWT trust and signing configuration is required");
         }
-        List<JwtEcKey> keys = new ArrayList<>();
-        int active = 0;
-        for (IamAuthenticationSettings.Key key : settings.keys()) {
-            if (settings.activeKeyId().equals(key.id())) {
-                active++;
-                keys.add(IamPemKeyLoader.signing(key.id(), key.publicKeyFile(), key.privateKeyFile()));
-            } else {
-                if (key.privateKeyFile() != null && !key.privateKeyFile().isBlank()) {
-                    throw new IllegalStateException("Only the active IAM signing key may contain private material");
-                }
-                keys.add(IamPemKeyLoader.verification(key.id(), key.publicKeyFile()));
-            }
-        }
-        if (active != 1) {
-            throw new IllegalStateException("Exactly one active IAM signing key must be configured");
-        }
         JwtCredentialProfile profile = new JwtCredentialProfile(
                 "iam-access", settings.issuer(), "sw-iam-access+jwt", Set.of(settings.audience()),
                 JwtCredentialProfile.Kind.PRIMARY, Set.of(), settings.session().accessLifetime(),
                 Duration.ofSeconds(30), 4096);
         return new JwtCredentialCodec(profile,
-                new Es256JwtSignatureService(keys, Optional.of(settings.activeKeyId())), clock);
+                JwtPemKeyConfiguration.load(settings.keys().stream().map(key -> new JwtPemKeyConfiguration.Key(
+                    key.id(), key.publicKeyFile(), key.privateKeyFile())).toList(), Optional.of(settings.activeKeyId())), clock);
     }
 
     @Bean
@@ -122,32 +105,33 @@ class IamAuthenticationConfiguration {
     }
 
     @Bean
-    RefreshCredentialGenerator iamRefreshCredentialGenerator() {
-        return new RefreshCredentialGenerator();
-    }
-
-    @Bean
     @Scope("operation")
     InitialAuthentication iamInitialAuthentication(SessionStore sessions, RefreshTokenStore refreshTokens,
-            RefreshCredentialGenerator secrets, SessionPolicy policy, AccessTokenIssuer accessTokens) {
-        return new InitialAuthentication(sessions, refreshTokens, secrets, policy, accessTokens);
+            UuidV7Generator identifiers, ApplicationTokenGenerator secrets, SessionPolicy policy, AccessTokenIssuer accessTokens) {
+        return new InitialAuthentication(sessions, refreshTokens, identifiers, secrets, policy, accessTokens);
     }
 
     @Bean
     @Scope("operation")
     SessionLifecycleService iamSessionLifecycleService(Transactions transactions, SessionLifecycleStore sessions,
-            RefreshTokenStore refreshTokens, RefreshCredentialGenerator credentials, SessionPolicy policy,
+            RefreshTokenStore refreshTokens, UuidV7Generator identifiers, ApplicationTokenGenerator credentials,
+            ApplicationTokenParser tokenParser, SessionPolicy policy,
             AccessTokenIssuer accessTokens, @Qualifier("iamClock") Clock clock) {
-        return new SessionLifecycleService(transactions, sessions, refreshTokens, credentials,
+        return new SessionLifecycleService(transactions, sessions, refreshTokens, identifiers, credentials, tokenParser,
                 policy, accessTokens, clock);
+    }
+
+    @Bean
+    UserEventPublisher iamUserEventPublisher(ApplicationEventPublisher events) {
+        return new SpringUserEventPublisher(events);
     }
 
     @Bean
     @Scope("operation")
     RegistrationService iamRegistrationService(Transactions transactions, AccountStore accounts,
-            CredentialEncoder credentials, InitialAuthentication authentication,
+            CredentialEncoder credentials, InitialAuthentication authentication, UserEventPublisher events,
             @Qualifier("iamClock") Clock clock) {
-        return new RegistrationService(transactions, accounts, credentials, authentication, clock);
+        return new RegistrationService(transactions, accounts, credentials, authentication, events, clock);
     }
 
     @Bean
@@ -165,6 +149,12 @@ class IamAuthenticationConfiguration {
             AccountStore accounts, SessionLifecycleStore sessions, CredentialEncoder encoder,
             LoginLockoutPolicy lockouts, @Qualifier("iamClock") Clock clock) {
         return new PasswordChangeService(identity, transactions, accounts, sessions, encoder, lockouts, clock);
+    }
+
+    @Bean
+    @Scope("operation")
+    ProfileLookupService iamProfileLookupService(IdentityContext identity, Transactions transactions, AccountProfileStore profiles) {
+        return new ProfileLookupService(identity, transactions, profiles);
     }
 
     @Bean

@@ -3,13 +3,13 @@
 import { Burger } from "@mantine/core";
 import { usePathname } from "next/navigation";
 import { AccountMenu } from "./AccountMenu";
-import { appBreadcrumbs } from "./app-routes";
+import { appBreadcrumbs, type AppBreadcrumb } from "./app-routes";
 import styles from "./ApplicationHeader.module.scss";
 import { ResponsiveBreadcrumbs } from "./ResponsiveBreadcrumbs";
 
-export function ApplicationHeader({ opened, toggleNavigation }: { opened: boolean; toggleNavigation: () => void }) {
+export function ApplicationHeader({ opened, toggleNavigation, breadcrumbs }: { opened: boolean; toggleNavigation: () => void; breadcrumbs?: AppBreadcrumb[] }) {
   const pathname = usePathname();
-  const crumbs = appBreadcrumbs(pathname);
+  const crumbs = breadcrumbs ?? appBreadcrumbs(pathname);
 
   return (
     <div className={styles.content}>

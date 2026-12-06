@@ -25,6 +25,8 @@ import de.hsh.favs.sharewise.testsupport.transactions.RollbackProbe;
 import de.hsh.favs.sharewise.testsupport.transactions.TransactionObservation;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.Query;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
 import java.util.Arrays;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.atomic.AtomicReference;
@@ -131,7 +133,7 @@ class RollbackTransactionsIT extends IntegrationTestBase {
             });
             assertEquals(TransactionDecision.ROLLBACK, transactions.observation().requestedDecision());
             assertEquals(0, jdbc.queryForObject(
-                "select count(*) from groups.rollback_tx_probe where id = 601", Integer.class));
+                "select count(*) from test_probes.rollback_tx_probe where id = 601", Integer.class));
             return null;
         });
     }
@@ -146,7 +148,7 @@ class RollbackTransactionsIT extends IntegrationTestBase {
                 RollbackTransactions transactions = scope.resolve(RollbackTransactions.class);
                 assertEquals(expected, transactions.execute(() -> {
                     scope.resolve(JooqAccess.class).dsl().execute(
-                        "insert into groups.rollback_tx_probe (id, label) values (?, ?)", rowId, expected);
+                        "insert into test_probes.rollback_tx_probe (id, label) values (?, ?)", rowId, expected);
                     return new TransactionOutcome<>(expected, decision);
                 }));
                 TransactionObservation observed = transactions.observation();
@@ -158,11 +160,11 @@ class RollbackTransactionsIT extends IntegrationTestBase {
                 // This is an ordinary test-side JDBC read within the still-open physical
                 // transaction, not a new application segment or the Phase D inspector.
                 assertEquals(expected, jdbc.queryForObject(
-                    "select label from groups.rollback_tx_probe where id = ?", String.class, rowId));
+                    "select label from test_probes.rollback_tx_probe where id = ?", String.class, rowId));
                 return null;
             });
             assertEquals(0, jdbc.queryForObject(
-                "select count(*) from groups.rollback_tx_probe where id = ?", Integer.class, rowId));
+                "select count(*) from test_probes.rollback_tx_probe where id = ?", Integer.class, rowId));
         }
     }
 
@@ -221,6 +223,34 @@ class RollbackTransactionsIT extends IntegrationTestBase {
     }
 
     @Test
+    void seededStateIsVisibleToTheSegmentRolledBackAndRefusedOnceTheSegmentStarted() {
+        int rowId = 900;
+        inPhysicalTestTransaction(scope -> {
+            try {
+                scope.seed(connection -> {
+                    try (PreparedStatement insert = connection.prepareStatement(
+                            "insert into test_probes.rollback_tx_probe (id, label) values (?, 'seeded')")) {
+                        insert.setInt(1, rowId);
+                        insert.executeUpdate();
+                    }
+                });
+            } catch (SQLException failure) {
+                throw new AssertionError(failure);
+            }
+            RollbackTransactions transactions = scope.resolve(RollbackTransactions.class);
+            assertEquals("seeded", transactions.execute(() -> {
+                assertThrows(IllegalStateException.class, () -> scope.seed(connection -> { }));
+                return TransactionOutcome.abstain(scope.resolve(JooqAccess.class).dsl().fetchValue(
+                    "select label from test_probes.rollback_tx_probe where id = ?", rowId).toString());
+            }));
+            assertThrows(IllegalStateException.class, () -> scope.seed(connection -> { }));
+            return null;
+        });
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from test_probes.rollback_tx_probe where id = ?", Integer.class, rowId));
+    }
+
+    @Test
     void nestedAndSubsequentLogicalSegmentsAreRejected() {
         inPhysicalTestTransaction(scope -> {
             RollbackTransactions transactions = scope.resolve(RollbackTransactions.class);
@@ -276,9 +306,9 @@ class RollbackTransactionsIT extends IntegrationTestBase {
                 EntityManager em = probe.jpa().entityManager();
                 dsl.set(db);
                 entityManager.set(em);
-                deferredJooq.set(db.query("select count(*) from groups.rollback_tx_probe"));
+                deferredJooq.set(db.query("select count(*) from test_probes.rollback_tx_probe"));
                 deferredJpa.set(em.createQuery("select count(p) from RollbackTestProbeRow p"));
-                db.execute("insert into groups.rollback_tx_probe (id, label) values (501, 'pending')");
+                db.execute("insert into test_probes.rollback_tx_probe (id, label) values (501, 'pending')");
                 em.persist(new RollbackTestProbeRow(502, "from JPA"));
                 em.flush();
                 TransactionSegmentAccess.SegmentLease current = probe.segments().captureCurrentSegment();
@@ -292,10 +322,10 @@ class RollbackTransactionsIT extends IntegrationTestBase {
             assertGuardRejected(() -> deferredJooq.get().execute());
             assertGuardRejected(() -> entityManager.get().find(RollbackTestProbeRow.class, 502));
             assertGuardRejected(() -> deferredJpa.get().getResultList());
-            assertEquals(2, jdbc.queryForObject("select count(*) from groups.rollback_tx_probe", Integer.class));
+            assertEquals(2, jdbc.queryForObject("select count(*) from test_probes.rollback_tx_probe", Integer.class));
             return null;
         });
-        assertEquals(0, jdbc.queryForObject("select count(*) from groups.rollback_tx_probe", Integer.class));
+        assertEquals(0, jdbc.queryForObject("select count(*) from test_probes.rollback_tx_probe", Integer.class));
     }
 
     @Test
@@ -309,7 +339,7 @@ class RollbackTransactionsIT extends IntegrationTestBase {
                     DSLContext db = probe.jooq().dsl();
                     EntityManager em = probe.jpa().entityManager();
                     TransactionSegmentAccess.SegmentLease lease = probe.segments().captureCurrentSegment();
-                    assertEquals(0, db.fetchCount(DSL.table("groups.rollback_tx_probe")));
+                    assertEquals(0, db.fetchCount(DSL.table("test_probes.rollback_tx_probe")));
                     TransactionTemplate nested = new TransactionTemplate(physicalManager);
                     nested.setPropagationBehavior(propagation);
                     nested.execute(status -> {
@@ -323,7 +353,7 @@ class RollbackTransactionsIT extends IntegrationTestBase {
                         return null;
                     });
                     lease.requireCurrent();
-                    assertEquals(0, db.fetchCount(DSL.table("groups.rollback_tx_probe")));
+                    assertEquals(0, db.fetchCount(DSL.table("test_probes.rollback_tx_probe")));
                     return TransactionOutcome.rollback(null);
                 });
                 return null;

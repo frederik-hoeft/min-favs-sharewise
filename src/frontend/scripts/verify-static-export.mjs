@@ -15,16 +15,26 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const excluded = new Set(["node_modules", ".next", ".next-export", "out", "coverage", ".git"]);
 const routes = [
   { path: "/", text: "Keep the plans." },
+  { path: "/invite", text: "<title>Join a group | ShareWise</title>" },
   { path: "/auth/login", text: "Welcome back." },
   { path: "/auth/register", text: "Start sharing clearly." },
-  { path: "/app", text: "Your workspace." },
+  { path: "/app", text: "<title>Groups | ShareWise</title>" },
   { path: "/app/account", text: "Your account" },
-  { path: "/app/dummy1", text: "This placeholder demonstrates a standard feature page" },
-  { path: "/app/dummy2", text: "A second destination for validating links" },
-  { path: "/app/dummy3", text: "This is an illustrative route for checking long breadcrumbs" },
-  { path: "/app/dummy3/international-collaboration-project", text: "International Collaboration Project" },
-  { path: "/app/dummy3/international-collaboration-project/shared-expenses-and-settlement-revision-history", text: "Shared Expenses and Settlement Revision History" },
-  { path: "/app/dummy3/international-collaboration-project/shared-expenses-and-settlement-revision-history/overview", text: "Nested navigation" },
+  // Group pages render their content client-side behind the workspace guard; their titles are exported.
+  { path: "/app/groups", text: "<title>Groups | ShareWise</title>" },
+  { path: "/app/groups/new", text: "<title>Create a group | ShareWise</title>" },
+  { path: "/app/groups/view", text: "<title>Group | ShareWise</title>" },
+  { path: "/app/groups/view/expenses/new", text: "<title>New expense | ShareWise</title>" },
+  { path: "/app/groups/view/expenses/edit", text: "<title>Correct expense | ShareWise</title>" },
+  { path: "/app/groups/view/settlements", text: "<title>Settlements | ShareWise</title>" },
+  { path: "/app/groups/view/settlements/detail?id=10000000-0000-4000-8000-000000000001&settlementKey=30000000-0000-4000-8000-000000000001&maxRevision=0000000000000001", text: "<title>Settlement details | ShareWise</title>" },
+  { path: "/app/groups/view/settlements/new", text: "<title>Record settlement | ShareWise</title>" },
+  { path: "/app/groups/view/settlements/edit", text: "<title>Correct settlement | ShareWise</title>" },
+  { path: "/app/groups/view/balances", text: "<title>Balances | ShareWise</title>" },
+  { path: "/app/groups/view/history", text: "<title>History | ShareWise</title>" },
+  { path: "/app/groups/view/history?id=10000000-0000-4000-8000-000000000001&maxRevision=0000000000000000&focusRevision=0000000000000000", text: "<title>History | ShareWise</title>" },
+  { path: "/app/groups/view/balances?id=10000000-0000-4000-8000-000000000001&maxRevision=0000000000000001", text: "<title>Balances | ShareWise</title>" },
+  { path: "/app/groups/view/expenses/detail", text: "<title>Expense details | ShareWise</title>" },
 ];
 
 function runBuild(workspace) {
@@ -120,8 +130,11 @@ async function main() {
         }
         console.log(`Static page OK: ${route.path}`);
       }
-      // Old root-level authentication URLs must not remain exported as aliases.
-      for (const retired of ["/login", "/register"]) {
+      // Retired authentication aliases and navigation demo pages must not remain exported.
+      for (const retired of ["/login", "/register", "/app/dummy1", "/app/dummy2", "/app/dummy3",
+        "/app/dummy3/international-collaboration-project",
+        "/app/dummy3/international-collaboration-project/shared-expenses-and-settlement-revision-history",
+        "/app/dummy3/international-collaboration-project/shared-expenses-and-settlement-revision-history/overview"]) {
         const response = await fetch(`${base}${retired}`);
         if (response.status !== 404) {
           throw new Error(`Retired route ${retired} should return 404 (got ${response.status})`);

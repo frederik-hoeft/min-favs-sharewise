@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import de.hsh.favs.sharewise.identity.internal.IamClockConfiguration;
 import de.hsh.favs.sharewise.identity.internal.auth.token.PrimaryAccessTokenIssuer;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
 import java.nio.file.Files;
@@ -15,6 +16,7 @@ import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.spec.ECGenParameterSpec;
 import java.time.Instant;
+import java.time.Clock;
 import java.util.Base64;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -37,6 +39,19 @@ class IamAuthenticationConfigurationTests {
     }
 
     @Test
+    void authorityClockIsAvailableWithoutIssuanceAndDoesNotCompeteWithDefaultClock() {
+        Clock other = Clock.fixed(Instant.EPOCH, java.time.ZoneOffset.UTC);
+        new ApplicationContextRunner().withUserConfiguration(IamClockConfiguration.class, IamAuthenticationConfiguration.class)
+                .withBean("otherClock", Clock.class, () -> other)
+                .run(context -> {
+                    assertNull(context.getStartupFailure());
+                    assertNotNull(context.getBean("iamClock", Clock.class));
+                    assertFalse(context.containsBean("iamPrimaryJwtCredentialCodec"));
+                    assertEquals(other, context.getBeanProvider(Clock.class).getIfAvailable());
+                });
+    }
+
+    @Test
     void enabledWithoutTrustedKeysCannotStart() {
         new ApplicationContextRunner().withUserConfiguration(IamAuthenticationConfiguration.class)
                 .withPropertyValues("sharewise.iam.auth.enabled=true")
@@ -54,7 +69,7 @@ class IamAuthenticationConfigurationTests {
                 .withPropertyValues(
                         "sharewise.iam.auth.enabled=true",
                         "sharewise.iam.auth.issuer=https://iam.sharewise.example",
-                        "sharewise.iam.auth.audience=sharewise-api",
+                        "sharewise.iam.auth.audience=sw-api-v1",
                         "sharewise.iam.auth.active-key-id=primary-2026",
                         "sharewise.iam.auth.keys[0].id=primary-2026",
                         "sharewise.iam.auth.keys[0].public-key-file=" + publicKey,

@@ -1,7 +1,9 @@
 package de.hsh.favs.sharewise.shared.result;
 
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * Represents the outcome of an operation that either succeeds with a value of type {@code T}
@@ -30,6 +32,13 @@ public sealed interface Result<T, E> permits Result.Ok, Result.Err {
         return new Err<>(error);
     }
 
+    /** Creates a success for a present value, or lazily supplies an error for an empty optional. */
+    static <T, E> Result<T, E> fromOptional(Optional<? extends T> value, Supplier<? extends E> error) {
+        Objects.requireNonNull(value, "value must not be null");
+        Objects.requireNonNull(error, "error supplier must not be null");
+        return value.isPresent() ? ok(value.get()) : err(error.get());
+    }
+
     /**
      * Returns {@code true} if this result is {@link Ok}.
      */
@@ -49,6 +58,18 @@ public sealed interface Result<T, E> permits Result.Ok, Result.Err {
         Objects.requireNonNull(mapper, "mapper must not be null");
         return switch (this) {
             case Ok<T, E>(T value) -> new Ok<>(mapper.apply(value));
+            case Err<T, E>(E error) -> new Err<>(error);
+        };
+    }
+
+    /**
+     * Continues with a result-producing step if this result is successful, leaving an error
+     * unchanged without invoking the step.
+     */
+    default <U> Result<U, E> flatMap(Function<? super T, ? extends Result<U, E>> mapper) {
+        Objects.requireNonNull(mapper, "mapper must not be null");
+        return switch (this) {
+            case Ok<T, E>(T value) -> Objects.requireNonNull(mapper.apply(value), "mapper returned null");
             case Err<T, E>(E error) -> new Err<>(error);
         };
     }

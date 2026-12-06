@@ -7,9 +7,7 @@ import de.hsh.favs.sharewise.identity.internal.auth.session.RefreshTokenRecord;
 import de.hsh.favs.sharewise.identity.internal.auth.session.RefreshTokenStore;
 import de.hsh.favs.sharewise.shared.infra.persistence.jooq.JooqAccess;
 import java.util.Objects;
-import java.util.UUID;
 import org.jooq.DSLContext;
-import org.jooq.impl.DSL;
 import org.springframework.context.annotation.Scope;
 import org.springframework.stereotype.Repository;
 
@@ -21,12 +19,6 @@ class JooqRefreshTokenStore implements RefreshTokenStore {
 
     JooqRefreshTokenStore(JooqAccess database) {
         this.database = database;
-    }
-
-    @Override
-    public UUID newTokenId() {
-        DSLContext db = database.dsl();
-        return db.select(DSL.function("uuidv7", UUID.class)).fetchSingle().value1();
     }
 
     @Override
