@@ -480,7 +480,10 @@ The bootstrap starts no long-running service, so nothing listens on ports 80 and
 
     **Evidence (December 7, 2026).** Before the change, the ext4 root filesystem had 15G with 6.8G free, and `ubuntu-vg` had 15.00g unallocated of its 30.00g. `lvextend` grew `ubuntu-vg/ubuntu-lv` from 3839 to 7679 extents and resized the filesystem online. Afterwards, `df -h /` shows 30G with 7.2G used and 21G free.
 - [ ] Confirm that two team members can log in independently, each from their own machine through their own HsH account, with `ssh -J edudscloud_lab student@192.168.180.2`, and that each can use `sudo` (C-06).
-- [ ] Clone the repository to `/opt/sharewise/tooling` at the rehearsed tooling revision. Run `sudo deploy/host/bootstrap-host.sh os`, then `sudo deploy/host/bootstrap-host.sh app --installation production --public-host sharewise.internal --bind-address 192.168.180.2`, and repeat both to confirm that nothing changes (C-01).
+- [x] Clone the repository to `/opt/sharewise/tooling` at the rehearsed tooling revision.
+
+    **Evidence (December 7, 2026).** `/opt/sharewise` was created with mode `0700`. The clone over HTTPS authenticated with the production token at Git's password prompt and received 17957 objects. `checkout --detach` and `rev-parse HEAD` show `d4c47c02f6c6074aa4bf1243e079c7017778850f`, the rehearsed tooling revision.
+- [ ] In the tooling checkout, run `sudo deploy/host/bootstrap-host.sh os`, then `sudo deploy/host/bootstrap-host.sh app --installation production --public-host sharewise.internal --bind-address 192.168.180.2`, and repeat both to confirm that nothing changes (C-01).
 - [ ] From outside the VM, check ports 22, 80, 443, 8080 and 5432 of `192.168.180.2`: with `nc -zv -w 3` from another machine in the eduDScloud network, or through the SOCKS proxy from a member's machine, whose connections start at the gateway. Before the first deployment, only 22 answers (C-04, first half).
 - [ ] Record the certificate fingerprint printed by the bootstrap, and compare it with `sudo openssl x509 -in /opt/sharewise/assets/tls/fullchain.pem -noout -fingerprint -sha256` (D6).
 
