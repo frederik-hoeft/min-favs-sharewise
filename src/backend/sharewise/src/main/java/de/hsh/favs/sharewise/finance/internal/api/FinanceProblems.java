@@ -40,10 +40,23 @@ final class FinanceProblems {
                 .body(ApiProblems.of(HttpStatus.UNAUTHORIZED, "authentication_required",
                     "Authentication Required", "Authentication is required."));
             // Valid member evidence where administration is required: a terminal denial, not a challenge.
-            case GroupAuthorizationFailure.InsufficientPermissions(UUID ignored) -> ApiProblems.response(
-                HttpStatus.FORBIDDEN, "finance_administrator_required", "Administrator Required",
-                "Only an administrator of the group can do this.");
+            case GroupAuthorizationFailure.InsufficientPermissions(UUID ignored) -> administratorRequired();
         };
+    }
+
+    /**
+     * The caller is not an administrator of the group: either the admitted evidence says so, or Group
+     * Management's current state does for an operation that checks it. Both are the same terminal denial.
+     */
+    static ResponseEntity<ProblemDetail> administratorRequired() {
+        return ApiProblems.response(HttpStatus.FORBIDDEN, "finance_administrator_required", "Administrator Required",
+            "Only an administrator of the group can do this.");
+    }
+
+    /** Group Management could not confirm the caller's current authority; nothing was changed. */
+    static ResponseEntity<ProblemDetail> authorityUnavailable() {
+        return ApiProblems.response(HttpStatus.SERVICE_UNAVAILABLE, "finance_authority_unavailable",
+            "Authority Unavailable", "Your current permissions could not be confirmed. Try again later.");
     }
 
     /** The caller, or a participant that must be active, is not yet known to the group's finances. */

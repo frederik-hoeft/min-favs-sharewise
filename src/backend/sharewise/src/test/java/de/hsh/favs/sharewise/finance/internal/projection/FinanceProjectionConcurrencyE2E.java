@@ -255,8 +255,8 @@ class FinanceProjectionConcurrencyE2E extends E2ETestBase {
 
     /**
      * Queues two facts for one actor of a seeded root behind a held root lock, in the given
-     * order, and returns their completed results in that order. PostgreSQL grants a contended row
-     * lock to its waiters in queue order, so the first fact submitted is applied first.
+     * order, and returns their completed results in that order. With two waiters, PostgreSQL serves
+     * them in queue order, so the first fact submitted is applied first.
      */
     private static List<Future<MembershipOutcome>> queueOnLockedRoot(IntegrationTestContext fixture, UUID group,
             long firstRevision, MembershipState firstState, long secondRevision, MembershipState secondState)

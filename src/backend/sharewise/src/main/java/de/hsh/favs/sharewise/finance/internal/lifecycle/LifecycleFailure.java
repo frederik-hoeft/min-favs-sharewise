@@ -6,7 +6,9 @@ import java.util.Objects;
 
 /**
  * Expected outcomes that reject a lifecycle transition without any effect, in the order in which they
- * are evaluated. All outcomes after {@link InvalidInput} depend on state read under the root lock.
+ * are evaluated. Archival's {@link AdministratorRevoked} and {@link AuthorityUnavailable} come from
+ * Group Management before the Finance segment; every later outcome depends on state read under the
+ * root lock.
  */
 public sealed interface LifecycleFailure {
 
@@ -23,6 +25,15 @@ public sealed interface LifecycleFailure {
             Objects.requireNonNull(errors, "errors");
         }
     }
+
+    /**
+     * Archival only: Group Management's current state no longer makes the caller an administrator of
+     * the group, although the admitted attestation still did.
+     */
+    record AdministratorRevoked() implements LifecycleFailure { }
+
+    /** Archival only: Group Management could not confirm the caller's current authority. */
+    record AuthorityUnavailable() implements LifecycleFailure { }
 
     /** Finance has no activated root for the group yet. */
     record GroupNotReady() implements LifecycleFailure { }
@@ -41,4 +52,7 @@ public sealed interface LifecycleFailure {
 
     /** The requested transition is not available from the current state. */
     record InvalidTransition() implements LifecycleFailure { }
+
+    /** Archival only: at least one exact balance, possibly of a former member, is not zero. */
+    record GroupUnsettled() implements LifecycleFailure { }
 }

@@ -1,6 +1,6 @@
 # P5.3 - Financial lifecycle: specification
 
-**Status:** Draft for review; P5.3a (close/reopen) specified in full, P5.3b (archive) outlined; P5.2's `BalanceReader` is merged and P5.3b is refined against it. **Scope:** [P5.3](../backlog.md#phase-5---settlements-and-financial-lifecycle-vertical-slice). **Plan:** [Implementation plan](plan.md). **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md).
+**Status:** Draft for review; P5.3a (close/reopen) and P5.3b (archive, against P5.2's merged `BalanceReader`) specified in full. **Scope:** [P5.3](../backlog.md#phase-5---settlements-and-financial-lifecycle-vertical-slice). **Plan:** [Implementation plan](plan.md). **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md).
 
 The binding contracts are the [Phase 5 foundation, financial lifecycle](../../integration/phase-5-foundation.md#financial-lifecycle) and its [REST handoffs](../../integration/phase-5-foundation.md#rest-and-frontend-handoffs), the [Phase 4 foundation](../../integration/phase-4-foundation.md), the [P4.5 authorization matrix](../p4.5-finance-authorization/specification.md#d1---authorization-matrix) and the [distributed authorization architecture](../../../architecture/distributed-authorization.md). This specification defines their lifecycle provider.
 
@@ -66,9 +66,17 @@ A pure policy function (`LifecyclePolicy`) decides this table; it is unit-tested
 
 The authorization failures are mapped through the shared `FinanceProblems` (P4.5 D2), extended with the administrator `403`. The readiness, actor and archived mappings move from `MonetaryProblems` into `FinanceProblems` unchanged, so `MonetaryProblems` and `LifecycleProblems` share them instead of copying them. `finance_administrator_required | 403` is added to the Phase 5 foundation's error table.
 
-### D7 - P5.3b archive (outline)
+### D7 - P5.3b archive
 
-Archive extends D2 rather than adding a second command: before step 3, `GroupAuthorizationPort.verifyCurrent(groupId)` outside any segment; the result must name the admitted caller, the group and `ADMIN`. `INELIGIBLE` or a non-admin result: `403 finance_administrator_required`; `UNAVAILABLE` or a mismatching result: `503 finance_authority_unavailable`; no fallback to the attestation, no segment. Under the lock, after step 7, P5.2's in-segment balance capability must report every exact position (including inactive actors) as zero, else `409 finance_group_unsettled`. Finalized once P5.2's capability is agreed.
+Archive extends D2 rather than adding a second command; `LifecyclePolicy` allows `open` → `archived` and `closed` → `archived`.
+
+- **Fresh authority, after input validation and before the segment:** `GroupAuthorizationPort.verifyCurrent(groupId)`, only for target `archived`. The result must name the admitted caller, the group and `ADMIN`. `INELIGIBLE` or a non-admin result: `AdministratorRevoked`, `403 finance_administrator_required`. `UNAVAILABLE` or a result for another user or group: `AuthorityUnavailable`, `503 finance_authority_unavailable`. No fallback to the attestation, no segment. Close and reopen keep D1 and make no Group call.
+- **Balances, under the lock after the transition check:** `BalanceReader.balances(groupId, RevisionBound.at(lockedHead), caller)` in the same segment. The resolution must be present and describe exactly the locked group, head and state, and its root must equal the locked root; otherwise the operation fails with `IllegalStateException` and rolls back (an inconsistent projection is neither settled nor unsettled). `Balances.isSettled()` false: `GroupUnsettled`, `409 finance_group_unsettled`.
+- **Order of failures:** `NotAdmitted`, `InvalidInput`, `AdministratorRevoked`/`AuthorityUnavailable`, `GroupNotReady`, `ActorNotReady`, `ActorInactive`, `GroupArchived`, `GroupRevisionConflict`, `InvalidTransition`, `GroupUnsettled`. The P5.4b fixture (`finance-fixture.ts`) follows the same order and decodes the expected head with the other input; a Vitest case pins the order.
+- **Known test limitation (follow-up):** the recording stores keep lifecycle entries apart from their monetary journal, so their journal and historical snapshots do not include lifecycle transitions. Unit tests therefore do not read history across a transition; the jOOQ adapters and the HTTP E2Es cover it with PostgreSQL.
+- Every financial writer serializes on the root lock and advances the head, so a write committed before the archival's lock fails it on the expected head; none can commit between the balance check and the transition.
+- The fresh check is point-in-time evidence: a role change after it can race the segment (accepted, as for every synchronous port).
+- `503 finance_authority_unavailable` lives in `FinanceProblems` next to the administrator `403`, for reuse by later operations that verify current authority.
 
 ## Verification and acceptance
 
@@ -76,10 +84,10 @@ Archive extends D2 rather than adding a second command: before step 3, `GroupAut
 | --- | --- | --- | --- |
 | LC-01 | Policy table D3, every pair including provisioning rejection. | Exactly the listed outcomes. | Unit |
 | LC-02 | Close at head 0 and at head n; reopen. | State, revision n+1, one `group/update` journal entry with `new_state`, actor = caller, all in one commit; Snapshot = successor and new state. | E2E |
-| LC-03 | Stale head; same-state; target `archived` (P5.3a); from `archived`. | `GroupRevisionConflict`, `InvalidTransition`, `InvalidTransition`, `GroupArchived`; state, head and journal unchanged. | Integration/E2E |
+| LC-03 | Stale head; same-state; from `archived`. | `GroupRevisionConflict`, `InvalidTransition`, `GroupArchived`; state, head and journal unchanged. | Integration/E2E |
 | LC-04 | Member attestation; no attestation; removed caller actor; missing actor; provisioning root. Closes P4.5 FA-05 for close/reopen. | `403 finance_administrator_required`; `401` challenge; `finance_actor_inactive`; `finance_actor_not_ready`; `finance_group_not_ready`; no effect. | HTTP E2E |
 | LC-05 | Two concurrent closes with the same expected head, queued behind a held root lock; the same close sent twice. | One commits; the other gets `GroupRevisionConflict` (head checked before transition), never two entries. | HTTP E2E |
-| LC-06 | Failure after `append` before commit. | Rollback leaves state, head and journal unchanged. | Unit (recording stores); PostgreSQL rollback of the shared segment is covered by the P4.1b ledger E2E |
+| LC-06 | Failure after `append` before commit; database rejection after the root update, after the journal insert and at commit of an archival. | Rollback leaves state, head and journal unchanged; `500 internal_error`, no journal attempt for the root-update fault and exactly one for the journal and commit faults, no retry; the same archival then succeeds. | Unit (ledger that appends, then fails); HTTP E2E with PostgreSQL fault triggers (`LifecycleFailureHttpE2E`) |
 | LC-07 | Closed group: Expense write rejected `finance_group_not_open`, Settlement write accepted; after reopen Expense write accepted. | Lifecycle enforced through the materialized state. | HTTP E2E |
 | LC-08 | Journal and snapshots after transitions. | `GET /history` shows the group entries; read snapshots report the new state. | HTTP E2E |
 | LC-09 | Store contract D4/D5: mismatching snapshot, provisioning, unchanged state, journal state contradiction, no active segment. | Translated `InvalidDataAccessApiUsageException`, nothing written. | Integration |
@@ -87,8 +95,15 @@ Archive extends D2 rather than adding a second command: before step 3, `GroupAut
 | LC-11 | Frontend P5.4b against the real provider. | Close/reopen succeed; acknowledgment decodes; errors show their messages. | Manual |
 | LC-12 | Statement budget of a close. | Six Finance statements: lock, caller actor, advance, state change, journal probe, journal insert. | HTTP E2E |
 | LC-13 | Membership replication on a closed group (Q3). | Actor projection continues; lifecycle unchanged. | Covered by the existing projection, which never reads the lifecycle state; no new test. |
+| LC-14 | Archive a settled closed group and a settled open group. | One fresh check before the segment; balance read at the locked head; state `archived`, revision n+1, one journal entry; Snapshot = successor. | Unit (open and closed), HTTP E2E (open) |
+| LC-15 | Archive with any nonzero position, including only between an active and a removed actor; then repay and archive. | `409 finance_group_unsettled` without effect; after the repayment `200`. | Unit (only two removed actors owe each other, every active actor settled), HTTP E2E (active members); the real reader's inclusion of inactive contributors is covered by `JooqBalanceReaderIT` |
+| LC-16 | Fresh result `MEMBER` (demoted after a still-valid admin attestation), `INELIGIBLE`, `UNAVAILABLE`, other user, other group. | `403 finance_administrator_required` twice, `503 finance_authority_unavailable` three times; no Finance segment. | Unit, HTTP E2E (demotion after promoting another administrator, so the group keeps one) |
+| LC-17 | Only archival asks Group Management; invalid input and member evidence are rejected before it. | No fresh check for close, reopen, invalid input or member evidence. | Unit |
+| LC-18 | Balance resolution for another revision than the locked head. | Operation fails and rolls back; nothing written. | Unit |
+| LC-19 | Archived group: lifecycle transitions, Expense and Settlement writes; balances read. | `finance_group_archived`, `finance_group_not_open`, `finance_group_archived`; committed state unchanged; `GET /balances` reports `archived`. | HTTP E2E |
+| LC-20 | Archival and an expense queued on the held root lock. | Exactly one commits, in whichever order PostgreSQL grants the lock: expense `201` and archival `409 finance_group_revision_conflict` (group stays open), or archival `200` and expense `409 finance_group_not_open`; one journal entry. | HTTP E2E |
 
-P5.3a is accepted when LC-01 to LC-11 pass, the pipeline is green, an independent review has no unresolved findings, and the [persistence](../../../architecture/persistence.md) documentation describes the lifecycle write. P5.3b has its own acceptance after P5.2.
+P5.3a is accepted when LC-01 to LC-11 pass, the pipeline is green, an independent review has no unresolved findings, and the [persistence](../../../architecture/persistence.md) documentation describes the lifecycle write. P5.3b is accepted when LC-14 to LC-20 pass, the pipeline is green, an independent review has no unresolved findings, the UI archives against the real provider (as LC-11) and the persistence documentation describes the archival operation.
 
 ## Coordination
 
@@ -96,7 +111,7 @@ P5.3a is accepted when LC-01 to LC-11 pass, the pipeline is green, an independen
 | --- | --- |
 | P4.5 (same owner) | `finance_administrator_required` resolves Q1; whichever branch merges first adds the administrator `403` to `FinanceProblems`; the route inventory lists `POST …/transitions` once both are on `main`. |
 | P5.1b (Frederik) | `FinancialChange` gains `LifecycleChange`; the ledger adapter's switch handles it. No change to `MonetaryMutationProtocol`. |
-| P5.2 owner | In-segment balance capability for P5.3b (D7). |
+| P5.2 (Frederik) | `BalanceReader` used in the archival segment at the locked head, exactly as its contract describes (D7). |
 | P5.4b (Frederik) | Request and response shape D6 match the implemented client (`decodeLifecycle` checks the exact successor). The fixture's admin denial `403 admin_required` becomes `finance_administrator_required`; the UI already treats every `403` as a denial. In P5.3a the UI's archive preparation needs `GET /balances` (P5.2), so archive is not reachable before P5.2. |
 
 ## Open questions
@@ -104,5 +119,5 @@ P5.3a is accepted when LC-01 to LC-11 pass, the pipeline is green, an independen
 | ID | Question | Proposal |
 | --- | --- | --- |
 | Q1 | Check order head before transition (D2)? | Yes, matching the P5.4b fixture. |
-| Q2 | Does `archived` as target in P5.3a answer `InvalidTransition`? | Yes, until P5.3b. The UI does not reach the request before P5.2's balances exist. |
+| Q2 | Does `archived` as target in P5.3a answer `InvalidTransition`? | Yes, until P5.3b; resolved by D7. |
 | Q3 | Does a closed group allow membership replication? | Yes, unchanged (foundation): the projection writes actors, not lifecycle. |

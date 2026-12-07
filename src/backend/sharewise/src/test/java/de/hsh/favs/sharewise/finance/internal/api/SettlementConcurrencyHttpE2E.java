@@ -26,6 +26,7 @@ import java.net.http.HttpResponse;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
@@ -101,8 +102,9 @@ class SettlementConcurrencyHttpE2E {
                     () -> server.send("DELETE", base + "/" + second + "?expectedRevision=" + TWO, ALICE, null, evidence));
                 holder.commit();
                 assertEquals("0000000000000003", revision(await(expense), 201));
-                assertEquals("0000000000000004", revision(await(a), 200));
-                assertEquals("0000000000000005", revision(await(b), 200));
+                // From the third waiter on, PostgreSQL may grant the updated root out of queue order.
+                assertEquals(Set.of("0000000000000004", "0000000000000005"),
+                    Set.of(revision(await(a), 200), revision(await(b), 200)));
             }
             String journal = ok(server.get("/api/finance/v1/groups/" + group + "/history", ALICE, evidence), 200);
             assertEquals(List.of("settlement", "settlement", "expense", "settlement", "settlement"), JsonPath.read(journal, "$.items[*].subject"));
