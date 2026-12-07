@@ -480,6 +480,8 @@ The bootstrap starts no long-running service, so nothing listens on ports 80 and
 
     **Evidence (December 7, 2026).** Before the change, the ext4 root filesystem had 15G with 6.8G free, and `ubuntu-vg` had 15.00g unallocated of its 30.00g. `lvextend` grew `ubuntu-vg/ubuntu-lv` from 3839 to 7679 extents and resized the filesystem online. Afterwards, `df -h /` shows 30G with 7.2G used and 21G free.
 - [ ] Confirm that two team members can log in independently, each from their own machine through their own HsH account, with `ssh -J edudscloud_lab student@192.168.180.2`, and that each can use `sudo` (C-06).
+
+    **Deferred (December 7, 2026).** The maintainer skipped this check for now; C-06 stays open and is recorded as a deviation at Gate E.
 - [x] Clone the repository to `/opt/sharewise/tooling` at the rehearsed tooling revision.
 
     **Evidence (December 7, 2026).** `/opt/sharewise` was created with mode `0700`. The clone over HTTPS authenticated with the production token at Git's password prompt and received 17957 objects. `checkout --detach` and `rev-parse HEAD` show `d4c47c02f6c6074aa4bf1243e079c7017778850f`, the rehearsed tooling revision.
@@ -490,23 +492,78 @@ The bootstrap starts no long-running service, so nothing listens on ports 80 and
     - **OS stage, first run:** all required tools and the unattended-upgrade settings were already present, so the stage installed and changed nothing. Its `unattended-upgrade` run found no pending updates, because the VM's daily timer had installed them at 06:11 that day, among them `openssl` and `git`. No reboot was required, so the check that `wg-quick@wg0` stays down after a restart (A.3) remains open.
     - **Application stage, first run:** it verified and stored the production token, wrote `config/production.env`, generated the database credentials and a 365-day certificate for `sharewise.internal`, and imported them into new `sharewise_*` volumes. It built both key-init images, generated the signing identities `iam-production-1` and `groups-production-1`, verified them with `require-existing`, and reported both keys provisioned.
     - **Second run of both stages (C-01):** the OS stage again changed nothing. The application stage asked for no token, verified the stored one, kept the identical configuration, preserved the credentials and the certificate, and found the asset files identical to the volumes' copies. It verified both signing keys without generating anything and created no volume. A list of SHA-256 hashes of every file under `config`, `credentials`, `assets` and `state`, together with the Docker volume names, was identical before and after this run, and both runs printed the same fingerprint.
-- [ ] From outside the VM, check ports 22, 80, 443, 8080 and 5432 of `192.168.180.2`: with `nc -zv -w 3` from another machine in the eduDScloud network, or through the SOCKS proxy from a member's machine, whose connections start at the gateway. Before the first deployment, only 22 answers (C-04, first half).
+- [x] From outside the VM, check ports 22, 80, 443, 8080 and 5432 of `192.168.180.2` from another machine in the eduDScloud network. Before the first deployment, only 22 answers (C-04, first half). On docker-02, a TCP connection attempt per port needs neither `nc` nor a login on the VM; port 22 serves as the control that the check works:
+
+    ```bash
+    for p in 22 80 443 8080 5432; do
+      if timeout 3 bash -c "</dev/tcp/192.168.180.2/$p" 2>/dev/null; then echo "$p open"; else echo "$p closed"; fi
+    done
+    ```
+
+    **Evidence (December 7, 2026).** Port 22 is open; 80, 443, 8080 and 5432 are closed. The check ran on docker-02 (`192.168.180.3`). A probe through the SOCKS proxy with Windows `curl.exe` and a `telnet://` URL did not return, presumably because curl's telnet mode waits for console input, and was abandoned.
 - [x] Record the certificate fingerprint printed by the bootstrap, and compare it with `sudo openssl x509 -in /opt/sharewise/assets/tls/fullchain.pem -noout -fingerprint -sha256` (D6).
 
     **Evidence (December 7, 2026).** Both bootstrap runs and `openssl` on the host print the SHA-256 fingerprint `A9:F3:C2:24:63:07:84:E4:28:8B:08:C0:F6:86:18:5A:45:2D:B8:97:98:D7:33:75:E0:3B:27:81:C9:CC:B4:7C` for the certificate of `sharewise.internal`. Phase F compares the browser's view with it.
 
 **Gate E:** C-01 and C-06 pass, the first half of C-04 passes, and the host configuration matches the rehearsed revision.
 
+**Gate E record (December 7, 2026).** C-01 and the first half of C-04 pass, and the VM runs the rehearsed tooling revision `d4c47c02`. The maintainer accepted two open items and proceeds to Phase F:
+
+- **C-06** is not yet verified: no second team member has logged in. Gate F must record it as passed or as an accepted deviation.
+- **`wg0` after a restart** (A.3) is not yet confirmed, because the VM has not been restarted since the tunnel was disabled. If the tunnel came back, it would break name resolution again, and the bootstrap and `deploy` preflight would report a DNS failure.
+
 ## Phase F - Production deployment acceptance (maintainer)
 
-- [ ] Deploy the rehearsed preview release. Trust the certificate in the proxied browser after comparing its fingerprint with the one recorded in Phase E (D6), and open the front page and health endpoint through the SOCKS proxy (C-02, C-03).
-- [ ] Repeat the Phase E port check with the stack running: only 22, 80 and 443 answer, and 8080 and 5432 do not (C-04).
-- [ ] Run the upgrade, automatic rollback, manual rollback and restore scenarios with the same releases as in Phase D (D-01 to D-04).
-- [ ] Register and log in with a team acceptance account in the browser (D-05).
-- [ ] Inspect the repository, `.env`, script output and deployment log for secrets (C-05).
+- [x] Deploy the rehearsed preview release. Trust the certificate in the proxied browser after comparing its fingerprint with the one recorded in Phase E (D6), and open the front page and health endpoint through the SOCKS proxy (C-02, C-03).
+
+    **Evidence (December 7, 2026).** The maintainer confirmed the results of the host-side steps; their outputs were not pasted.
+
+    - **Deployment (C-02):** `deploy 0.1.879-p26cd-1 --preview` pulled both images by digest with the production token, built the auxiliary images, started the stack and passed the smoke check. `status` showed `0.1.879-p26cd-1` as current, with no previous release.
+    - **Pull without credentials (C-02):** pulling the descriptor's backend reference failed both as `root` and as `student`, so neither account keeps registry credentials after the deployment.
+    - **Health (C-03):** on the host, `curl --resolve sharewise.internal:443:192.168.180.2` against `/api/system/v1/health` returned `"status":"UP"`. From the maintainer's Windows machine, `curl.exe --socks5 localhost:1080` with the hosts entry returned `200` and `{"status":"UP"}` through the SOCKS proxy.
+    - **Browser (C-03, D6):** Firefox Developer Edition loaded the page only after its proxy settings were corrected. Before that, it had connected directly instead of through the SOCKS proxy and reported "Verbindung fehlgeschlagen". The certificate's fingerprint matched the one recorded in Phase E. The front page and the health endpoint load at `https://sharewise.internal/`.
+- [x] Repeat the Phase E port check with the stack running: only 22, 80 and 443 answer, and 8080 and 5432 do not (C-04).
+
+    **Evidence (December 7, 2026).** With `0.1.879-p26cd-1` running, the same check as in Phase E reports 22, 80 and 443 open and 8080 and 5432 closed. `docker compose ps` agrees: only the frontend publishes ports, on `192.168.180.2:80` and `:443`.
+- [x] Run the upgrade, automatic rollback, manual rollback and restore scenarios with the same releases as in Phase D (D-01 to D-04).
+
+    **Evidence (December 7, 2026).** The operator name `sharewise.prod` appears in every log line below.
+
+    - **Upgrade (D-01):** `deploy 0.1.880-p26cd-2 --preview` backed up the running database as `20261207T174317Z-0.1.879-p26cd-1-before-0.1.880-p26cd-2.dump` (mode `0600`, 54 KB). It recreated the backend and frontend, kept PostgreSQL running, and passed the smoke check. `status` shows `0.1.880-p26cd-2` as current and `0.1.879-p26cd-1` as previous. The two log lines record both deployments with their digests:
+
+        | Time (UTC) | Version | Backend digest | Frontend digest | Previous | Result |
+        | --- | --- | --- | --- | --- | --- |
+        | 17:23:04 | `0.1.879-p26cd-1` | `sha256:04cc25e3…2613a271` | `sha256:6457a506…958c775d` | none | `succeeded` |
+        | 17:43:43 | `0.1.880-p26cd-2` | `sha256:dbbe96ab…5a8b2c2f` | `sha256:d2fa56ac…f0d20537` | `0.1.879-p26cd-1` | `succeeded` |
+
+        Both releases come from commit `d4c47c02`, but separate pipelines built them, so their digests differ. The acceptance account from D-05 could still log in after the upgrade and after D-02.
+    - **Broken release (D-02):** `deploy 0.1.881-p26cd-broken --preview` backed up the database of `0.1.880-p26cd-2`, started the broken release, and printed the services' state and logs. The backend log named `missing.pem`. The script started `0.1.880-p26cd-2` again, reported that it passed the smoke check, and exited with code 1. The links were unchanged, and the log recorded the failed deployment and the successful `automatic-rollback`.
+    - **Hang with piped output:** a first D-02 attempt, run as `sudo deploy.sh … 2>&1 | tee <file>`, stopped at "Backing up the database". `ps` showed both `docker compose exec -T postgres pg_dump` processes in state `T` (stopped), and PostgreSQL had no `pg_dump` session. With the output piped, `sudo` runs the command on a pseudo-terminal of its own (the `sudo` process is a session leader in `ps`), and `docker compose exec` reads standard input, which was still the terminal. That read presumably stops the process. Killing the two Compose processes made the script take its backup-failure path. It removed the empty partial file, reported that nothing was changed and exited, and `0.1.880-p26cd-2` kept running. The same command with `</dev/null` completed as described above. Running `deploy.sh` directly in the terminal, as in D-01, is not affected. Phase G decides between a runbook note and redirecting standard input in the script's `exec` calls; the script change requires a new rehearsal.
+    - **Manual rollback (D-03):** `rollback` took the backup `20261207T180311Z-0.1.880-p26cd-2-before-rollback-0.1.879-p26cd-1.dump`, started `0.1.879-p26cd-1` with its original digests (`sha256:04cc25e3…` and `sha256:6457a506…`) and passed the smoke check. PostgreSQL kept running throughout. `status` shows `0.1.879-p26cd-1` as current and `0.1.880-p26cd-2` as previous. The log holds five entries: both deployments, the failed `0.1.881-p26cd-broken`, its `automatic-rollback` to `0.1.880-p26cd-2`, and the `rollback` to `0.1.879-p26cd-1`, all with the operator `sharewise.prod`. The three backups have mode `0600`. The acceptance account, created before the upgrade, could still log in.
+    - **Backup check (D-04):** `verify-backup` pulled `postgres:18-trixie` from Docker Hub and restored the `before-0.1.880-p26cd-2` backup into the disposable container `sharewise-restore-check-74752`. It reported 16 Flyway migrations. Afterwards, no restore container remained; the only container besides ShareWise's is `optimistic_pascal`, which exited seven weeks earlier and predates the installation (A.2). Likewise, the only volume outside the `sharewise_*` volumes is an anonymous one created in October, the empty volume found in A.2.
+    - **Live restore (runbook):** `backup` wrote `20261207T181012Z-0.1.879-p26cd-1-manual.dump`, and a second account, `restore-test`, was registered afterwards. In a root shell, the runbook's procedure verified the backup (16 migrations), stopped the frontend and backend, and restored the backup with `pg_restore --clean --create`. `deploy 0.1.879-p26cd-1 --preview` then found the backend stopped, started the release again and logged a `repair` as `succeeded`. `restore-test` could no longer log in, and the acceptance account still could. The procedure had been pasted as one block. After `exit`, the remaining lines ran again as `student` and failed without effect (`Permission denied` on `/opt/sharewise`), and the final `exit` closed the SSH session. The runbook does not yet warn against pasting a `sudo -i` block; Phase G treats this together with the piped-output hang.
+- [x] Register and log in with a team acceptance account in the browser (D-05).
+
+    **Evidence (December 7, 2026).** On `0.1.879-p26cd-1`, the maintainer registered a team acceptance account in Firefox, logged out and logged in again.
+- [x] Inspect the repository, `.env`, script output and deployment log for secrets (C-05).
+
+    **Evidence (December 7, 2026).**
+
+    - **Repository:** no `.env`, key, token or secret file is tracked. Across the entire Git history of all branches, the only strings shaped like GitLab tokens are the three test fixtures `glpat-TESTtokenAAAA…`, `glpat-TESTtokenBBBB…` and `glpat-WRONGtoken…`. The only `PRIVATE KEY` markers are in test assertions, a test placeholder and the marker check in `init-jwt-keys.sh`. The same holds for the deployed release commits `d4c47c02` and `1b5c4a96`.
+    - **Host:** a temporary root script used the installation's own secrets as fixed search patterns: the token and the three database passwords. It printed only counts and file names. No file under `/opt/sharewise` outside `credentials/` and `assets/` contains one of them, and neither do the shell histories of `root` and `student`, root's Git configuration or either Docker client configuration. The container configurations, image configurations, image histories, service logs and the deployment log contain no line with one of them. Root's Docker configuration holds no registry login, and `student` has none.
+    - **Private keys:** outside `assets/`, the only files with a private-key marker are the three repository files named above, in each exported release tree.
+    - **Release `.env`:** it holds only the host configuration (`COMPOSE_PROJECT_NAME`, the public host, binds and ports, the key modes, key IDs, issuer and audience) and the two image references.
+    - **Script output:** none of the deployment, rollback, backup or restore output passed on during Phase F contained a secret.
 - [ ] After merge, deploy the first stable `main` release to confirm the production path.
 
 **Gate F:** All C and D cases pass on the VM, or a deviation is recorded and accepted.
+
+**Phase F record (December 7, 2026).** On the VM, C-01 to C-05 and D-01 to D-05 pass with the rehearsed tooling revision `d4c47c02` and the releases from Phase D. Gate F still requires the following:
+
+- **C-06** (two independent logins) is open; it was deferred at Gate E.
+- **The first stable `main` release** follows the merge.
+- **Two operator findings** go to Phase G: `deploy.sh` hangs when its output is piped through `sudo`, and the remaining lines of a pasted `sudo -i` block run again as `student`. Both arise because `docker compose exec` reads the terminal. The choice is between redirecting standard input in the script's `exec` calls, which requires a new rehearsal, and runbook notes.
+- **The `0.1.881-p26cd-broken` release directory** remains under `releases/`, because only a successful deployment removes releases that neither link uses. The next successful deployment removes it.
 
 ## Phase G - Documentation, review and merge
 
