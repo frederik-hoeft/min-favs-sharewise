@@ -24,7 +24,7 @@ Phases B and C build the tooling, and Phase D rehearses it locally. Only then do
 
 ### A.1 Access to the VM
 
-- [ ] Find your group's eduDScloud network details in the course material (Exercise 6): the VM's private address, how SSH reaches it through `ssh.inform.hs-hannover.de` and the pfSense gateway, and the initial `student` credentials.
+- [x] Find your group's eduDScloud network details in the course material (Exercise 6): the VM's private address, how SSH reaches it through `ssh.inform.hs-hannover.de` and the pfSense gateway, and the initial `student` credentials.
 - [x] Log in from your machine, typically with `ssh -J <hsh-user>@ssh.inform.hs-hannover.de student@<vm-address>`, adjusted to what the guide prescribes. Record the working command without credentials.
 - [x] Ask the course staff whether SSH password authentication may be disabled on the VM once personal key-based accounts work, given that the `student` password must stay unchanged (Q10).
 - [x] Ask every team member whether their HsH account can log in to `ssh.inform.hs-hannover.de` with a key (Q7). The course prescribes this access path for every student: their own HsH user name and SSH key on both hops. The maintainer's config uses their own HsH user name for both. Two members logging in independently is verified in Phase E (C-06).
@@ -568,10 +568,10 @@ The bootstrap starts no long-running service, so nothing listens on ports 80 and
 
 ## Phase G - Documentation, review and merge
 
-- [ ] **Agent:** reconcile the [deployment README](../../../../deploy/README.md), [production Compose guide](../../../development/production-compose.md) and affected architecture and stack documents. The README currently describes the stack as local-only and defers host provisioning and rollout to P2.6c/d.
+- [x] **Agent:** reconcile the [deployment README](../../../../deploy/README.md), [production Compose guide](../../../development/production-compose.md) and affected architecture and stack documents. The README described the stack as local-only and deferred host provisioning and rollout to P2.6c/d.
 - [ ] **Maintainer:** obtain the independent review, authorize the merge, and mark P2.6c/P2.6d complete in the backlog.
 
-**Phase G documentation record (December 7, 2026), awaiting the maintainer's review.**
+**Phase G documentation record (December 7, 2026), approved by the maintainer.**
 
 - The [deployment README](../../../../deploy/README.md) covers the local installation and points to the host runbook for the production host, and its key-provisioning guidance names the host bootstrap.
 - The [production Compose guide](../../../development/production-compose.md), the [architecture](../../../architecture.md) and the [stack overview](../../../stack/overview.md) describe the production host as implemented.
