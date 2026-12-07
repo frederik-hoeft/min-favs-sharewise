@@ -110,11 +110,17 @@ sudo /opt/sharewise/tooling/deploy/scripts/deploy.sh deploy 0.1.859 --operator "
 sudo /opt/sharewise/tooling/deploy/scripts/deploy.sh deploy 0.1.873-p26cd-1 --preview --operator "Dana"
 ```
 
+Run `deploy.sh` directly in the terminal. Its `docker compose exec` calls read standard input, and under `sudo` with piped output, that read stops the script at the backup without a message. To keep a copy of the output, give the script `/dev/null` as standard input; `--operator` is then required, because the script cannot ask for a name:
+
+```bash
+sudo /opt/sharewise/tooling/deploy/scripts/deploy.sh deploy 0.1.859 --operator "Dana" </dev/null 2>&1 | tee ~/deploy.txt
+```
+
 A deployment runs in two parts. **The first part changes nothing that is running**, so any failure there leaves the current release untouched. It resolves and validates the descriptor, fetches the release's commit and exports its `deploy/` directory, checks the resulting Compose configuration, pulls both images by digest, builds the auxiliary PostgreSQL and key-initialization images, and backs up the running database.
 
 **The second part switches the stack** with `docker compose up --wait` and then runs the smoke check: from inside the backend container, the health endpoint must report `UP` through Nginx, and the front page must load, both under the configured hostname. On success, `current` points to the new release and `previous` to the old one; releases and images that neither link uses are removed. On failure, the script prints the services' state and their last 100 log lines, starts the previous release again, checks it, and exits with an error. The log records both outcomes.
 
-Deploying the version that is already current is safe: if it passes the smoke check, the run is logged as a no-op; otherwise the script starts it again and logs a repair.
+Deploying the version that is already current is safe: if it passes the smoke check, the run is logged as a no-op; otherwise the script starts it again and logs a repair. This is also the check after a reboot of the VM: Docker starts PostgreSQL, the backend and the frontend again by their restart policies, and the backend may restart a few times until the database is ready.
 
 `status` shows the current and previous releases, the running services and the last five log entries:
 
@@ -154,7 +160,7 @@ sudo /opt/sharewise/tooling/deploy/scripts/deploy.sh verify-backup /opt/sharewis
 
 A restore replaces the entire live database with the backup's content, so everything written since the backup is lost. Use it when neither release can run on the current data, typically after a migration that the older release cannot read and a newer release that cannot be fixed quickly. Agree on it with the team first.
 
-A backup's file name carries the release whose data it holds, and the restore runs under that release. Work in a root shell, so that the shell can read the backup directory:
+A backup's file name carries the release whose data it holds, and the restore runs under that release. Work in a root shell, so that the shell can read the backup directory, and enter the commands one at a time. Pasted as one block, the lines after `exit` run a second time in the `student` shell, where they fail with `Permission denied`.
 
 ```bash
 sudo -i
@@ -312,5 +318,6 @@ The rehearsal and the VM run the same tooling against the same releases. When a 
 | `Partial database credentials …`, `Partial TLS material …`, `Existing deployment asset differs; refusing implicit rotation` | The files in `/opt/sharewise/assets` no longer match the volumes: [recover them](#recovering-the-credential-files). |
 | `the existing host configuration … differs in:` | See [changing the host configuration](#changing-the-host-configuration). |
 | `TLS certificate … has expired`, or the expiry warning | See [replacing the certificate](#replacing-the-certificate). |
+| `deploy.sh` stops at `Backing up the database` and prints nothing more | Its output is piped, and `docker compose exec` was stopped reading the terminal; `ps -eo pid,stat,args --forest` shows it in state `T`. Nothing has changed yet. Kill the two `docker compose exec` processes by their PIDs, and the script ends with `the database backup failed; nothing was changed`. Rerun it without the pipe, or with `</dev/null`. |
 | The smoke check fails after a switch | The script printed the services' state and logs, and returned to the previous release. A release that fails here also fails in the rehearsal; otherwise, check the VM's free memory and disk with `free -h` and `df -h /`. |
-| The browser cannot connect, or reports a TLS error | Check that `ssh edudscloud_lab` is open, the hosts entry is present, **Proxy DNS when using SOCKS v5** is cleared, and you use `https://sharewise.internal/`, not the IP address. |
+| The browser cannot connect, or reports a TLS error | Check that `ssh edudscloud_lab` is open, the hosts entry is present, **Proxy DNS when using SOCKS v5** is cleared, and you use `https://sharewise.internal/`, not the IP address. Firefox's "Unable to connect" ("Verbindung fehlgeschlagen") means it bypasses the proxy: select **Manual proxy configuration** again and check that no extension overrides it. `curl -sk --socks5 localhost:1080 https://sharewise.internal/api/system/v1/health` (`curl.exe` in PowerShell) tests the path outside the browser, with the same hosts entry. |

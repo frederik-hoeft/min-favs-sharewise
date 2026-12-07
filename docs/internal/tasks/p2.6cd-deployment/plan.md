@@ -571,6 +571,15 @@ The bootstrap starts no long-running service, so nothing listens on ports 80 and
 - [ ] **Agent:** reconcile the [deployment README](../../../../deploy/README.md), [production Compose guide](../../../development/production-compose.md) and affected architecture and stack documents. The README currently describes the stack as local-only and defers host provisioning and rollout to P2.6c/d.
 - [ ] **Maintainer:** obtain the independent review, authorize the merge, and mark P2.6c/P2.6d complete in the backlog.
 
+**Phase G documentation record (December 7, 2026), awaiting the maintainer's review.**
+
+- The [deployment README](../../../../deploy/README.md) covers the local installation and points to the host runbook for the production host, and its key-provisioning guidance names the host bootstrap.
+- The [production Compose guide](../../../development/production-compose.md), the [architecture](../../../architecture.md) and the [stack overview](../../../stack/overview.md) describe the production host as implemented.
+- The [CI guide](../../../development/tests.md#ci-and-diagnostics) and the [P2.6a/b plan](../p2.6-production-packaging/plan.md#final-evidence-and-outstanding-acceptance) record the digest-pull evidence; `latest` promotion stays unverified.
+- The [runbook](../../../../deploy/host/README.md) gains the two operator findings from Phase F: run `deploy.sh` without a pipe or with `</dev/null`, and enter the restore commands one at a time. It also covers the check after a reboot and two troubleshooting rows, for the stopped backup and for a browser that bypasses the proxy.
+
+All relative links and anchors in the changed documents resolve, and `git diff --check` passes. No script changed, so the tooling revision on the VM stays `d4c47c02`.
+
 ## Localizing VM failures with the rehearsal
 
 The rehearsal and the VM run the same tooling revision against the same releases and GitLab project. A failure on the VM is therefore attributed by asking whether the same step passed in the rehearsal:
