@@ -242,7 +242,7 @@ All releases share one Compose project name, so the named volumes for data, secr
     - `edudscloud_lab` for the lab hop: SOCKS on port 1080, OpenVPN forward and no shell.
     - `sharewise-vm` for `student@192.168.180.2` through `ProxyJump edudscloud_lab`.
 
-    Comments explain which session the browser needs and which one the administration uses.
+    Comments explain which session the browser needs and which one the administration uses. On December 7, 2026, the maintainer decided that the VM is always reached with `ssh -J edudscloud_lab student@192.168.180.2`, never through a configuration entry of its own. The `sharewise-vm` entry was removed from the template, and the runbook and D2 give the `-J` command.
 - [x] **Tests** in `deploy/tests/test_host_bootstrap.py`, in the existing style with fake `docker`, `curl`, `git` and `apt-get` commands on `PATH` and a temporary host root:
     - template rendering for both installations, with and without a port in the issuer;
     - rejection of invalid hostnames, addresses, ports and installation names;
@@ -467,20 +467,29 @@ Self-review:
 
 ## Phase E - Production host provisioning (maintainer, with agent support)
 
+Every step on the VM runs in a shell opened from the team member's own machine with `ssh -J edudscloud_lab student@192.168.180.2`. The VM uses the rehearsed tooling revision `d4c47c02f6c6074aa4bf1243e079c7017778850f`. Later commits on the task branch change only documentation and the SSH template, which is used on members' machines, not on the VM.
+
+The bootstrap starts no long-running service, so nothing listens on ports 80 and 443 until the first deployment in Phase F. Phase E therefore checks the closed ports and records the certificate fingerprint; Phase F repeats the port check with the stack running and trusts the certificate in the browser.
+
 **Maintainer:**
 
-- [ ] Create the **production** project access token, with the same scopes and an expiry covering the course. Enter it only at interactive prompts on the VM: Git's password prompt for the tooling clone and the bootstrap's token prompt.
-- [ ] Extend the root volume into the volume group's unallocated 15 GB (Q6) with `sudo lvextend --resizefs -l +100%FREE ubuntu-vg/ubuntu-lv`, and check the result with `df -h /`.
-- [ ] Confirm that two team members can log in independently, each from their own machine through their own HsH account (C-06).
-- [ ] Clone the repository to `/opt/sharewise/tooling` at the rehearsed tooling revision. Run `sudo deploy/host/bootstrap-host.sh os`, then `sudo deploy/host/bootstrap-host.sh app --installation production --public-host sharewise.internal --bind-address 192.168.180.2`, and repeat both to confirm that nothing changes (C-01).
-- [ ] From another machine in the eduDScloud network, for example the gateway, check that only ports 22, 80 and 443 answer (`nc -zv <vm-address> 22 80 443 8080 5432`). (C-04).
-- [ ] Record the certificate fingerprint printed by the bootstrap, and trust the certificate in the proxied browser (D6).
+- [x] Create the **production** project access token, with the same scopes and an expiry covering the course. Enter it only at interactive prompts on the VM: Git's password prompt for the tooling clone and the bootstrap's token prompt.
 
-**Gate E:** C-01, C-04 and C-06 pass; the host configuration matches the rehearsed revision.
+    **Evidence (December 7, 2026).** The maintainer created the token `sharewise-vm-production` with the Reporter role and the scopes `read_api`, `read_registry` and `read_repository`. It expires on February 28, 2027, and must be renewed before then if the installation is still needed.
+- [x] Extend the root volume into the volume group's unallocated 15 GB (Q6) with `sudo lvextend --resizefs -l +100%FREE ubuntu-vg/ubuntu-lv`, and check the result with `df -h /`.
+
+    **Evidence (December 7, 2026).** Before the change, the ext4 root filesystem had 15G with 6.8G free, and `ubuntu-vg` had 15.00g unallocated of its 30.00g. `lvextend` grew `ubuntu-vg/ubuntu-lv` from 3839 to 7679 extents and resized the filesystem online. Afterwards, `df -h /` shows 30G with 7.2G used and 21G free.
+- [ ] Confirm that two team members can log in independently, each from their own machine through their own HsH account, with `ssh -J edudscloud_lab student@192.168.180.2`, and that each can use `sudo` (C-06).
+- [ ] Clone the repository to `/opt/sharewise/tooling` at the rehearsed tooling revision. Run `sudo deploy/host/bootstrap-host.sh os`, then `sudo deploy/host/bootstrap-host.sh app --installation production --public-host sharewise.internal --bind-address 192.168.180.2`, and repeat both to confirm that nothing changes (C-01).
+- [ ] From outside the VM, check ports 22, 80, 443, 8080 and 5432 of `192.168.180.2`: with `nc -zv -w 3` from another machine in the eduDScloud network, or through the SOCKS proxy from a member's machine, whose connections start at the gateway. Before the first deployment, only 22 answers (C-04, first half).
+- [ ] Record the certificate fingerprint printed by the bootstrap, and compare it with `sudo openssl x509 -in /opt/sharewise/assets/tls/fullchain.pem -noout -fingerprint -sha256` (D6).
+
+**Gate E:** C-01 and C-06 pass, the first half of C-04 passes, and the host configuration matches the rehearsed revision.
 
 ## Phase F - Production deployment acceptance (maintainer)
 
-- [ ] Deploy the rehearsed preview release and open the front page and health endpoint through the SOCKS proxy (C-02, C-03).
+- [ ] Deploy the rehearsed preview release. Trust the certificate in the proxied browser after comparing its fingerprint with the one recorded in Phase E (D6), and open the front page and health endpoint through the SOCKS proxy (C-02, C-03).
+- [ ] Repeat the Phase E port check with the stack running: only 22, 80 and 443 answer, and 8080 and 5432 do not (C-04).
 - [ ] Run the upgrade, automatic rollback, manual rollback and restore scenarios with the same releases as in Phase D (D-01 to D-04).
 - [ ] Register and log in with a team acceptance account in the browser (D-05).
 - [ ] Inspect the repository, `.env`, script output and deployment log for secrets (C-05).

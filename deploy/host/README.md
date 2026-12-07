@@ -28,7 +28,13 @@ All releases use the same Compose project, so the database, credentials, certifi
 
 ### Shell on the VM
 
-Copy the entries of [`ssh-config.example`](ssh-config.example) into `~/.ssh/config` on your machine, with your own HsH user name and key. `ssh sharewise-vm` then opens a shell as `student` on the VM through both hops. The examples below assume this shell; `sudo` asks for the `student` password.
+Copy the two hop entries of [`ssh-config.example`](ssh-config.example) into `~/.ssh/config` on your machine, with your own HsH user name and key. The VM itself is always reached with a jump through the lab hop, never through a configuration entry of its own:
+
+```bash
+ssh -J edudscloud_lab student@192.168.180.2
+```
+
+This opens a shell as `student` on the VM through both hops. The examples below assume this shell; `sudo` asks for the `student` password.
 
 ### Browser
 
