@@ -143,6 +143,8 @@ curl -sS -o /dev/null -w '%{http_code}\n' --connect-timeout 5 --doh-url https://
 
 Whether the tunnel stays down after a reboot is confirmed with `systemctl is-active wg-quick@wg0` after the VM's next restart.
 
+**Evidence after a reboot (December 7, 2026).** After `sudo reboot` at the end of Phase F, `wg-quick@wg0` was `inactive`, and names resolved.
+
 ### A.4 Hostname and browser access (D6, Q2)
 
 - [x] Open the SOCKS proxy with `ssh edudscloud_lab` alone, without an `edudscloud_hsh` session holding the same port, and point the browser at `localhost:1080` as in the course's Chrome SOCKS guide. With remote DNS, the proxy resolves hostnames at the lab hop, where the session opens no shell; the browser test below shows what resolves there.
@@ -481,7 +483,7 @@ The bootstrap starts no long-running service, so nothing listens on ports 80 and
     **Evidence (December 7, 2026).** Before the change, the ext4 root filesystem had 15G with 6.8G free, and `ubuntu-vg` had 15.00g unallocated of its 30.00g. `lvextend` grew `ubuntu-vg/ubuntu-lv` from 3839 to 7679 extents and resized the filesystem online. Afterwards, `df -h /` shows 30G with 7.2G used and 21G free.
 - [ ] Confirm that two team members can log in independently, each from their own machine through their own HsH account, with `ssh -J edudscloud_lab student@192.168.180.2`, and that each can use `sudo` (C-06).
 
-    **Deferred (December 7, 2026).** The maintainer skipped this check for now; C-06 stays open and is recorded as a deviation at Gate E.
+    **Accepted deviation (December 7, 2026).** The maintainer dropped this check. The host tooling changes no accounts or SSH settings, and every member uses the same `student` account through the same path, so the check depends only on each member's own HsH account and key. It stays as a [follow-up in the backlog](../backlog.md#p26---production-packaging-deployment-and-cicd).
 - [x] Clone the repository to `/opt/sharewise/tooling` at the rehearsed tooling revision.
 
     **Evidence (December 7, 2026).** `/opt/sharewise` was created with mode `0700`. The clone over HTTPS authenticated with the production token at Git's password prompt and received 17957 objects. `checkout --detach` and `rev-parse HEAD` show `d4c47c02f6c6074aa4bf1243e079c7017778850f`, the rehearsed tooling revision.
@@ -510,7 +512,7 @@ The bootstrap starts no long-running service, so nothing listens on ports 80 and
 **Gate E record (December 7, 2026).** C-01 and the first half of C-04 pass, and the VM runs the rehearsed tooling revision `d4c47c02`. The maintainer accepted two open items and proceeds to Phase F:
 
 - **C-06** is not yet verified: no second team member has logged in. Gate F must record it as passed or as an accepted deviation.
-- **`wg0` after a restart** (A.3) is not yet confirmed, because the VM has not been restarted since the tunnel was disabled. If the tunnel came back, it would break name resolution again, and the bootstrap and `deploy` preflight would report a DNS failure.
+- **`wg0` after a restart** (A.3) is not yet confirmed, because the VM has not been restarted since the tunnel was disabled. If the tunnel came back, it would break name resolution again, and the bootstrap and `deploy` preflight would report a DNS failure. The reboot at the end of Phase F confirmed that the tunnel stays down.
 
 ## Phase F - Production deployment acceptance (maintainer)
 
@@ -558,11 +560,10 @@ The bootstrap starts no long-running service, so nothing listens on ports 80 and
 
 **Gate F:** All C and D cases pass on the VM, or a deviation is recorded and accepted.
 
-**Phase F record (December 7, 2026).** On the VM, C-01 to C-05 and D-01 to D-05 pass with the rehearsed tooling revision `d4c47c02` and the releases from Phase D. Gate F still requires the following:
+**Phase F record (December 7, 2026).** On the VM, C-01 to C-05 and D-01 to D-05 pass with the rehearsed tooling revision `d4c47c02` and the releases from Phase D. C-06 is an accepted deviation (Phase E) and a backlog follow-up, and the first stable `main` release follows the merge. Further results:
 
-- **C-06** (two independent logins) is open; it was deferred at Gate E.
-- **The first stable `main` release** follows the merge.
-- **Two operator findings** go to Phase G: `deploy.sh` hangs when its output is piped through `sudo`, and the remaining lines of a pasted `sudo -i` block run again as `student`. Both arise because `docker compose exec` reads the terminal. The choice is between redirecting standard input in the script's `exec` calls, which requires a new rehearsal, and runbook notes.
+- **Two operator findings** go to Phase G: `deploy.sh` hangs when its output is piped through `sudo`, and the remaining lines of a pasted `sudo -i` block run again as `student`. Both arise because `docker compose exec` reads the terminal. The maintainer chose runbook notes for this task; redirecting standard input in the script's `exec` calls, which requires a new rehearsal, is a backlog follow-up.
+- **Reboot:** after `sudo reboot`, Docker started PostgreSQL, the backend and the frontend again through their `unless-stopped` restart policies, and all three became healthy without operator action. The `wg0` tunnel stayed down (A.3).
 - **The `0.1.881-p26cd-broken` release directory** remains under `releases/`, because only a successful deployment removes releases that neither link uses. The next successful deployment removes it.
 
 ## Phase G - Documentation, review and merge
