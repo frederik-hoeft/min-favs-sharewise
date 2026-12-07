@@ -91,7 +91,7 @@ Finance is the first implemented consumer. Every Finance route asks for the same
 | Reads: expenses, Settlements, their detail and history, journal, actors, balances | Member | None; members read without a Finance actor | No |
 | Expense and Settlement mutations | Member | Active caller actor, then the operation's own rules | No |
 | Close and reopen | Administrator (member-only evidence: `403 finance_administrator_required`) | Active caller actor | No |
-| Archive (P5.3b, in review) | Administrator | Active caller actor, zero balances | Specified, not yet on this branch: current Group verification before the Finance segment ([Phase 5 contract](../internal/integration/phase-5-foundation.md#financial-lifecycle)) |
+| Archive | Administrator | Active caller actor, zero balances | Yes: `GroupAuthorizationPort.verifyCurrent` before the Finance segment; a demoted or removed administrator receives `403 finance_administrator_required` despite a valid attestation, an unavailable authority `503 finance_authority_unavailable` ([Phase 5 contract](../internal/integration/phase-5-foundation.md#financial-lifecycle)) |
 
 Operations call `GroupAuthorizationContext` directly; `FinanceProblems` alone translates its failures to HTTP. Attestation validity and actor activity are separate requirements: a removed member keeps reading until the attestation expires, while every mutation is refused by the inactive actor. A route-inventory test enumerates every Finance handler mapping and proves that each one challenges without evidence before any effect.
 

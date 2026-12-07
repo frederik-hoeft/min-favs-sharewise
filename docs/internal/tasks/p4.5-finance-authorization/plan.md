@@ -8,7 +8,7 @@
 - [ ] Specification and plan reviewed in the draft MR; matrix D1 confirmed by the P4.2/P4.3 owner and the P5 owners.
 - [x] P4.2 merged into `main`.
 - [ ] Integration order of the `FinanceProblems` extension with P4.3a and P5.1b agreed (Q6).
-- [ ] P4.3 routes available (needed to complete Phase C); P5.3 available for FA-05/FA-06. P4.3a, P5.1b/c, P5.2 and P5.3a are merged; P5.3b is in review.
+- [ ] P4.3 routes available (needed to complete Phase C); P5.3 available for FA-05/FA-06. P4.3a, P5.1b/c, P5.2, P5.3a and P5.3b are merged.
 - [ ] Validation per phase: `./mvnw clean verify`, frontend `npm test`, green GitLab pipeline.
 
 Phases B to E follow the providers as they land; nothing in this task blocks P4.2, P4.3 or P5.
@@ -35,7 +35,7 @@ flowchart LR
 **Scope:** D2, D3, D4; FA-01.
 
 - [ ] `FinanceRouteAuthorizationE2E`: enumerate all handler mappings below `/api/finance/` and assert the challenge without attestation and no effect. The inventory now equals the 16 reviewed routes, so a new route fails until it is reviewed against D1; `CommittedState` includes Settlements. Awaiting review.
-- [ ] Extend P4.3a's `FinanceProblems` (D2): administrator `403 finance_administrator_required` (Q1), `INELIGIBLE` `403`, `UNAVAILABLE` and mismatching results `503 finance_authority_unavailable`. The `403` is delivered by P5.3a; the `503` and `INELIGIBLE` mappings with `LifecycleProblemsTests` by P5.3b (in review, Q6). Nothing left for P4.5.
+- [ ] Extend P4.3a's `FinanceProblems` (D2): administrator `403 finance_administrator_required` (Q1), `INELIGIBLE` `403`, `UNAVAILABLE` and mismatching results `503 finance_authority_unavailable`. The `403` is delivered by P5.3a; the `503` and `INELIGIBLE` mappings with `LifecycleProblemsTests` by P5.3b (Q6). Nothing left for P4.5.
 
 **Suggested commits:** `P4.5-B: Guard every Finance route with a route inventory test`, `P4.5-B: Map every Finance authorization failure in FinanceProblems`
 
@@ -65,9 +65,9 @@ flowchart LR
 
 - [ ] HTTP E2E for the credential cases of FA-03 against one read and one expense mutation.
 - [ ] Extend `deploy/scripts/api-http-smoke.py` with the Finance flow (`finance_lifecycle`, delivered); run `./deploy/scripts/test-compose.sh` (passed 06.12. on Windows/Docker Desktop, after collecting exec results through container files). The script only runs against disposable Compose projects; on the eduDScloud host, the P2.6 deployment smoke and the manual checklist cover acceptance (Q4).
-- [ ] Manual acceptance (below) with a human, together with P4.4c if possible.
+- [x] Manual acceptance (below) with a human: passed 07.12., see the [result](#manual-acceptance-result).
 - [ ] Documentation: [security design](../../../stack/security.md) and [distributed authorization](../../../architecture/distributed-authorization.md) list Finance as an implemented consumer with matrix D1.
-- [ ] Staged acceptance: Phase 4 acceptance with FA-05/FA-06 recorded as pending P5.3; final acceptance after P5.3. No document claims archive verification before then.
+- [x] Staged acceptance: Phase 4 acceptance with FA-05/FA-06 recorded as pending P5.3; final acceptance after P5.3. No document claims archive verification before then. P5.3a and P5.3b are merged; FA-05, FA-06 and FA-10 are recorded.
 - [ ] Independent review of the complete MR; backlog checkbox only after merge.
 
 **Suggested commit:** `P4.5-E: Accept Finance authorization live and deployed`
@@ -82,6 +82,21 @@ Accounts: A (group admin), B (member), C (not in the group). Browser profiles se
 4. A removes B. Within about two minutes B's open tab loses access; B's mutation attempt fails even while the old attestation is still valid.
 5. (With P5.3) B, re-added as member, cannot close the group (`403` explained); A can close and reopen; archive works only when all balances are zero.
 6. No token, cookie or attestation appears in the UI, URLs or console output.
+
+### Manual acceptance result
+
+Run on 07.12.2026 by Katja Batra on the local production-style Compose stack (`https://localhost:8443`, branch `task/p5.3b-archive` at `6868d329`, Windows/Docker Desktop). P4.5 changes no production code beyond that branch (only tests, the smoke script and documentation), so the result applies to this branch after merging P5.3b. A and B in separate Firefox windows, C in Edge.
+
+| Step | Observation | Result |
+| --- | --- | --- |
+| 1 | First Finance request `401`, attestation issuance `200`, replay `200`; later requests of the same route went straight through, a new route of the group started with one `401` and its replay `200` (the exact counts are FA-07). | Passed |
+| 2 | B created a 10.00 € expense split equally; A saw it, balances A −5.00 €, B +5.00 €, revision 1. | Passed |
+| 3 | C opened A's balances URL: page "Group not found", the console showed only the Group lookup `404`; no name, amount or existence leak. | Passed |
+| 4 | B prepared an expense, A removed B, B's save failed and nothing was committed (revision stayed 1); B's pages then showed "Group not found". A still saw B as "Left" with +5.00 €. | Passed |
+| 5 | B rejoined and saw the balances again; B was offered no lifecycle action (the member `403` on close itself is covered by FA-05 and the FA-09 smoke run). A's archive attempt with open balances was refused with `409` ("cannot be archived while balances remain unsettled"); close made the group read-only for both, reopen restored it; after balancing to zero, A archived (revision 5, read-only for both). A second group confirmed the Settlement path: A recorded a 5.00 € Settlement to B, both balances 0.00 €, total expenses unchanged. | Passed |
+| 6 | URLs carry only group and entity IDs and `maxRevision`; the console lists only the `401` challenge URLs; Session Storage is empty; the only credential storage is the `__Host-sharewise-refresh` cookie, which the backend sets `HttpOnly`, `Secure`, `SameSite=Strict`. | Passed |
+
+Observation without failure: the very first balances request of the session took about 11 s to receive its `401` (cold stack on Docker Desktop); its replay was cancelled when the tab changed and the page showed "Financial information unavailable". "Try again" and later loads succeeded; the behavior did not recur.
 
 ## Risks
 
