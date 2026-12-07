@@ -1,6 +1,6 @@
 # Application architecture
 
-ShareWise runs as a modular monolith. The backend separates application-operation lifetime, transaction ownership and bounded-context persistence so that sharing a process and database does not imply shared business authority. This document describes the application structure; the [technical stack](stack/overview.md) and [domain model](data-model-design.md) describe the wider target design.
+ShareWise runs as a modular monolith. The backend separates application-operation lifetime, transaction ownership and bounded-context persistence so that sharing a process and database does not imply shared business authority. The [architecture overview](architecture-overview.md) relates this structure to the target microservices architecture. This document describes the application structure; the [technical stack](stack/overview.md) and [domain model](data-model-design.md) describe the wider target design.
 
 ## System organization
 
