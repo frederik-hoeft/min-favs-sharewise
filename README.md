@@ -2,7 +2,7 @@
 
 ShareWise is a group expense-sharing and bookkeeping application. Members record expenses and settlements of payments made outside the application, calculate their current balances, and inspect the group's financial position at earlier revisions. It does **not** move money, verify external payments, or enforce debts.
 
-The repository is an **early implementation baseline**, not a finished product. The backend contains platform foundations, IAM account and session workflows, Group Management's group creation, metadata editing, membership administration and shareable invitations, and Finance group/actor persistence with transaction-bound root locking, immutable Expense and Settlement mutations, revision-aware reads and exact net balance projections. Financial lifecycle operations remain separate work. The frontend has a selected visual design, the responsive, sign-in-gated group workspace and invitation acceptance, static demonstration routes and shared API transport. The architecture documents describe implemented components; the stack design and domain model describe the wider product contracts.
+The repository is an **early implementation baseline**, not a finished product. The backend contains platform foundations, IAM account and session workflows, Group Management's group creation, metadata editing, membership administration and shareable invitations, and Finance group/actor persistence with transaction-bound root locking, immutable Expense and Settlement mutations, revision-aware reads and exact net balance projections. Closing, reopening and archiving a group's finances are implemented. The frontend has a selected visual design, the responsive, sign-in-gated group workspace and invitation acceptance, static demonstration routes and shared API transport. The architecture documents describe implemented components; the stack design and domain model describe the wider product contracts.
 
 ## Repository layout
 
@@ -10,7 +10,8 @@ The repository is an **early implementation baseline**, not a finished product. 
 | --- | --- |
 | `src/backend/sharewise/` | Java 25 / Spring Boot 4.2 Maven starter |
 | `src/frontend/` | Next.js 16.4 / React 19 / TypeScript frontend |
-| `docs/stack/overview.md` | **Start here:** technical architecture, technology map and links to detailed stack decisions |
+| `docs/architecture-overview.md` | **Start here:** architectural principles, current modular monolith and target microservices architecture |
+| `docs/stack/overview.md` | Technical architecture, technology map and links to detailed stack decisions |
 | `docs/data-model-design.md` | Domain ownership, financial invariants, and historical revision semantics |
 | `docs/architecture.md` | Component-level hexagonal/modulith architecture and service conventions |
 | `docs/architecture/distributed-authorization.md` | Primary/domain trust, claim admission, authorization challenges and frontend caches |
@@ -48,7 +49,7 @@ npm ci
 npm run dev
 ```
 
-The frontend runs on port 3000 and the backend on port 8080 in the provided starter setup. The backend exposes a readiness endpoint at `/api/system/v1/health`; the full financial APIs are not yet implemented.
+The frontend runs on port 3000 and the backend on port 8080 in the provided starter setup. The backend exposes a readiness endpoint at `/api/system/v1/health`.
 
 For local production-style Compose startup and teardown, use the [deployment guide](deploy/README.md). Production images are published from protected GitLab refs; the [CI guide](docs/development/tests.md#ci-and-diagnostics) describes versioning and paired digest evidence.
 
@@ -58,4 +59,4 @@ For setup and application builds, consult the [development guide](docs/developme
 
 ShareWise is a modular monolith designed around five bounded contexts: **User & Identity**, **Group**, **Financial**, **File**, and **Notification Management**. The design anticipates independently deployed services, with published module APIs, durable integration events, and independent data ownership. Finance owns a group-scoped root-locking boundary and an immutable revision ledger shared by Expenses and Settlements.
 
-Start with the [technical stack overview](docs/stack/overview.md) to see where the technologies fit. Read [architecture](docs/architecture.md) and [domain model](docs/data-model-design.md) before implementing business features. Coding agents should also read [AGENTS.md](AGENTS.md); its associated [engineering-quality skill](.agents/skills/engineering-quality/SKILL.md) provides reusable architectural and engineering-quality guidance.
+Start with the [architecture overview](docs/architecture-overview.md) for the current system and target microservices architecture. The [technical stack overview](docs/stack/overview.md) explains where the technologies fit. Read [architecture](docs/architecture.md) and [domain model](docs/data-model-design.md) before implementing business features. Coding agents should also read [AGENTS.md](AGENTS.md); its associated [engineering-quality skill](.agents/skills/engineering-quality/SKILL.md) provides reusable architectural and engineering-quality guidance.

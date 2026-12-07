@@ -155,6 +155,7 @@ export class FinanceFixture {
         if (!match || this.denied || !this.groups.has(match[1])) return reject(404, 'group_not_found');
         const [, groupId, resource, key, entityHistory] = match;
         const group = this.group(groupId);
+        if (resource === 'transitions' && method === 'POST' && !key) return this.transition(groupId, group, body);
         if (!group.ready) return reject(409, 'finance_group_not_ready');
         if (method === 'GET') {
             let bound = group.head;
@@ -203,26 +204,6 @@ export class FinanceFixture {
             }
             for (const v of items) { ids.add(v.payerId); ids.add(v.change.actorId); }
             return json({ ...head, items: items.map(summary), actors: refs(group, ids) });
-        }
-        if (resource === 'transitions' && method === 'POST' && !key) {
-            this.requireActive(group, this.callerId);
-            if (!this.administrator) return reject(403, 'admin_required');
-            const input = object(body);
-            const target = input.newState;
-            if (target !== 'open' && target !== 'closed' && target !== 'archived') return invalid();
-            if (target === 'archived' && this.authorityUnavailable) return reject(503, 'finance_authority_unavailable');
-            const current = group.states.at(-1)!.state;
-            if (current === 'archived') return reject(409, 'finance_group_archived');
-            if (revision(input.expectedRevision) !== group.head) return reject(409, 'finance_group_revision_conflict');
-            if (target === current) return reject(409, 'finance_invalid_transition');
-            if (target === 'archived') {
-                const { values: positions } = netPositions(group, group.head, this.callerId);
-                if ([...positions.values()].some(value => value !== BigInt(0))) return reject(409, 'finance_group_unsettled');
-            }
-            if (group.head === MAX_REVISION) return reject(500, 'finance_aggregate_out_of_range');
-            this.setState(target, groupId);
-            if (this.loseNextMutationResponse) { this.loseNextMutationResponse = false; throw new Error('Simulated lost committed response'); }
-            return json(snapshot(groupId, group, group.head));
         }
         if (resource === 'settlements' && ['POST', 'PUT', 'DELETE'].includes(method) && (method === 'POST' ? key === undefined : key !== undefined)) {
             if (group.states.at(-1)?.state === 'archived') return reject(409, 'finance_group_archived');
@@ -274,6 +255,33 @@ export class FinanceFixture {
         group.head = next;
         if (this.loseNextMutationResponse) { this.loseNextMutationResponse = false; throw new Error('Simulated lost committed response'); }
         return json({ groupId, key: v.key, revision: v.revision }, method === 'POST' ? 201 : 200);
+    }
+    /**
+     * The provider's order (P5.3 D2, D7): administrator evidence, both input fields, archival's fresh
+     * authority check, then readiness, the caller's actor, the terminal state, the expected head, the
+     * transition itself and, for archival, the balances.
+     */
+    private transition(groupId: string, group: Group, body: unknown): Response {
+        if (!this.administrator) return reject(403, 'finance_administrator_required');
+        const input = object(body);
+        const target = input.newState;
+        if (target !== 'open' && target !== 'closed' && target !== 'archived') return invalid();
+        const expected = revision(input.expectedRevision);
+        if (target === 'archived' && this.authorityUnavailable) return reject(503, 'finance_authority_unavailable');
+        if (!group.ready) return reject(409, 'finance_group_not_ready');
+        this.requireActive(group, this.callerId);
+        const current = group.states.at(-1)!.state;
+        if (current === 'archived') return reject(409, 'finance_group_archived');
+        if (expected !== group.head) return reject(409, 'finance_group_revision_conflict');
+        if (target === current) return reject(409, 'finance_invalid_transition');
+        if (target === 'archived') {
+            const { values: positions } = netPositions(group, group.head, this.callerId);
+            if ([...positions.values()].some(value => value !== BigInt(0))) return reject(409, 'finance_group_unsettled');
+        }
+        if (group.head === MAX_REVISION) return reject(500, 'finance_aggregate_out_of_range');
+        this.setState(target, groupId);
+        if (this.loseNextMutationResponse) { this.loseNextMutationResponse = false; throw new Error('Simulated lost committed response'); }
+        return json(snapshot(groupId, group, group.head));
     }
     private requireActive(group: Group, actorId: string): void {
         const status = group.actors.get(actorId);

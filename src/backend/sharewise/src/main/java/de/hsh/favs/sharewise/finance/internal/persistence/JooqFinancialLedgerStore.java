@@ -16,10 +16,12 @@ import de.hsh.favs.sharewise.finance.internal.history.ExpenseChange;
 import de.hsh.favs.sharewise.finance.internal.history.ExpenseVersion;
 import de.hsh.favs.sharewise.finance.internal.history.FinancialChange;
 import de.hsh.favs.sharewise.finance.internal.history.FinancialLedgerStore;
+import de.hsh.favs.sharewise.finance.internal.history.LifecycleChange;
 import de.hsh.favs.sharewise.finance.internal.history.MonetaryChange;
 import de.hsh.favs.sharewise.finance.internal.history.SettlementChange;
 import de.hsh.favs.sharewise.finance.internal.history.SettlementVersion;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.ChangeSubject;
+import de.hsh.favs.sharewise.finance.internal.persistence.generated.enums.GroupState;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.Allocations.AllocationsPath;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.AllocationsRecord;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.ExpensesRecord;
@@ -108,7 +110,38 @@ class JooqFinancialLedgerStore implements FinancialLedgerStore {
         }
         switch (change) {
             case MonetaryChange monetary -> appendMonetary(advanced, actorId, monetary);
+            case LifecycleChange lifecycle -> appendLifecycle(advanced, actorId, lifecycle);
         }
+    }
+
+    /**
+     * The journal entry of a lifecycle transition whose state the root store already wrote at this
+     * revision; an entry never contradicts the materialized state it records.
+     */
+    private void appendLifecycle(FinancialGroup advanced, UUID actorId, LifecycleChange change) {
+        if (!change.groupId().equals(advanced.id()) || !change.revision().equals(advanced.currentRevision())
+                || advanced.state() != change.newState()) {
+            throw new IllegalArgumentException("Lifecycle change " + change + " does not match the transitioned Finance group "
+                    + advanced);
+        }
+        DSLContext db = database.dsl();
+        GroupState stored = db.select(GROUPS.STATE).from(GROUPS)
+                .where(GROUPS.ID.eq(change.groupId()).and(GROUPS.CURRENT_REVISION.eq(change.revision().value())))
+                .fetchOptional(GROUPS.STATE)
+                .orElseThrow(() -> new IllegalArgumentException("Finance group " + change.groupId()
+                        + " is not at revision " + change.revision().value()));
+        if (stored != PersistedStates.databaseState(change.newState())) {
+            throw new IllegalStateException("Finance group " + change.groupId() + " is " + stored
+                    + ", not the recorded lifecycle state " + change.newState());
+        }
+        db.insertInto(CHANGE_RECORDS)
+                .set(CHANGE_RECORDS.GROUP_ID, change.groupId())
+                .set(CHANGE_RECORDS.REVISION, change.revision().value())
+                .set(CHANGE_RECORDS.SUBJECT, ChangeSubject.group)
+                .set(CHANGE_RECORDS.KIND, PersistedStates.databaseKind(ChangeKind.UPDATE))
+                .set(CHANGE_RECORDS.ACTOR_ID, actorId)
+                .set(CHANGE_RECORDS.NEW_STATE, stored)
+                .execute();
     }
 
     private void appendMonetary(FinancialGroup advanced, UUID actorId, MonetaryChange change) {

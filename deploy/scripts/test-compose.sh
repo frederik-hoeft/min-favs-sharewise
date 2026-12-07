@@ -96,11 +96,21 @@ for service in postgres backend; do
     }
 done
 
+# Run a command in a service container without attaching stdin. With Docker Desktop in a dev
+# container, `compose exec -T` (and `exec -i`) intermittently dropped a command's stdout.
+service_exec() {
+    local service="$1" id
+    shift
+    id="$("${compose[@]}" ps -q "$service")"
+    [[ -n "$id" && "$id" != *[[:space:]]* ]] || { printf 'No running container for service %s\n' "$service" >&2; return 1; }
+    "$cli" exec "$id" "$@" </dev/null
+}
+
 # Execute HTTP through the backend container on the same edge network, avoiding
 # the host/daemon localhost mismatch in Docker-outside-of-Docker environments.
 # --connect-to preserves TLS SNI and HTTP Host while routing through Compose DNS.
-host="$("${compose[@]}" exec -T frontend sh -ec 'printf %s "$SHAREWISE_PUBLIC_HOST"')"
-http_response="$("${compose[@]}" exec -T backend curl --silent --show-error --fail \
+host="$(service_exec frontend sh -ec 'printf %s "$SHAREWISE_PUBLIC_HOST"')"
+http_response="$(service_exec backend curl --silent --show-error --fail \
     --max-time 10 --insecure --connect-to "$host:443:frontend:443" \
     "https://$host/api/system/v1/health")"
 [[ "$http_response" == *'"status":"UP"'* ]] || {
@@ -108,7 +118,7 @@ http_response="$("${compose[@]}" exec -T backend curl --silent --show-error --fa
     exit 1
 }
 for path in / /app/groups /app/groups/view /invite; do
-    route_status="$("${compose[@]}" exec -T backend curl --silent --show-error --insecure \
+    route_status="$(service_exec backend curl --silent --show-error --insecure \
         --output /dev/null --write-out '%{http_code}' --max-time 10 \
         --connect-to "$host:443:frontend:443" "https://$host$path")"
     [[ "$route_status" == 200 ]] || {
@@ -118,15 +128,15 @@ for path in / /app/groups /app/groups/view /invite; do
 done
 
 # Verify the public redirect/host trust boundary using the real Compose proxy.
-https_port="$("${compose[@]}" exec -T frontend sh -ec 'printf %s "$SHAREWISE_HTTPS_PORT"')"
-redirect_status="$("${compose[@]}" exec -T backend curl --silent --output /dev/null \
+https_port="$(service_exec frontend sh -ec 'printf %s "$SHAREWISE_HTTPS_PORT"')"
+redirect_status="$(service_exec backend curl --silent --output /dev/null \
     --write-out '%{http_code} %{redirect_url}' --max-time 10 \
     --connect-to "$host:80:frontend:80" "http://$host/example")"
 [[ "$redirect_status" == "308 https://$host:$https_port/example" ]] || {
     printf 'Unexpected HTTP redirect: %s\n' "$redirect_status" >&2
     exit 1
 }
-wrong_host_status="$("${compose[@]}" exec -T backend curl --silent --insecure \
+wrong_host_status="$(service_exec backend curl --silent --insecure \
     --output /dev/null --write-out '%{http_code}' --max-time 10 \
     --connect-to "$host:443:frontend:443" -H 'Host: forged.invalid' \
     "https://$host/")"
@@ -147,7 +157,7 @@ python3 "$deploy_dir/scripts/api-http-smoke.py" --host "$host" --port "$https_po
 # are passed through CLI arguments or printed into the CI/developer terminal.
 query() {
     local role="$1" secret="$2" sql="$3"
-    "${compose[@]}" exec -T postgres sh -ec '
+    service_exec postgres sh -ec '
         PGPASSWORD="$(cat "/run/secrets/$1")"; export PGPASSWORD
         exec psql -X -h 127.0.0.1 -U "$2" -d sharewise -v ON_ERROR_STOP=1 -Atc "$3"
     ' sh "$secret" "$role" "$sql"
@@ -156,7 +166,7 @@ app_secret='sharewise.database.app-password'
 migrator_secret='sharewise.database.migrator-password'
 
 # Flyway must have applied the schema baseline as the migrator.
-installed_by="$("${compose[@]}" exec -T postgres psql -X -U postgres -d sharewise \
+installed_by="$(service_exec postgres psql -X -U postgres -d sharewise \
     -Atc "SELECT installed_by FROM flyway.flyway_schema_history WHERE success AND version IS NOT NULL LIMIT 1")"
 [[ "$installed_by" == 'sharewise_migrator' ]] || {
     echo "Flyway did not run with the migration role (observed: $installed_by)" >&2
@@ -199,7 +209,7 @@ for attempt in $(seq 1 30); do
 done
 # Explicitly verify the same-origin API recovered after the DB restart.
 for attempt in $(seq 1 30); do
-    if "${compose[@]}" exec -T backend curl --fail --silent --max-time 5 \
+    if service_exec backend curl --fail --silent --max-time 5 \
         http://127.0.0.1:8080/api/system/v1/health >/dev/null 2>&1; then
         break
     fi

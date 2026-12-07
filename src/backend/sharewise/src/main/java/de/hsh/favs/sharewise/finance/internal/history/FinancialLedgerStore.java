@@ -48,7 +48,11 @@ public interface FinancialLedgerStore {
      *
      * <p>For an {@link ExpenseChange}, one call persists the complete version, all its shares and
      * the journal entry, or fails. For a {@link SettlementChange}, it persists the complete Settlement
-     * version and journal entry. The store also enforces the key lifecycle under the caller's root
+     * version and journal entry. For a {@link LifecycleChange}, it persists only the {@code group}
+     * journal entry; {@code advanced} must be the snapshot returned by
+     * {@link de.hsh.favs.sharewise.finance.internal.group.FinancialGroupStore#transition}, and the stored
+     * root must already be in the recorded state at that revision.
+     * For monetary changes the store also enforces the key lifecycle under the caller's root
      * lock: {@code CREATE} requires that the key has no version yet, while {@code UPDATE} and
      * {@code DELETE} require that its latest version is live and older. A violated precondition throws
      * {@code IllegalArgumentException} (mismatched snapshot or root revision) or {@code IllegalStateException} (key

@@ -133,6 +133,15 @@ describe('Finance REST contract', () => {
             await expect(api.createExpense(GROUP, equal)).resolves.toMatchObject({ revision: rev('1') });
             expect(trace).toEqual([`/api/finance/v1/groups/${GROUP}/expenses`, '/api/groups/v1/domain-principal/attestations', `/api/finance/v1/groups/${GROUP}/expenses`]);
             expect(fixture.requests).toHaveLength(1);
+
+            // P4.5 FA-07: the warm route (same method and path) takes 1 request; another route of the same
+            // group takes 2, reusing the cached group credential without a new issuance.
+            trace.length = 0;
+            await api.createExpense(GROUP, equal);
+            expect(trace).toEqual([`/api/finance/v1/groups/${GROUP}/expenses`]);
+            trace.length = 0;
+            await api.listActors(GROUP);
+            expect(trace).toEqual([`/api/finance/v1/groups/${GROUP}/actors`, `/api/finance/v1/groups/${GROUP}/actors`]);
         } finally { runtime.dispose(); }
     });
     it('rejects invalid local identities and revisions without dispatch', async () => {
@@ -419,6 +428,31 @@ describe('P5 lifecycle command contract', () => {
         expect(result).toMatchObject({ kind: code });
         const mismatched = await apiFor({ status: 500, code, title: code }, 500).transition(GROUP, { newState: 'closed', expectedRevision: rev('0') }).catch(classifyFinanceProblem);
         expect(mismatched).toMatchObject({ kind: 'unavailable' });
+    });
+    it('rejects transitions in the provider order: admission, input, archival authority, then locked state', async () => {
+        const send = async (fixture: FinanceFixture, body: unknown) => {
+            const response = await fixture.fetch(`${base}/transitions`, { method: 'POST', body: JSON.stringify(body) });
+            return [response.status, (await response.json()).code];
+        };
+        const malformed = { newState: 'archived', expectedRevision: 'not-a-revision' };
+        const archive = { newState: 'archived', expectedRevision: '0000000000000000' };
+
+        const nonAdmin = new FinanceFixture();
+        nonAdmin.administrator = false;
+        nonAdmin.setActor(ALICE, 'inactive');
+        nonAdmin.setReady(false);
+        expect(await send(nonAdmin, malformed)).toEqual([403, 'finance_administrator_required']);
+
+        const unavailable = new FinanceFixture();
+        unavailable.authorityUnavailable = true;
+        unavailable.setReady(false);
+        expect(await send(unavailable, malformed)).toEqual([400, 'validation_failed']);
+        expect(await send(unavailable, archive)).toEqual([503, 'finance_authority_unavailable']);
+        expect(await send(unavailable, { newState: 'closed', expectedRevision: '0000000000000000' })).toEqual([409, 'finance_group_not_ready']);
+
+        const inactive = new FinanceFixture();
+        inactive.setActor(ALICE, 'inactive');
+        expect(await send(inactive, { newState: 'closed', expectedRevision: '0000000000000005' })).toEqual([409, 'finance_actor_inactive']);
     });
 });
 
