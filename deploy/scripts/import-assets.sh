@@ -77,4 +77,4 @@ openssl pkey -in "$local_dir/tls/privkey.pem" -noout -passin pass: >/dev/null
         install -m 0644 /tmp/tls/fullchain.pem /assets/tls/fullchain.pem
         install -m 0600 /tmp/tls/privkey.pem /assets/tls/privkey.pem
     '
-printf 'Imported local TLS and secrets into Docker-managed volumes.\n'
+printf 'Imported TLS material and secrets into Docker-managed volumes.\n'

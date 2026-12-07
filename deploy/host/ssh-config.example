@@ -1,0 +1,34 @@
+# SSH access to the eduDScloud network: the two hops in front of the ShareWise VM.
+# Copy these entries into ~/.ssh/config and replace <hsh-user> and the key path.
+# Every student uses their own HsH user name and SSH key on both hops.
+#
+#   ssh edudscloud_lab                          browser access: opens the SOCKS proxy
+#                                               on localhost:1080 for Firefox and the
+#                                               Proxmox web interface; no shell
+#   ssh -J edudscloud_lab student@192.168.180.2 administration: a shell as student
+#                                               on the VM
+#
+# The VM itself has no entry here: always reach it with the -J command above.
+# Run the browser session on its own. Used as a jump host, edudscloud_lab only
+# relays the SSH connection and opens no forwards.
+
+Host edudscloud_hsh
+    HostName ssh.inform.hs-hannover.de
+    User <hsh-user>
+    IdentityFile ~/.ssh/<hsh-key>
+    # No DynamicForward here: edudscloud_lab owns local port 1080.
+
+Host edudscloud_lab
+    HostName 10.0.30.180
+    User <hsh-user>
+    IdentityFile ~/.ssh/<hsh-key>
+    ProxyJump edudscloud_hsh
+    # SOCKS5 proxy into the eduDScloud network.
+    DynamicForward 1080
+    # The gateway's OpenVPN server, an alternative to the SOCKS proxy.
+    LocalForward 1194 %h:1194
+    SessionType none
+    RequestTTY no
+    ExitOnForwardFailure yes
+    ServerAliveInterval 15
+    ServerAliveCountMax 3

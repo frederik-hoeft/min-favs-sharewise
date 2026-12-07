@@ -2,7 +2,8 @@
 """Disposable IAM, Group and Finance smoke through the real HTTPS Compose edge.
 
 Requires Python stdlib, OpenSSL and Docker/Compose; never prints credentials,
-cookie values, access JWTs, attestations or invitation tokens. Called by test-compose.sh after the stack is ready.
+cookie values, access JWTs, attestations or invitation tokens. Called by test-compose.sh after the stack
+is ready, and run by hand in the rehearsal (deploy/host/README.md).
 """
 
 import argparse
@@ -19,6 +20,7 @@ import uuid
 
 
 REFRESH_COOKIE = "__Host-sharewise-refresh"
+DISPOSABLE_PROJECT = re.compile(r"sharewise-p26ab-smoke[a-z0-9_-]*|sharewise-rehearsal")
 
 
 _service_containers: dict[str, str] = {}
@@ -486,10 +488,13 @@ def main() -> None:
     parser.add_argument("--issuer", required=True)
     parser.add_argument("--audience", required=True)
     args = parser.parse_args()
-    # Match test-compose.sh's reserved project and override contract before any writes.
-    if (not re.fullmatch(r"sharewise-p26ab-smoke[a-z0-9_-]*", os.environ.get("COMPOSE_PROJECT_NAME", ""))
+    # The probe creates permanent accounts and writes groups.users directly, so it runs
+    # only on test-compose.sh's reserved projects or the disposable rehearsal host's
+    # project, never on production. Compose uses this variable over any .env value.
+    if (not DISPOSABLE_PROJECT.fullmatch(os.environ.get("COMPOSE_PROJECT_NAME", ""))
             or os.environ.get("COMPOSE_FILE") != "compose.yaml"):
-        raise RuntimeError("Run the API smoke through test-compose.sh on a disposable Compose project")
+        raise RuntimeError("Run the API smoke through test-compose.sh or in the rehearsal, "
+                           "on a disposable Compose project")
     cookie_file = compose_exec("mktemp", "/tmp/sharewise-iam-cookie.XXXXXXXX").strip()
     retained_cookie_file = None
     try:
