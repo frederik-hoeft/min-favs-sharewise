@@ -79,7 +79,7 @@ Accounts: A (group admin), B (member), C (not in the group). Browser profiles se
 1. A creates a group and invites B; both open the Finance workspace. In DevTools, the first Finance request shows `401`, attestation issuance `200` and the replay `200`; the next request goes straight through.
 2. B creates an expense; A sees it and the balances.
 3. C opens the Finance URL of the group: no Finance data, no group name or existence leak.
-4. A removes B. Within about two minutes B's open tab loses access; B's mutation attempt fails even while the old attestation is still valid.
+4. A removes B. B's mutation attempt fails once the actor-removal projection has caught up (`409 finance_actor_inactive`), even while the old attestation is still valid; such an entity-level outcome keeps the workspace data (FA-04, FA-08). Credential expiry is lazy (no polling or proactive eviction): B's open tab may keep already loaded data until its next protected request. After the attestation has expired (120 s plus the 15 s verification skew), B navigates within the open tab to another Finance view without reloading: the request with the expired attestation is challenged, fresh issuance is denied, and that terminal denial clears the inaccessible data.
 5. (With P5.3) B, re-added as member, cannot close the group (`403` explained); A can close and reopen; archive works only when all balances are zero.
 6. No token, cookie or attestation appears in the UI, URLs or console output.
 

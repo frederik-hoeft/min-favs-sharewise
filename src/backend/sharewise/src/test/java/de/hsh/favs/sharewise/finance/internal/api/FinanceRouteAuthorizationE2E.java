@@ -1,35 +1,22 @@
 package de.hsh.favs.sharewise.finance.internal.api;
 
+import static de.hsh.favs.sharewise.finance.internal.api.FinanceHttpFixture.ALICE;
+import static de.hsh.favs.sharewise.finance.internal.api.FinanceHttpFixture.BOB;
+import static de.hsh.favs.sharewise.finance.internal.api.FinanceHttpFixture.withServer;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.jayway.jsonpath.JsonPath;
-import de.hsh.favs.sharewise.ShareWiseApplication;
-import de.hsh.favs.sharewise.finance.internal.actor.FinancialActor;
-import de.hsh.favs.sharewise.finance.internal.actor.MembershipState;
-import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupState;
 import de.hsh.favs.sharewise.finance.internal.persistence.FinanceTestFixture;
-import de.hsh.favs.sharewise.groups.GroupRole;
-import de.hsh.favs.sharewise.groups.internal.persistence.GroupTestFixture;
-import de.hsh.favs.sharewise.testsupport.groups.GroupAttestationTestKeys;
-import de.hsh.favs.sharewise.testsupport.identity.TestAccessTokenConfiguration;
-import de.hsh.favs.sharewise.testsupport.identity.TestAccessTokens;
-import de.hsh.favs.sharewise.testsupport.integration.IntegrationTestContext;
-import de.hsh.favs.sharewise.testsupport.postgres.PostgresTestDatabase;
-import de.hsh.favs.sharewise.testsupport.postgres.ProductionEntityScanConfiguration;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.web.server.servlet.context.ServletWebServerApplicationContext;
 import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.servlet.mvc.method.RequestMappingInfo;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
@@ -38,8 +25,10 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
  * Route inventory guard (P4.5 FA-01, D4): every Finance route of the running application, found
  * through Spring's handler mappings rather than a hand-written list, answers a caller with a valid
  * bearer but without Group membership evidence with the standard {@code 401 attestation_required}
- * challenge for the group in its path, and leaves the committed Finance state unchanged. A new
+ * challenge for the group in its path, executes no statement on the Finance schema (so it neither
+ * reads protected data nor takes a lock) and leaves the committed Finance state unchanged. A new
  * Finance route that reads or writes before admission therefore fails this test, whoever adds it.
+ * An admitted read afterwards proves that the statement log observes request threads.
  *
  * <p>The caller is a real member with an active Finance actor, so the challenge is caused only by the
  * missing evidence. Admission must precede every Finance lookup and every effect; purely syntactic
@@ -51,8 +40,6 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
 class FinanceRouteAuthorizationE2E {
 
     private static final String FINANCE_PREFIX = "/api/finance/";
-    private static final UUID ALICE = UUID.fromString("018f8706-7b6e-7acc-9061-c3e78a1be501");
-    private static final UUID BOB = UUID.fromString("018f8706-7b6e-7acc-9061-c3e78a1be502");
     /**
      * Every Finance route, each reviewed against the authorization matrix (specification D1). The
      * inventory must match exactly: a new route fails this test until it is added here, so its row
@@ -78,31 +65,23 @@ class FinanceRouteAuthorizationE2E {
 
     @Test
     void everyFinanceRouteChallengesForMembershipEvidenceBeforeAnyEffect() throws Exception {
-        try (IntegrationTestContext fixture = IntegrationTestContext.startServlet(
-                PostgresTestDatabase.ConnectionSettings.fromEnvironment(), database -> { },
-                GroupAttestationTestKeys.settings(), ShareWiseApplication.class,
-                ProductionEntityScanConfiguration.class, TestAccessTokenConfiguration.class);
-             HttpClient client = HttpClient.newHttpClient()) {
-            int port = ((ServletWebServerApplicationContext) fixture.context()).getWebServer().getPort();
-            URI base = URI.create("http://127.0.0.1:" + port);
-            GroupTestFixture.provision(fixture, ALICE, BOB);
-            UUID group = GroupTestFixture.seedGroup(fixture, "Trip", ALICE);
-            GroupTestFixture.addMember(fixture, group, BOB, GroupRole.MEMBER);
-            FinanceTestFixture.seedRoot(fixture, group, FinancialGroupState.OPEN, 0);
-            FinanceTestFixture.seedActor(fixture, new FinancialActor(group, ALICE, MembershipState.ACTIVE, 1));
-            FinanceTestFixture.seedActor(fixture, new FinancialActor(group, BOB, MembershipState.ACTIVE, 1));
-
-            Set<String> routes = financeRoutes(fixture.context().getBean("requestMappingHandlerMapping",
+        withServer(server -> {
+            UUID group = server.openGroup(ALICE, BOB);
+            Set<String> routes = financeRoutes(server.fixture().context().getBean("requestMappingHandlerMapping",
                 RequestMappingHandlerMapping.class));
             assertEquals(new TreeSet<>(KNOWN_ROUTES), routes, "Finance routes changed: review them against matrix D1");
 
-            FinanceTestFixture.CommittedState before = FinanceTestFixture.committedState(fixture);
+            FinanceTestFixture.CommittedState before = server.committed();
             for (String route : routes) {
                 String method = route.substring(0, route.indexOf(' '));
                 String path = concrete(route.substring(route.indexOf(' ') + 1), group);
-                HttpResponse<String> response = send(client, base, method, path);
+                server.statements().clear();
+                HttpResponse<String> response = server.send(method, path, BOB,
+                    Set.of("POST", "PUT", "PATCH").contains(method) ? "{}" : null, null);
+                List<String> statements = server.statements().statementsOn("finance");
                 String body = response.body();
                 assertEquals(401, response.statusCode(), () -> route + " -> " + body);
+                assertEquals(List.of(), statements, () -> route + " touched Finance before admission");
                 assertEquals("attestation_required", JsonPath.read(body, "$.code"), route);
                 assertEquals("group-membership", JsonPath.read(body, "$.authorization.requirementId"), route);
                 assertEquals(Map.of("authority", "groups", "kind", "membership", "scope", group.toString()),
@@ -112,11 +91,21 @@ class FinanceRouteAuthorizationE2E {
                 String cacheControl = response.headers().firstValue("Cache-Control").orElse("");
                 assertTrue(cacheControl.contains("no-store"), () -> route + " Cache-Control: " + cacheControl);
             }
-            assertEquals(before, FinanceTestFixture.committedState(fixture), "A challenged request had an effect");
-        }
+            assertEquals(before, server.committed(), "A challenged request had an effect");
+
+            // Positive control: the same caller, admitted, does reach Finance, so the log is active.
+            String evidence = server.acquire(BOB, group);
+            server.statements().clear();
+            HttpResponse<String> admitted = server.get("/api/finance/v1/groups/" + group + "/actors", BOB, evidence);
+            assertEquals(200, admitted.statusCode(), admitted.body());
+            assertFalse(server.statements().statementsOn("finance").isEmpty(), "The statement log observes admitted requests");
+        });
     }
 
-    /** "METHOD pattern" for every handler method below the Finance prefix; GET where a mapping allows any method. */
+    /**
+     * "METHOD pattern" for every handler method below the Finance prefix. A mapping without declared
+     * methods accepts every method, so it fails the guard instead of being inventoried as one method.
+     */
     private static Set<String> financeRoutes(RequestMappingHandlerMapping mappings) {
         Set<String> routes = new TreeSet<>();
         for (RequestMappingInfo mapping : mappings.getHandlerMethods().keySet()) {
@@ -127,9 +116,8 @@ class FinanceRouteAuthorizationE2E {
                 }
                 assertTrue(pattern.matches(".*\\{groupId(:[^}]*)?}.*"), () -> "Finance route outside a group path: "
                     + pattern + "; add it to an explicit, reviewed exemption here instead of weakening the guard");
-                if (methods.isEmpty()) {
-                    routes.add("GET " + pattern);
-                }
+                assertFalse(methods.isEmpty(), () -> "Finance route without declared HTTP methods: " + pattern
+                    + "; declare them explicitly (@GetMapping, @PostMapping, ...)");
                 methods.forEach(method -> routes.add(method.name() + " " + pattern));
             }
         }
@@ -141,17 +129,5 @@ class FinanceRouteAuthorizationE2E {
     private static String concrete(String pattern, UUID group) {
         return pattern.replaceAll("\\{groupId(:[^}]*)?}", group.toString())
             .replaceAll("\\{[^}]+}", UUID.randomUUID().toString());
-    }
-
-    private static HttpResponse<String> send(HttpClient client, URI base, String method, String path)
-            throws Exception {
-        boolean withBody = Set.of("POST", "PUT", "PATCH").contains(method);
-        HttpRequest.Builder request = HttpRequest.newBuilder(base.resolve(path)).timeout(Duration.ofSeconds(20))
-            .header("Authorization", TestAccessTokens.bearer(BOB))
-            .method(method, withBody ? HttpRequest.BodyPublishers.ofString("{}") : HttpRequest.BodyPublishers.noBody());
-        if (withBody) {
-            request.header("Content-Type", "application/json");
-        }
-        return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
     }
 }

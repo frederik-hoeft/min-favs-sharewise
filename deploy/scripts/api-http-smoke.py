@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import secrets
 import subprocess
+import sys
 import tempfile
 import time
 import uuid
@@ -22,11 +23,30 @@ REFRESH_COOKIE = "__Host-sharewise-refresh"
 
 
 _service_containers: dict[str, str] = {}
+# Upper bound for every single Docker CLI invocation, so a stalled CLI or daemon cannot hang the smoke.
+CLI_TIMEOUT = 30.0
+
+
+class CliTimeout(RuntimeError):
+    """A Docker CLI invocation exceeded its bound; whatever it started may still be running."""
+
+
+def bounded_run(argv: list[str], timeout: float, input_body: str | None = None):
+    try:
+        return subprocess.run(argv, input=input_body,
+                              stdin=None if input_body is not None else subprocess.DEVNULL,
+                              text=True, capture_output=True, check=False, timeout=max(timeout, 0.1))
+    except subprocess.TimeoutExpired:
+        # The message names no argument: argv and the body may carry secrets.
+        raise CliTimeout("Docker CLI did not answer in time") from None
 
 
 def service_container(cli: str, service: str) -> str:
     if service not in _service_containers:
-        found = subprocess.run([cli, "compose", "ps", "-q", service], text=True, capture_output=True, check=False)
+        try:
+            found = bounded_run([cli, "compose", "ps", "-q", service], CLI_TIMEOUT)
+        except CliTimeout:
+            raise RuntimeError(f"No running Compose container for {service} (Docker CLI timed out)") from None
         container = found.stdout.strip()
         if found.returncode != 0 or not re.fullmatch(r"\S+", container):
             raise RuntimeError(f"No running Compose container for {service}")
@@ -37,23 +57,26 @@ def service_container(cli: str, service: str) -> str:
 INPUT_TRANSFER_INCOMPLETE = 97
 RESULT_END = "#sharewise-exec-end"
 # Runs a command inside the service container and leaves its exit status and stdout in private
-# files: "$1.status" appears only once the command has finished. A staged body ("$1.in") must
-# have the expected byte count ("$2"); -1 means no body.
+# files. "$1.out" always exists before "$1.status", which is published atomically and only once
+# the command has finished. A staged body ("$1.in") must have the expected byte count ("$2");
+# -1 means no body. An incomplete body never reaches the command and yields status 97.
 RUN_TO_FILES = (
     'p="$1"; n="$2"; shift 2; umask 077; '
     'if [ "$n" -ge 0 ]; then '
-    '[ "$(($(wc -c < "$p.in")))" -eq "$n" ] || { rm -f "$p.in"; echo %d > "$p.status"; exit 0; }; '
-    '"$@" < "$p.in" > "$p.out" 2>/dev/null; s=$?; rm -f "$p.in"; '
+    'c=$(wc -c 2>/dev/null < "$p.in") || c=-1; '
+    'if [ "$((c))" -eq "$n" ]; then "$@" < "$p.in" > "$p.out" 2>/dev/null; s=$?; '
+    'else : > "$p.out"; s=%d; fi; rm -f "$p.in"; '
     'else "$@" < /dev/null > "$p.out" 2>/dev/null; s=$?; fi; '
     'echo "$s" > "$p.status.tmp" && mv "$p.status.tmp" "$p.status"' % INPUT_TRANSFER_INCOMPLETE
 )
-READ_RESULT = 'test -f "$1.status" || exit 3; cat "$1.status" "$1.out"; printf %%s "%s"' % RESULT_END
+# The end marker is printed only if both files were read completely.
+READ_RESULT = 'test -f "$1.status" || exit 3; cat "$1.status" "$1.out" && printf %%s "%s"' % RESULT_END
 
 
-def container_run(cli: str, container: str, *args: str, input_body: str | None = None):
-    return subprocess.run([cli, "exec", *(["-i"] if input_body is not None else []), container, *args],
-                          input=input_body, stdin=None if input_body is not None else subprocess.DEVNULL,
-                          text=True, capture_output=True, check=False)
+def container_run(cli: str, container: str, *args: str, input_body: str | None = None,
+                  timeout: float = CLI_TIMEOUT):
+    return bounded_run([cli, "exec", *(["-i"] if input_body is not None else []), container, *args],
+                       min(timeout, CLI_TIMEOUT), input_body)
 
 
 def compose_exec(*args: str, input_body: str | None = None, service: str = "backend",
@@ -63,38 +86,98 @@ def compose_exec(*args: str, input_body: str | None = None, service: str = "back
     # result therefore never travels on its own exec stream: it runs exactly once and leaves its
     # exit status and stdout in private files in the container, which a separate, idempotent
     # read collects (retried until complete) before a last exec removes them. A body is staged
-    # into such a file first. Secrets stay out of argv.
+    # into such a file first. Secrets stay out of argv. Every CLI call is bounded and the whole
+    # operation ends by its deadline; a launch whose CLI timed out is never repeated, because
+    # the command may already be running in the container.
     cli = os.environ.get("CONTAINER_CLI", "docker")
     container = service_container(cli, service)
     prefix = f"/tmp/sharewise-exec-{secrets.token_hex(12)}"
-    expected = -1
+    deadline = time.monotonic() + timeout
     try:
-        if input_body is not None:
+        output = run_and_collect(cli, container, service, prefix, deadline, args, input_body)
+    except BaseException:
+        try:
+            remove_exec_files(cli, container, prefix)  # best effort; the original failure wins
+        except BaseException:
+            pass
+        raise
+    if not remove_exec_files(cli, container, prefix):
+        raise RuntimeError(f"Compose smoke could not remove its temporary files in {service}")
+    # A CLI that timed out may leave a container-side process running that writes these files
+    # after removal; the smoke has failed in that case, and the disposable stack is discarded.
+    return output
+
+
+COLLECTION_RESERVE = 5.0
+
+
+def remaining(deadline: float) -> float:
+    return deadline - time.monotonic()
+
+
+def run_and_collect(cli: str, container: str, service: str, prefix: str, deadline: float,
+                    args: tuple[str, ...], input_body: str | None) -> str:
+    expected = -1
+    if input_body is not None:
+        try:
             stage = container_run(cli, container, "sh", "-c", 'umask 077; cat > "$1"', "sh", prefix + ".in",
-                                  input_body=input_body)
-            if stage.returncode != 0:
-                raise RuntimeError(f"Compose smoke could not stage input in {service}")
-            expected = len(input_body.encode())
-        # Neither the output nor the exit code of this exec is relied upon.
-        container_run(cli, container, "sh", "-c", RUN_TO_FILES, "sh", prefix, str(expected), *args)
-        deadline = time.monotonic() + timeout
-        while True:
-            read = container_run(cli, container, "sh", "-c", READ_RESULT, "sh", prefix)
+                                  input_body=input_body, timeout=remaining(deadline))
+        except CliTimeout:
+            raise RuntimeError(f"Compose smoke could not stage input in {service} (Docker CLI timed out)") from None
+        if stage.returncode != 0:
+            raise RuntimeError(f"Compose smoke could not stage input in {service}")
+        expected = len(input_body.encode())
+    # Launched exactly once. Neither its output nor its exit code is relied upon, and a timed-out
+    # launch is not retried: the result files decide whether the command ran. A few seconds of the
+    # deadline stay reserved for collecting the result of a launch whose CLI stalled afterwards.
+    try:
+        container_run(cli, container, "sh", "-c", RUN_TO_FILES, "sh", prefix, str(expected), *args,
+                      timeout=remaining(deadline) - COLLECTION_RESERVE)
+    except CliTimeout:
+        pass
+    while True:
+        try:
+            read = container_run(cli, container, "sh", "-c", READ_RESULT, "sh", prefix, timeout=remaining(deadline))
             if read.returncode == 0 and read.stdout.endswith(RESULT_END):
                 break
-            if time.monotonic() >= deadline:
-                raise RuntimeError(f"Compose smoke could not collect a command result in {service}")
-            time.sleep(0.5)
-        status, _, output = read.stdout[:-len(RESULT_END)].partition("\n")
-        if status == str(INPUT_TRANSFER_INCOMPLETE) and input_body is not None:
-            raise RuntimeError(f"Compose smoke input transfer to {service} was incomplete")
-        if status != "0":
-            # Do not propagate curl/HTTP debug output: it may contain secrets.
-            raise RuntimeError(f"Compose smoke command failed in {service}")
-        return output
-    finally:
-        container_run(cli, container, "rm", "-f", prefix + ".in", prefix + ".out", prefix + ".status",
-                      prefix + ".status.tmp")
+        except CliTimeout:
+            pass
+        if remaining(deadline) <= 0:
+            raise RuntimeError(f"Compose smoke could not collect a command result in {service}")
+        time.sleep(min(0.5, max(remaining(deadline), 0)))
+    status, _, output = read.stdout[:-len(RESULT_END)].partition("\n")
+    if status == str(INPUT_TRANSFER_INCOMPLETE) and input_body is not None:
+        raise RuntimeError(f"Compose smoke input transfer to {service} was incomplete")
+    if status != "0":
+        # Do not propagate curl/HTTP debug output: it may contain secrets.
+        raise RuntimeError(f"Compose smoke command failed in {service}")
+    return output
+
+
+def remove_exec_files(cli: str, container: str, prefix: str) -> bool:
+    """Removes the private files, which may hold credentials; True only if removal is confirmed."""
+    names = [prefix + suffix for suffix in (".in", ".out", ".status", ".status.tmp")]
+    try:
+        removed = container_run(cli, container, "sh", "-c", 'rm -f "$@"; for f; do [ ! -e "$f" ] || exit 1; done',
+                                "sh", *names)
+    except CliTimeout:
+        return False
+    return removed.returncode == 0
+
+
+def remove_cookie_jars(*cookie_files: str | None) -> None:
+    """Removes every credential-bearing cookie jar; a pending failure wins over a removal failure."""
+    pending = sys.exc_info()[1] is not None
+    failed = False
+    for cookie_file in cookie_files:
+        if cookie_file is None:
+            continue
+        try:
+            compose_exec("rm", "-f", cookie_file)
+        except Exception:
+            failed = True
+    if failed and not pending:
+        raise RuntimeError("Compose smoke could not remove a cookie jar")
 
 
 def edge_options(host: str, port: str) -> list[str]:
@@ -202,7 +285,7 @@ def verify_es256(jwt: str, public_pem: str, issuer: str, audience: str) -> dict:
         result = subprocess.run([
             "openssl", "dgst", "-sha256", "-verify", str(directory / "public.pem"),
             "-signature", str(directory / "signature"), str(directory / "signed"),
-        ], capture_output=True, check=False)
+        ], capture_output=True, check=False, timeout=CLI_TIMEOUT)
         if result.returncode != 0:
             raise RuntimeError("IAM JWT signature does not verify against exported public key")
     return claims
@@ -475,7 +558,7 @@ def exercise_groups(args: argparse.Namespace, origin: str, public: str, owner: s
         status, body = mutate(args.host, args.port, cookie_file, "logout", origin, {"expectedSessionId": session_id})
         require(status == 204 and body is None and refresh_cookie(cookie_file) is None, "Group invitee logout failed")
     finally:
-        compose_exec("rm", "-f", cookie_file)
+        remove_cookie_jars(cookie_file)
     print("Profile HTTPS lookup and rename, Group creation, access control, invitation, membership and departure checks passed.")
     print("Finance challenge, attestation, projection, expense, balance and lifecycle checks passed.")
 
@@ -497,8 +580,11 @@ def main() -> None:
         password = secrets.token_urlsafe(32)
         payload = {"email": email, "password": password}
         origin = f"https://{args.host}:{args.port}"
-        public = subprocess.run([str(Path(__file__).resolve().parent / "iam-keys.sh"), "export"],
-                                capture_output=True, text=True, check=True).stdout
+        try:
+            public = subprocess.run([str(Path(__file__).resolve().parent / "iam-keys.sh"), "export"],
+                                    capture_output=True, text=True, check=True, timeout=2 * CLI_TIMEOUT).stdout
+        except subprocess.TimeoutExpired:
+            raise RuntimeError("IAM public key export did not finish in time") from None
         # The export also runs through the Compose CLI; fail clearly if its output was lost.
         require("-----BEGIN PUBLIC KEY-----" in public, "IAM public key export returned no PEM public key")
         registered_user_id = None
@@ -545,9 +631,7 @@ def main() -> None:
         if refresh_cookie(cookie_file) is not None:
             raise RuntimeError("IAM refresh unexpectedly restored a cookie after logout")
     finally:
-        if retained_cookie_file is not None:
-            compose_exec("rm", "-f", retained_cookie_file)
-        compose_exec("rm", "-f", cookie_file)
+        remove_cookie_jars(retained_cookie_file, cookie_file)
     print("IAM HTTPS registration, login, refresh rotation, logout and ES256 verification passed.")
 
 

@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -385,6 +386,152 @@ class ContainerExecTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "No running Compose container for backend"):
                 smoke.compose_exec("true")
         self.assertEqual(run.call_count, 1)
+
+
+# `exec` behaves like LOSSY_DOCKER without losses, except for the stages named by $FAKE_MODE:
+# "stall-launch" hangs the launching exec before the command runs, "stall-after-launch" runs the
+# command and then hangs, "fail-cleanup" makes the removal exec fail, "stall-cleanup" hangs it.
+# Every launch is counted in $FAKE_LAUNCHES.
+FAKE_DOCKER = r"""#!/bin/sh
+if [ "$1" = compose ] && [ "$2" = ps ]; then echo container-id; exit 0; fi
+[ "$1" = exec ] || exit 1
+shift; [ "$1" = -i ] && shift; shift
+case "$3" in
+  *'p="$1"'*)
+    echo x >> "$FAKE_LAUNCHES"
+    [ "$FAKE_MODE" = stall-launch ] && exec sleep 30
+    if [ "$FAKE_MODE" = stall-after-launch ]; then "$@"; exec sleep 30; fi ;;
+  *'for f;'*)
+    [ "$FAKE_MODE" = fail-cleanup ] && exit 1
+    [ "$FAKE_MODE" = stall-cleanup ] && exec sleep 30 ;;
+esac
+exec "$@"
+"""
+
+
+class BoundedExecTests(unittest.TestCase):
+    def setUp(self):
+        smoke._service_containers.clear()
+        self.addCleanup(smoke._service_containers.clear)
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        cli = self.root / "docker"
+        cli.write_text(FAKE_DOCKER)
+        cli.chmod(0o755)
+        self.launches = self.root / "launches"
+        for patcher in (patch.dict(os.environ, {"CONTAINER_CLI": str(cli), "FAKE_LAUNCHES": str(self.launches)}),
+                        patch.object(smoke.secrets, "token_hex", return_value="bead"),
+                        patch.object(smoke, "CLI_TIMEOUT", 1.0)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def mode(self, mode):
+        patcher = patch.dict(os.environ, {"FAKE_MODE": mode})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def launch_count(self):
+        return len(self.launches.read_text().splitlines()) if self.launches.exists() else 0
+
+    def leftovers(self):
+        return sorted(Path("/tmp").glob("sharewise-exec-bead*"))
+
+    def test_a_stalled_launch_ends_by_the_deadline_without_relaunching(self):
+        self.mode("stall-launch")
+        started = time.monotonic()
+        with self.assertRaisesRegex(RuntimeError, "could not collect a command result in backend"):
+            smoke.compose_exec("echo", "hi", timeout=2.0)
+        self.assertLess(time.monotonic() - started, 8)
+        self.assertEqual(self.launch_count(), 1)
+        self.assertEqual(self.leftovers(), [])
+
+    def test_a_command_whose_launch_stalls_afterwards_is_collected_not_repeated(self):
+        self.mode("stall-after-launch")
+        self.assertEqual(smoke.compose_exec("sh", "-c", 'cat; printf "\\n201"', input_body='{"secret":"x"}',
+                                            timeout=5.0), '{"secret":"x"}\n201')
+        self.assertEqual(self.launch_count(), 1)
+        self.assertEqual(self.leftovers(), [])
+
+    def test_a_failed_cleanup_fails_an_otherwise_successful_command(self):
+        self.mode("fail-cleanup")
+        self.addCleanup(lambda: [path.unlink() for path in self.leftovers()])
+        with self.assertRaises(RuntimeError) as failure:
+            smoke.compose_exec("echo", "secret-value")
+        self.assertIn("could not remove its temporary files in backend", str(failure.exception))
+        self.assertNotIn("secret-value", str(failure.exception))
+
+    def test_a_stalled_cleanup_is_bounded_and_reported(self):
+        self.mode("stall-cleanup")
+        self.addCleanup(lambda: [path.unlink() for path in self.leftovers()])
+        started = time.monotonic()
+        with self.assertRaisesRegex(RuntimeError, "could not remove its temporary files"):
+            smoke.compose_exec("echo", "hi")
+        self.assertLess(time.monotonic() - started, 8)
+
+    def test_a_cleanup_failure_does_not_mask_the_original_failure(self):
+        self.mode("fail-cleanup")
+        self.addCleanup(lambda: [path.unlink() for path in self.leftovers()])
+        with self.assertRaisesRegex(RuntimeError, "Compose smoke command failed in backend"):
+            smoke.compose_exec("false")
+
+
+class CookieJarCleanupTests(unittest.TestCase):
+    def test_every_jar_is_attempted_and_a_failure_is_reported(self):
+        removed = []
+        def exec_(*args, **_):
+            removed.append(args[-1])
+            if args[-1] == "first":
+                raise RuntimeError("boom")
+        with patch.object(smoke, "compose_exec", side_effect=exec_):
+            with self.assertRaisesRegex(RuntimeError, "could not remove a cookie jar"):
+                smoke.remove_cookie_jars("first", None, "second")
+        self.assertEqual(removed, ["first", "second"])
+
+    def test_a_pending_failure_wins(self):
+        with patch.object(smoke, "compose_exec", side_effect=RuntimeError("cleanup")):
+            with self.assertRaisesRegex(ValueError, "original"):
+                try:
+                    raise ValueError("original")
+                finally:
+                    smoke.remove_cookie_jars("jar")
+
+
+class ResultFileTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.prefix = str(Path(directory.name) / "p")
+
+    def read(self):
+        return subprocess.run(["sh", "-c", smoke.READ_RESULT, "sh", self.prefix], text=True, capture_output=True)
+
+    def test_legitimately_empty_stdout_is_complete(self):
+        subprocess.run(["sh", "-c", smoke.RUN_TO_FILES, "sh", self.prefix, "-1", "true"], check=True)
+        read = self.read()
+        self.assertEqual(read.returncode, 0)
+        self.assertEqual(read.stdout, "0\n" + smoke.RESULT_END)
+
+    def test_missing_output_with_a_success_status_is_incomplete(self):
+        Path(self.prefix + ".status").write_text("0\n")
+        read = self.read()
+        self.assertNotEqual(read.returncode, 0)
+        self.assertFalse(read.stdout.endswith(smoke.RESULT_END))
+
+    def test_missing_staged_input_publishes_a_complete_result(self):
+        subprocess.run(["sh", "-c", smoke.RUN_TO_FILES, "sh", self.prefix, "4", "touch", self.prefix + ".ran"],
+                       check=True)
+        self.assertFalse(Path(self.prefix + ".ran").exists())
+        self.assertEqual(self.read().stdout, "%d\n%s" % (smoke.INPUT_TRANSFER_INCOMPLETE, smoke.RESULT_END))
+
+    def test_incomplete_staged_input_publishes_a_complete_result(self):
+        Path(self.prefix + ".in").write_text("bod")
+        subprocess.run(["sh", "-c", smoke.RUN_TO_FILES, "sh", self.prefix, "4", "touch", self.prefix + ".ran"],
+                       check=True)
+        self.assertFalse(Path(self.prefix + ".ran").exists(), "the command must not run on an incomplete body")
+        self.assertFalse(Path(self.prefix + ".in").exists())
+        self.assertEqual(self.read().stdout, "%d\n%s" % (smoke.INPUT_TRANSFER_INCOMPLETE, smoke.RESULT_END))
+
 
 if __name__ == "__main__":
     unittest.main()
