@@ -429,6 +429,31 @@ describe('P5 lifecycle command contract', () => {
         const mismatched = await apiFor({ status: 500, code, title: code }, 500).transition(GROUP, { newState: 'closed', expectedRevision: rev('0') }).catch(classifyFinanceProblem);
         expect(mismatched).toMatchObject({ kind: 'unavailable' });
     });
+    it('rejects transitions in the provider order: admission, input, archival authority, then locked state', async () => {
+        const send = async (fixture: FinanceFixture, body: unknown) => {
+            const response = await fixture.fetch(`${base}/transitions`, { method: 'POST', body: JSON.stringify(body) });
+            return [response.status, (await response.json()).code];
+        };
+        const malformed = { newState: 'archived', expectedRevision: 'not-a-revision' };
+        const archive = { newState: 'archived', expectedRevision: '0000000000000000' };
+
+        const nonAdmin = new FinanceFixture();
+        nonAdmin.administrator = false;
+        nonAdmin.setActor(ALICE, 'inactive');
+        nonAdmin.setReady(false);
+        expect(await send(nonAdmin, malformed)).toEqual([403, 'finance_administrator_required']);
+
+        const unavailable = new FinanceFixture();
+        unavailable.authorityUnavailable = true;
+        unavailable.setReady(false);
+        expect(await send(unavailable, malformed)).toEqual([400, 'validation_failed']);
+        expect(await send(unavailable, archive)).toEqual([503, 'finance_authority_unavailable']);
+        expect(await send(unavailable, { newState: 'closed', expectedRevision: '0000000000000000' })).toEqual([409, 'finance_group_not_ready']);
+
+        const inactive = new FinanceFixture();
+        inactive.setActor(ALICE, 'inactive');
+        expect(await send(inactive, { newState: 'closed', expectedRevision: '0000000000000005' })).toEqual([409, 'finance_actor_inactive']);
+    });
 });
 
 describe('P5.4 Settlement commands and projection', () => {

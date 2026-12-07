@@ -36,6 +36,7 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
@@ -49,7 +50,9 @@ import org.junit.jupiter.api.Test;
  * committed before they acquired it (EXM-T15 to T17). Each operation is an independent production
  * dispatch on its own connection. A fixture transaction on a further connection holds the root
  * lock; operations are queued behind it one at a time, each only after PostgreSQL reports it
- * waiting, and PostgreSQL grants the lock in queue order. Holders are declared after their
+ * waiting. The first two waiters are served in queue order; from the third waiter on, waiters may
+ * overtake one another once an earlier waiter has updated the root, so such tests do not assert
+ * which waiter received which revision. Holders are declared after their
  * executors, so they are released before workers are joined, including on assertion failure.
  */
 @Tag("e2e")
@@ -127,11 +130,17 @@ class ExpenseConcurrencyE2E extends E2ETestBase {
                     () -> remove(fixture, group, second, SEEDED + 1),
                     () -> create(fixture, group, equal(20, List.of(group.payer)))));
 
-            assertEquals(new CommittedMutation(group.id, first, new FinancialRevision(SEEDED + 2)),
-                    success(results.get(0)));
-            assertEquals(new CommittedMutation(group.id, second, new FinancialRevision(SEEDED + 3)),
-                    success(results.get(1)));
-            assertEquals(new FinancialRevision(SEEDED + 4), success(results.get(2)).revision());
+            // Independent changes do not conflict, so all three commit. PostgreSQL does not promise the
+            // queued order for granting a released row lock, so which change receives which of the
+            // three consecutive revisions is not asserted.
+            CommittedMutation corrected = success(results.get(0));
+            CommittedMutation removed = success(results.get(1));
+            CommittedMutation created = success(results.get(2));
+            assertEquals(List.of(group.id, group.id, group.id), List.of(corrected.groupId(), removed.groupId(),
+                    created.groupId()));
+            assertEquals(List.of(first, second), List.of(corrected.key(), removed.key()));
+            assertEquals(Set.of(SEEDED + 2, SEEDED + 3, SEEDED + 4), Set.of(corrected.revision().value(),
+                    removed.revision().value(), created.revision().value()));
             assertEquals(List.of(SEEDED, SEEDED + 1, SEEDED + 2, SEEDED + 3, SEEDED + 4), group.journalRevisions());
             assertEquals(SEEDED + 4, group.head());
         });

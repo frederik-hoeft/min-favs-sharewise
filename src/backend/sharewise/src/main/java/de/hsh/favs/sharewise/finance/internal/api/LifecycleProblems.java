@@ -22,6 +22,8 @@ final class LifecycleProblems {
         return switch (failure) {
             case LifecycleFailure.NotAdmitted(GroupAuthorizationFailure cause) -> FinanceProblems.notAdmitted(cause);
             case LifecycleFailure.InvalidInput(ValidationErrors errors) -> throw RequestValidationException.from(errors);
+            case LifecycleFailure.AdministratorRevoked() -> FinanceProblems.administratorRequired();
+            case LifecycleFailure.AuthorityUnavailable() -> FinanceProblems.authorityUnavailable();
             case LifecycleFailure.GroupNotReady() -> FinanceProblems.groupNotReady();
             case LifecycleFailure.ActorNotReady() -> FinanceProblems.actorNotReady();
             case LifecycleFailure.ActorInactive() -> FinanceProblems.actorInactive();
@@ -32,6 +34,9 @@ final class LifecycleProblems {
             case LifecycleFailure.GroupRevisionConflict() -> ApiProblems.response(HttpStatus.CONFLICT,
                 "finance_group_revision_conflict", "Group Revision Conflict",
                 "The finances of this group have changed since you last reviewed them.");
+            case LifecycleFailure.GroupUnsettled() -> ApiProblems.response(HttpStatus.CONFLICT,
+                "finance_group_unsettled", "Group Unsettled",
+                "The finances of this group cannot be archived while balances remain unsettled.");
         };
     }
 }

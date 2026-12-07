@@ -50,12 +50,16 @@ flowchart LR
 
 **Scope:** D7; after P5.2.
 
-- [ ] `verifyCurrent` before the segment with caller/group/role checks; balance guard under the lock; tests for denial, outage, mismatch, unsettled including inactive actors, races and terminal read-only behavior.
+- [ ] `LifecyclePolicy` allows archival from open and closed; `LifecycleFailure` gains `AdministratorRevoked`, `AuthorityUnavailable`, `GroupUnsettled`.
+- [ ] `verifyCurrent` after input validation and before the segment, with caller/group/role checks; balance guard under the lock at the locked head with coordinate check.
+- [ ] `FinanceProblems.authorityUnavailable` (`503`), `LifecycleProblems` mappings and `LifecycleProblemsTests`.
+- [ ] Unit tests LC-14 to LC-18; HTTP E2E LC-14 to LC-16, LC-19, LC-20.
+- [ ] Persistence, security and status documentation; independent review; manual check with the P5.4b UI.
 
 ## Risks
 
 | Risk | Mitigation |
 | --- | --- |
 | Parallel edits to `FinancialChange` and the ledger adapter (P5.1b follow-ups) | Small, additive change; coordinate merge order with Frederik. |
-| P5.2 late for the presentation | P5.3a is independent; archive stays `InvalidTransition` until P5.3b. |
+| Fresh Group check adds a Group segment to every archival | Only archival pays it; close and reopen stay attestation-only (D1). |
 | Frontend contract drift | D6 checked against the implemented P5.4b client and fixture; the fixture's admin code is aligned; LC-11 checks it manually. |

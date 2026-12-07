@@ -9,18 +9,18 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
-/** The allowed lifecycle transitions of P5.3a (specification D3, LC-01). */
+/** The allowed lifecycle transitions (specification D3, LC-01; archival P5.3b). */
 class LifecyclePolicyTests {
 
     @Test
-    void closeAndReopenAreTheOnlyAvailableTransitions() {
+    void closeReopenAndArchivalAreTheAvailableTransitions() {
         assertEquals(Optional.empty(), LifecyclePolicy.check(FinancialGroupState.OPEN, FinancialGroupState.CLOSED));
         assertEquals(Optional.empty(), LifecyclePolicy.check(FinancialGroupState.CLOSED, FinancialGroupState.OPEN));
         for (FinancialGroupState state : new FinancialGroupState[] {FinancialGroupState.OPEN, FinancialGroupState.CLOSED}) {
             assertEquals(Optional.of(new LifecycleFailure.InvalidTransition()), LifecyclePolicy.check(state, state),
                 "A no-op is not a transition");
-            assertEquals(Optional.of(new LifecycleFailure.InvalidTransition()),
-                LifecyclePolicy.check(state, FinancialGroupState.ARCHIVED), "Archival arrives with P5.3b");
+            assertEquals(Optional.empty(), LifecyclePolicy.check(state, FinancialGroupState.ARCHIVED),
+                "Archival is available from open and closed; its other conditions belong to the operation");
         }
     }
 
