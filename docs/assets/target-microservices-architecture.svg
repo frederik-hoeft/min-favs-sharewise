@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="820" viewBox="0 0 1200 820" role="img" aria-labelledby="title desc">
+  <title id="title">ShareWise target microservices architecture</title>
+  <desc id="desc">The browser reaches IAM, Groups and Finance through the public API gateway. Groups calls IAM privately for authority verification. IAM publishes registration facts to RabbitMQ, which delivers them to Groups. Groups publishes group and membership facts to RabbitMQ, which delivers Finance events to a stateless messaging gateway. Both public requests and private event REST requests use one Finance routing gateway. Each Finance shard owns its own database.</desc>
+  <defs>
+    <marker id="arrow-neutral" markerWidth="10" markerHeight="10" refX="8" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L8 4 L0 8 Z" fill="#475569"/></marker>
+    <marker id="arrow-iam" markerWidth="10" markerHeight="10" refX="8" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L8 4 L0 8 Z" fill="#2563eb"/></marker>
+    <marker id="arrow-groups" markerWidth="10" markerHeight="10" refX="8" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L8 4 L0 8 Z" fill="#0f766e"/></marker>
+    <marker id="arrow-finance" markerWidth="10" markerHeight="10" refX="8" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L8 4 L0 8 Z" fill="#7e22ce"/></marker>
+    <marker id="arrow-msg" markerWidth="10" markerHeight="10" refX="8" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L8 4 L0 8 Z" fill="#b45309"/></marker>
+  </defs>
+  <style>
+    text { font-family: system-ui, -apple-system, "Segoe UI", Arial, sans-serif; fill: #172033; }
+    .name { font-size: 21px; font-weight: 650; }
+    .sub { font-size: 16px; fill: #475569; }
+    .edge { font-size: 15px; fill: #475569; }
+    .event { font-size: 15px; fill: #92400e; }
+    .legend { font-size: 15px; fill: #475569; }
+    .db { font-size: 17px; font-weight: 550; }
+  </style>
+  <rect x="0" y="0" width="1200" height="820" rx="12" fill="#ffffff"/>
+  <path d="M600 76 V106" fill="none" stroke="#475569" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow-neutral)"/>
+  <text x="615" y="96" class="edge" text-anchor="start">HTTPS</text>
+  <path d="M165 166 V208" fill="none" stroke="#475569" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow-neutral)"/>
+  <path d="M535 166 V208" fill="none" stroke="#475569" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow-neutral)"/>
+  <path d="M975 166 V208" fill="none" stroke="#475569" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow-neutral)"/>
+  <text x="177" y="192" class="edge" text-anchor="start">REST</text>
+  <text x="547" y="192" class="edge" text-anchor="start">REST</text>
+  <text x="987" y="192" class="edge" text-anchor="start">REST</text>
+  <path d="M410 250 H280" fill="none" stroke="#475569" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow-neutral)"/>
+  <text x="345" y="239" class="edge" text-anchor="middle">Private authority</text>
+  <text x="345" y="274" class="edge" text-anchor="middle">REST</text>
+  <path d="M165 292 V337" fill="none" stroke="#2563eb" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow-iam)"/>
+  <path d="M535 292 V337" fill="none" stroke="#0f766e" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow-groups)"/>
+  <path d="M65 292 V480" fill="none" stroke="#b45309" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="7 6" marker-end="url(#arrow-msg)"/>
+  <text x="79" y="425" class="event" text-anchor="start">Registration facts</text>
+  <path d="M425 480 V292" fill="none" stroke="#b45309" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="7 6" marker-end="url(#arrow-msg)"/>
+  <text x="438" y="421" class="event" text-anchor="start">Registration</text>
+  <text x="438" y="439" class="event" text-anchor="start">facts</text>
+  <path d="M660 265 H700 V480" fill="none" stroke="#b45309" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="7 6" marker-end="url(#arrow-msg)"/>
+  <text x="687" y="439" class="event" text-anchor="end">Group &amp; membership</text>
+  <text x="687" y="457" class="event" text-anchor="end">facts</text>
+  <path d="M730 510 H810" fill="none" stroke="#b45309" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="7 6" marker-end="url(#arrow-msg)"/>
+  <text x="770" y="485" class="event" text-anchor="middle">Finance</text>
+  <text x="770" y="502" class="event" text-anchor="middle">events</text>
+  <path d="M975 473 V292" fill="none" stroke="#475569" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow-neutral)"/>
+  <text x="990" y="376" class="edge" text-anchor="start">Private event REST</text>
+  <path d="M1140 250 H1175 V595 H200" fill="none" stroke="#7e22ce" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M200 595 V622" fill="none" stroke="#7e22ce" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow-finance)"/>
+  <path d="M600 595 V622" fill="none" stroke="#7e22ce" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow-finance)"/>
+  <path d="M1000 595 V622" fill="none" stroke="#7e22ce" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow-finance)"/>
+  <text x="600" y="584" class="edge" text-anchor="middle">REST · route by group ID</text>
+  <path d="M200 684 V713" fill="none" stroke="#7e22ce" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow-finance)"/>
+  <path d="M600 684 V713" fill="none" stroke="#7e22ce" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow-finance)"/>
+  <path d="M1000 684 V713" fill="none" stroke="#7e22ce" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow-finance)"/>
+  <rect x="425" y="18" width="350" height="58" rx="9" fill="#f8fafc" stroke="#475569" stroke-width="2"/>
+  <text x="600.0" y="54.0" class="name" text-anchor="middle">Browser / Next.js</text>
+  <rect x="50" y="106" width="1090" height="60" rx="9" fill="#f8fafc" stroke="#475569" stroke-width="2"/>
+  <text x="595.0" y="143.0" class="name" text-anchor="middle">Nginx · Public API Gateway</text>
+  <rect x="50" y="208" width="230" height="84" rx="9" fill="#eff6ff" stroke="#2563eb" stroke-width="2"/>
+  <text x="165.0" y="245.0" class="name" text-anchor="middle">IAM Service</text>
+  <text x="165.0" y="268.0" class="sub" text-anchor="middle">Identity authority · outbox</text>
+  <rect x="410" y="208" width="250" height="84" rx="9" fill="#ecfdf5" stroke="#0f766e" stroke-width="2"/>
+  <text x="535.0" y="245.0" class="name" text-anchor="middle">Group Service</text>
+  <text x="535.0" y="268.0" class="sub" text-anchor="middle">Membership authority · outbox</text>
+  <rect x="810" y="208" width="330" height="84" rx="9" fill="#faf5ff" stroke="#7e22ce" stroke-width="2"/>
+  <text x="975.0" y="245.0" class="name" text-anchor="middle">Finance Routing Gateway</text>
+  <text x="975.0" y="268.0" class="sub" text-anchor="middle">UUID suffix routing</text>
+  <path d="M92 346 A73.0 9 0 0 1 238 346 V387 A73.0 9 0 0 1 92 387 Z" fill="#eff6ff" stroke="#2563eb" stroke-width="1.8"/>
+  <path d="M92 346 A73.0 9 0 0 0 238 346" fill="none" stroke="#2563eb" stroke-width="1.8"/>
+  <text x="165.0" y="374.5" class="db" text-anchor="middle">IAM database</text>
+  <path d="M454 346 A81.0 9 0 0 1 616 346 V387 A81.0 9 0 0 1 454 387 Z" fill="#ecfdf5" stroke="#0f766e" stroke-width="1.8"/>
+  <path d="M454 346 A81.0 9 0 0 0 616 346" fill="none" stroke="#0f766e" stroke-width="1.8"/>
+  <text x="535.0" y="374.5" class="db" text-anchor="middle">Groups database</text>
+  <rect x="50" y="480" width="680" height="65" rx="9" fill="#fff7ed" stroke="#b45309" stroke-width="2"/>
+  <text x="390.0" y="507.5" class="name" text-anchor="middle">RabbitMQ</text>
+  <text x="390.0" y="530.5" class="sub" text-anchor="middle">IAM and Groups integration events</text>
+  <rect x="810" y="473" width="330" height="80" rx="9" fill="#fff7ed" stroke="#b45309" stroke-width="2"/>
+  <text x="975.0" y="508.0" class="name" text-anchor="middle">Finance Messaging Gateway</text>
+  <text x="975.0" y="531.0" class="sub" text-anchor="middle">AMQP → HTTP · retry / resilience</text>
+  <rect x="50" y="622" width="300" height="62" rx="9" fill="#faf5ff" stroke="#7e22ce" stroke-width="2"/>
+  <text x="200.0" y="648.0" class="name" text-anchor="middle">Finance shard 0</text>
+  <text x="200.0" y="671.0" class="sub" text-anchor="middle">Same application image</text>
+  <path d="M85 722 A115.0 9 0 0 1 315 722 V761 A115.0 9 0 0 1 85 761 Z" fill="#faf5ff" stroke="#7e22ce" stroke-width="1.8"/>
+  <path d="M85 722 A115.0 9 0 0 0 315 722" fill="none" stroke="#7e22ce" stroke-width="1.8"/>
+  <text x="200.0" y="749.5" class="db" text-anchor="middle">Owned PostgreSQL</text>
+  <rect x="450" y="622" width="300" height="62" rx="9" fill="#faf5ff" stroke="#7e22ce" stroke-width="2"/>
+  <text x="600.0" y="648.0" class="name" text-anchor="middle">Finance shard 1</text>
+  <text x="600.0" y="671.0" class="sub" text-anchor="middle">Same application image</text>
+  <path d="M485 722 A115.0 9 0 0 1 715 722 V761 A115.0 9 0 0 1 485 761 Z" fill="#faf5ff" stroke="#7e22ce" stroke-width="1.8"/>
+  <path d="M485 722 A115.0 9 0 0 0 715 722" fill="none" stroke="#7e22ce" stroke-width="1.8"/>
+  <text x="600.0" y="749.5" class="db" text-anchor="middle">Owned PostgreSQL</text>
+  <rect x="850" y="622" width="300" height="62" rx="9" fill="#faf5ff" stroke="#7e22ce" stroke-width="2"/>
+  <text x="1000.0" y="648.0" class="name" text-anchor="middle">Finance shard N</text>
+  <text x="1000.0" y="671.0" class="sub" text-anchor="middle">Same application image</text>
+  <path d="M885 722 A115.0 9 0 0 1 1115 722 V761 A115.0 9 0 0 1 885 761 Z" fill="#faf5ff" stroke="#7e22ce" stroke-width="1.8"/>
+  <path d="M885 722 A115.0 9 0 0 0 1115 722" fill="none" stroke="#7e22ce" stroke-width="1.8"/>
+  <text x="1000.0" y="749.5" class="db" text-anchor="middle">Owned PostgreSQL</text>
+  <path d="M50 797 H94" fill="none" stroke="#475569" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow-neutral)"/>
+  <text x="106" y="802" class="legend" text-anchor="start">Synchronous call / data access</text>
+  <path d="M405 797 H449" fill="none" stroke="#b45309" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="7 6" marker-end="url(#arrow-msg)"/>
+  <text x="461" y="802" class="legend" text-anchor="start">Asynchronous event delivery</text>
+  <text x="1150" y="802" class="legend" text-anchor="end">Each shard owns complete financial groups.</text>
+</svg>

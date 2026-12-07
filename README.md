@@ -10,7 +10,8 @@ The repository is an **early implementation baseline**, not a finished product. 
 | --- | --- |
 | `src/backend/sharewise/` | Java 25 / Spring Boot 4.2 Maven starter |
 | `src/frontend/` | Next.js 16.4 / React 19 / TypeScript frontend |
-| `docs/stack/overview.md` | **Start here:** technical architecture, technology map and links to detailed stack decisions |
+| `docs/architecture-overview.md` | **Start here:** architectural principles, current modular monolith and target microservices architecture |
+| `docs/stack/overview.md` | Technical architecture, technology map and links to detailed stack decisions |
 | `docs/data-model-design.md` | Domain ownership, financial invariants, and historical revision semantics |
 | `docs/architecture.md` | Component-level hexagonal/modulith architecture and service conventions |
 | `docs/architecture/distributed-authorization.md` | Primary/domain trust, claim admission, authorization challenges and frontend caches |
@@ -58,4 +59,4 @@ For setup and application builds, consult the [development guide](docs/developme
 
 ShareWise is a modular monolith designed around five bounded contexts: **User & Identity**, **Group**, **Financial**, **File**, and **Notification Management**. The design anticipates independently deployed services, with published module APIs, durable integration events, and independent data ownership. Finance owns a group-scoped root-locking boundary and an immutable revision ledger shared by Expenses and Settlements.
 
-Start with the [technical stack overview](docs/stack/overview.md) to see where the technologies fit. Read [architecture](docs/architecture.md) and [domain model](docs/data-model-design.md) before implementing business features. Coding agents should also read [AGENTS.md](AGENTS.md); its associated [engineering-quality skill](.agents/skills/engineering-quality/SKILL.md) provides reusable architectural and engineering-quality guidance.
+Start with the [architecture overview](docs/architecture-overview.md) for the current system and target microservices architecture. The [technical stack overview](docs/stack/overview.md) explains where the technologies fit. Read [architecture](docs/architecture.md) and [domain model](docs/data-model-design.md) before implementing business features. Coding agents should also read [AGENTS.md](AGENTS.md); its associated [engineering-quality skill](.agents/skills/engineering-quality/SKILL.md) provides reusable architectural and engineering-quality guidance.
