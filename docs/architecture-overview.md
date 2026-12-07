@@ -101,25 +101,7 @@ Database per Service establishes independent persistence ownership and access co
 
 Nginx provides the public API Gateway, retaining a same-origin REST interface for the frontend and routing requests to their respective services. Business logic and authorization remain at the resource-owning service, following the principle of Smart Endpoints and Dumb Pipes.
 
-```mermaid
-flowchart TB
-    Client[Browser / Next.js] -->|HTTPS| Edge[Public API Gateway]
-    Edge -->|REST| IAM[IAM Service]
-    Edge -->|REST| Groups[Group Service]
-    Edge -->|REST| Router[Finance Routing Gateway]
-    Groups -->|Private authority REST| IAM
-    IAM --> ID[(IAM database)]
-    Groups --> GD[(Groups database)]
-    IAM -->|Registration facts| Broker[RabbitMQ]
-    Broker -->|Registration facts| Groups
-    Groups -->|Group and membership facts| Broker
-    Broker -->|Finance integration events| MG[Finance Messaging Gateway]
-    MG -->|Private event REST| Router
-    Router --> F0[Finance shard 0]
-    Router --> FN[Finance shard N]
-    F0 --> D0[(Shard 0 database)]
-    FN --> DN[(Shard N database)]
-```
+![Target microservices architecture: public and private REST ingress, event delivery and shard-owned databases](assets/target-microservices-architecture.svg)
 
 The gateways and broker are technical integration components, not additional business bounded contexts. Their responsibilities are transport, routing and reliable delivery; the business services remain the authorities for their data and operations.
 
