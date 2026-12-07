@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Disposable IAM and Group lifecycle smoke through the real HTTPS Compose edge.
+"""Disposable IAM, Group and Finance smoke through the real HTTPS Compose edge.
 
 Requires Python stdlib, OpenSSL and Docker/Compose; never prints credentials,
-cookie values, access JWTs or invitation tokens. Called by test-compose.sh after the stack is ready.
+cookie values, access JWTs, attestations or invitation tokens. Called by test-compose.sh after the stack is ready.
 """
 
 import argparse
@@ -21,16 +21,80 @@ import uuid
 REFRESH_COOKIE = "__Host-sharewise-refresh"
 
 
-def compose_exec(*args: str, input_body: str | None = None, service: str = "backend") -> str:
+_service_containers: dict[str, str] = {}
+
+
+def service_container(cli: str, service: str) -> str:
+    if service not in _service_containers:
+        found = subprocess.run([cli, "compose", "ps", "-q", service], text=True, capture_output=True, check=False)
+        container = found.stdout.strip()
+        if found.returncode != 0 or not re.fullmatch(r"\S+", container):
+            raise RuntimeError(f"No running Compose container for {service}")
+        _service_containers[service] = container
+    return _service_containers[service]
+
+
+INPUT_TRANSFER_INCOMPLETE = 97
+RESULT_END = "#sharewise-exec-end"
+# Runs a command inside the service container and leaves its exit status and stdout in private
+# files: "$1.status" appears only once the command has finished. A staged body ("$1.in") must
+# have the expected byte count ("$2"); -1 means no body.
+RUN_TO_FILES = (
+    'p="$1"; n="$2"; shift 2; umask 077; '
+    'if [ "$n" -ge 0 ]; then '
+    '[ "$(($(wc -c < "$p.in")))" -eq "$n" ] || { rm -f "$p.in"; echo %d > "$p.status"; exit 0; }; '
+    '"$@" < "$p.in" > "$p.out" 2>/dev/null; s=$?; rm -f "$p.in"; '
+    'else "$@" < /dev/null > "$p.out" 2>/dev/null; s=$?; fi; '
+    'echo "$s" > "$p.status.tmp" && mv "$p.status.tmp" "$p.status"' % INPUT_TRANSFER_INCOMPLETE
+)
+READ_RESULT = 'test -f "$1.status" || exit 3; cat "$1.status" "$1.out"; printf %%s "%s"' % RESULT_END
+
+
+def container_run(cli: str, container: str, *args: str, input_body: str | None = None):
+    return subprocess.run([cli, "exec", *(["-i"] if input_body is not None else []), container, *args],
+                          input=input_body, stdin=None if input_body is not None else subprocess.DEVNULL,
+                          text=True, capture_output=True, check=False)
+
+
+def compose_exec(*args: str, input_body: str | None = None, service: str = "backend",
+                 timeout: float = 45.0) -> str:
+    # With Docker Desktop in a dev container, `compose exec -T` and `exec` intermittently returned
+    # an empty stdout, reliably so for slower commands such as a registration. The command's
+    # result therefore never travels on its own exec stream: it runs exactly once and leaves its
+    # exit status and stdout in private files in the container, which a separate, idempotent
+    # read collects (retried until complete) before a last exec removes them. A body is staged
+    # into such a file first. Secrets stay out of argv.
     cli = os.environ.get("CONTAINER_CLI", "docker")
-    result = subprocess.run(
-        [cli, "compose", "exec", "-T", service, *args],
-        input=input_body, text=True, capture_output=True, check=False,
-    )
-    if result.returncode != 0:
-        # Do not propagate curl/HTTP debug output: it may contain secrets.
-        raise RuntimeError(f"Compose smoke command failed in {service}")
-    return result.stdout
+    container = service_container(cli, service)
+    prefix = f"/tmp/sharewise-exec-{secrets.token_hex(12)}"
+    expected = -1
+    try:
+        if input_body is not None:
+            stage = container_run(cli, container, "sh", "-c", 'umask 077; cat > "$1"', "sh", prefix + ".in",
+                                  input_body=input_body)
+            if stage.returncode != 0:
+                raise RuntimeError(f"Compose smoke could not stage input in {service}")
+            expected = len(input_body.encode())
+        # Neither the output nor the exit code of this exec is relied upon.
+        container_run(cli, container, "sh", "-c", RUN_TO_FILES, "sh", prefix, str(expected), *args)
+        deadline = time.monotonic() + timeout
+        while True:
+            read = container_run(cli, container, "sh", "-c", READ_RESULT, "sh", prefix)
+            if read.returncode == 0 and read.stdout.endswith(RESULT_END):
+                break
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"Compose smoke could not collect a command result in {service}")
+            time.sleep(0.5)
+        status, _, output = read.stdout[:-len(RESULT_END)].partition("\n")
+        if status == str(INPUT_TRANSFER_INCOMPLETE) and input_body is not None:
+            raise RuntimeError(f"Compose smoke input transfer to {service} was incomplete")
+        if status != "0":
+            # Do not propagate curl/HTTP debug output: it may contain secrets.
+            raise RuntimeError(f"Compose smoke command failed in {service}")
+        return output
+    finally:
+        container_run(cli, container, "rm", "-f", prefix + ".in", prefix + ".out", prefix + ".status",
+                      prefix + ".status.tmp")
 
 
 def edge_options(host: str, port: str) -> list[str]:
@@ -175,9 +239,11 @@ def require(condition: bool, message: str) -> None:
 
 
 def api_request(host: str, port: str, bearer: str | None, method: str, path: str,
-                payload: dict | None = None) -> tuple[int, dict | None]:
-    # curl config on stdin keeps credentials and invitation bodies out of process argv.
+                payload: dict | None = None, attestation: str | None = None) -> tuple[int, dict | None]:
+    # curl config on stdin keeps credentials, attestations and invitation bodies out of process argv.
     config = "" if bearer is None else f"header = {json.dumps('Authorization: Bearer ' + bearer)}\n"
+    if attestation is not None:
+        config += f"header = {json.dumps('ShareWise-Attestation: ' + attestation)}\n"
     if payload is not None:
         config += 'header = "Content-Type: application/json"\n'
         config += f"data-binary = {json.dumps(json.dumps(payload))}\n"
@@ -278,6 +344,94 @@ def group_lifecycle(host: str, port: str, owner: str, owner_id: str,
             "Group departure did not preserve the remaining administrator")
 
 
+def finance_lifecycle(host: str, port: str, owner: str, owner_id: str,
+                      guest: str, guest_id: str) -> None:
+    """P4.5 FA-09: the Finance authorization flow through the real edge, Group issuer and projection."""
+    def call(bearer, method, path, *, payload=None, attestation=None):
+        return api_request(host, port, bearer, method, path, payload, attestation)
+
+    def expect(bearer, method, path, status, *, payload=None, attestation=None, code=None):
+        actual, body = call(bearer, method, path, payload=payload, attestation=attestation)
+        require(actual == status, f"Finance smoke {method} {path}: expected HTTP {status}, got {actual}")
+        if code is not None:
+            actual_code = body.get("code") if body is not None else None
+            require(actual_code == code, f"Finance smoke {method} {path}: expected {code}, got {actual_code}")
+        require(body is not None, f"Finance smoke {method} {path}: missing response body")
+        return body
+
+    def attest(bearer, group_id):
+        issued = expect(bearer, "POST", "/groups/v1/domain-principal/attestations", 200,
+                        payload={"kind": "membership", "scope": group_id})
+        attestation = issued.get("attestation")
+        require(isinstance(attestation, str) and attestation.count(".") == 2, "Attestation issuance returned no JWT")
+        return attestation
+
+    def eventually(description, probe, timeout=60.0):
+        # Group facts reach Finance through the asynchronous membership projection.
+        deadline = time.monotonic() + timeout
+        while True:
+            result, observed = probe()
+            if result is not None:
+                return result
+            require(time.monotonic() < deadline,
+                    f"Finance smoke: timed out waiting for {description}; last observed {observed}")
+            time.sleep(1)
+
+    created = expect(owner, "POST", "/groups/v1/groups", 201, payload={"name": "Compose finance smoke"})
+    group_id = canonical_uuid(created.get("id"), "group ID")
+    issued = expect(owner, "POST", f"/groups/v1/groups/{group_id}/invitations", 201, payload={"maxUses": 1})
+    redeemed = expect(guest, "POST", "/groups/v1/invitations/redeem", 200, payload={"token": issued.get("token")})
+    require(redeemed == {"groupId": group_id, "outcome": "joined"}, "Finance smoke invitation did not join the group")
+    finance = f"/finance/v1/groups/{group_id}"
+
+    challenge = expect(owner, "GET", finance + "/balances", 401, code="attestation_required")
+    authorization = challenge.get("authorization") or {}
+    require(authorization.get("requirementId") == "group-membership"
+            and authorization.get("credential") == {"authority": "groups", "kind": "membership", "scope": group_id},
+            "Finance challenge did not name the group membership credential")
+    owner_evidence = attest(owner, group_id)
+    guest_evidence = attest(guest, group_id)
+
+    def both_active():
+        status, body = call(owner, "GET", finance + "/actors", attestation=owner_evidence)
+        code = body.get("code") if body is not None else None
+        if status == 409 and code == "finance_group_not_ready":
+            return None, f"HTTP {status} {code}"
+        require(status == 200 and body is not None, f"Finance smoke actors: unexpected HTTP {status} {code}")
+        states = {item.get("userId"): item.get("status") for item in body.get("items", [])}
+        return (states if states == {owner_id: "active", guest_id: "active"} else None), states
+    eventually("both Finance actors", both_active)
+    # Fresh evidence, so the remaining steps never depend on how long the projection took.
+    owner_evidence = attest(owner, group_id)
+    guest_evidence = attest(guest, group_id)
+
+    expect(owner, "GET", finance + "/balances", 401, attestation=guest_evidence, code="invalid_attestation")
+    created_expense = expect(guest, "POST", finance + "/expenses", 201, attestation=guest_evidence, payload={
+        "name": "Smoke dinner", "totalAmountMinor": 1000, "splitStrategy": "equal",
+        "participantIds": [owner_id, guest_id]})
+    require(created_expense.get("groupId") == group_id and created_expense.get("revision") == "0000000000000001",
+            "Expense creation did not return the first revision")
+    expense_key = canonical_uuid(created_expense.get("key"), "expense key")
+    listing = expect(owner, "GET", finance + "/expenses", 200, attestation=owner_evidence)
+    require([item.get("key") for item in listing.get("items", [])] == [expense_key], "Expense missing from the list")
+    balances = expect(owner, "GET", finance + "/balances", 200, attestation=owner_evidence)
+    positions = {item.get("userId"): (item.get("balance") or {}).get("amountMinor") for item in balances.get("items", [])}
+    require(balances.get("revision") == "0000000000000001" and positions == {owner_id: "-500", guest_id: "500"},
+            "Balances do not reflect the equal split")
+
+    transition = {"newState": "closed", "expectedRevision": "0000000000000001"}
+    expect(guest, "POST", finance + "/transitions", 403, attestation=guest_evidence, payload=transition,
+           code="finance_administrator_required")
+    closed = expect(owner, "POST", finance + "/transitions", 200, attestation=owner_evidence, payload=transition)
+    require(closed == {"groupId": group_id, "revision": "0000000000000002", "state": "closed"},
+            "Close did not return the committed transition")
+    expect(guest, "POST", finance + "/expenses", 409, attestation=guest_evidence, code="finance_group_not_open", payload={
+        "name": "Late taxi", "totalAmountMinor": 200, "splitStrategy": "equal", "participantIds": [guest_id]})
+    reopened = expect(owner, "POST", finance + "/transitions", 200, attestation=owner_evidence,
+                      payload={"newState": "open", "expectedRevision": "0000000000000002"})
+    require(reopened.get("state") == "open" and reopened.get("revision") == "0000000000000003", "Reopen failed")
+
+
 SMOKE_DISPLAY_NAME = "Smoke participant"
 
 
@@ -317,11 +471,13 @@ def exercise_groups(args: argparse.Namespace, origin: str, public: str, owner: s
         profile_lifecycle(args.host, args.port, owner, owner_id, guest, guest_id)
         provision_group_users(owner_id, guest_id)
         group_lifecycle(args.host, args.port, owner, owner_id, guest, guest_id)
+        finance_lifecycle(args.host, args.port, owner, owner_id, guest, guest_id)
         status, body = mutate(args.host, args.port, cookie_file, "logout", origin, {"expectedSessionId": session_id})
         require(status == 204 and body is None and refresh_cookie(cookie_file) is None, "Group invitee logout failed")
     finally:
         compose_exec("rm", "-f", cookie_file)
     print("Profile HTTPS lookup and rename, Group creation, access control, invitation, membership and departure checks passed.")
+    print("Finance challenge, attestation, projection, expense, balance and lifecycle checks passed.")
 
 def main() -> None:
     parser = argparse.ArgumentParser()
@@ -343,6 +499,8 @@ def main() -> None:
         origin = f"https://{args.host}:{args.port}"
         public = subprocess.run([str(Path(__file__).resolve().parent / "iam-keys.sh"), "export"],
                                 capture_output=True, text=True, check=True).stdout
+        # The export also runs through the Compose CLI; fail clearly if its output was lost.
+        require("-----BEGIN PUBLIC KEY-----" in public, "IAM public key export returned no PEM public key")
         registered_user_id = None
         for operation, expected in (("register", 201), ("login", 200)):
             status, response = mutate(args.host, args.port, cookie_file, operation, origin, {**payload, "displayName": SMOKE_DISPLAY_NAME} if operation == "register" else payload)

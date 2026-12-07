@@ -82,6 +82,19 @@ Semantic contexts translate this admitted evidence into domain concepts that con
 
 For example, `GroupAuthorizationContext` exposes checks such as `requireMember(groupId)` and distinguishes unauthenticated callers, missing applicable evidence and an insufficient role through a typed result. Missing evidence carries a `CredentialRequirement`, which identifies the assertion that would satisfy the missing-evidence check. Absence of an admitted membership assertion does not prove that the caller is not a member. The consuming service still determines which membership or role is necessary and whether its own resource state permits the operation.
 
+### Finance as a consumer
+
+Finance is the first implemented consumer. Every Finance route asks for the same credential (Group, `membership`, scope = the group in the path, requirement ID `group-membership`, `path_affine`); the role inside the attestation decides administrator operations. Its [authorization matrix](../internal/tasks/p4.5-finance-authorization/specification.md#d1---authorization-matrix):
+
+| Operations | Evidence | Local eligibility (under the Finance root lock) | Current Group verification |
+| --- | --- | --- | --- |
+| Reads: expenses, Settlements, their detail and history, journal, actors, balances | Member | None; members read without a Finance actor | No |
+| Expense and Settlement mutations | Member | Active caller actor, then the operation's own rules | No |
+| Close and reopen | Administrator (member-only evidence: `403 finance_administrator_required`) | Active caller actor | No |
+| Archive | Administrator | Active caller actor, zero balances | Yes: `GroupAuthorizationPort.verifyCurrent` before the Finance segment; a demoted or removed administrator receives `403 finance_administrator_required` despite a valid attestation, an unavailable authority `503 finance_authority_unavailable` ([Phase 5 contract](../internal/integration/phase-5-foundation.md#financial-lifecycle)) |
+
+Operations call `GroupAuthorizationContext` directly; `FinanceProblems` alone translates its failures to HTTP. Attestation validity and actor activity are separate requirements: a removed member keeps reading until the attestation expires, while every mutation is refused by the inactive actor. A route-inventory test enumerates every Finance handler mapping and proves that each one challenges without evidence before any effect.
+
 ## Issuance and freshness
 
 An attestation conveys a fact observed by its owning authority, not a permission requested by the caller. A caller requests a credential by logical authority, kind and scope, never by desired role or arbitrary subject. The standardized issuance route is `POST /api/{authority}/v1/domain-principal/attestations`. Group's endpoint accepts a primary bearer and a JSON body such as:

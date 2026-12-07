@@ -3,10 +3,13 @@
 import contextlib
 import importlib.util
 import io
+import json
 import os
 from pathlib import Path
 from types import SimpleNamespace
+import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -82,6 +85,9 @@ class FakeIam:
         return {"accessToken": token, "tokenType": "Bearer", "sessionId": SESSION_ID}
 
 
+PUBLIC_PEM = "-----BEGIN PUBLIC KEY-----\nfixture\n-----END PUBLIC KEY-----\n"
+
+
 class IamHttpSmokeTests(unittest.TestCase):
     def run_smoke(self, fake, fixture_status=404):
         with (patch.object(smoke, "compose_exec", side_effect=fake.compose_exec),
@@ -90,7 +96,7 @@ class IamHttpSmokeTests(unittest.TestCase):
               patch.object(smoke, "exercise_groups") as groups,
               patch.object(smoke, "json_request", return_value=(fixture_status, {})),
               patch.dict(os.environ, {"COMPOSE_PROJECT_NAME": "sharewise-p26ab-smoke", "COMPOSE_FILE": "compose.yaml"}),
-              patch.object(smoke.subprocess, "run", return_value=SimpleNamespace(stdout="public.pem")),
+              patch.object(smoke.subprocess, "run", return_value=SimpleNamespace(stdout=PUBLIC_PEM)),
               patch.object(sys, "argv", ["api-http-smoke.py", "--host", "localhost", "--port", "18443",
                                          "--issuer", "https://localhost:18443", "--audience", "sw-api-v1"])):
             output = io.StringIO()
@@ -304,11 +310,13 @@ class GroupHttpSmokeTests(unittest.TestCase):
               patch.object(smoke, "provision_group_users") as provision,
               patch.object(smoke, "refresh_cookie", return_value=None),
               patch.object(smoke, "group_lifecycle") as lifecycle,
+              patch.object(smoke, "finance_lifecycle") as finance,
               contextlib.redirect_stdout(io.StringIO()) as output):
             smoke.exercise_groups(args, args.issuer, "public.pem", "owner", OWNER_ID)
             profiles.assert_called_once_with("localhost", "18443", "owner", OWNER_ID, "guest", GUEST_ID)
             provision.assert_called_once_with(OWNER_ID, GUEST_ID)
             lifecycle.assert_called_once_with("localhost", "18443", "owner", OWNER_ID, "guest", GUEST_ID)
+            finance.assert_called_once_with("localhost", "18443", "owner", OWNER_ID, "guest", GUEST_ID)
             self.assertEqual(mutate.call_args_list[1].args[2:5], ("/tmp/guest-jar", "logout", args.issuer))
             self.assertEqual(compose.call_args_list[-1].args, ("rm", "-f", "/tmp/guest-jar"))
             self.assertNotIn("guest-jar", output.getvalue())
@@ -318,6 +326,65 @@ class GroupHttpSmokeTests(unittest.TestCase):
                 smoke.exercise_groups(args, args.issuer, "public.pem", "owner", OWNER_ID)
             self.assertEqual(compose.call_args_list[-1].args, ("rm", "-f", "/tmp/guest-jar"))
 
+
+LOSSY_DOCKER = r"""#!/bin/sh
+# `compose ps -q <service>` names a container; `exec [-i] <id> cmd...` runs cmd here, but drops
+# the stdout of every second exec, as Docker Desktop did intermittently.
+if [ "$1" = compose ] && [ "$2" = ps ]; then echo container-id; exit 0; fi
+[ "$1" = exec ] || exit 1
+shift; [ "$1" = -i ] && shift; shift
+count=$(($(cat "$LOSSY_COUNTER" 2>/dev/null || echo 0) + 1)); echo "$count" > "$LOSSY_COUNTER"
+if [ $((count % 2)) -eq 0 ]; then "$@" > /dev/null; else "$@"; fi
+"""
+
+
+class ContainerExecTests(unittest.TestCase):
+    def setUp(self):
+        smoke._service_containers.clear()
+        self.addCleanup(smoke._service_containers.clear)
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        cli = self.root / "docker"
+        cli.write_text(LOSSY_DOCKER)
+        cli.chmod(0o755)
+        self.env = patch.dict(os.environ, {"CONTAINER_CLI": str(cli), "LOSSY_COUNTER": str(self.root / "count")})
+        self.env.start()
+        self.addCleanup(self.env.stop)
+        self.prefix = patch.object(smoke.secrets, "token_hex", return_value="feed")
+        self.prefix.start()
+        self.addCleanup(self.prefix.stop)
+
+    def leftovers(self):
+        return sorted(Path("/tmp").glob("sharewise-exec-feed*"))
+
+    def test_results_survive_lost_exec_output(self):
+        for _ in range(4):
+            self.assertEqual(smoke.compose_exec("echo", "hi"), "hi\n")
+            self.assertEqual(smoke.compose_exec("sh", "-c", 'cat; printf "\\n201"', input_body='{"secret":"x"}'),
+                             '{"secret":"x"}\n201')
+        self.assertEqual(self.leftovers(), [])
+
+    def test_failures_are_reported_and_files_removed(self):
+        with self.assertRaisesRegex(RuntimeError, "Compose smoke command failed in backend"):
+            smoke.compose_exec("false")
+        with self.assertRaisesRegex(RuntimeError, "Compose smoke command failed in postgres"):
+            smoke.compose_exec("sh", "-c", "cat > /dev/null; exit 3", input_body="SELECT 1;", service="postgres")
+        self.assertEqual(self.leftovers(), [])
+
+    def test_an_incomplete_staged_body_is_detected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            prefix = Path(directory) / "p"
+            prefix.with_suffix(".in").write_text("bod")
+            subprocess.run(["sh", "-c", smoke.RUN_TO_FILES, "sh", str(prefix), "4", "cat"], check=True)
+            self.assertEqual(Path(str(prefix) + ".status").read_text().strip(), "97")
+            self.assertFalse(prefix.with_suffix(".in").exists())
+
+    def test_a_missing_service_container_fails_without_running_the_command(self):
+        with (patch.object(smoke.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout="")) as run):
+            with self.assertRaisesRegex(RuntimeError, "No running Compose container for backend"):
+                smoke.compose_exec("true")
+        self.assertEqual(run.call_count, 1)
 
 if __name__ == "__main__":
     unittest.main()

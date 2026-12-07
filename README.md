@@ -49,7 +49,7 @@ npm ci
 npm run dev
 ```
 
-The frontend runs on port 3000 and the backend on port 8080 in the provided starter setup. The backend exposes a readiness endpoint at `/api/system/v1/health`; the full financial APIs are not yet implemented.
+The frontend runs on port 3000 and the backend on port 8080 in the provided starter setup. The backend exposes a readiness endpoint at `/api/system/v1/health`.
 
 For local production-style Compose startup and teardown, use the [deployment guide](deploy/README.md). Production images are published from protected GitLab refs; the [CI guide](docs/development/tests.md#ci-and-diagnostics) describes versioning and paired digest evidence.
 
