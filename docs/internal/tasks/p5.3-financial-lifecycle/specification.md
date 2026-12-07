@@ -101,7 +101,7 @@ Archive extends D2 rather than adding a second command; `LifecyclePolicy` allows
 | LC-17 | Only archival asks Group Management; invalid input and member evidence are rejected before it. | No fresh check for close, reopen, invalid input or member evidence. | Unit |
 | LC-18 | Balance resolution for another revision than the locked head. | Operation fails and rolls back; nothing written. | Unit |
 | LC-19 | Archived group: lifecycle transitions, Expense and Settlement writes; balances read. | `finance_group_archived`, `finance_group_not_open`, `finance_group_archived`; committed state unchanged; `GET /balances` reports `archived`. | HTTP E2E |
-| LC-20 | Archival queued behind an expense on the held root lock. | Expense commits; archival `409 finance_group_revision_conflict`; group stays open. | HTTP E2E |
+| LC-20 | Archival and an expense queued on the held root lock. | Exactly one commits, in whichever order PostgreSQL grants the lock: expense `201` and archival `409 finance_group_revision_conflict` (group stays open), or archival `200` and expense `409 finance_group_not_open`; one journal entry. | HTTP E2E |
 
 P5.3a is accepted when LC-01 to LC-11 pass, the pipeline is green, an independent review has no unresolved findings, and the [persistence](../../../architecture/persistence.md) documentation describes the lifecycle write. P5.3b is accepted when LC-14 to LC-20 pass, the pipeline is green, an independent review has no unresolved findings, the UI archives against the real provider (as LC-11) and the persistence documentation describes the archival operation.
 

@@ -139,10 +139,15 @@ class LifecycleHttpE2E {
                 Future<HttpResponse<String>> second = queue(server, workers, holder, 2,
                     () -> server.send("POST", path, ALICE, body("closed", "0000000000000000"), admin));
                 holder.commit();
-                HttpResponse<String> winner = await(first);
+                // Two waiters are served in queue order in practice; not asserting which close wins keeps
+                // the test independent of how PostgreSQL grants a released row lock.
+                HttpResponse<String> one = await(first);
+                HttpResponse<String> other = await(second);
+                HttpResponse<String> winner = one.statusCode() == 200 ? one : other;
+                HttpResponse<String> loser = winner == one ? other : one;
                 assertEquals(200, winner.statusCode(), winner.body());
                 assertEquals("0000000000000001", JsonPath.read(winner.body(), "$.revision"));
-                assertProblem(await(second), 409, "finance_group_revision_conflict");
+                assertProblem(loser, 409, "finance_group_revision_conflict");
             }
             assertEquals(1, FinanceTestFixture.changeRecords(server.fixture(), group).size());
             assertEquals(new FinancialGroup(group, FinancialGroupState.CLOSED, new FinancialRevision(1)),
@@ -245,7 +250,7 @@ class LifecycleHttpE2E {
     }
 
     @Test
-    void anArchivalQueuedBehindAnExpenseDoesNotCommitOverIt() throws Exception {
+    void anArchivalAndAnExpenseRacingForTheRootLockNeverBothCommit() throws Exception {
         withServer(server -> {
             UUID group = server.openGroup(ALICE, BOB);
             String admin = server.acquire(ALICE, group);
@@ -259,11 +264,22 @@ class LifecycleHttpE2E {
                 Future<HttpResponse<String>> archival = queue(server, workers, holder, 2,
                     () -> server.send("POST", transitions(group), ALICE, body("archived", "0000000000000000"), admin));
                 holder.commit();
-                assertEquals(201, await(expense).statusCode());
-                assertProblem(await(archival), 409, "finance_group_revision_conflict");
+                // Either order is a valid serialization, and in both exactly one of the two commits on the
+                // shared head; the test does not depend on how PostgreSQL grants a released row lock.
+                HttpResponse<String> expensed = await(expense);
+                HttpResponse<String> archived = await(archival);
+                if (expensed.statusCode() == 201) {
+                    assertProblem(archived, 409, "finance_group_revision_conflict");
+                    assertEquals(new FinancialGroup(group, FinancialGroupState.OPEN, new FinancialRevision(1)),
+                        FinanceTestFixture.root(server.fixture(), group).orElseThrow());
+                } else {
+                    assertEquals(200, archived.statusCode(), archived.body());
+                    assertProblem(expensed, 409, "finance_group_not_open");
+                    assertEquals(new FinancialGroup(group, FinancialGroupState.ARCHIVED, new FinancialRevision(1)),
+                        FinanceTestFixture.root(server.fixture(), group).orElseThrow());
+                }
             }
-            assertEquals(new FinancialGroup(group, FinancialGroupState.OPEN, new FinancialRevision(1)),
-                FinanceTestFixture.root(server.fixture(), group).orElseThrow());
+            assertEquals(1, FinanceTestFixture.changeRecords(server.fixture(), group).size());
         });
     }
 
