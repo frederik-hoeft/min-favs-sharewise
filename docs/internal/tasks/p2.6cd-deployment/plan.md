@@ -483,9 +483,17 @@ The bootstrap starts no long-running service, so nothing listens on ports 80 and
 - [x] Clone the repository to `/opt/sharewise/tooling` at the rehearsed tooling revision.
 
     **Evidence (December 7, 2026).** `/opt/sharewise` was created with mode `0700`. The clone over HTTPS authenticated with the production token at Git's password prompt and received 17957 objects. `checkout --detach` and `rev-parse HEAD` show `d4c47c02f6c6074aa4bf1243e079c7017778850f`, the rehearsed tooling revision.
-- [ ] In the tooling checkout, run `sudo deploy/host/bootstrap-host.sh os`, then `sudo deploy/host/bootstrap-host.sh app --installation production --public-host sharewise.internal --bind-address 192.168.180.2`, and repeat both to confirm that nothing changes (C-01).
+- [x] In the tooling checkout, run `sudo deploy/host/bootstrap-host.sh os`, then `sudo deploy/host/bootstrap-host.sh app --installation production --public-host sharewise.internal --bind-address 192.168.180.2`, and repeat both to confirm that nothing changes (C-01).
+
+    **Evidence (December 7, 2026).** The tooling checkout's Git configuration holds only the plain `remote.origin.url` and no credential helper, so the token used for the clone is not stored.
+
+    - **OS stage, first run:** all required tools and the unattended-upgrade settings were already present, so the stage installed and changed nothing. Its `unattended-upgrade` run found no pending updates, because the VM's daily timer had installed them at 06:11 that day, among them `openssl` and `git`. No reboot was required, so the check that `wg-quick@wg0` stays down after a restart (A.3) remains open.
+    - **Application stage, first run:** it verified and stored the production token, wrote `config/production.env`, generated the database credentials and a 365-day certificate for `sharewise.internal`, and imported them into new `sharewise_*` volumes. It built both key-init images, generated the signing identities `iam-production-1` and `groups-production-1`, verified them with `require-existing`, and reported both keys provisioned.
+    - **Second run of both stages (C-01):** the OS stage again changed nothing. The application stage asked for no token, verified the stored one, kept the identical configuration, preserved the credentials and the certificate, and found the asset files identical to the volumes' copies. It verified both signing keys without generating anything and created no volume. A list of SHA-256 hashes of every file under `config`, `credentials`, `assets` and `state`, together with the Docker volume names, was identical before and after this run, and both runs printed the same fingerprint.
 - [ ] From outside the VM, check ports 22, 80, 443, 8080 and 5432 of `192.168.180.2`: with `nc -zv -w 3` from another machine in the eduDScloud network, or through the SOCKS proxy from a member's machine, whose connections start at the gateway. Before the first deployment, only 22 answers (C-04, first half).
-- [ ] Record the certificate fingerprint printed by the bootstrap, and compare it with `sudo openssl x509 -in /opt/sharewise/assets/tls/fullchain.pem -noout -fingerprint -sha256` (D6).
+- [x] Record the certificate fingerprint printed by the bootstrap, and compare it with `sudo openssl x509 -in /opt/sharewise/assets/tls/fullchain.pem -noout -fingerprint -sha256` (D6).
+
+    **Evidence (December 7, 2026).** Both bootstrap runs and `openssl` on the host print the SHA-256 fingerprint `A9:F3:C2:24:63:07:84:E4:28:8B:08:C0:F6:86:18:5A:45:2D:B8:97:98:D7:33:75:E0:3B:27:81:C9:CC:B4:7C` for the certificate of `sharewise.internal`. Phase F compares the browser's view with it.
 
 **Gate E:** C-01 and C-06 pass, the first half of C-04 passes, and the host configuration matches the rehearsed revision.
 
