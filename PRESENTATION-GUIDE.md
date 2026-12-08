@@ -64,7 +64,7 @@ Archiving is final and only allowed when every balance is zero.
 
 1. Open `https://sharewise.internal/` (see [section 10](#10-build-cicd-and-deployment) for access), register user *Alice*.
 2. Create group *Mallorca trip*, create an invitation link.
-3. In a second browser profile, register *Bob* and redeem the link. Point out: Bob joins immediately even though the IAM-to-Groups registration event may not have arrived yet (the reconciliation fallback in [section 6.3](#63-the-one-synchronous-cross-context-call)).
+3. In a second browser profile, register *Bob* and redeem the link. Point out: Bob joins immediately even though the IAM-to-Groups registration event may not have arrived yet (the reconciliation fallback in [section 6.3](#63-synchronous-calls-domain-principal-providers-and-consumers)).
 4. As Alice, add an expense of 100 € split equally. Show the balances (+50 / -50).
 5. Correct the expense to 120 €. Open the history and select the earlier revision to show the old balances. Point out: nothing was overwritten.
 6. As Bob, record a settlement of 60 € to Alice. Balances are zero.
@@ -103,6 +103,36 @@ API namespaces already mirror the future services:
 | `/api/system/v1/health` | Host health probe |
 
 This is one of the main seams for the migration: Nginx can later route each prefix to a different service without the frontend noticing.
+
+### The edge: what Nginx does
+
+Nginx terminates TLS (1.2 and 1.3 only) and routes by path: `/api/*` goes to the backend, `/_next/static/*` (long-cached, immutable build output) and all other paths go to the exported frontend files in the Nginx container. Before a request reaches the backend, Nginx also applies basic request filtering and hardening:
+
+- requests naming any hostname other than the configured one are rejected with `421`, checked for both TLS SNI and the HTTP `Host` header;
+- request bodies over 1 MiB are rejected with `413`, and header sizes are capped;
+- dotfiles in the static export are never served (`404`);
+- client-supplied forwarding headers are overwritten or removed, so a client cannot spoof its origin or the proxy chain;
+- the Nginx version is hidden.
+
+The team's overview diagram labels this "Basic WAF". There is no WAF engine such as ModSecurity and no rate limiting, so if asked, describe it as request filtering and edge hardening and list the rules above. The configuration is `src/frontend/nginx/production.conf.template`.
+
+### The team's modulith overview diagram
+
+Our overview diagram of the current system is on branch `docs/diagrams` as `docs/assets/modulith-overview.svg` (with PNG and PDF exports and the editable source in `docs/assets/src/modulith-overview.graphml`). It shows the same topology as above in more detail. Its abbreviations:
+
+| Label | Meaning | Explained in |
+| --- | --- | --- |
+| REST | The module's HTTP controllers, reached through Nginx under `/api/*` | Section 4 |
+| jOOQ | The module's persistence adapter on its own schema | Section 9 |
+| SAE pub / SAE sub | Spring Modulith application event publisher / subscriber | Section 6.2 |
+| DPP / DPC | Domain Principal Provider / Consumer: a published port that answers authoritatively who the caller currently is in a domain, and the module that calls it | Section 6.3 |
+
+Four points to state when presenting it, because the drawing alone can mislead:
+
+- The event box has its own JDBC arrow to the `messaging` schema, but a publication record is written **in the producer's own transaction**, together with its business change. That atomicity is the outbox guarantee.
+- The dotted DPP/DPC lines are the only two synchronous calls between modules, and both are rare: Groups calls IAM only when a user is missing from its registry, and Finance calls Groups only before archiving. Ordinary Finance requests are authorized with signed attestations, which the diagram does not show; pair it with the sequence diagram in section 7.
+- "Local Storage" in the Nginx box means the static files inside the Nginx container, not the browser's `localStorage`. The browser deliberately keeps the access JWT in memory only.
+- The technical `shared` and `system` modules, the health endpoint and the separate migration and runtime database roles are intentionally omitted.
 
 ## 5. Backend: a modular monolith with enforced boundaries
 
@@ -206,11 +236,22 @@ The trade-off is **eventual consistency**: for a short time after creating a gro
 
 See [messaging](docs/architecture/messaging.md).
 
-### 6.3 The one synchronous cross-context call
+### 6.3 Synchronous calls: domain principal providers and consumers
 
-A newly registered user who immediately redeems an invitation might act before `UserRegisteredV1` reaches Groups. Instead of failing, Groups uses a narrow **cache-aside style fallback**: it rolls back, asks IAM synchronously through the published `IdentityPort` whether the account and session are eligible, inserts the user ID with the same idempotent insert the event uses, and retries the operation once. Whichever path arrives first wins; the other becomes a no-op. The normal path never calls IAM. See [Group persistence](docs/architecture/persistence.md#missing-caller-projection-reconciliation).
+Events replicate state, but two operations need a **current, authoritative** answer about the caller. For these, a module publishes a **Domain Principal Provider (DPP)**: a synchronous Java port that verifies who the caller is in that domain right now. The module calling it is a **Domain Principal Consumer (DPC)**.
 
-In the microservices target this becomes a private, authenticated service-to-service REST call guarded by a timeout and circuit breaker ([section 20](#20-resilience-and-observability)).
+| Provider (DPP) | Published port | Answers | Consumer (DPC) and when |
+| --- | --- | --- | --- |
+| IAM | `IdentityPort.verifyCurrent()` | Is the caller's account active and their session still valid? | Groups, only when the caller is missing from its user registry |
+| Groups | `GroupAuthorizationPort.verifyCurrent(groupId)` | Is the caller currently a member, and with which role? | Finance, only before archiving a group |
+
+The Groups provider also backs attestation issuance: `POST /api/groups/v1/domain-principal/attestations` signs the same current-membership answer as a short-lived JWT for the browser (section 7). The signed form serves the frequent case without a call; the synchronous port serves the rare case that cannot accept staleness.
+
+**The IAM provider in action.** A newly registered user who immediately redeems an invitation might act before `UserRegisteredV1` reaches Groups. Instead of failing, Groups uses a narrow **cache-aside style fallback**: it rolls back, asks IAM through `IdentityPort` whether the account and session are eligible, inserts the user ID with the same idempotent insert the event uses, and retries the operation once. Whichever path arrives first wins; the other becomes a no-op. The normal path never calls IAM. See [Group persistence](docs/architecture/persistence.md#missing-caller-projection-reconciliation).
+
+**The Groups provider in action.** Archiving is final, so Finance does not rely on a possibly stale attestation: it verifies the caller's administrator role through `GroupAuthorizationPort`, outside its own transaction, and fails closed if Groups cannot answer.
+
+In the microservices target, each provider becomes a private, authenticated service-to-service REST endpoint (the security design sketches `/api/{authority}/v1/domain-principal/verify`), guarded by a timeout and circuit breaker ([section 20](#20-resilience-and-observability)).
 
 ## 7. Security: authentication and decentralized authorization
 
@@ -394,8 +435,8 @@ The guiding rule is unchanged from the monolith: **propagate facts asynchronousl
 | Browser → any service | REST over HTTPS via Nginx gateway | One origin, routing by prefix |
 | IAM → Groups: user registered | Event via RabbitMQ | Groups keeps its own user registry |
 | Groups → Finance: group created, member added/removed | Event via RabbitMQ → Messaging Gateway → private HTTP to the right shard | Finance keeps its own actor table |
-| Groups → IAM: is this user eligible? (only on a registry miss) | Private REST with service JWT | Hides replication lag; rare |
-| Finance → Groups: is the caller currently an admin? (archival only) | Private REST with service JWT | Archival needs a fresh answer |
+| Groups (DPC) → IAM (DPP): is this user eligible? (only on a registry miss) | Private REST with service JWT | Hides replication lag; rare |
+| Finance (DPC) → Groups (DPP): is the caller currently an admin? (archival only) | Private REST with service JWT | Archival needs a fresh answer |
 | Finance authorization on every request | **No call**: local verification of IAM JWT + Group attestation | Service autonomy |
 
 **Reliable event delivery** works like today, with the broker in between:
@@ -414,7 +455,7 @@ The guiding rule is unchanged from the monolith: **propagate facts asynchronousl
 
 - **User requests:** every service verifies the IAM JWT and, where needed, Group attestations locally with the issuers' **public keys**. The existing issuer-qualified trust configuration already treats IAM and Groups as independent issuers, so this carries over without redesign.
 - **Service-to-service requests:** the calling service signs a short-lived, audience-restricted **service JWT** with its own key and a distinct issuer and profile. The receiver authorizes the specific internal capability. A service token authenticates the workload, not a user; calls made on behalf of a user additionally carry the user's identity and session binding.
-- **Private endpoints** (eligibility lookup, event-ingress routes) are not exposed through the public gateway.
+- **Private endpoints** (the domain principal providers' verification endpoints, event-ingress routes) are not exposed through the public gateway.
 - **Revocation** remains bounded by short token lifetimes. Faster revocation (session-revoked events, consumer-side revocation lists) is an optional extension.
 
 ## 18. Data ownership: database per service
