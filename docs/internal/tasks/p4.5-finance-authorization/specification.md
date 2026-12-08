@@ -113,15 +113,15 @@ Where each acceptance case is verified. Most cases were delivered by the provide
 
 | Case | Verified by | State |
 | --- | --- | --- |
-| FA-01 | `FinanceRouteAuthorizationE2E`: the inventory must equal the 16 reviewed routes (reads, expense and Settlement mutations, transitions); each challenges without effect. | Delivered |
+| FA-01 | `FinanceRouteAuthorizationE2E`: the inventory must equal the 16 reviewed routes (reads, expense and Settlement mutations, transitions); each challenges without effect. | On `main` |
 | FA-02 | `FinancialReadHttpE2E.aMemberWithoutAnActorIsAdmittedAndTheActorListIgnoresABound` (P4.3a). | On `main` |
 | FA-03 | Credential cases for every read route (`FinancialReadHttpE2E`), expense (`ExpenseHttpE2E`) and Settlement (`SettlementHttpE2E`) mutations. | On `main` |
 | FA-04 | `FinanceRemovedMemberHttpE2E`: removed caller with a valid attestation; expense and Settlement creation `409 finance_actor_inactive`, close `403`, no effect; reads `200` until expiry, then `401 invalid_attestation`. The workspace keeping its data on such entity-level outcomes is part of FA-08. | Delivered |
 | FA-05 | `LifecycleHttpE2E` (member evidence on close: `403`, no effect) and `FinanceRemovedMemberHttpE2E`. | On `main` (P5.3a) |
 | FA-06 | `LifecycleServiceTests` (demoted, ineligible, unavailable, other caller or group; no segment) and `LifecycleHttpE2E` (demotion with a still-valid attestation). | On `main` (P5.3b) |
-| FA-07 | `finance-api.test.ts`: cold 3, warm (same method and path) 1, another route of the group 2 requests, no second issuance. | Delivered |
+| FA-07 | `finance-api.test.ts`: cold 3, warm (same method and path) 1, another route of the group 2 requests, no second issuance. | On `main` |
 | FA-08 | `finance-pages.test.tsx`: denial clears protected data, entity-level outcomes stay local, lifecycle actions hidden for members, `503` distinguished from denial, uncertain outcomes reconciled without replay. | On `main` |
-| FA-09 | `api-http-smoke.py` `finance_lifecycle`, run by `test-compose.sh` on the production-style Compose stack: challenge, attestation issuance, projection of both actors, expense creation, list, balances, foreign attestation rejected, member close `403`, administrator close and reopen. The script refuses non-disposable projects, so the eduDScloud host is accepted with the P2.6 deployment smoke and the manual checklist (Q4). | Passed on the Compose stack (06.12., Windows/Docker Desktop) |
+| FA-09 | `api-http-smoke.py` `finance_lifecycle`, run by `test-compose.sh` on the production-style Compose stack: challenge, attestation issuance, projection of both actors, expense creation, list, balances, foreign attestation rejected, member close `403`, administrator close and reopen. The script refuses non-disposable projects, so the eduDScloud host is accepted with the P2.6 deployment smoke and a reduced browser check (Q4). | Passed on the Compose stack (06.12., Windows/Docker Desktop); reduced browser check on the host passed (08.12., see the [plan](plan.md#deployed-host-check)) |
 | FA-10 | Manual checklist (plan), all six steps on the local Compose stack; see the [result](plan.md#manual-acceptance-result). | Passed (07.12.) |
 | FA-11 | `FinanceRemovedMemberHttpE2E` asserts that reads and mutations execute no statement on Group Management's tables; operation unit tests use `TestCaller` without any authority port; with P5.3b, `LifecycleServiceTests` shows that only archival calls the port. | Delivered |
 | FA-12 | `FinancialReadConsistencyE2E` (one statement per read), `ExpenseHttpE2E`/`SettlementHttpE2E` (`assertStatements`), `LifecycleHttpE2E` (six statements per close). | On `main` |
@@ -143,6 +143,6 @@ Where each acceptance case is verified. Most cases were delivered by the provide
 | Q1 | Which code does the administrator denial use? | **Resolved (P5.3a):** `403 finance_administrator_required` in `FinanceProblems`; the frontend fixture and the Phase 5 error table use it. |
 | Q2 | Does P4.5 move the check out of `ExpenseMutationProtocol`? | No (D2). P5.1b owns the protocol's evolution. Resolved after the P2.2e review. |
 | Q3 | Do reads need an actor? | No (foundation): authorized members read, including history before they joined. |
-| Q4 | Deployed acceptance target if the eduDScloud host is not ready before the presentation? | Run FA-09 on the local production-style Compose stack and repeat on the host later. |
+| Q4 | Deployed acceptance target if the eduDScloud host is not ready before the presentation? | **Resolved:** FA-09 and FA-10 ran on the local production-style Compose stack; the host passed a reduced browser check on 08.12. |
 | Q5 | Should expense mutations use `verifyCurrent` after all? | No, keep P4.2 Q2b; only archive needs current authority. |
 | Q6 | When does P4.5 extend `FinanceProblems` relative to P4.3a and P5.1b? | **Resolved:** the lifecycle tasks needed the mappings first, so P5.3a added the administrator `403`; P5.3b adds the `503 finance_authority_unavailable` and maps `INELIGIBLE` to the same `403`. P4.5 adds no further mapping. |
