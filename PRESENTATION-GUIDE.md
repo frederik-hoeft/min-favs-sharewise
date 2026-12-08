@@ -547,8 +547,6 @@ The criterion for every step (from the [backlog](docs/internal/tasks/backlog.md#
 
 **Why do I need a hosts entry instead of just the IP address?** The VM has no DNS record, so the hosts file supplies one. The name is needed because certificate, SNI and `Host` checks, the token issuer, the `Origin` check and the host-only cookies are all tied to `https://sharewise.internal` (see [section 10](#10-build-cicd-and-deployment)). A stable name also survives an address change, which would otherwise change the issuer and end every session.
 
-**Why do I need a hosts entry instead of just the IP address?** The VM has no DNS record, so the hosts file supplies one. The name is needed because certificate, SNI and `Host` checks, the token issuer, the `Origin` check and the host-only cookies are all tied to `https://sharewise.internal` (see [section 10](#10-build-cicd-and-deployment)). A stable name also survives an address change, which would otherwise change the issuer and end every session.
-
 **Why is this not event sourcing?** The versioned tables are the source of truth. History comes from immutable versions plus a journal, not from replaying events. Integration events only notify other contexts.
 
 **How was AI used?** Code was AI-assisted under a documented workflow: specification, plan, implementation in reviewed phases, independent review and human approval, with architecture tests and PostgreSQL-backed tests as objective checks.
