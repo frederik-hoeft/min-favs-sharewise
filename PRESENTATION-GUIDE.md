@@ -118,7 +118,11 @@ The team's overview diagram labels this "Basic WAF". There is no WAF engine such
 
 ### The team's modulith overview diagram
 
-Our overview diagram of the current system is on branch `docs/diagrams` as `docs/assets/modulith-overview.svg` (with PNG and PDF exports and the editable source in `docs/assets/src/modulith-overview.graphml`). It shows the same topology as above in more detail. Its abbreviations:
+Our overview diagram shows the same topology as above in more detail. It is also available as [PNG](docs/assets/modulith-overview.png) and [PDF](docs/assets/modulith-overview.pdf); the editable source is [modulith-overview.graphml](docs/assets/src/modulith-overview.graphml).
+
+![Modulith overview: browser, Nginx edge, backend modules with REST, jOOQ, event and domain-principal ports, and PostgreSQL schemas](docs/assets/modulith-overview.svg)
+
+Its abbreviations:
 
 | Label | Meaning | Explained in |
 | --- | --- | --- |
@@ -548,6 +552,7 @@ The criterion for every step (from the [backlog](docs/internal/tasks/backlog.md#
 | Topic | Document |
 | --- | --- |
 | Overall architecture and target microservices | [docs/architecture-overview.md](docs/architecture-overview.md) |
+| Current modulith diagram | [docs/assets/modulith-overview.svg](docs/assets/modulith-overview.svg) |
 | Technology map | [docs/stack/overview.md](docs/stack/overview.md) |
 | Module structure and conventions | [docs/architecture.md](docs/architecture.md) |
 | Domain model, invariants, lifecycle | [docs/data-model-design.md](docs/data-model-design.md) |
