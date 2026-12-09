@@ -6,12 +6,12 @@
       <rect x="777" width="1141" height="716" y="115" clip-path="url(#clipPath2)" stroke="none"/>
     </g>
     <g fill="rgb(250,250,250)" text-rendering="geometricPrecision" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-777,-115)" stroke="rgb(250,250,250)">
-      <rect x="792.6546" y="132.6085" clip-path="url(#clipPath2)" width="221.4112" rx="4" ry="4" height="561.6327" stroke="none"/>
-      <rect x="792.6546" width="221.4112" height="22.3765" y="132.6085" clip-path="url(#clipPath2)" stroke="none"/>
+      <rect x="792.6546" y="270.1989" clip-path="url(#clipPath2)" width="221.4112" rx="4" ry="4" height="362.1963" stroke="none"/>
+      <rect x="792.6546" width="221.4112" height="22.3765" y="270.1989" clip-path="url(#clipPath2)" stroke="none"/>
     </g>
     <g font-size="15px" stroke-linecap="butt" transform="matrix(1,0,0,1,-777,-115)" text-rendering="geometricPrecision" font-family="sans-serif" shape-rendering="geometricPrecision" stroke-miterlimit="1.45">
-      <text x="952.0292" xml:space="preserve" y="149.689" clip-path="url(#clipPath2)" stroke="none">Frontend</text>
-      <rect x="792.6546" y="132.6085" clip-path="url(#clipPath2)" fill="none" width="221.4112" rx="4" ry="4" height="561.6327"/>
+      <text x="952.0292" xml:space="preserve" y="287.2794" clip-path="url(#clipPath2)" stroke="none">Frontend</text>
+      <rect x="792.6546" y="270.1989" clip-path="url(#clipPath2)" fill="none" width="221.4112" rx="4" ry="4" height="362.1963"/>
     </g>
     <g fill="rgb(221,221,221)" text-rendering="geometricPrecision" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-777,-115)" stroke="rgb(221,221,221)">
       <rect x="807.6546" width="191.4112" height="122.3675" y="495.0277" clip-path="url(#clipPath2)" stroke="none"/>
@@ -74,23 +74,29 @@
     <g fill="rgb(221,221,221)" text-rendering="geometricPrecision" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-777,-115)" stroke="rgb(221,221,221)">
       <rect x="1588.8485" width="42.144" height="28" y="367.519" clip-path="url(#clipPath2)" stroke="none"/>
     </g>
-    <g text-rendering="geometricPrecision" stroke-miterlimit="1.45" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-777,-115)" stroke-linecap="butt">
+    <g text-rendering="geometricPrecision" stroke-miterlimit="1.45" stroke-dasharray="6,2" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-777,-115)" stroke-linecap="butt">
       <rect fill="none" x="1588.8485" width="42.144" height="28" y="367.519" clip-path="url(#clipPath2)"/>
-      <text x="1592.9468" font-size="13px" y="385.5888" clip-path="url(#clipPath6)" font-family="sans-serif" stroke="none" font-weight="bold" xml:space="preserve">jOOQ</text>
+    </g>
+    <g font-size="13px" stroke-linecap="butt" transform="matrix(1,0,0,1,-777,-115)" text-rendering="geometricPrecision" font-family="sans-serif" shape-rendering="geometricPrecision" font-weight="bold" stroke-miterlimit="1.45">
+      <text x="1592.9468" xml:space="preserve" y="385.5888" clip-path="url(#clipPath6)" stroke="none">jOOQ</text>
     </g>
     <g fill="rgb(221,221,221)" text-rendering="geometricPrecision" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-777,-115)" stroke="rgb(221,221,221)">
       <rect x="1588.8485" width="42.144" height="28" y="542.2114" clip-path="url(#clipPath2)" stroke="none"/>
     </g>
-    <g text-rendering="geometricPrecision" stroke-miterlimit="1.45" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-777,-115)" stroke-linecap="butt">
+    <g text-rendering="geometricPrecision" stroke-miterlimit="1.45" stroke-dasharray="6,2" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-777,-115)" stroke-linecap="butt">
       <rect fill="none" x="1588.8485" width="42.144" height="28" y="542.2114" clip-path="url(#clipPath2)"/>
-      <text x="1592.9468" font-size="13px" y="560.2812" clip-path="url(#clipPath7)" font-family="sans-serif" stroke="none" font-weight="bold" xml:space="preserve">jOOQ</text>
+    </g>
+    <g font-size="13px" stroke-linecap="butt" transform="matrix(1,0,0,1,-777,-115)" text-rendering="geometricPrecision" font-family="sans-serif" shape-rendering="geometricPrecision" font-weight="bold" stroke-miterlimit="1.45">
+      <text x="1592.9468" xml:space="preserve" y="560.2812" clip-path="url(#clipPath7)" stroke="none">jOOQ</text>
     </g>
     <g fill="rgb(221,221,221)" text-rendering="geometricPrecision" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-777,-115)" stroke="rgb(221,221,221)">
       <rect x="1589.1393" width="42.144" height="28" y="709.946" clip-path="url(#clipPath2)" stroke="none"/>
     </g>
-    <g text-rendering="geometricPrecision" stroke-miterlimit="1.45" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-777,-115)" stroke-linecap="butt">
+    <g text-rendering="geometricPrecision" stroke-miterlimit="1.45" stroke-dasharray="6,2" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-777,-115)" stroke-linecap="butt">
       <rect fill="none" x="1589.1393" width="42.144" height="28" y="709.946" clip-path="url(#clipPath2)"/>
-      <text x="1593.2377" font-size="13px" y="728.0158" clip-path="url(#clipPath8)" font-family="sans-serif" stroke="none" font-weight="bold" xml:space="preserve">jOOQ</text>
+    </g>
+    <g font-size="13px" stroke-linecap="butt" transform="matrix(1,0,0,1,-777,-115)" text-rendering="geometricPrecision" font-family="sans-serif" shape-rendering="geometricPrecision" font-weight="bold" stroke-miterlimit="1.45">
+      <text x="1593.2377" xml:space="preserve" y="728.0158" clip-path="url(#clipPath8)" stroke="none">jOOQ</text>
     </g>
     <g fill="rgb(221,221,221)" text-rendering="geometricPrecision" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-777,-115)" stroke="rgb(221,221,221)">
       <rect x="1447.0177" width="42.144" height="28" y="709.946" clip-path="url(#clipPath2)" stroke="none"/>
@@ -109,9 +115,11 @@
     <g fill="rgb(221,221,221)" text-rendering="geometricPrecision" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-777,-115)" stroke="rgb(221,221,221)">
       <rect x="1570.5208" width="67.9652" height="28" y="411.2238" clip-path="url(#clipPath2)" stroke="none"/>
     </g>
-    <g text-rendering="geometricPrecision" stroke-miterlimit="1.45" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-777,-115)" stroke-linecap="butt">
+    <g text-rendering="geometricPrecision" stroke-miterlimit="1.45" stroke-dasharray="6,2" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-777,-115)" stroke-linecap="butt">
       <rect fill="none" x="1570.5208" width="67.9652" height="28" y="411.2238" clip-path="url(#clipPath2)"/>
-      <text x="1577.4211" font-size="13px" y="429.2936" clip-path="url(#clipPath11)" font-family="sans-serif" stroke="none" font-weight="bold" xml:space="preserve">SAE pub</text>
+    </g>
+    <g font-size="13px" stroke-linecap="butt" transform="matrix(1,0,0,1,-777,-115)" text-rendering="geometricPrecision" font-family="sans-serif" shape-rendering="geometricPrecision" font-weight="bold" stroke-miterlimit="1.45">
+      <text x="1577.4211" xml:space="preserve" y="429.2936" clip-path="url(#clipPath11)" stroke="none">SAE pub</text>
     </g>
     <g fill="rgb(221,221,221)" text-rendering="geometricPrecision" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-777,-115)" stroke="rgb(221,221,221)">
       <rect x="1440.9848" width="67.9652" height="28" y="495.0277" clip-path="url(#clipPath2)" stroke="none"/>
@@ -123,9 +131,11 @@
     <g fill="rgb(221,221,221)" text-rendering="geometricPrecision" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-777,-115)" stroke="rgb(221,221,221)">
       <rect x="1570.5208" width="67.9652" height="28" y="582.4373" clip-path="url(#clipPath2)" stroke="none"/>
     </g>
-    <g text-rendering="geometricPrecision" stroke-miterlimit="1.45" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-777,-115)" stroke-linecap="butt">
+    <g text-rendering="geometricPrecision" stroke-miterlimit="1.45" stroke-dasharray="6,2" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-777,-115)" stroke-linecap="butt">
       <rect fill="none" x="1570.5208" width="67.9652" height="28" y="582.4373" clip-path="url(#clipPath2)"/>
-      <text x="1577.4211" font-size="13px" y="600.5071" clip-path="url(#clipPath13)" font-family="sans-serif" stroke="none" font-weight="bold" xml:space="preserve">SAE pub</text>
+    </g>
+    <g font-size="13px" stroke-linecap="butt" transform="matrix(1,0,0,1,-777,-115)" text-rendering="geometricPrecision" font-family="sans-serif" shape-rendering="geometricPrecision" font-weight="bold" stroke-miterlimit="1.45">
+      <text x="1577.4211" xml:space="preserve" y="600.5071" clip-path="url(#clipPath13)" stroke="none">SAE pub</text>
     </g>
     <g fill="rgb(221,221,221)" text-rendering="geometricPrecision" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-777,-115)" stroke="rgb(221,221,221)">
       <rect x="1440.9848" width="67.9652" height="28" y="666.2411" clip-path="url(#clipPath2)" stroke="none"/>
@@ -137,9 +147,11 @@
     <g fill="rgb(221,221,221)" text-rendering="geometricPrecision" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-777,-115)" stroke="rgb(221,221,221)">
       <rect x="1692.9737" width="42.144" height="28" y="215.0063" clip-path="url(#clipPath2)" stroke="none"/>
     </g>
-    <g text-rendering="geometricPrecision" stroke-miterlimit="1.45" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-777,-115)" stroke-linecap="butt">
+    <g text-rendering="geometricPrecision" stroke-miterlimit="1.45" stroke-dasharray="6,2" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-777,-115)" stroke-linecap="butt">
       <rect fill="none" x="1692.9737" width="42.144" height="28" y="215.0063" clip-path="url(#clipPath2)"/>
-      <text x="1696.3484" font-size="13px" y="233.0762" clip-path="url(#clipPath15)" font-family="sans-serif" stroke="none" font-weight="bold" xml:space="preserve">JDBC</text>
+    </g>
+    <g font-size="13px" stroke-linecap="butt" transform="matrix(1,0,0,1,-777,-115)" text-rendering="geometricPrecision" font-family="sans-serif" shape-rendering="geometricPrecision" font-weight="bold" stroke-miterlimit="1.45">
+      <text x="1696.3484" xml:space="preserve" y="233.0762" clip-path="url(#clipPath15)" stroke="none">JDBC</text>
     </g>
     <g fill="rgb(221,221,221)" text-rendering="geometricPrecision" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-777,-115)" stroke="rgb(221,221,221)">
       <rect x="1463.7533" width="42.144" height="28" y="407.618" clip-path="url(#clipPath2)" stroke="none"/>
@@ -151,9 +163,11 @@
     <g fill="rgb(221,221,221)" text-rendering="geometricPrecision" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-777,-115)" stroke="rgb(221,221,221)">
       <rect x="1570.5208" width="42.144" height="28" y="494.8261" clip-path="url(#clipPath2)" stroke="none"/>
     </g>
-    <g text-rendering="geometricPrecision" stroke-miterlimit="1.45" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-777,-115)" stroke-linecap="butt">
+    <g text-rendering="geometricPrecision" stroke-miterlimit="1.45" stroke-dasharray="6,2" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-777,-115)" stroke-linecap="butt">
       <rect fill="none" x="1570.5208" width="42.144" height="28" y="494.8261" clip-path="url(#clipPath2)"/>
-      <text x="1577.8691" font-size="13px" y="512.8959" clip-path="url(#clipPath17)" font-family="sans-serif" stroke="none" font-weight="bold" xml:space="preserve">DPC</text>
+    </g>
+    <g font-size="13px" stroke-linecap="butt" transform="matrix(1,0,0,1,-777,-115)" text-rendering="geometricPrecision" font-family="sans-serif" shape-rendering="geometricPrecision" font-weight="bold" stroke-miterlimit="1.45">
+      <text x="1577.8691" xml:space="preserve" y="512.8959" clip-path="url(#clipPath17)" stroke="none">DPC</text>
     </g>
     <g fill="rgb(221,221,221)" text-rendering="geometricPrecision" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-777,-115)" stroke="rgb(221,221,221)">
       <rect x="1461.3537" width="42.144" height="28" y="582.4373" clip-path="url(#clipPath2)" stroke="none"/>
@@ -165,17 +179,19 @@
     <g fill="rgb(221,221,221)" text-rendering="geometricPrecision" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-777,-115)" stroke="rgb(221,221,221)">
       <rect x="1570.5208" width="42.144" height="28" y="666.2411" clip-path="url(#clipPath2)" stroke="none"/>
     </g>
-    <g text-rendering="geometricPrecision" stroke-miterlimit="1.45" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-777,-115)" stroke-linecap="butt">
+    <g text-rendering="geometricPrecision" stroke-miterlimit="1.45" stroke-dasharray="6,2" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-777,-115)" stroke-linecap="butt">
       <rect fill="none" x="1570.5208" width="42.144" height="28" y="666.2411" clip-path="url(#clipPath2)"/>
-      <text x="1577.8691" font-size="13px" y="684.311" clip-path="url(#clipPath19)" font-family="sans-serif" stroke="none" font-weight="bold" xml:space="preserve">DPC</text>
+    </g>
+    <g font-size="13px" stroke-linecap="butt" transform="matrix(1,0,0,1,-777,-115)" text-rendering="geometricPrecision" font-family="sans-serif" shape-rendering="geometricPrecision" font-weight="bold" stroke-miterlimit="1.45">
+      <text x="1577.8691" xml:space="preserve" y="684.311" clip-path="url(#clipPath19)" stroke="none">DPC</text>
       <path fill="none" d="M1638.4601 425.2238 L1669.6798 425.2238 L1669.6798 284.5649" clip-path="url(#clipPath2)"/>
-      <path d="M1669.6798 276.5649 L1664.6798 288.5649 L1669.6798 285.5649 L1674.6798 288.5649 Z" clip-path="url(#clipPath2)" stroke="none"/>
+      <path d="M1669.6798 276.5649 L1664.6798 288.5649 L1669.6798 285.5649 L1674.6798 288.5649 Z" stroke="none" clip-path="url(#clipPath2)"/>
       <path fill="none" d="M1373.0685 276.5312 L1373.0685 509.0276 L1401.5782 509.0276 Q1401.5782 504.0276 1406.5782 504.0276 Q1411.5782 504.0276 1411.5782 509.0276 L1432.9845 509.0276" clip-path="url(#clipPath2)"/>
-      <path d="M1440.9845 509.0276 L1428.9845 504.0276 L1431.9845 509.0276 L1428.9845 514.0276 Z" clip-path="url(#clipPath2)" stroke="none"/>
+      <path d="M1440.9845 509.0276 L1428.9845 504.0276 L1431.9845 509.0276 L1428.9845 514.0276 Z" stroke="none" clip-path="url(#clipPath2)"/>
       <path fill="none" d="M1638.4601 596.4373 L1669.6798 596.4373 L1669.6798 284.5164" clip-path="url(#clipPath2)"/>
-      <path d="M1669.6798 276.5164 L1664.6798 288.5164 L1669.6798 285.5164 L1674.6798 288.5164 Z" clip-path="url(#clipPath2)" stroke="none"/>
+      <path d="M1669.6798 276.5164 L1664.6798 288.5164 L1669.6798 285.5164 L1674.6798 288.5164 Z" stroke="none" clip-path="url(#clipPath2)"/>
       <path fill="none" d="M1373.0685 276.5656 L1373.0685 680.2411 L1432.9845 680.2411" clip-path="url(#clipPath2)"/>
-      <path d="M1440.9845 680.2411 L1428.9845 675.2411 L1431.9845 680.2411 L1428.9845 685.2411 Z" clip-path="url(#clipPath2)" stroke="none"/>
+      <path d="M1440.9845 680.2411 L1428.9845 675.2411 L1431.9845 680.2411 L1428.9845 685.2411 Z" stroke="none" clip-path="url(#clipPath2)"/>
     </g>
     <g stroke-linecap="round" transform="matrix(1,0,0,1,-777,-115)" stroke-dashoffset="2" text-rendering="geometricPrecision" shape-rendering="geometricPrecision" stroke-dasharray="0,8" stroke-width="2" stroke-miterlimit="1.45">
       <path fill="none" d="M1612.6647 508.826 L1638.1967 508.826 L1638.1967 461.8326 L1406.5782 461.8326 L1406.5782 421.618 L1458.1484 421.618" clip-path="url(#clipPath2)"/>
@@ -216,7 +232,7 @@
       <g clip-path="url(#clipPath20)">
         <svg xml:space="preserve" opacity="1" writing-mode="lr-tb" stop-color="rgb(0, 0, 0)" shape-rendering="auto" glyph-orientation-horizontal="0deg" color-profile="auto" lighting-color="rgb(255, 255, 255)" color="rgb(0, 0, 0)" font-weight="400" alignment-baseline="auto" font-style="normal" version="1.1" color-interpolation-filters="linearrgb" text-anchor="start" stroke-linecap="butt" color-interpolation="srgb" font-variant="normal" word-spacing="normal" fill-opacity="1" text-rendering="auto" clip-path="none" text-decoration="none" letter-spacing="normal" viewBox="0 0 40 48" glyph-orientation-vertical="auto" display="inline" font-size-adjust="none" overflow="hidden" fill="rgb(0, 0, 0)" font-stretch="normal" stroke-dasharray="none" stroke-miterlimit="4" stop-opacity="1" color-rendering="auto" font-size="12" pointer-events="visiblepainted" mask="none" direction="ltr" baseline-shift="baseline" enable-background="new 0 0 40 48" fill-rule="nonzero" image-rendering="auto" stroke-dashoffset="0" width="40px" marker-end="none" clip="auto" cursor="auto" stroke="none" filter="none" visibility="visible" kerning="auto" stroke-width="1" font-family="&quot;Arial&quot;,&quot;Helvetica&quot;,sans-serif" flood-opacity="1" clip-rule="nonzero" src="none" height="48px" unicode-bidi="normal" stroke-linejoin="miter" stroke-opacity="1" flood-color="rgb(0, 0, 0)" dominant-baseline="auto" marker-start="none" x="0px" marker-mid="none" y="0px">
 <defs>
-<clipPath clipPathUnits="userSpaceOnUse" id="clipPath1"><path d="M0 0 L1141 0 L1141 716 L0 716 L0 0 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath2"><path d="M777 115 L1918 115 L1918 831 L777 831 L777 115 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath3"><path d="M807 495 L807 617 L998 617 L998 495 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath4"><path d="M1447 367 L1447 395 L1489 395 L1489 367 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath5"><path d="M1446 542 L1446 570 L1488 570 L1488 542 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath6"><path d="M1588 367 L1588 395 L1630 395 L1630 367 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath7"><path d="M1588 542 L1588 570 L1630 570 L1630 542 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath8"><path d="M1589 709 L1589 737 L1631 737 L1631 709 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath9"><path d="M1447 709 L1447 737 L1489 737 L1489 709 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath10"><path d="M1347 169 L1347 275 L1705 275 L1705 169 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath11"><path d="M1570 411 L1570 439 L1637 439 L1637 411 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath12"><path d="M1440 495 L1440 523 L1507 523 L1507 495 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath13"><path d="M1570 582 L1570 610 L1637 610 L1637 582 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath14"><path d="M1440 666 L1440 694 L1507 694 L1507 666 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath15"><path d="M1692 215 L1692 243 L1734 243 L1734 215 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath16"><path d="M1463 407 L1463 435 L1505 435 L1505 407 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath17"><path d="M1570 494 L1570 522 L1612 522 L1612 494 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath18"><path d="M1461 582 L1461 610 L1503 610 L1503 582 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath19"><path d="M1570 666 L1570 694 L1612 694 L1612 666 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath20"><path d="M-1044.5083 -90.1998 L96.4917 -90.1998 L96.4917 625.8002 L-1044.5083 625.8002 L-1044.5083 -90.1998 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath21"><path d="M-1044.5083 -242.7125 L96.4917 -242.7125 L96.4917 473.2875 L-1044.5083 473.2875 L-1044.5083 -242.7125 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath22"><path d="M-1044.5083 -417.4049 L96.4917 -417.4049 L96.4917 298.5951 L-1044.5083 298.5951 L-1044.5083 -417.4049 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath23"><path d="M-1044.5083 -585.1395 L96.4917 -585.1395 L96.4917 130.8605 L-1044.5083 130.8605 L-1044.5083 -585.1395 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath24"><path d="M1085 510 L1085 602 L1245 602 L1245 510 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath25"><path d="M1085 307 L1085 407 L1245 407 L1245 307 Z"/></clipPath></defs>
+<clipPath clipPathUnits="userSpaceOnUse" id="clipPath1"><path d="M0 0 L1141 0 L1141 716 L0 716 L0 0 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath2"><path d="M777 115 L1918 115 L1918 831 L777 831 L777 115 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath3"><path d="M807 495 L807 617 L998 617 L998 495 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath4"><path d="M1447 367 L1447 395 L1489 395 L1489 367 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath5"><path d="M1446 542 L1446 570 L1488 570 L1488 542 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath6"><path d="M1588 367 L1588 395 L1630 395 L1630 367 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath7"><path d="M1588 542 L1588 570 L1630 570 L1630 542 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath8"><path d="M1589 709 L1589 737 L1631 737 L1631 709 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath9"><path d="M1447 709 L1447 737 L1489 737 L1489 709 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath10"><path d="M1347 169 L1347 275 L1705 275 L1705 169 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath11"><path d="M1570 411 L1570 439 L1637 439 L1637 411 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath12"><path d="M1440 495 L1440 523 L1507 523 L1507 495 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath13"><path d="M1570 582 L1570 610 L1637 610 L1637 582 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath14"><path d="M1440 666 L1440 694 L1507 694 L1507 666 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath15"><path d="M1692 215 L1692 243 L1734 243 L1734 215 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath16"><path d="M1463 407 L1463 435 L1505 435 L1505 407 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath17"><path d="M1570 494 L1570 522 L1612 522 L1612 494 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath18"><path d="M1461 582 L1461 610 L1503 610 L1503 582 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath19"><path d="M1570 666 L1570 694 L1612 694 L1612 666 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath20"><path d="M-1044.5083 -90.1998 L96.4917 -90.1998 L96.4917 625.8002 L-1044.5083 625.8002 L-1044.5083 -90.1998 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath21"><path d="M-1044.5083 -242.7125 L96.4917 -242.7125 L96.4917 473.2875 L-1044.5083 473.2875 L-1044.5083 -242.7125 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath22"><path d="M-1044.5083 -417.4049 L96.4917 -417.4049 L96.4917 298.5951 L-1044.5083 298.5951 L-1044.5083 -417.4049 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath23"><path d="M-1044.5083 -585.1395 L96.4917 -585.1395 L96.4917 130.8605 L-1044.5083 130.8605 L-1044.5083 -585.1395 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath24"><path d="M1085 510 L1085 602 L1245 602 L1245 510 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath25"><path d="M1085 307 L1085 407 L1245 407 L1245 307 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath26"><path d="M936 666 L936 689 L995 689 L995 666 Z"/></clipPath><clipPath clipPathUnits="userSpaceOnUse" id="clipPath27"><path d="M817 666 L817 689 L876 689 L876 666 Z"/></clipPath></defs>
 <linearGradient gradientTransform="matrix(1 0 0 1 -370.2002 -614.5742)" x1="370.2002" x2="409.4502" gradientUnits="userSpaceOnUse" y1="655.0938" y2="655.0938" id="svg1.SVGID_1_">
 	<stop offset="0" style="stop-color:#4D4D4D"/>
 	<stop offset="0.0558" style="stop-color:#5F5F5F"/>
@@ -673,12 +689,12 @@
       <path d="M1821.4841 723.946 L1807.9841 717.196 L1807.9841 730.696 Z" stroke-width="2" clip-path="url(#clipPath2)" stroke="none"/>
     </g>
     <g fill="rgb(250,250,250)" text-rendering="geometricPrecision" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-777,-115)" stroke="rgb(250,250,250)">
-      <rect x="1070.9925" y="132.6085" clip-path="url(#clipPath2)" width="190.8078" rx="4" ry="4" height="561.6327" stroke="none"/>
-      <rect x="1070.9925" width="190.8078" height="22.3765" y="132.6085" clip-path="url(#clipPath2)" stroke="none"/>
+      <rect x="1070.9925" y="270.1989" clip-path="url(#clipPath2)" width="190.8078" rx="4" ry="4" height="362.1963" stroke="none"/>
+      <rect x="1070.9925" width="190.8078" height="22.3765" y="270.1989" clip-path="url(#clipPath2)" stroke="none"/>
     </g>
     <g font-size="15px" stroke-linecap="butt" transform="matrix(1,0,0,1,-777,-115)" text-rendering="geometricPrecision" font-family="sans-serif" shape-rendering="geometricPrecision" stroke-miterlimit="1.45">
-      <text x="1165.5889" xml:space="preserve" y="149.689" clip-path="url(#clipPath2)" stroke="none">Network Edge</text>
-      <rect x="1070.9925" y="132.6085" clip-path="url(#clipPath2)" fill="none" width="190.8078" rx="4" ry="4" height="561.6327"/>
+      <text x="1165.5889" xml:space="preserve" y="287.2794" clip-path="url(#clipPath2)" stroke="none">Network Edge</text>
+      <rect x="1070.9925" y="270.1989" clip-path="url(#clipPath2)" fill="none" width="190.8078" rx="4" ry="4" height="362.1963"/>
     </g>
     <g fill="rgb(221,221,221)" text-rendering="geometricPrecision" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-777,-115)" stroke="rgb(221,221,221)">
       <rect x="1085.9925" width="160.8078" height="92.3074" y="510.0577" clip-path="url(#clipPath2)" stroke="none"/>
@@ -708,17 +724,38 @@
       <text x="1090.9926" xml:space="preserve" y="402.4874" clip-path="url(#clipPath25)" font-family="'Consolas'" stroke="none">etc.</text>
     </g>
     <g fill="rgb(255,204,0)" text-rendering="geometricPrecision" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-777,-115)" stroke="rgb(255,204,0)">
-      <path d="M792.6545 709.946 L1246.8003 709.946 L1246.8003 724.946 L1261.8003 724.946 L1261.8003 815.1548 L792.6545 815.1548 Z" stroke="none" clip-path="url(#clipPath2)"/>
-      <path fill="white" d="M1246.8003 709.946 L1246.8003 724.946 L1261.8003 724.946 Z" clip-path="url(#clipPath2)" fill-rule="evenodd" stroke="none"/>
+      <path d="M792.6545 636.8733 L1246.8003 636.8733 L1246.8003 651.8733 L1261.8003 651.8733 L1261.8003 815.1548 L792.6545 815.1548 Z" stroke="none" clip-path="url(#clipPath2)"/>
+      <path fill="white" d="M1246.8003 636.8733 L1246.8003 651.8733 L1261.8003 651.8733 Z" clip-path="url(#clipPath2)" fill-rule="evenodd" stroke="none"/>
     </g>
     <g text-rendering="geometricPrecision" stroke-miterlimit="1.45" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-777,-115)" stroke-linecap="butt">
-      <path fill="none" d="M792.6545 709.946 L1246.8003 709.946 L1246.8003 724.946 L1261.8003 724.946 L1261.8003 815.1548 L792.6545 815.1548 Z" clip-path="url(#clipPath2)"/>
-      <path fill="none" d="M1246.8003 709.946 L1246.8003 724.946 L1261.8003 724.946 Z" clip-path="url(#clipPath2)" fill-rule="evenodd"/>
-      <text x="802.6545" font-size="14px" y="734.0212" clip-path="url(#clipPath2)" font-family="sans-serif" stroke="none" xml:space="preserve">DPP = Domain Principal Provider (Synchronous AuthZ)</text>
-      <text x="802.6545" font-size="14px" y="751.1725" clip-path="url(#clipPath2)" font-family="sans-serif" stroke="none" xml:space="preserve">DPC = Domain Principal Consumer (Synchronous AuthZ)</text>
-      <text x="802.6545" font-size="14px" y="768.3239" clip-path="url(#clipPath2)" font-family="sans-serif" stroke="none" xml:space="preserve">SAE pub = Spring Application Event Publisher</text>
-      <text x="802.6545" font-size="14px" y="785.4753" clip-path="url(#clipPath2)" font-family="sans-serif" stroke="none" xml:space="preserve">SAE sub = Spring Application Event Subscriber</text>
-      <text x="802.6545" font-size="14px" y="802.6266" clip-path="url(#clipPath2)" font-family="sans-serif" stroke="none" xml:space="preserve">jOOQ = jOOQ Object Oriented Querying</text>
+      <path fill="none" d="M792.6545 636.8733 L1246.8003 636.8733 L1246.8003 651.8733 L1261.8003 651.8733 L1261.8003 815.1548 L792.6545 815.1548 Z" clip-path="url(#clipPath2)"/>
+      <path fill="none" d="M1246.8003 636.8733 L1246.8003 651.8733 L1261.8003 651.8733 Z" clip-path="url(#clipPath2)" fill-rule="evenodd"/>
+      <text x="802.6545" font-size="14px" y="733.4731" clip-path="url(#clipPath2)" font-family="sans-serif" stroke="none" xml:space="preserve">DPP = Domain Principal Provider (Synchronous AuthZ)</text>
+      <text x="802.6545" font-size="14px" y="750.6245" clip-path="url(#clipPath2)" font-family="sans-serif" stroke="none" xml:space="preserve">DPC = Domain Principal Consumer (Synchronous AuthZ)</text>
+      <text x="802.6545" font-size="14px" y="767.7759" clip-path="url(#clipPath2)" font-family="sans-serif" stroke="none" xml:space="preserve">SAE pub = Spring Application Event Publisher</text>
+      <text x="802.6545" font-size="14px" y="784.9272" clip-path="url(#clipPath2)" font-family="sans-serif" stroke="none" xml:space="preserve">SAE sub = Spring Application Event Subscriber</text>
+      <text x="802.6545" font-size="14px" y="802.0786" clip-path="url(#clipPath2)" font-family="sans-serif" stroke="none" xml:space="preserve">jOOQ = jOOQ Object Oriented Querying</text>
+    </g>
+    <g fill="rgb(221,221,221)" text-rendering="geometricPrecision" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-777,-115)" stroke="rgb(221,221,221)">
+      <path d="M870.3846 663.0506 L891.9571 641.6287 L922.4651 641.6287 L944.0376 663.0506 L944.0376 693.3457 L922.4651 714.7676 L891.9571 714.7676 L870.3846 693.3457 Z" fill-rule="evenodd" clip-path="url(#clipPath2)" stroke="none"/>
+    </g>
+    <g text-rendering="geometricPrecision" stroke-miterlimit="1.45" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-777,-115)" stroke-linecap="butt">
+      <path fill="none" d="M870.3846 663.0506 L891.9571 641.6287 L922.4651 641.6287 L944.0376 663.0506 L944.0376 693.3457 L922.4651 714.7676 L891.9571 714.7676 L870.3846 693.3457 Z" fill-rule="evenodd" clip-path="url(#clipPath2)"/>
+      <text x="887.5333" xml:space="preserve" y="682.9129" clip-path="url(#clipPath2)" font-family="sans-serif" stroke="none">Module</text>
+    </g>
+    <g fill="rgb(221,221,221)" text-rendering="geometricPrecision" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-777,-115)" stroke="rgb(221,221,221)">
+      <rect x="936.0372" width="59.3268" height="23.1187" y="666.6397" clip-path="url(#clipPath2)" stroke="none"/>
+    </g>
+    <g text-rendering="geometricPrecision" stroke-miterlimit="1.45" stroke-dasharray="6,2" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-777,-115)" stroke-linecap="butt">
+      <rect fill="none" x="936.0372" width="59.3268" height="23.1187" y="666.6397" clip-path="url(#clipPath2)"/>
+      <text x="942.3583" font-size="10px" y="681.6934" clip-path="url(#clipPath26)" font-family="sans-serif" stroke-dasharray="none" stroke="none" xml:space="preserve">Client Port</text>
+    </g>
+    <g fill="rgb(221,221,221)" text-rendering="geometricPrecision" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-777,-115)" stroke="rgb(221,221,221)">
+      <rect x="817.7997" width="59.3268" height="23.1187" y="666.6397" clip-path="url(#clipPath2)" stroke="none"/>
+    </g>
+    <g text-rendering="geometricPrecision" stroke-miterlimit="1.45" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-777,-115)" stroke-linecap="butt">
+      <rect fill="none" x="817.7997" width="59.3268" height="23.1187" y="666.6397" clip-path="url(#clipPath2)"/>
+      <text x="822.1774" font-size="10px" y="681.6934" clip-path="url(#clipPath27)" font-family="sans-serif" stroke="none" xml:space="preserve">Server Port</text>
       <path fill="none" d="M1007.0557 556.2114 L1078.0198 556.2114" clip-path="url(#clipPath2)"/>
       <path d="M999.0557 556.2114 L1011.0557 561.2114 L1008.0557 556.2114 L1011.0557 551.2114 Z" clip-path="url(#clipPath2)" stroke="none"/>
       <path d="M1086.0198 556.2114 L1074.0198 551.2114 L1077.0198 556.2114 L1074.0198 561.2114 Z" clip-path="url(#clipPath2)" stroke="none"/>
