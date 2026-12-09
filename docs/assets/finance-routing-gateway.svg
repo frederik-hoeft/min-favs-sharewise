@@ -175,6 +175,18 @@
     <g text-rendering="geometricPrecision" stroke-miterlimit="1.45" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-935,-776)" stroke-linecap="butt">
       <rect fill="none" x="1414.1469" width="226.4282" height="30.2449" y="1232.4231" clip-path="url(#clipPath2)"/>
       <text x="1419.1857" font-size="14px" y="1251.4983" clip-path="url(#clipPath12)" font-family="sans-serif" stroke="none" xml:space="preserve">shard5a.finance.sharewise.internal</text>
+    </g>
+    <g fill="white" text-rendering="geometricPrecision" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-935,-776)" stroke="white">
+      <path d="M1402.5498 834.9078 L1642.3722 834.9078 L1642.3722 849.9078 L1657.3722 849.9078 L1657.3722 918.6248 L1402.5498 918.6248 Z" stroke="none" clip-path="url(#clipPath2)"/>
+      <path d="M1642.3722 834.9078 L1642.3722 849.9078 L1657.3722 849.9078 Z" clip-path="url(#clipPath2)" fill-rule="evenodd" stroke="none"/>
+    </g>
+    <g text-rendering="geometricPrecision" stroke-miterlimit="1.45" shape-rendering="geometricPrecision" transform="matrix(1,0,0,1,-935,-776)" stroke-linecap="butt">
+      <path fill="none" d="M1402.5498 834.9078 L1642.3722 834.9078 L1642.3722 849.9078 L1657.3722 849.9078 L1657.3722 918.6248 L1402.5498 918.6248 Z" clip-path="url(#clipPath2)"/>
+      <path fill="none" d="M1642.3722 834.9078 L1642.3722 849.9078 L1657.3722 849.9078 Z" clip-path="url(#clipPath2)" fill-rule="evenodd"/>
+      <text x="1408.5498" font-size="14px" y="854.983" clip-path="url(#clipPath2)" font-family="sans-serif" stroke="none" xml:space="preserve">- Content-Based Router</text>
+      <text x="1408.5498" font-size="14px" y="872.1344" clip-path="url(#clipPath2)" font-family="sans-serif" stroke="none" xml:space="preserve">- Hierarchical UUIDv7 suffix partitioning</text>
+      <text x="1408.5498" font-size="14px" y="889.2858" clip-path="url(#clipPath2)" font-family="sans-serif" stroke="none" xml:space="preserve">- Group ID extracted from REST URI</text>
+      <text x="1408.5498" font-size="14px" y="906.4371" clip-path="url(#clipPath2)" font-family="sans-serif" stroke="none" xml:space="preserve">- Deterministic shard selection</text>
       <path fill="none" d="M1083.0765 1100.1033 L1140.5861 1100.1033" stroke-width="2" clip-path="url(#clipPath2)"/>
       <path d="M1074.0765 1100.1033 L1087.5765 1105.7283 L1084.2015 1100.1033 L1087.5765 1094.4783 Z" stroke-width="2" clip-path="url(#clipPath2)" stroke="none"/>
       <path d="M1149.5861 1100.1033 L1136.0861 1094.4783 L1139.4611 1100.1033 L1136.0861 1105.7283 Z" stroke-width="2" clip-path="url(#clipPath2)" stroke="none"/>
