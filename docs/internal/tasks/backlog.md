@@ -1,13 +1,19 @@
 # ShareWise implementation backlog
 
-**Status:** Active implementation roadmap. Phases are ordered by technical and functional dependencies, **not** by calendar sprints or team capacity. Each phase is a reviewable milestone that may be decomposed into smaller requirements/plan/implementation patches. Completion requires the listed acceptance gate, review, and an update to the authoritative documentation.
+**Status:** Active implementation roadmap. Following the modular-monolith presentation on 2026-12-14, the delivery priority is [Phase 9 - Microservice transition and Finance sharding](#phase-9---microservice-transition-and-finance-sharding). Preserve the currently implemented feature set; introduce no additional business features during the transition. Phases and task identifiers retain their original numbering for traceability; execution follows the dependencies of the active phase, not numerical order or calendar sprints. Each task remains subject to specification, plan, acceptance, review and documentation gates.
+
+## Active scope and deferrals
+
+Phase 9 extracts Identity, Groups and Finance into independently deployable services, preserves their existing public contracts and business behavior, and introduces group-wise Finance sharding. Expenses, settlements, balances and financial history remain one consistency boundary within Finance. The [target architecture](../../architecture-overview.md#2-target-microservices-architecture) and the 2026-12-14 final presentation (slides 14–17) establish the architectural direction; detailed task specifications and implementation plans refine the incremental migration before implementation.
+
+Phases 0–5 retain the original modulith delivery record, including unchecked tasks and outstanding acceptance items. Unfinished feature work and unrelated follow-ups in those phases, the File and Notification contexts (Phases 6–7), general operational hardening (Phase 8) and optional revocation enhancements (P9.5) are deferred until after Phase 9. They are not prerequisites for extraction and are not marked accepted by this reprioritization. Regression acceptance of the functionality that actually exists, including its security and persistence guarantees, remains mandatory in Phase 9; unresolved defects or missing evidence that would compromise the transition must be addressed within its owning task rather than waived. The existing detailed feature requirements and acceptance records remain available for later work.
 
 The existing [architecture](../../architecture.md) and [domain model](../../data-model-design.md) define the intended boundaries, domain language, transaction model, and invariants. This backlog schedules work against those contracts; it is **not** a replacement for them.
 
 ## Working agreement
 
-- Implement a **modular monolith first**. Preserve the five contexts and their data ownership without introducing five processes, an early message broker, or an application-wide shared domain model.
-- Deliver **vertical business slices**: API, application service, domain logic, persistence adapter, authorization, relevant UI, and tests belong to the same feature milestone where feasible. Platform foundations are separated only when several slices genuinely depend on them.
+- Preserve the **modulith as the behavioral reference** while incrementally extracting the three implemented business contexts. Keep their domain models, operation-scoped execution, application-owned transactions and published contracts; do not introduce new business contexts, a shared runtime database or an application-wide shared domain model.
+- Deliver reviewable, independently verifiable **migration increments**. Each establishes a coherent running topology and preserves the existing user journeys. When feature development resumes, deliver vertical business slices spanning API, application, persistence, authorization, UI and tests where feasible.
 - Design and review each phase before coding. Record detailed task requirements and plans under `docs/internal/tasks/<task>/` as appropriate, including decisions, invariants, failure semantics, interface contracts, tests, and reviewable subpatches.
 - Prefer ports for real external or persistence boundaries, not interfaces for every Java class. Keep SQL/JPA entities private to adapters; expose immutable, operation-focused contracts.
 - All financial mutations must preserve group-local ordering, atomic journal/revision updates and historical consistency. Tests against real PostgreSQL are required for database semantics.
@@ -15,6 +21,8 @@ The existing [architecture](../../architecture.md) and [domain model](../../data
 - Prefer small **task-scoped** feature branches and frequent reviewed merges to reduce lead time. Keep work independently understandable and transfer-ready: if a dependency owner is unavailable, another contributor may take over the bounded task after brief coordination, without weakening its review and test gates.
 
 ## Framework projection to validate in design reviews
+
+This table records the original modulith foundation decisions. Phase 9 owns the distributed adapter and deployment decisions that supersede the corresponding initial assumptions.
 
 | Responsibility | Proposed Java / web mechanism | Decision or constraint |
 | --- | --- | --- |
@@ -294,7 +302,60 @@ Agree operation ports, exact API DTO/error fixtures and shared frontend revision
 
 **Phase 5 acceptance gate:** The [shared integration scenarios](../integration/phase-5-foundation.md#shared-integration-scenarios) hold with real providers. A full Mallorca-style journey can create and correct expenses, settle obligations (including a departed member's), close/reopen, archive only when every position is zero, and inspect earlier revisions; archived groups remain readable and financial writes fail. All task-level evidence, independent review, deployed smoke and human acceptance are recorded before completion.
 
+## Phase 9 - Microservice transition and Finance sharding
+
+**Status:** Active. **Goal:** Preserve the implemented modulith feature set while establishing independently deployable IAM, Group Management and Finance services, reliable cross-service communication and demonstrable group-wise Finance Z-scaling. The presentation's architecture is the design direction, not evidence that the distributed system is already implemented. No new business capability is required for this milestone.
+
+**Execution order:** P9.1 establishes the reference and contracts; P9.3 moves integration delivery to the broker while the contexts still run in one process; P9.2 isolates persistence and extracts services incrementally; P9.6 establishes Finance sharding and unified ingress; P9.4 verifies the resulting distributed system. Task identifiers P9.1–P9.5 retain their existing purpose where possible; P9.6 is the additional sharding work package. Detailed specifications and plans determine safe intermediate states and parallel work before implementation.
+
+### P9.1 - Transition foundation and behavioral baseline
+
+- [ ] **P9.1a - Establish the transition contract:** Record the implemented feature/API surface and business invariants of the accepted source revision, including known limitations and outstanding evidence. Define the three service boundaries, shared technical libraries, independent application composition, versioned integration contracts and compatibility expectations. Retain the existing [operation scopes](../../architecture/dependency-injection.md), [transaction boundaries](../../architecture/transactions.md), [persistence ownership](../../architecture/persistence.md) and [distributed authorization](../../architecture/distributed-authorization.md). Keep Finance cohesive; File and Notification Management remain out of scope.
+- [ ] **P9.1b - Baseline verification and migration strategy:** Establish reproducible Unit, real PostgreSQL Integration/E2E, frontend and deployed regression evidence for the existing behavior. Identify shared host assumptions, migration/code-generation responsibilities, cross-schema bootstrapping, outstanding publication state, and independent service build/test/deployment needs. Specify how deployed data and delivery obligations are preserved through each cutover, how authority is fenced and when rollback remains possible. Record retirement of the modulith-specific privileged contradictory-membership recovery procedure as part of the database split, without a compatibility obligation; retain conflict detection and safe failure handling. Record the approved specification, plan and acceptance cases before dependent implementation.
+
+**Gate:** Reproducible behavioral reference, reviewed boundaries and migration invariants, known baseline gaps explicitly recorded, no unapproved new feature or compatibility obligation.
+
+### P9.3 - Broker-backed integration
+
+**Depends on:** P9.1. Introduce the broker before process separation, retaining the existing application operations and event semantics.
+
+- [ ] **P9.3a - Transactional publication and external contracts:** Establish RabbitMQ/AMQP delivery for IAM registration and Group activation/membership facts through the existing publication abstraction. Evaluate Spring Modulith registry-backed externalization first; use a different supported outbox only if justified. Define stable event identities, versioned wire envelopes, routing, durable queues and publisher confirmation including unroutable messages. Business state and publication intent commit atomically; failed delivery remains recoverable across restarts and multiple instances.
+- [ ] **P9.3b - Consumer adapters and delivery recovery:** Connect Group and Finance event consumption to the broker while preserving their operation-scoped application services, natural uniqueness and source-revision idempotency. Any intermediate direct Finance AMQP ingress is replaced by the unified Messaging Gateway in P9.6. Use a transactional inbox only where durable business-state guards are insufficient. Acknowledge only after successful consumer transaction completion; define bounded retries/backoff, failure visibility and recoverable handling of invalid or contradictory facts. Preserve local-miss IAM reconciliation. Verify the broker path before retiring local subscriptions, with outstanding publications drained or transferred and any overlap duplicate-safe.
+
+**Gate:** Existing journeys work with broker-backed integration. Producer rollback emits nothing; broker outages and producer crashes retain committed publication intent; duplicates, reordered events and crashes before/after consumer commit preserve projection correctness. Real broker and PostgreSQL evidence is required.
+
+### P9.2 - Database ownership and incremental service extraction
+
+**Depends on:** P9.1 and the verified P9.3 broker path. Separate owned persistence and replace local authority adapters before or as each service is cut over; preserve coherent intermediate deployments.
+
+- [ ] **P9.2a - Database per Service:** Move IAM, Groups and Finance persistence into independently owned PostgreSQL databases, credentials and migration/code-generation lifecycles. Preserve all business data, financial versions, revision counters, actor references and outstanding publication obligations. Replace cross-schema bootstrap with explicit version-safe snapshot/backfill where required by migration and retire the modulith-specific contradiction-recovery script; no runtime cross-service data access or cross-database business transaction. Verify migration from representative existing data, permissions, schema freshness and PostgreSQL guarantees. Physical database hosts need not be separate for the first deployment.
+- [ ] **P9.2b - Remote authority and workload credentials:** Replace applicable in-process authority adapters with private, authenticated REST interfaces without altering their semantic port contracts. Extend the existing issuer-qualified credential model with short-lived, audience-restricted, asymmetrically signed workload JWTs, explicit service permissions and verified delegated user/session evidence where required. Preserve local JWT/attestation verification, challenge discovery and the frontend caches; authority calls remain outside consumer transactions. Add bounded timeouts and a Circuit Breaker for actual remote authority paths (including IAM local-miss reconciliation and Finance archival verification); distinguish ineligibility from unavailability and fail closed for required authority checks. No new central authorization dependency or speculative remote checks.
+- [ ] **P9.2c - Independent deployables and Strangler Fig cutover:** Establish independently buildable, configurable and deployable IAM, Groups and Finance applications with the existing hexagonal cores and shared technical libraries. Keep the public Nginx API Gateway and existing API namespaces; route each namespace to its owning service as it is extracted, remove the corresponding module from the remaining host, and prevent dual authoritative writers. Define the extraction order and compatible intermediate topology in the reviewed plan; verify each cutover before proceeding. Separate service trust, signing keys, DB credentials and internal network exposure; preserve the static frontend and public API/credential behavior.
+
+**Gate:** All three services deploy and restart independently, use only their owned persistence, communicate through the approved REST/AMQP contracts, and preserve the existing user journeys. No required cross-service call holds a consumer database transaction open. Verify private endpoint isolation, workload trust, fail-closed authority behavior, broker recovery, migration and cutover with real infrastructure.
+
+### P9.6 - Group-wise Finance sharding
+
+**Depends on:** P9.2's independent Finance deployable and P9.3's broker contracts. Partition data by financial group rather than split Expense, Settlement, Balance or History into separate services.
+
+- [ ] **P9.6a - Finance Routing Gateway:** Establish one authoritative partition mapping using hierarchical radix-based partitioning over the random UUIDv7 group-ID suffix. Use a group-aware REST routing gateway (stock Nginx declarative routing is the preferred realization); derive the routing key from the group-scoped URI for both public requests and private event operations. Each shard-affine Finance deployment uses one authoritative database and the same application image without knowledge of the global topology. Keep logical partition-to-instance assignments, exact radix/configuration format and subdivision policy for detailed design. Reject invalid or unassigned routes and never redirect to another shard on failure. Verify deterministic routing and independent partition subdivision.
+- [ ] **P9.6b - Finance Messaging Gateway:** Introduce a stateless, independently deployable AMQP-to-REST adapter consuming Finance-relevant Group events and submitting authenticated internal operations through the same Finance Routing Gateway. Preserve stable event identity, upstream revisions and existing projection semantics; Finance acknowledges processing only after local transaction completion and the gateway acknowledges the original broker delivery only after confirmed success. Handle duplicate/stale events as successful no-ops; use bounded retries with exponential backoff, timeouts, appropriate Circuit Breaker isolation and observable failure handling. Do not duplicate partition rules in RabbitMQ or in the Messaging Gateway. Verify lost responses after commit, shard outages, retries and recovery without starving healthy shards; private ingress is inaccessible to ordinary user credentials.
+- [ ] **P9.6c - Sharded deployment and data placement:** Deploy at least two Finance shards with separate authoritative PostgreSQL databases and route complete financial groups, including actor projections, expenses, settlements and all history, to exactly one shard. Verify initial data placement and preserve existing unsharded Finance data through the reviewed migration procedure; retain one writer per group, drain or defer in-flight operations/events, validate state and switch routing coherently. A short maintenance window is acceptable. Subsequent partition transfers, online CDC and automatic resharding are deferred; the partitioning design must permit independent subdivision without changing unrelated assignments. Existing group-local locking, revision advancement, journal atomicity, exact balances and committed read-after-write behavior remain unchanged.
+
+**Gate:** User requests and events for the same group reach the same authoritative shard; separate groups can be processed independently. Wrong/missing routing, replay, initial data migration and shard failure cannot corrupt or split financial history or silently lose integration facts. Finance instances require no shard-aware persistence adapter. Verify at least two real shards, their databases and gateway paths.
+
+### P9.4 - Distributed system acceptance and scalability demonstration
+
+**Depends on:** P9.2, P9.3 and P9.6.
+
+- [ ] **P9.4a - Reproducible distributed deployment:** Extend the existing Compose, image CI, migration and smoke-test workflow for the three services, RabbitMQ, both Finance gateways and independently configured shards. Establish minimal operational diagnostics, service readiness, publication/queue backlog visibility, request/error and shard-distribution metrics sufficient for acceptance and comparison. Prometheus/Grafana are the preferred measurement stack; generalized operational hardening, orchestration, deployment-template generation and centralized log/tracing infrastructure are not mandatory for the transition. Preserve secure secret handling and rehearse the supported upgrade/cutover and recovery procedure.
+- [ ] **P9.4b - Feature parity, reliability and scale evidence:** Exercise the implemented IAM, Group and Finance browser journeys against the real distributed stack, including delegated/locally verified authorization, delayed registration and membership facts, financial lifecycle and history, concurrency and committed read-after-write. Verify authority and broker outages, lost responses, duplicates/reordering, shard isolation and recovery. Compare one versus multiple Finance shards under reproducible cross-group workloads; record throughput, latency, resource allocation, error rates and group-local contention. Distinguish application replication (X-scaling) from functional service separation (Y-scaling) and data partitioning (Z-scaling); do not claim multi-host capacity or high availability from a single-host demonstration. Complete applicable CI, independent review, deployed smoke and human acceptance; reconcile the authoritative architecture, stack and development documentation with the accepted implementation.
+
+**Phase 9 gate:** IAM, Groups and Finance are independently deployable with service-owned persistence and durable distributed integration. The current implemented feature set and financial/security invariants survive service extraction and group-wise sharding. The two Finance ingress paths use the same authoritative routing, and the measured scalability and fault-isolation evidence is reproducible. Required acceptance checks, documentation reconciliation, review and merge authorization are recorded; no feature expansion is necessary to complete the phase.
+
 ## Phase 6 - Files and attachments
+
+**Status:** Deferred until after Phase 9. Historical scope and acceptance requirements retained; the next specification revalidates the prerequisites against the distributed architecture.
 
 **Depends on:** Finance and group authorization contracts; resolve attachment history policy before editing.
 
@@ -306,6 +367,8 @@ Agree operation ports, exact API DTO/error fixtures and shared frontend revision
 
 ## Phase 7 - Notifications and durable integration events
 
+**Status:** Deferred until after Phase 9. Historical scope and acceptance requirements retained; the next specification revalidates the prerequisites against the distributed architecture.
+
 **Depends on:** Identity/Group events and initial delivery semantics.
 
 - [ ] **P7.1:** Implement notification event consumption and durable delivery/recovery policies on the existing registry, including deduplication, cleanup/retention, dead-letter or operator resolution, and replay-safe consumers. Event contracts and producer publication infrastructure are established with the first subscriber in P2.4.
@@ -315,6 +378,8 @@ Agree operation ports, exact API DTO/error fixtures and shared frontend revision
 **Gate:** Duplicate and failed delivery scenarios are tested; no finance transaction is rolled back due to an asynchronous notification failure. Event-publication records and business financial history are distinct.
 
 ## Phase 8 - Operational hardening and full-MVP readiness
+
+**Status:** Deferred until after Phase 9. Historical scope and acceptance requirements retained; the next specification revalidates the prerequisites against the distributed architecture.
 
 **Depends on:** The P2.6 production deployment foundation and a working modulith MVP. Initial production Dockerfiles, Nginx, Compose, GitLab registry publishing, deployment automation and Proxmox provisioning belong to P2.6, not this phase.
 
@@ -326,20 +391,16 @@ Agree operation ports, exact API DTO/error fixtures and shared frontend revision
 
 **Gate:** The full user journey is repeatable and diagnosable on the P2.6-deployed PostgreSQL stack, with proven recovery/backup and a documented operational rollback procedure. P2.6's container build and initial deployment acceptance is not deferred to this phase.
 
-## Phase 9 - Evaluate and implement selective service extraction
+## Deferred Phase 9 extensions
 
-**Depends on:** Observable modulith behavior and a concrete change driver; not automatic because a lecture reaches the microservices topic.
+**Status:** Outside the active transition scope; adopt only when justified by subsequent requirements or measured constraints.
 
-- [ ] **P9.1:** Record load, ownership and operational reasons **for or against** extracting specific contexts. Identify contracts, data ownership and consistency transitions before selecting a service.
-- [ ] **P9.2:** Prepare one justified bounded context for extraction: isolate its data and migrations, preserve its published API/event contracts, and replace in-process adapters with remote integration. Configure independent token validation, issuer trust and audiences. If authority introspection is justified, restrict its network exposure and authenticate/authorize calling services. Define cutover and rollback, keeping the local consumer active until the replacement delivery path is verified.
-- [ ] **P9.3:** Establish broker publication/subscription through the existing Modulith integration contracts, selecting registry-backed externalization or a supported outbox integration where appropriate. Validate durable producer intent, broker confirmation, retry, ordering and duplicate-safe cutover before retiring local delivery; retain custom outbox infrastructure only as a justified alternative.
-- [ ] **P9.4:** Demonstrate resilience under network faults and delayed/duplicate events; refine tracing, dashboards and deployment runbooks for the distributed system.
 - [ ] **P9.5 (optional):** If faster best-effort revocation is needed, introduce versioned IAM-session or domain-permission change events and consumer-local revocation state. Test duplicate, missing and out-of-order messages, permission restoration, cache expiry and correctness without the cache. Remote introspection remains a separate optional choice for operations requiring fresher authoritative decisions.
-
-**Gate:** Original business invariants remain testable across service boundaries. A verified broker-backed publication and subscription path exists before the local listener is disabled; outstanding publications are drained or safely transferred, the overlapping paths are duplicate-safe, reconciliation completes and rollback is viable. Broker outages and crashes leave committed changes with recoverable publication intent. The extracted context owns its storage and can deploy independently.
+- [ ] **Service-local read scalability:** Evaluate physical CQRS, materialized balance projections or PostgreSQL WAL-based read replication only when measured workloads justify them; preserve the existing committed read-after-write contract.
+- [ ] **Online resharding and operational automation:** Evaluate subsequent partition migration, live data backfill/CDC, automated partition rebalancing, multi-host orchestration and declarative deployment generation separately from the initial sharding proof. Keep full observability and operational hardening in Phase 8.
 
 ## Cross-cutting review checks
 
 For **every** implementation patch: verify the affected public contracts and exact domain invariants; include focused failure/concurrency tests, run applicable build/lint checks, update `docs/` to describe the current steady state, and record remaining environmental gaps. Keep the current approved baseline intact until review.
 
-**Deferred, not forgotten:** explicit per-group currency storage/selection (MVP has one fixed implicit unit), currency conversion, percentage splitting, broader expense authorship and former-actor policies beyond the MVP, managed external actors, settlement confirmation/waivers/suggestions, attachments and attachment history, deletion/retention, notification template/channel history, and distributed file authorization. Their authoritative tracking location is the [domain model's open decisions](../../data-model-design.md#open-decisions); resolve each before its dependent feature phase, not by assuming a database shape.
+**Deferred, not forgotten:** explicit per-group currency storage/selection (MVP has one fixed implicit unit), currency conversion, percentage splitting, broader expense authorship and former-actor policies beyond the MVP, managed external actors, settlement confirmation/waivers/suggestions, attachments and attachment history, deletion/retention, notification template/channel history, and distributed file authorization. Their authoritative tracking location is the [domain model's open decisions](../../data-model-design.md#open-decisions); resolve each before its dependent feature phase, not by assuming a database shape. These decisions are outside the active Phase 9 scope unless an existing behavior or invariant requires clarification for safe extraction.
