@@ -183,7 +183,7 @@ sequenceDiagram
     participant F as Finance shard
     B->>M: Deliver original Group fact
     M->>R: Private HTTPS + Service JWT + fact
-    R->>F: Route by group ID; preserve credential
+    R->>F: Route by group ID, preserve credential
     F->>F: Apply existing projection operation
     F-->>R: Committed / idempotent success
     R-->>M: Correlated success
