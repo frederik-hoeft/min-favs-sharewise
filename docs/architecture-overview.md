@@ -99,7 +99,7 @@ The target follows Decomposition by Subdomain: IAM, Groups and Finance form thre
 
 Database per Service establishes independent persistence ownership and access control. Each service uses its own logical database, credentials and migrations, without direct access to other services' data. Physical database hosts may be shared where operationally appropriate. Cross-service integration relies on published contracts rather than distributed database transactions.
 
-Nginx provides the public API Gateway, retaining a same-origin REST interface for the frontend and routing requests to their respective services. Business logic and authorization remain at the resource-owning service, following the principle of Smart Endpoints and Dumb Pipes.
+The public API Gateway retains a same-origin REST interface for the frontend and routes requests to their respective services. The target diagram illustrates Nginx; the [P9 foundation](internal/integration/phase-9-foundation.md#deployment-platform-and-gitops) prefers packaged Traefik for ordinary edge routing if the deployment feasibility gate succeeds. Business logic and authorization remain at the resource-owning service, following the principle of Smart Endpoints and Dumb Pipes.
 
 ![Target microservices architecture: public and private REST ingress, event delivery and shard-owned databases](assets/target-microservices-architecture.svg)
 
@@ -175,7 +175,7 @@ Transient delivery failures retain a recoverable message and use bounded timeout
 
 ### Deployment and observability
 
-The architecture uses independently deployable containerized services, stateless gateways, RabbitMQ and service-owned PostgreSQL databases. Docker Compose provides a pragmatic deployment environment for exercising independent service lifecycles, application replication and Finance partitioning without introducing a general-purpose cluster orchestration platform. The architecture does not depend on a particular container scheduler.
+The architecture uses independently deployable containerized services, stateless gateways, RabbitMQ and service-owned PostgreSQL databases. The [P9 foundation](internal/integration/phase-9-foundation.md#deployment-platform-and-gitops) prefers single-host K3s with Flux and cert-manager, subject to feasibility and P9.0 review. Docker Compose remains a pragmatic local development and integration environment. The architecture does not depend on a particular container scheduler; the Finance Routing Gateway retains stock Nginx and the single partition map. These are target contracts, not implemented distributed infrastructure.
 
 Service-level health checks, application metrics and structured logs expose the behavior of individual components. Prometheus and Grafana provide a common observability foundation for measuring service throughput, latency, publication backlog, failure rates, financial lock contention and workload distribution across shards. These measurements distinguish application bottlenecks from persistence bottlenecks and provide evidence for scaling decisions. Single-host deployments demonstrate logical distribution and partition independence, not host-level high availability.
 

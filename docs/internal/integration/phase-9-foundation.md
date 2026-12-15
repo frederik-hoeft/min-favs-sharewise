@@ -1,0 +1,283 @@
+# Phase 9 design handoff: Microservice transition and Finance sharding
+
+**Status:** Proposed shared P9 target contract for P9.0 review. The planning reference is the modulith presented on 2026-12-14 (snapshot `49dc8a9`); P9.1a records the exact accepted behavioral and performance baseline before runtime changes. This handoff specifies the transition, not implemented distributed infrastructure or acceptance of unfinished earlier tasks. The [backlog](../tasks/backlog.md#phase-9---microservice-transition-and-finance-sharding) owns task boundaries, critical sequencing and review gates; individual implementation tasks retain their own specifications, plans and human acceptance.
+
+**Audience:** Service composition, persistence, messaging, security, gateway, deployment and acceptance owners. The goal is to preserve the existing application while changing its execution and integration topology, using established deployment infrastructure rather than building a general-purpose platform.
+
+## Scope and provenance
+
+| Source / authority | Used for |
+| --- | --- |
+| Final presentation, 2026-12-14, slides 6–12 and 14–17 | Financial consistency, distributed authorization, broker-first Strangler Fig transition and unified group-wise Z-scaling |
+| [Architecture overview](../../architecture-overview.md) and [application architecture](../../architecture.md) | Bounded contexts, hexagonal boundaries, published APIs, scaling model |
+| [Domain model](../../data-model-design.md), [P3](phase-3-foundation.md), [P4](phase-4-foundation.md), [P5](phase-5-foundation.md) | Existing business rules, immutable versions, lifecycle, authorization, exact projections and financial history |
+| [Operation scopes](../../architecture/dependency-injection.md), [transactions](../../architecture/transactions.md), [persistence](../../architecture/persistence.md), [messaging](../../architecture/messaging.md) | Implemented execution, local atomicity, schema ownership, publication and consumer recovery |
+| [Verified credentials](../../architecture/verified-credentials.md), [distributed authorization](../../architecture/distributed-authorization.md), [security design](../../stack/security.md) | Evidence admission, issuer-qualified profiles, authority ports and browser protocol |
+| [Messaging design](../../stack/messaging.md), [deployment tooling](../../../deploy/README.md), P9.0 decisions below | Versioned broker/network integration, extraction/reset, certificate trust, K3s/GitOps, failure handling and measurement |
+
+P9 preserves the implemented IAM, Group Management and Finance user journeys, including their public API and credential semantics. It introduces independent service composition, producer-local durable publication, independent persistence, remote authority adapters, group-wise Finance sharding, automated deployment and distributed acceptance. Unaccepted earlier tasks do not become accepted by this transition; baseline gaps that compromise these guarantees must be resolved. No additional business capabilities, ERD redesign or new bounded contexts are required.
+
+This handoff refines the earlier target-design assumptions: broker integration precedes extraction, database ownership is split alongside extraction, a coherent destructive demo reset is permitted, synchronous verification may be public, and K3s is the preferred deployed platform subject to a bounded feasibility gate. The existing implemented architecture remains the reference until its respective adapters are replaced and verified.
+
+## Service ownership and composition
+
+| Component | Owns | Deployment / persistence |
+| --- | --- | --- |
+| IAM | Accounts, profiles, sessions, primary credential issuance and current identity verification | Independent service and PostgreSQL instance; producer-local outbox |
+| Groups | Organizational groups, memberships, invitations, roles, Group attestations and current membership verification | Independent service and PostgreSQL instance; producer-local outbox; IAM user projection |
+| Finance | FinancialGroup roots, retained actors, Expenses, Allocations, Settlements, ChangeRecords and exact financial projections | Same application image for every shard; one authoritative PostgreSQL instance per shard |
+| Finance Messaging Gateway | AMQP consumption, event-to-HTTP translation and recoverable delivery | Stateless; no database or partition map |
+| Finance Routing Gateway | One authoritative group-to-shard routing map | Stock Nginx; no domain state |
+| Public edge and frontend | Static frontend, same-origin API namespace routing, public TLS | Prefer packaged K3s Traefik for edge routing; frontend remains static |
+| RabbitMQ | Durable transport and subscription queues | Single broker instance with persistent storage |
+
+The Maven reactor separates reusable libraries, business modules and executable composition roots. IAM and Groups each publish a client library containing their semantic contexts/ports, credential profile and claim interpretation, remote authority adapter and relevant integration contracts. Consumers depend on these libraries, not authority implementations, private signing material or persistence. Shared technical libraries own reusable operation scopes, transactions, claim admission, generic cryptography, transport, resilience and test support. Exact artifact names, package movement and contract/client subdivision are P9.1b design details; independent artifact release pipelines are not required.
+
+The transitional modulith composes the same business modules with local authority adapters; standalone hosts compose only their owned business module and remote adapters as needed. Keep dependency direction verifiable by build/module tests, preserve operation-scoped execution independent of ingress, and select adapters at composition rather than branching inside business operations. A host must not instantiate a retired module's consumers, repositories or issuers. All business transaction segments remain local, with remote calls outside active consumer segments and mutable local preconditions revalidated before writing. There is no distributed transaction or shared domain model.
+
+## Transition topology and persistence
+
+| Stage | Running composition | Integration gate |
+| --- | --- | --- |
+| Reference | IAM + Groups + Finance modulith, shared PostgreSQL | Capture functional and performance reference before topology changes |
+| Reactor | Same runtime, extracted libraries and composition boundaries | Build, architecture and behavioral parity |
+| Broker-backed modulith | Same business host, RabbitMQ, Group consumer, Finance Messaging Gateway forwarding to Finance HTTP ingress | Real durable publication/processing, service admission and verified broker path before local listener retirement |
+| Finance extracted | IAM + Groups remaining host; standalone Finance with its own PostgreSQL | Route Finance namespace and event ingress to its new owner; remote Group authority |
+| Groups extracted | Standalone Groups; remaining IAM host; standalone Finance | Route Groups namespace to its new owner; remote IAM authority; independent IAM composition and retirement of transitional host |
+| Sharded Finance | IAM, Groups, Finance A/B (or more), both Finance gateways | One map for REST and events, one authoritative shard per group |
+| Final deployment | Complete distributed topology with automated deployment, metrics and acceptance | Real browser, security, recovery and performance evidence |
+
+The Finance-first sequence avoids a transitional multi-datasource modulith. Service-owned schemas and tests can be prepared independently before cutover. Each extracted service uses its own datasource, transaction manager, Flyway lifecycle, credentials and generated metadata. Its PostgreSQL instance is a deployment-owned companion with an independent process and volume lifetime; application replicas share only their own service/shard database. A service restart does not recreate its database. There is no ambient shared PostgreSQL dependency, runtime cross-context query, FK or cross-database business transaction.
+
+Extracted services start with fresh Flyway baselines derived from the accepted current schema, preserving business constraints, domain types, privilege separation, append-only Finance history and relevant publication infrastructure. Historical modulith migrations remain intact for its historical Flyway validation. The last remaining service may retain the original database and compatible migration history, with obsolete schemas and access deliberately retired, or start fresh. Never edit applied migrations or blindly copy the combined Flyway history to new databases. Remove cross-schema bootstrap from the new baselines; registration and membership facts establish projections through existing application operations. IAM local-miss reconciliation remains supported. Retire the modulith-specific privileged contradictory-membership recovery procedure without a compatibility obligation; retain contradiction detection and recoverable diagnosis.
+
+### Cutover and reset
+
+The MVP has no customer-data preservation requirement. The required path uses an explicit coherent demo reset and reseeding, with downtime permitted. A one-time offline export/import demonstration is optional if affordable; online CDC, continuous migration infrastructure and online resharding are excluded. If an optional transfer is selected, preserve complete authoritative rows, IDs, financial versions, revisions, actors and relevant delivery obligations, not merely current balances or current memberships.
+
+Fence source writes and ingress, stop/drain in-flight processing and reconcile delivery obligations before changing ownership. An intentional destructive reset must cover the affected authoritative data, dependent projections, producer publication registries, broker queues (including retry/dead-letter queues) and incompatible session state as one coordinated reset boundary; no pre-reset message may repopulate the new state. Recreate/seed through the supported contracts and verify the resulting topology before resuming traffic. If state is retained, finish or explicitly transfer outstanding publication obligations and preserve identity/signing trust for surviving sessions. Disable the old writer and listener path before enabling competing authority. Routing reversal is safe only while the old data is still authoritative; after new writes, revert through a reviewed recovery/reset procedure, not by pointing back to an obsolete copy. Ordinary GitOps reconciliation never performs a destructive reset.
+
+## Broker integration and recovery
+
+The [existing messaging contract](../../stack/messaging.md) supplies at-least-once delivery semantics. P9 first evaluates Spring Modulith registry-backed AMQP externalization against the actual confirmation and recovery requirements; use another supported outbox only if the selected implementation cannot meet them. Publication intent is written inside the producer's existing application transaction, in the same PostgreSQL database as business state. After extraction IAM and Groups own separate publication registries; Finance currently consumes but does not publish integration facts. Neither a shared outbox database nor the Finance business journal is a delivery registry.
+
+### Published facts and transport
+
+The four existing V1 records define the semantic payload. Preserve their minimal data and stable event identities, using explicit versioned logical types independent of Java package names. The names below are proposed wire identifiers to be finalized together by P9.3a and the consumers; the semantic fields are fixed by the existing records.
+
+| Producer / record | Logical type | Payload (in addition to `eventId`, `occurredAt`) | Subscription |
+| --- | --- | --- | --- |
+| IAM `UserRegisteredV1` | `iam.user-registered.v1` | `userId` | Groups identity projection |
+| Groups `GroupCreatedV1` | `groups.group-created.v1` | `groupId` | Finance group projection |
+| Groups `GroupMemberAddedV1` | `groups.member-added.v1` | `groupId`, `userId`, positive `membershipRevision` | Finance group projection |
+| Groups `GroupMemberRemovedV1` | `groups.member-removed.v1` | Same as addition | Finance group projection |
+
+Use a JSON-compatible wire contract with explicit producer/type/version, lossless revision representation and bounded decoding. The type may be conveyed in an envelope or authenticated broker message metadata; no Java polymorphic deserialization or implicit class-name dispatch. Timestamps are diagnostic, not ordering authority. Group creation and the creator's membership fact can arrive in either order. Producer-owned exchanges and consumer-owned durable subscription queues establish delivery responsibilities. Durable bindings, persistent messages, authenticated broker access and required routing are part of the acceptance contract; Finance has one logical subscription independent of shard count. Additional queues for retry/quarantine are allowed, not shard-specific business routing.
+
+### Publication and consumer completion
+
+```mermaid
+sequenceDiagram
+    participant P as Producer operation
+    participant D as Producer PostgreSQL
+    participant R as Publication relay
+    participant B as RabbitMQ
+    participant C as Consumer
+    P->>D: State + publication obligation in one transaction
+    D-->>P: Commit
+    R->>B: Publish stable fact from durable obligation
+    B-->>R: Confirm acceptance and routing outcome
+    R->>D: Complete obligation
+    B->>C: Deliver fact
+    C->>C: Commit effect or establish successful no-op
+    C-->>B: Acknowledge delivery
+```
+
+Broker confirmation and consumer acknowledgment are distinct. A producer may complete the outbox obligation only after confirmed broker acceptance and required routing; a positive publisher confirm alone does not establish routing (an unroutable mandatory message can also be confirmed). Verify required bindings and handle returns, nack, timeout and ambiguous publication as recoverable failures, not completion. Concurrent relays and restart recovery must retain obligations and stable event identities; duplicate publication is permitted. The consumer acknowledges only after a physically committed effect or confirmed idempotent abstention. Do not wrap application-owned transaction completion in an ingress transaction that delays physical commit.
+
+Groups uses durable unique-user insertion; Finance uses root activation and source-revision actor guards, including removal tombstones and contradiction detection. A generic inbox is unnecessary for these operations unless a task identifies a side effect not protected by durable business-state idempotency. Relative ordering across different groups and delivery order of activation/membership facts are not correctness prerequisites. Equal-revision contradictory facts are failures, not successful no-ops.
+
+### Recovery mechanism
+
+```mermaid
+flowchart LR
+    O[Transactional outbox] -->|Confirmed publication| Q[Durable subscription]
+    Q --> C[Consumer / Messaging Gateway]
+    C -->|Committed or confirmed no-op| A[Acknowledge]
+    C -->|Transient or uncertain failure| R[Durable delayed retry]
+    R --> Q
+    C -->|Invalid, contradictory or exhausted| D[Recoverable dead-letter channel]
+    D -->|Explicit reviewed replay| Q
+```
+
+The producer retries unconfirmed publication. A transient consumer failure (including uncertain HTTP response after Finance commit) retains the original event ID and payload and retries with bounded delays/backoff. Moving an event to a delayed or dead-letter destination must not introduce a loss window: either use broker-supported reliable transfer or confirm durable re-publication/routing before acknowledging the original. Duplicate transfers are safe; immediate requeue loops and silently discarded poison messages are not. Permanent contract violations, unsupported versions, contradictory facts and exhausted retry budgets are retained for diagnosis and controlled replay after correction. Do not blindly replay a contradiction without resolving it. Provide bounded concurrency/prefetch, deadlines and delayed recovery so an unavailable shard cannot indefinitely monopolize healthy delivery capacity. No second shard map is introduced for retry or Circuit Breaker isolation. Exact queue types, retry budget and recovery commands belong to P9.3a/b and P9.6b; verify broker restart and loss-window cases with real infrastructure.
+
+Broker migration verifies the new paths before removing local listeners. If both paths run temporarily, they invoke the same application operations and are duplicate-safe. For retained state, drain or transfer outstanding registry obligations before removing persisted listener IDs/classes; a reviewed coherent reset is the only permitted alternative to preserving those obligations. The Finance Messaging Gateway is introduced at this stage, initially forwarding to the modulith, rather than implementing a temporary direct Finance AMQP consumer.
+
+## Service Principal authentication and delegation
+
+ShareWise continues to own credential semantics and issuance. The deployment platform supplies keys, certificates, trust anchors, URLs and network configuration; it is not an application credential authority. Extend the existing explicitly configured, issuer-qualified `JwtCredentialProfile` and `JwtSignatureService` architecture, preserving the distinction between verified evidence, contextual admission, semantic interpretation and business authorization.
+
+| Evidence category | Subject | Verification strategy |
+| --- | --- | --- |
+| IAM primary | User and session | Existing configured-key strategy and primary profile |
+| Group subordinate attestation | Authority-owned facts bound to admitted user/session | Existing configured-key strategy and subordinate profile |
+| Service Credential (Service JWT) | Logical Service Principal and certified instance | Distinct application-managed service profile and certificate-backed signing-key trust |
+
+The Service Principal is an additional independent identity dimension in the operation's `AuthorizationContext`, not a synthetic IAM user or session. A semantic `ServicePrincipalContext` exposes verified service identity/provenance where needed. Existing `IdentityContext` and `GroupAuthorizationContext` continue to interpret admitted user credentials through their authority-owned client libraries. The profile is trusted local configuration, not a token-selected policy; retain explicit issuer, type, audience, algorithm, maximum lifetime, skew and size limits. Service profiles have distinct subject/claim rules, with no implicit primary/subordinate session binding. Shared candidate construction and correlation enforce admission before publishing the immutable operation snapshot.
+
+### Certificate-backed JWT trust
+
+Use short-lived, audience-restricted ES256 Service JWTs signed by application-owned instance keys. The protected JWS `x5c` header carries a bounded leaf-first certificate chain (RFC 7515). Configure a deployment-local Service Credential CA and expected certified logical/instance identity and certificate purpose per trusted profile; do not configure every individual Finance key. Use PKIX path validation against the configured anchor, current certificate validity, appropriate signing key usage/purpose and strict identity-to-issuer/subject binding, then verify the JWS signature and claims. A CA-certified leaf is not itself a permission. Issuer/type/profile selection must remain trusted and mutually exclusive; certificates for transport or other principals cannot sign accepted Service Credentials for Finance or IAM. Reject arbitrary embedded keys, remote key URLs, untrusted chains, unsupported algorithms, oversized chains and malformed/ambiguous identities. Keep the existing stricter JOSE-header policy for primary and subordinate profiles. The signature/evidence boundary must convey or enforce certified identity, not return claims detached from signer identity. Exact URI SAN encoding, JOSE type, audience and lifetime budget are shared P9.2b1/b4 design decisions. Bound credential validity by certificate validity; no cache may extend acceptance beyond either.
+
+### Direct and delegated admission
+
+Support the existing bearer and supplementary attestation sources, plus an explicitly delegated primary credential source. Forward the original admitted IAM compact credential opaquely; only infrastructure needs access to its raw representation. The destination independently verifies that credential against its IAM profile at new admission time, including expiry. No service may construct user proof from a user/session ID, re-sign upstream claims or broaden the admitted identity. Supplementary attestations bind to the admitted user/session as before. Service credentials establish the authenticated intermediary, not the user being represented.
+
+| Bearer | Delegated primary header | Admission mode |
+| --- | --- | --- |
+| Valid IAM primary | Absent | Direct user |
+| Valid IAM primary | Present | Reject ambiguous sources |
+| Valid Service JWT | Valid IAM primary | Service + delegated user, only for permitted capability |
+| Valid Service JWT | Absent | Service-only, only for permitted capability |
+| Invalid/absent bearer | Supplied delegated primary | Reject; no fallback or header-only admission |
+
+Invalid supplied credentials, duplicates/ambiguous sources or mismatched bindings fail admission. Do not globally enable delegation for refresh/logout, credential issuance, account or financial mutation endpoints merely by installing a new credential provider. Endpoint policy determines accepted modes and Service Principals; normal browser and challenge-driven supplementary credential recovery stay unchanged. Transport proxies forward admitted credential material unmodified and never log secrets. For required remote checks, an expired delegated token or an invalid/unavailable remote result cannot create fresh eligibility or be translated into a browser challenge/replay of an uncertain mutation.
+
+### Remote authority capabilities
+
+| Existing port | REST capability (POST) | Direct user | Delegated service |
+| --- | --- | --- | --- |
+| `IdentityPort.verifyCurrent()` | `/api/iam/v1/domain-principal/verify` | Own current user/session eligibility | Groups |
+| `GroupAuthorizationPort.verifyCurrent(groupId)` | `/api/groups/v1/domain-principal/verify` | Own current membership/role | Finance |
+
+Use the existing domain-principal convention and a typed kind/scope request (membership scoped by group ID; IAM identity has no group scope). The authenticated subject comes exclusively from admitted primary evidence, not request-supplied identity. The success DTOs preserve `VerifiedIdentity` (user, session, checked instant) and `VerifiedGroupMembership` (user, group, role, verified instant); clients correlate the response to the request and admitted identity, and reject malformed/mismatched success. Existing denial versus unavailable result semantics remain intact. This is current authority-state verification, not token introspection, issuance or a lease; Group verification does not add an IAM freshness lookup. Both direct user and authorized delegated calls dispatch the same application operation. Public reachability is permitted because verification is self-scoped and authenticated; preserve non-disclosing resource errors and do not expose additional sensitive metadata or arbitrary-subject lookup. The private-only proposal in the earlier security design is superseded for these two verification capabilities. Finance technical projection ingress remains private and service-only; public ingress excludes it and infrastructure management endpoints, with no public backend bypass. Application admission independently enforces this policy.
+
+Preserve existing freshness triggers: Groups consults IAM after a definite missing caller projection on applicable writes; Finance consults Group authority for archive. Remote calls occur outside consumer transactions, use bounded deadlines and dependency-specific Circuit Breakers, and map authoritative denial separately from unavailability, including invalid responses and transport failures. Fail closed where a current decision is required. Reuse shared infrastructure configuration (e.g. Resilience4j) and retry only safe operations within a total budget. Never automatically replay uncertain financial commands. No new central authorization dependency or speculative synchronous verification per request.
+
+## Deployment-local PKI and encrypted transport
+
+The preferred P9 deployment uses cert-manager's built-in SelfSigned/CA issuers, subject to P9.1c feasibility. Two separate trust roots isolate Transport TLS and Service Credential signing. Each service instance/deployment receives independent purpose-specific key material; IAM and Group user/domain signing remain as configured today. A TLS leaf certifies the destination DNS identity; a Service Credential leaf certifies a logical principal and instance under the signing profile. Root CA credentials and approved issuance configuration remain privileged infrastructure, unavailable to ordinary applications and unprivileged release automation. A controller able to create arbitrary Pods or mount arbitrary Secrets is also privileged; protect Git paths, RBAC and namespace boundaries accordingly. Applications do not request arbitrary certificates or access Kubernetes APIs; disable automatic ServiceAccount token mounts where not needed.
+
+Approved certificate declarations reconcile automatically, generate keys, renew leaves before expiry and deliver files through Secrets/volumes. CA setup is one-time; leaf renewal is unattended with effective reload or controlled restart, without routine SSH. Manage the long-lived trust roots separately from automatically renewed leaf declarations so ordinary reconciliation cannot implicitly replace a trust anchor. Keep ordinary deployments from resetting CA state. Use standard PEM file contracts, mount directories rather than stale `subPath` files and prefer Spring Boot SSL bundles/hot reload for supported servers. Verify actual reload for outbound TLS, Nginx/Traefik, RabbitMQ and PostgreSQL; controlled restarts are acceptable if needed. The JWT signer may reload a validated immutable key/certificate snapshot periodically/lazily, or restart under controlled automation. Never mix new leaf material with an old private key; reject invalid or expired material, and verify issued tokens against the matching chain. Existing IAM and Group signing lifecycles do not need a general hot-reload refactor.
+
+Strict certificate expiry and purpose/identity checks are mandatory. Individual certificate revocation, CRLs, OCSP, online CA service and seamless root rotation are deferred. A stolen leaf key remains usable until its certificate expires or its trust anchor is withdrawn, even with short-lived JWTs. Accept that bounded risk for the MVP; choose short leaf lifetimes in the reviewed implementation and document emergency replacement of the affected root and all leaves, removal of old trust and effective reload/restart of every consumer. cert-manager CA replacement alone does not guarantee leaf reissuance; test the complete procedure. Service JWTs are regenerated by service clients; root replacement does not inherently invalidate browser credentials. P9.5 end-user revocation remains a separate deferral.
+
+Deployed application links use server-authenticated, certificate- and hostname-verified HTTPS, including edge upstreams, both Finance gateways and authority calls. Use AMQPS and certificate-verified PostgreSQL TLS for deployed broker/database connections, with distinct credentials and no plaintext fallback. Explicit isolated local development/test profiles may use plaintext where appropriate; verify TLS in integration and deployed acceptance. Public TLS remains at the approved university/edge boundary; preserve same-origin behavior, forwarded-origin trust and cookie/CSRF semantics. Do not forward delegated tokens outside their intended trust boundary. Gateways terminating TLS are trusted with bearer material; JWT signatures alone neither encrypt traffic nor prevent replay. Mutual TLS, service meshes and Kubernetes-issued application credentials are not required. Network policy complements application authentication rather than replacing it.
+
+## Finance partitioning and unified ingress
+
+Finance scales by complete financial group, never by separating Expenses, Settlements, balances or history. Every retained actor and financial version, allocation, journal entry and root belongs to exactly one authoritative shard, so all existing FKs and transaction invariants remain local. The group root lock, checked revision allocator, append-only versions and journal, exact snapshot projections, archival guard and committed read-after-write contract are unchanged. Shard-local application replicas may share that shard's database (X-scaling); different shards own independent databases (Z-scaling). A hot group remains serialized regardless of shard count.
+
+Use hierarchical radix-16 partitioning over the canonical UUIDv7 random suffix, least-significant hexadecimal digit first. The Finance Routing Gateway owns the only mapping from logical suffix partitions to physical shard destinations. A partition can be subdivided using a further suffix digit without changing unrelated assignments. For example, suffixes `0`–`7` may map to A and `8`–`f` to B; subdividing `5` into two-digit suffixes ending in `5` changes only that logical partition. The exact initial mapping is deployment configuration, not a domain rule. Validate the map's completeness, unambiguous precedence (longest matching suffix), allowed destination identities and group-ID format; explicitly handle or reject unsupported IDs, malformed paths and unassigned routes rather than silently selecting a default shard.
+
+Stock Nginx extracts the group ID from the group-scoped URI for both public REST and private event ingress, selects an allowlisted upstream and expected TLS identity, and preserves request path/query and admitted credential headers. Never derive arbitrary hostnames from client input, fall back to another shard or blindly replay financial writes after uncertain dispatch. Public and private ingress paths have explicit exposure rules. Direct public access to Finance shards and technical event ingress is prohibited. Shard-local ownership assertions, a dynamic partition directory and custom distributed routing infrastructure are deferred; correct map/configuration and fenced placement are therefore correctness-critical. Any later data reassignment must move complete groups under a single-writer cutover, not merely edit routing while old data is authoritative.
+
+The Messaging Gateway consumes the logical Finance subscription and forwards typed, versioned Group facts to Finance's private group-scoped HTTP projection operations. During the broker-backed modulith it targets that host; after extraction it targets the Finance Routing Gateway, which may initially route all groups to one shard. The final path is:
+
+```mermaid
+sequenceDiagram
+    participant B as RabbitMQ
+    participant M as Finance Messaging Gateway
+    participant R as Finance Routing Gateway
+    participant F as Finance shard
+    B->>M: Deliver original Group fact
+    M->>R: Private HTTPS + Service JWT + fact
+    R->>F: Route by group ID; preserve credential
+    F->>F: Apply existing projection operation
+    F-->>R: Committed / idempotent success
+    R-->>M: Correlated success
+    M-->>B: Acknowledge
+```
+
+Finance owns the projection ingress adapter and business application operation; the gateway owns translation and delivery policy. Define the typed routes and outcome DTOs jointly (candidate prefix `/api/finance/v1/groups/{groupId}/internal/events/`); reject any mismatch between URI group and event payload, unsupported version or malformed evidence. Only the authenticated Messaging Gateway may invoke this service-only capability. It cannot issue domain credentials or assert user identity. Keep event IDs and upstream revisions intact and require explicit success correlated to the submitted fact (event identity and group/type as applicable) for acknowledgment, including duplicate/stale no-ops. A transport failure after a possible commit reuses the same fact via the durable recovery path. Authentication/configuration failures remain recoverable and observable rather than being dropped or retried in a tight loop. Neither the gateway nor RabbitMQ knows partition assignments. P9.6c validates placement using a fresh coherent seed/reset by default; optional offline transfer follows the cutover rules above.
+
+## Deployment platform and GitOps
+
+Use K3s as the preferred single-host deployment platform, subject to the narrow P9.1c feasibility gate. Keep the application vendor-independent: OCI images consume standard configuration, DNS/URLs, PEM files, HTTPS, AMQP and PostgreSQL. No Kubernetes API clients, ServiceAccount application credentials, Kubernetes-specific business decisions or service-mesh-dependent security guarantees. Compose remains a local development and integration adapter, not a second equally elaborate production platform.
+
+Prefer K3s defaults (containerd, CoreDNS, Flannel, embedded SQLite, local storage, NetworkPolicy controller, metrics server, packaged Traefik and ServiceLB) unless host compatibility or security requires an explicit exception. Preserve the university ingress boundary; do not expose ports, backend namespaces, broker, databases or management interfaces unintentionally. Validate actual upstream TLS chain/hostname checking, restricted network paths, forwarded origin handling and external access behavior before replacing the existing edge. Traefik can serve public API namespace routing; Nginx remains the Finance-specific router. A platform-specific deployment choice does not modify the public REST contract.
+
+| Deployment responsibility | Preferred realization |
+| --- | --- |
+| Stateless hosts, gateways and frontend | Deployments and internal ClusterIP Services |
+| Service-owned PostgreSQL instances and RabbitMQ | Separate single-instance StatefulSets with persistent volumes, independent from application replicas |
+| Certificates | cert-manager Certificate resources and separate local CA issuers |
+| Configuration / secrets | ConfigMaps and mounted Secrets; protect Secrets at rest and in RBAC; SOPS/age if useful for approved declarative ordinary secrets |
+| Desired state | Flux pull-based GitOps and Kustomize, digest-pinned images |
+| Public ingress | Packaged Traefik where compatible; preserve approved university proxy/tunnel boundary |
+| Isolation | NetworkPolicies and restricted infrastructure/administrative access |
+| Diagnostics | Prometheus/Grafana and bounded service/infrastructure metrics |
+
+P9.1c verifies the target host's actual CPU, memory, storage, permissions, firewall/ports, outbound GitLab/registry/proxy connectivity and persistent volumes. Demonstrate two communicating test workloads, certificate provisioning and effective renewal, verified HTTPS, Flux-triggered deployment without routine SSH and a basic restart/recovery path. Record measured overhead and a resource budget for the complete system. This is a feasibility gate, not a general Kubernetes evaluation. If K3s is blocked, return the deployment decision to P9.0 with evidence and a bounded alternative; do not build competing production platforms speculatively.
+
+### Release and reconciliation contract
+
+Extend the existing GitLab CI and release descriptor workflow from the backend/frontend pair to a validated service image set. A release references immutable image digests, including shared Finance image across shards. Independent deployability does not require independent service release versioning. CI builds/tests/publishes the coherent release and updates the protected desired-state revision; Flux pulls it from the university host and reconciles the approved manifests. No inbound SSH automation or per-release manual host intervention. Do not introduce independent image-update automation that can bypass the validated release set.
+
+Use readiness checks and dependency ordering for controllers, trust/configuration, databases/broker, applications and ingress; applications must still tolerate unavailable dependencies. Reconciliation is not a distributed transaction. Incompatible migrations or coordinated protocol changes need reviewed release ordering and may use downtime. Git revert alone does not roll back business data or a committed migration. Preserve database/broker volumes, key material and trust through ordinary deploys; prevent implicit destructive pruning/reset or shard-placement changes. Document bootstrap, recovery, failed rollout diagnosis, backup/restore (including stateful volumes and platform bootstrap material) and emergency trust-root replacement. Preserve relevant P2.6 safety guarantees without necessarily retaining the old scripts. Keep administrative access and CA/secret authority distinct from normal release promotion; sensitive material is never committed unencrypted or logged.
+
+| Source of truth | Owner |
+| --- | --- |
+| Desired topology and approved identity/certificate declarations | Protected Git deployment configuration |
+| Release image set | CI-validated digest-pinned release descriptor |
+| Partition assignments | Finance Routing Gateway configuration within desired state; no duplicate routing algorithm in CD |
+| Private credentials and CA state | Privileged deployment-local secret storage and provisioning |
+| Runtime readiness/deployment state | Reconciler and observed service health |
+
+## Resilience, observability and performance
+
+Provide common technical resilience configuration and adapters while keeping policies dependency-specific. Remote authority reads have bounded deadlines, Circuit Breakers and typed unavailable outcomes; outbox publication and projection delivery recover durably; ordinary financial commands are not blindly retried. Bulkheads, bounded worker pools and delayed retry prevent failed dependencies monopolizing unrelated work. Metrics expose both operation results and communication failures, without leaking identity or credentials. Prefer Actuator/Micrometer and established exporters for HTTP/authority latency, timeouts, retry and Circuit Breaker state, producer publication backlog, RabbitMQ depth/redelivery/dead letters, per-shard requests/errors, PostgreSQL connection/lock contention and CPU/memory utilization. Labels are bounded (service, shard, operation/outcome), never individual group/user/event IDs. Restrict management and dashboard access. Centralized logging/tracing and generalized P8 hardening remain deferred.
+
+Capture a reproducible functional and performance reference against the original modulith before restructuring (P9.1a). Reuse the same authenticated workload and dataset definition for final E2E performance evaluation. Measure real financial writes, balance/history reads, and relevant cross-context operations through actual ingress. Keep correctness assertions separate from throughput goals.
+
+| Experiment | Question |
+| --- | --- |
+| Original modulith | What is the reference behavior and performance? |
+| Extracted single-instance Finance | What overhead does distribution introduce? |
+| X-scaled Finance, multiple replicas with one database | Does application replication improve aggregate processing? |
+| Z-scaled Finance, at least two shards with separate databases | Does group-wise data partitioning improve independent-group throughput? |
+| Hot-group control | Does group-local serialization remain the limit? |
+| One shard unavailable and recovered | Do healthy shards continue, and does queued work recover? |
+
+Record topology/image revision, workload and seed, concurrency, duration/warmup, resource limits, error/timeout rate, throughput, latency percentiles, CPU/memory, lock contention and group distribution. Distinguish fixed-total-resource comparisons from adding resources; explain bottlenecks and confounding factors rather than require a predetermined speedup. Single-host experiments establish logical isolation and scaling behavior, not multi-host availability. Performance testing uses a repeatable harness, not a manually assembled demonstration; the tooling choice belongs to the task.
+
+## Cross-team handoffs and shared acceptance
+
+The backlog schedules work against this contract. Agree interfaces and fixtures early; development against fixtures does not substitute for real provider acceptance. P9.0 review owns changes to these shared contracts.
+
+| Boundary | Owner → consumer | Shared deliverable |
+| --- | --- | --- |
+| Composition | P9.1b → all backend lanes | Reactor, authority client libraries, local/remote adapter selection, independent hosts and build/test boundaries |
+| Publication | P9.3a → P9.3b/c, P9.6b, P9.2a | Versioned facts, producer outbox, broker resources and confirmation/retry contract |
+| Service admission | P9.2b1 → P9.2b2/b3, P9.3c, P9.6b | Explicit service profile, certified identity, delegation and capability admission |
+| PKI/transport | P9.2b4/b5 → hosts, gateways, deployment | Certificate identities/purposes, trust and mounted-file contracts, verified TLS and unattended renewal |
+| Authority | P9.2b2/b3 → Groups/Finance extraction | Direct/delegated verify DTOs, client adapters, typed failure and resilience |
+| Projection | P9.3c → P9.6b | Private Finance ingress, correlation and transaction outcomes; gateway introduced before extraction |
+| Persistence | P9.2a → P9.2c1/c2/c3, P9.6c | Fresh schema baselines, roles, producer-local registries, metadata and coherent reset |
+| Routing | P9.6a → P9.6b/c, P9.4a | Unified URI routing, private exposure and authoritative partition map |
+| Platform | P9.1c → P9.2b4/b5, P9.4a/b | Feasibility evidence, ingress and lifecycle constraints; deployment/CI and GitOps share one release contract |
+| Diagnostics/evidence | P9.4c + P9.1a → P9.4d/e | Metrics and reusable reference workload; real integrated acceptance and repeatable performance comparison |
+
+### Shared integration scenarios
+
+These are required evidence, not executed tests. Use Unit for policy and codecs, real PostgreSQL Integration/E2E for database/transaction guarantees, real RabbitMQ and HTTPS for transport/recovery, and real deployed ingress/browser for final conformance. Task-level specifications define concrete fixtures and assertions.
+
+| Scenario | Required evidence |
+| --- | --- |
+| Composition and portability | Modular dependency rules, independent artifacts/hosts and no authority implementation dependency in clients; equivalent application security outside Kubernetes; no platform-specific application API dependency. |
+| Persistence / transition | New databases reproduce accepted schema, role privileges, generated metadata and constraints; source writer/listeners retired, coherent reset removes old messages/projections, independent container restart preserves volumes; optional migration preserves all selected state. |
+| Publication | Producer rollback emits nothing; broker outage, nack, unroutable/uncertain confirm, concurrent relays and restart preserve durable intent; only confirmed routed publication completes it. |
+| Consumer / recovery | Duplicate/reordered facts, membership before activation and removal before addition preserve projections; lost response after commit safely redelivers; delayed retries and dead-letter transfer preserve recoverability, contradiction/unsupported facts visible; healthy shard deliveries progress during another shard's outage. |
+| Credential security | Distinct profiles, untrusted/wrong-purpose/expired certs, signer/issuer/subject mismatch, wrong audience, malformed/oversized chain, missing or ambiguous delegated evidence and unauthorized capabilities reject. Valid independent Finance instance certificates work without per-key consumer configuration; existing IAM/Group JWT behavior remains unchanged. |
+| Authority | Direct self-scoped and permitted delegated verification return correlated current observations; non-disclosing denial, expired delegated JWT and unavailable/invalid remote response fail closed; no remote authority call holds consumer transaction open; local-miss and archival freshness preserved. |
+| Exposure and TLS | Verified destination chain and hostname on deployed internal paths, no plaintext fallback or direct public backend bypass; private Finance projection and management ingress blocked publicly and by unauthorized credentials; public verification remains self-scoped; proxy preserves credentials and same-origin browser security. |
+| Provisioning | Approved separate-purpose certificates issued and renewed automatically; new signing key effective without changing consumer keysets; reload/restart works without SSH; root-replacement recovery removes old trust and leaves ordinary data untouched; normal GitOps does not regenerate CA or erase state. |
+| Sharding | Complete nonoverlapping suffix map and subdivision behavior, same shard for REST and events, malformed/unassigned paths reject, no cross-shard fallback; fresh seed or approved transfer places whole groups exactly once. Concurrency, immutable history, revision ordering and balances remain local and exact; failed shard does not corrupt or block unrelated groups indefinitely. |
+| Feature parity | Real browser journeys for implemented IAM/Group/Finance features, challenge-driven credentials, former-member repayment, lifecycle/archive and historical views; fresh reads after correlated commit see that commit or later state, with no resurrection of removed records; uncertain writes are not blindly replayed. |
+| GitOps / recovery | Validated digest-pinned release reconciles without per-release SSH, readiness/failure visible, private material protected, database/broker volumes survive ordinary rollout/restart; reviewed recovery and destructive reset are distinct operations. |
+| Performance | Repeatable reference and extracted/X/Z-scaled workloads with correctness checks, measured resource allocation and uncertainty; interpret throughput/latency/error/lock results and record limits, without claiming guaranteed speedup or multi-host HA. |
+
+## Explicit non-goals
+
+No additional business features, File/Notification contexts, full P8 operational platform, multi-datasource modulith, mandatory historical-data migration, online CDC or automatic resharding, distributed transactions or partition consensus, shared trust database, online CA/CRL/OCSP, mandatory mTLS/service mesh, Kubernetes-issued application identity, multi-node HA, database/broker operators, distributed storage, custom orchestration/reconciliation framework or independent service release ecosystem. Use established infrastructure and minimal documented procedures. The existing user/session revocation enhancement P9.5 remains deferred.
