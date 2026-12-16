@@ -14,7 +14,7 @@ Start with the [development environment](../development.md) to configure the too
 
 - [AI-assisted development and quality assurance](ai-development-workflow.md): Task specifications, plans, review gates, acceptance and autonomous implementation extension.
 - [ChatGPT workspace and review workflow](chatgpt-development-workflow.md): Practical offline handoff, patches and GitHub review workflow.
-- [Workflow illustrations](assets/README.md): Screenshots used by the ChatGPT development guide.
+- [Workflow illustrations](assets/): Screenshots used by the ChatGPT development guide.
 - [Repository agent guidance](../../AGENTS.md): Repository conventions and applicable engineering and documentation skills.
 
 Back to [documentation index](../README.md).
