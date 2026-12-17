@@ -1,0 +1,4 @@
+# Copy to .agents/local.toml (gitignored).
+# Positive integer JUnit workers for local full-suite Maven Unit, Integration and E2E runs.
+# Choose a value your machine can sustain. GitLab CI uses 16.
+testParallelism = 8

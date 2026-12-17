@@ -83,6 +83,9 @@ next-env.d.ts
 *.swp
 *.un~
 
+# Developer-local agent settings (test parallelism and similar).
+.agents/local.toml
+
 # Downloaded toolchain archives for the offline handoff generator.
 /.offline-handoff-cache/
 

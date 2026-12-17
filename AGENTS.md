@@ -12,6 +12,7 @@ The skill files under `.agents/skills/` are **not necessarily discovered or load
 | --- | --- |
 | Implementing features, refactoring, debugging, or reviewing code | [Engineering quality](.agents/skills/engineering-quality/SKILL.md): reuse, clear ownership, architectural coherence, invariants, and testing. |
 | Writing, editing, reviewing, or updating documentation, including docs accompanying code changes | [Documentation](.agents/skills/documentation/SKILL.md): audience-focused explanations, consistent contracts, steady-state prose, and Markdown conventions. |
+| Autonomous implementation checkpoints, human review gates and declaring a task done | [Autonomous review](.agents/skills/autonomous-review/SKILL.md): self-review, smallest-necessary tests and full-suite runs with local `testParallelism`. |
 
 Revisit skill selection when a task expands into another kind of work; apply the guidance proportionately to the change. Keep this table current if repository skills are added or renamed. The authoritative product documentation lives in `docs/`, not in agent skills; do not duplicate it across agent configurations.
 
