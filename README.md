@@ -15,7 +15,7 @@ Start with the [documentation index](docs/README.md), which routes readers to th
 
 ## Repository layout
 
-The [backend](src/backend/sharewise/) is a Java 25 / Spring Boot Maven application; the [frontend](src/frontend/) is a Next.js / React / TypeScript application. Runtime packaging and deployment configuration live in [deploy/](deploy/). Product documentation lives in [docs/](docs/README.md), and repository-local agent guidance is maintained in [AGENTS.md](AGENTS.md) and [.agents/skills/](.agents/skills/).
+The [backend](src/backend/sharewise/) is a Java 25 / Spring Boot Maven reactor with business and client libraries composed by the modulith host; the [frontend](src/frontend/) is a Next.js / React / TypeScript application. Runtime packaging and deployment configuration live in [deploy/](deploy/). Product documentation lives in [docs/](docs/README.md), and repository-local agent guidance is maintained in [AGENTS.md](AGENTS.md) and [.agents/skills/](.agents/skills/).
 
 ## Development
 
@@ -26,7 +26,7 @@ Backend:
 ```sh
 cd src/backend/sharewise
 ./mvnw -Punit-tests clean verify
-./mvnw spring-boot:run
+java -jar hosts/modulith/target/sharewise-0.0.1-SNAPSHOT.jar
 ```
 
 Frontend (separate terminal):

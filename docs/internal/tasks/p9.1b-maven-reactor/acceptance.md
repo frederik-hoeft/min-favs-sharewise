@@ -1,6 +1,6 @@
 # P9.1b - Implementation acceptance (H2)
 
-**Status:** Implementation checkpoints A-F complete locally; human acceptance pending. This runbook supplements the [specification](specification.md) and [implementation plan](plan.md). It does not declare P9.1b complete or authorize Phase G or merge.
+**Status:** H2 accepted by the maintainer on 2026-12-17; documentation reconciliation authorized. This record supplements the [specification](specification.md) and [implementation plan](plan.md). H3 independent review and final acceptance remain outstanding; merge is not authorized.
 
 ## Reproduce the reviewed tree
 
@@ -14,6 +14,10 @@ git diff --cached --check
 ```
 
 Compare the resulting tree to the manifest. Reconcile upstream changes independently. The reconstructed local commits are not upstream commit identities.
+
+## H2 acceptance evidence
+
+The maintainer reviewed the aggregate implementation changes and reported green CI, passing local Unit, Integration, E2E and smoke tests, and passing manual smoke/acceptance testing on a local deployment. On this basis the maintainer explicitly accepted H2 and authorized Phase G. These are maintainer-reported results, not tests executed in the agent workspace. Individual CI job logs, the exact upstream tested commit, test coverage of restart with pending publications, upgrade-path details and the P9.1a reference workload/comparison were not supplied; retain those evidence gaps for H3 and the reference task. No separate acceptance of earlier tasks is implied.
 
 ## Local verification
 
@@ -95,9 +99,9 @@ scripts/create-offline-handoff.sh pack --deps maven \
     --output /path/to/sharewise-offline-deps-maven-linux-x64.tar.gz
 ```
 
-The pack command requires a network-enabled preparation environment. Check the dependency and toolchain sidecars, unpack the archive and run the bundled verifier with the integrated checkout and original toolchain archives. Confirm the full clean Unit lifecycle and package assembly from a fresh isolated offline cache without installed reactor artifacts. The descriptor manifest must cover the exact nine POMs and wrapper descriptor below. The npm-only manifest remains valid because its dependency files did not change. Code generation has separate dependencies and is deliberately excluded from the ordinary handoff.
+The pack command requires a network-enabled preparation environment. Check the dependency and toolchain sidecars, unpack the archive and run the bundled verifier with the integrated checkout and original toolchain archives. Confirm the full clean Unit lifecycle and package assembly from a fresh isolated offline cache without installed reactor artifacts. The descriptor manifest must cover the exact nine POMs and wrapper descriptor below. The npm-only dependency descriptors remain unchanged; the refreshed npm bundle uses a new Node archive. Code generation has separate dependencies and is deliberately excluded from the ordinary handoff.
 
-Supplied toolchain archive SHA-256:
+Originally supplied toolchain archive SHA-256:
 
 ```text
 760f91b22c3efc9bd1b64ff950598231be82928cc807e30691a0e7a2995a62c0  OpenJDK25U-jdk_x64_linux_hotspot_25.0.5.1_2.tar.gz
@@ -120,6 +124,18 @@ daf87d8535d312e14a221532990eddb22ba9321dd9f09f417e50e8a62c5167c8  src/backend/sh
 e475c49e0cb54793fef372f979672f56bfe7d272b981ad6f5ebd5e50e08ee1dd  src/backend/sharewise/.mvn/wrapper/maven-wrapper.properties
 ```
 
+## Refreshed offline handoff (H2)
+
+The supplied Maven-only and npm-only bundles were unpacked into fresh isolated caches on 2026-12-17. Both archive sidecar hashes, all ten Maven descriptors (nine POMs and wrapper properties), both npm descriptors and the required vendor archive hashes match their manifests and the integrated A-F tree. The JDK and Maven archives are unchanged; the supplied Node archive is now 24.24.0.
+
+```text
+29555042410fc6e6c691276e177f007040593b178ce625c56c267e7b33743843  sharewise-offline-deps-maven-linux-x64.tar.gz
+24228692181e0bae72b5b0fd9b6196b9cdbd73fdeb5c7f05a4f281c3a8b19ebc  sharewise-offline-deps-node-linux-x64.tar.gz
+e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17  node-v24.24.0-linux-x64.tar.xz
+```
+
+The refreshed Maven cache supports the clean strict-offline Unit reactor at 16 JUnit workers with the executor's explicit Mockito agent argument: 939 tests passed, zero failures, errors or skips; the executable was repackaged. The bundled Maven verifier then passed the same 939 tests and repackaging from a clean source copy with the executor's explicit Mockito agent supplied through `MAVEN_ARGS`; the bundled npm verifier passed offline restoration, lint and build from its clean source copy. The refreshed npm cache restored 448 packages with `npm ci --offline`; `npm run test -- --run` on Node 24.24.0/npm 11.21.3 still produced the same six accessibility failures (736/742). The maintainer reports the frontend checks pass in CI/local testing. Their cause remains unestablished; no frontend code or dependency changes were made to suppress them.
+
 ## Production assembly and manual acceptance
 
 Run the disposable smoke from the repository root on a Docker/Compose-capable host:
@@ -131,4 +147,4 @@ cd deploy
 
 Use the [deployment readme](../../../../deploy/README.md) for browser/retained-stack options and the [production Compose guide](../../../development/production-compose.md) for configuration. Validate startup and health, IAM login and refresh, Group creation and membership projection, the Finance membership challenge and authorized retry, read and mutation workflows, settlement and archive with denial paths, and recovery across a restart. Confirm the ordinary image contains neither test-support nor the deployment fixture and that the separate smoke image uses the actual production app JAR. Keep the existing public routing and paired-image release behavior. Record actual observed results for the tested integrated revision.
 
-The six original frontend failures and two deployment tooling errors need explicit disposition. Fixes outside this task belong to their owners unless required for safe aggregate acceptance. CI, PostgreSQL, actual metadata generation, refreshed handoff, Compose smoke, frontend-client and P9.1a reference evidence remain outstanding at H2. Submit results and findings for maintainer review; only accepted aggregate behavior permits Phase G.
+The original six accessibility failures reproduced against both the baseline and A-F in the agent environment and remain present with the refreshed npm handoff; the two deployment tooling errors likewise reproduced against the baseline. The maintainer’s green CI, local tests and deployment acceptance were accepted at H2. Do not infer the frontend failure mechanism or independent environment-specific remediation. Actual PostgreSQL, code generation and deployment were not run in the agent workspace. H3 must independently review the integrated revision and retain any outstanding evidence and justified limitations, including the P9.1a reference comparison.

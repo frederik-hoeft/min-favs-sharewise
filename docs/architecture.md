@@ -6,7 +6,7 @@ ShareWise runs as a modular monolith. The backend separates application-operatio
 
 ShareWise uses a hexagonal (ports-and-adapters) architecture inside each bounded context. The business modules are User & Identity Management (`identity`), Group Management (`groups`) and Financial Management (`finance`). IAM owns account and session workflows; Group Management owns groups, their metadata, memberships, roles and invitations; Finance owns the group-root and actor schema, the operations that apply Group-originated creation and membership facts, immutable Expense and Settlement history and revision-aware financial projections, including exact group and actor balances, and the pure [accounting model](internal/integration/phase-3-foundation.md#p33-accounting-contract) for exact Money, bounded payment constituents and equal/fixed allocations. Shared infrastructure (`shared`) and host health endpoints (`system`) have separate modules.
 
-Each module owns its data, domain model and ports. Other modules access it only through explicitly published contracts. Sharing PostgreSQL does not authorize cross-context joins, foreign keys, repositories or business transactions. A synchronous cross-context call requires a reviewed integration boundary with independent operation-scope and transaction semantics; module dependency declarations alone do not establish that contract.
+Each module owns its data, domain model and ports. Other modules access it only through explicitly published contracts. Sharing PostgreSQL does not authorize cross-context joins, foreign keys, repositories or business transactions. A synchronous cross-context call requires a reviewed integration boundary with explicit operation-scope and independent transaction semantics; module dependency declarations alone do not establish that contract.
 
 ```mermaid
 flowchart TB
@@ -21,7 +21,7 @@ Runtime calls typically travel from inbound adapters to the application core and
 
 ### Module structure and published APIs
 
-Spring Modulith derives application modules from direct sub-packages of `de.hsh.favs.sharewise`. A module's package is created by the first vertical slice that needs it. The host-local `system` module contains monolith-level HTTP probes under `system.api.v1`; it consumes the narrowly published `shared::health` readiness contract while its datasource probe implementation remains internal to `shared`. Business HTTP controllers live under their owning context, as in IAM. The application-root HTTP security composition supplies one `/api/**` chain for all contexts; IAM publishes a narrowly scoped `identity::transport` contribution for bearer admission and its own cookie-authentication protections. This host integration is not an outbound dependency from `shared` to IAM, and the [published identity contracts](architecture/verified-credentials.md#semantic-identity-and-authorization) keep credential evidence independent of resource-specific authorization. `system` is a host-local module, not a business context.
+Spring Modulith derives application modules from direct sub-packages of `de.hsh.favs.sharewise`, regardless of which Maven artifact supplies a class. A module is a logical business or technical boundary, not necessarily a JAR. The host-local `system` module contains health probes under `system.api.v1`; it consumes only `shared::health`. Business HTTP controllers live under their owning context. The host composes one `/api/**` security chain, using the IAM client contribution for bearer admission and the IAM authority contribution for cookie authentication protections. The [verified credentials architecture](architecture/verified-credentials.md) describes the distinction between credential evidence and resource authorization.
 
 A module's **top-level package is its published API**: the operation-focused command and query contracts and immutable records that other modules may use. Implementation, domain internals and adapters live in sub-packages. These remain internal to the module even when Java requires a type to be `public` for wiring across the module's own packages. A sub-package becomes part of the API only through an explicit Spring Modulith **named interface**, referenced as `module::name`, and only where a module publishes a genuinely separate contract. Types that need no access from other packages stay package-private.
 
@@ -30,6 +30,42 @@ Every module is a closed module and declares its permitted dependencies with `@A
 `shared` declares `allowedDependencies = {}`, so infrastructure can never depend on a business context, and the module graph stays acyclic and extractable. Its top-level package publishes nothing; each infrastructure capability has its own named interface. For example, the DI contracts in `shared.infra.di` are published as `shared::di`, the authorization evidence API in `shared.infra.claims` as `shared::claims`, application-generated UUIDv7 identities and canonical UUID ordering in `shared.infra.identifiers` as `shared::identifiers`, the JWT primitives in `shared.infra.security` as `shared::security`, and the controller error/validation contracts in `shared.infra.web` as `shared::web`, while Spring implementations under `internal` sub-packages are not published.
 
 The `groups` module shows this layout in a business context. Its top-level package publishes the organizational role and the [Group authorization contracts](architecture/distributed-authorization.md#evidence-admission-and-semantic-authorization) through which other modules can interpret attested membership or verify it synchronously; internal application and persistence types remain private. The `groups::events` named interface publishes only its versioned creation and membership events, which Finance consumes asynchronously; the Spring adapter in `groups.internal.events` publishes them for the application services. The Group, membership and invitation HTTP adapters in `groups.api.v1` dispatch operation-scoped application services in `groups.internal.application`, which use the domain values in `groups.internal.domain` and outbound ports implemented by jOOQ adapters in `groups.internal.persistence`. The application packages group commands, queries, ports and projections by responsibility: `group` owns creation, metadata and workspace reads; `membership` owns roster changes and live membership authorization; `invitation` owns the invitation lifecycle; and `access` owns group-root locking and caller-projection reconciliation. Shared Group failure contracts sit at the application root; result-based transaction conveniences belong to the shared transaction API. Metadata changes, membership administration and invitation administration share the root-lock capability; redemption verifies the invitation before selecting and locking the root by its selector, then revalidates under the lock. Membership and invitation services do not depend on metadata operations. The module declares `identity` for `IdentityContext` and `IdentityPort`, `identity::events` for registration facts, and the shared `claims`, `di`, `jooq`, `result`, `security`, `transactions`, `validation` and `web` contracts. Its caller-projection reconciliation, operation-oriented persistence projections and group mutation protocol are described in [Group persistence](architecture/persistence.md#group-persistence). The shared opaque token mechanism supports both IAM refresh and Group invitations without coupling their lifecycle policies.
+
+### Physical artifacts and composition
+
+The Maven reactor under `src/backend/sharewise` enforces physical dependency boundaries in addition to the logical ones. Code that needs to interpret an issuer's evidence or request an authoritative observation does not need that issuer's persistence, HTTP controllers or signing authority. IAM and Group Management therefore each own a client library and an authority library; both retain their logical module's package namespace. Finance owns its application and adapters in a single library.
+
+| Reactor directory | Responsibility |
+| --- | --- |
+| `shared` | Reusable technical contracts and infrastructure, independent of business contexts. |
+| `iam-client`, `groups-client` | Authority-owned public contracts, events, credential verification and operation-scoped semantic contexts. |
+| `iam`, `groups` | Authoritative state, application operations, persistence and HTTP adapters, local authority-port implementations and credential issuance. |
+| `finance` | Financial operations, persistence and inbound adapters. |
+| `test-support` | Reusable test fixtures; test-scoped only. |
+| `hosts/modulith` | Executable host, composition, common runtime configuration, combined migrations and whole-application tests. |
+
+```mermaid
+flowchart TD
+    Host[Modulith host] --> IAM[IAM authority]
+    Host --> Groups[Groups authority]
+    Host --> Finance[Finance]
+    IAM --> IC[IAM client]
+    Groups --> GC[Groups client]
+    Groups --> IC
+    Finance --> GC
+    Finance --> IC
+    GC --> IC
+    IC --> Shared[Shared infrastructure]
+    GC --> Shared
+    IAM --> Shared
+    Groups --> Shared
+    Finance --> Shared
+    Host --> Shared
+```
+
+Arrows denote permitted production artifact dependencies, including those available transitively, not runtime calls. Neither client library depends on its authority implementation, and Finance has no authority artifact on its own compile classpath. The host explicitly imports shared infrastructure and the three business configurations, each of which selects its implementation and, where applicable, its client verification configuration. The application root scans only the host's system package. Composition packages publish a host-facing `::composition` named interface, not a business integration API; business modules must not depend on it. This prevents a broad application-root scan from accidentally loading a signing authority, a repository or an unrelated listener into a consumer.
+
+The host binds the published authority ports to local implementations. An independently deployed consumer will need remote implementations of the same contracts; neither those adapters nor standalone production hosts are supplied here. Business operations use the same ports without branching on topology. The [transaction architecture](architecture/transactions.md#architectural-boundaries) defines the call boundary regardless of adapter selection.
 
 ## Packaging and runtime boundary
 

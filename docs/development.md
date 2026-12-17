@@ -18,42 +18,42 @@ Git stores executable permissions independently of host/mount permissions. Windo
 
 ## Current toolchain
 
-The backend is a **Java 25 / Spring Boot 4.2.0 Maven** project under `src/backend/sharewise/`. The Maven wrapper requests Maven **3.10.0** and is configured as a script-only wrapper (it does not bundle Maven). The current backend dependencies include Spring MVC, JPA/Hibernate, jOOQ, the PostgreSQL JDBC driver, Flyway, operation-scoped DI and transaction management, test starters and Spring Modulith 2.2.0 for [module structure verification](#application-modules). Spring Modulith event publication remains an architectural target rather than an installed backend feature.
+The backend is a **Java 25 / Spring Boot 4.2.0 Maven reactor** under `src/backend/sharewise/`. The Maven wrapper requests Maven **3.10.0** and is configured as a script-only wrapper (it does not bundle Maven). The parent POM manages common dependency and build versions; the libraries declare their own dependencies and the modulith host packages the executable. Spring MVC, JPA/Hibernate, jOOQ, PostgreSQL, Flyway, operation-scoped DI and transaction management, and Spring Modulith 2.2.0 supply the application infrastructure, including durable event publication. See [application modules](#application-modules) for composition and architecture verification.
 
 The frontend under `src/frontend/` uses **Next.js 16.4.6**, React **19.3.1**, TypeScript, npm, and a checked-in `package-lock.json`. **Mantine 9.8** supplies standard UI components and theme management; Sass/SCSS Modules supply component-local styles. The homepage uses the selected [Quiet clarity](design/sharewise-design-foundation.md) visual direction with static illustrative financial previews, not implemented financial workflows. Ordinary Next.js development/build commands produce the standalone-server output; the frontend production image builds a static export and serves it with Nginx. The production Nginx image serves the exported assets with TLS and forwards same-origin `/api/*` requests to the backend. A separate production-style Compose stack supplies PostgreSQL roles, runtime secrets and health-based startup; see [local Compose acceptance](development/production-compose.md).
 
 ## Database
 
-The application uses **PostgreSQL 18**. The [persistence architecture](architecture/persistence.md) defines schema ownership, migration authority and adapter boundaries; this section covers local setup and commands. The dev container starts a `postgres` service next to the `dev` service (host `postgres`, port `5432`, database `sharewise`); it is reachable from the dev container and other compose services, not published on the host. On first start with an empty `postgres-data` volume, the scripts in `src/backend/sharewise/src/test/resources/db/bootstrap/` create two roles:
+The application uses **PostgreSQL 18**. The [persistence architecture](architecture/persistence.md) defines schema ownership, migration authority and adapter boundaries; this section covers local setup and commands. The dev container starts a `postgres` service next to the `dev` service (host `postgres`, port `5432`, database `sharewise`); it is reachable from the dev container and other compose services, not published on the host. On first start with an empty `postgres-data` volume, the scripts in `src/backend/sharewise/test-support/src/main/resources/db/bootstrap/` create two roles:
 
 | Role | Used by | Permissions |
 | --- | --- | --- |
 | `sharewise_migrator` | Flyway at application startup | Owns the context schemas; creates and changes tables (DDL) |
 | `sharewise_app` | Application runtime connection | Reads and writes data in the context schemas (DML); no DDL, no access to the Flyway history |
 
-Flyway applies the migrations in `src/main/resources/db/migration/` at startup. Each bounded context owns one schema (`identity`, `groups`, `finance`, `files`, `notifications`); the Flyway history lives in schema `flyway`. Hibernate only validates its mappings (`spring.jpa.hibernate.ddl-auto=validate`). Migration files follow `db/migration/<context>/V<yyyyMMddHHmm>__<context>_<description>.sql` (cross-cutting migrations such as the schema baseline use `db/migration/platform/`) and are immutable once committed and pushed; local work-in-progress migrations may be edited after resetting the local database.
+Flyway applies the migrations in `hosts/modulith/src/main/resources/db/migration/` (relative to the reactor root) at startup. Each bounded context owns one schema (`identity`, `groups`, `finance`, `files`, `notifications`); the Flyway history lives in schema `flyway`. Hibernate only validates its mappings (`spring.jpa.hibernate.ddl-auto=validate`). Migration files follow `db/migration/<context>/V<yyyyMMddHHmm>__<context>_<description>.sql` (cross-cutting migrations such as the schema baseline use `db/migration/platform/`) and are immutable once committed and pushed; local work-in-progress migrations may be edited after resetting the local database.
 
-Persistence adapters use committed jOOQ schema classes generated against **migrated PostgreSQL**, not handwritten table definitions. The opt-in `jooq-codegen` Maven profile declares one execution per context schema, each writing into its owning module's private `…persistence.generated` package. After a Flyway schema change, regenerate from the development container with the database running and migrated:
+Persistence adapters use committed jOOQ schema classes generated against **migrated PostgreSQL**, not handwritten table definitions. The opt-in `jooq-codegen` Maven profile declares one execution per context schema, each writing into its owning module's private `…persistence.generated` package. Generation belongs only to the non-recursive parent POM (`-N`); no child JARs need to be installed. After a Flyway schema change, regenerate from the development container with the database running and migrated:
 
 ```bash
 cd src/backend/sharewise
-./mvnw -Pjooq-codegen \
+./mvnw -N -Pjooq-codegen \
   -Djooq.codegen.jdbc.url=jdbc:postgresql://postgres:5432/sharewise \
   -Djooq.codegen.jdbc.user=sharewise_migrator \
   generate-sources
 ```
 
-To regenerate a single context, replace `generate-sources` with `org.jooq:jooq-codegen-maven:generate@<execution-id>`, for example `generate@finance`. The executions and their generated package directories, relative to `src/main/java/de/hsh/favs/sharewise/`, are:
+To regenerate a single context, replace `generate-sources` with `org.jooq:jooq-codegen-maven:generate@<execution-id>`, for example `generate@finance`. The executions and their generated package directories, relative to the reactor root, are:
 
 | Execution | Generated package directory |
 | --- | --- |
-| `identity` | `identity/internal/auth/persistence/generated/` |
-| `groups` | `groups/internal/persistence/generated/` |
-| `finance` | `finance/internal/persistence/generated/` |
+| `identity` | `iam/src/main/java/de/hsh/favs/sharewise/identity/internal/auth/persistence/generated/` |
+| `groups` | `groups/src/main/java/de/hsh/favs/sharewise/groups/internal/persistence/generated/` |
+| `finance` | `finance/src/main/java/de/hsh/favs/sharewise/finance/internal/persistence/generated/` |
 
-The development container supplies the development-only `JOOQ_CODEGEN_PASSWORD`; outside it, set that environment variable explicitly for the migration role and adjust the JDBC URL for the migrated database. Review the generated diff and commit it alongside the migration. The profile fails on jOOQ metadata problems, so a database that lacks a context schema stops the run with `No schemata were loaded` before any file is written or removed. Flyway normally migrates the development database at application startup. For an already bootstrapped database, the opt-in generation profile also exposes an explicit `org.flywaydb:flyway-maven-plugin:migrate` goal using the same JDBC connection and migration role. Run that goal before `generate-sources` (in the same Maven invocation if desired) to migrate without compiling or starting the application. It uses the same migration files and `flyway` history schema, with out-of-order execution disabled. Run `./mvnw -Punit-tests clean verify` to check compilation and module boundaries, and the applicable PostgreSQL suites to verify schema and adapter behavior. Ordinary Maven builds use the checked-in sources and do not contact PostgreSQL for code generation. The generator profile is opt-in and requires its plugin artifacts, which are not included in the Maven-only offline handoff.
+The development container supplies the development-only `JOOQ_CODEGEN_PASSWORD`; outside it, set that environment variable explicitly for the migration role and adjust the JDBC URL for the migrated database. Review the generated diff and commit it alongside the migration. The profile fails on jOOQ metadata problems, so a database that lacks a context schema stops the run with `No schemata were loaded` before any file is written or removed. Flyway normally migrates the development database at application startup. For an already bootstrapped database, the opt-in generation profile also exposes an explicit `org.flywaydb:flyway-maven-plugin:migrate` goal using the same JDBC connection and migration role. Run that goal with `-N -Pjooq-codegen` before `generate-sources` (in the same Maven invocation if desired) to migrate without compiling or starting the application. It uses the same migration files and `flyway` history schema, with out-of-order execution disabled. Run `./mvnw -Punit-tests clean verify` to check compilation and module boundaries, and the applicable PostgreSQL suites to verify schema and adapter behavior. Ordinary Maven builds use the checked-in sources and do not contact PostgreSQL for code generation. The generator profile is opt-in and requires its plugin artifacts, which are not included in the Maven-only offline handoff.
 
-The mandatory GitLab job `verify-backend-jooq-codegen` bootstraps its own PostgreSQL 18 service using the existing role and database grants, applies Flyway migrations, removes tracked generated metadata in its disposable checkout, and invokes the actual Maven generation profile. It fails on any modification, deletion or untracked source under `src/main/java`, including stale files from an omitted generator execution. The job has a separate Maven cache; normal Unit, Integration and E2E builds do not resolve the generation or migration-tool plugins. See [CI and diagnostics](development/tests.md#ci-and-diagnostics).
+The mandatory GitLab job `verify-backend-jooq-codegen` bootstraps its own PostgreSQL 18 service using the existing role and database grants, applies Flyway migrations, removes tracked generated metadata in its disposable checkout, and invokes the actual Maven generation profile. It fails on any modification, deletion or untracked source in the backend tree, including stale files from an omitted generator execution. The job has a separate Maven cache; normal Unit, Integration and E2E builds do not resolve the generation or migration-tool plugins. See [CI and diagnostics](development/tests.md#ci-and-diagnostics).
 
 `application.properties` contains dev-only defaults for the dev-container database. The production image uses the `production` profile and required password files via the [Compose runtime configuration](development/production-compose.md). Other non-production environments may override the dev values with `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`, `SPRING_FLYWAY_USER` and `SPRING_FLYWAY_PASSWORD`. To inspect the database, use the PostgreSQL extension installed in the dev container (server `postgres`) or `docker exec <folder>_devcontainer-postgres-1 psql -U postgres -d sharewise`, where `<folder>` is the name of your checkout folder (`docker ps --filter name=postgres` shows the exact name). Rebuilding the dev container keeps this volume, so the database and its Flyway history survive a rebuild. To reset the local database, stop the dev container and remove the `<folder>_devcontainer_postgres-data` volume (`docker volume ls --filter name=postgres-data`); the roles are recreated on the next start.
 
@@ -116,12 +116,12 @@ ORDER BY publication_date;
 
 ### Resolve a contradicting membership fact
 
-A `ConflictingMembershipFactException` in the backend log names the group, user and revision of two Group facts that disagree. Read the [contradiction contract](architecture/messaging.md#group-to-finance-membership-projection) first. Correct the Group producer defect and deploy the correction, then run [`resolve_membership_contradiction.sql`](../src/backend/sharewise/src/main/resources/db/recovery/resolve_membership_contradiction.sql) with `psql` as `sharewise_migrator`, passing the values from the exception:
+A `ConflictingMembershipFactException` in the backend log names the group, user and revision of two Group facts that disagree. Read the [contradiction contract](architecture/messaging.md#group-to-finance-membership-projection) first. Correct the Group producer defect and deploy the correction, then run [`resolve_membership_contradiction.sql`](../src/backend/sharewise/hosts/modulith/src/main/resources/db/recovery/resolve_membership_contradiction.sql) with `psql` as `sharewise_migrator`, passing the values from the exception:
 
 ```sh
 psql -X -h <host> -U sharewise_migrator -d sharewise \
   -v group_id=<group> -v user_id=<user> -v revision=<revision> \
-  -f src/backend/sharewise/src/main/resources/db/recovery/resolve_membership_contradiction.sql
+  -f src/backend/sharewise/hosts/modulith/src/main/resources/db/recovery/resolve_membership_contradiction.sql
 ```
 
 If `psql` is available only in the PostgreSQL container, run it there with `docker exec -i`, omit `-h` and `-f`, and redirect the script to standard input.
@@ -153,7 +153,8 @@ cd src/backend/sharewise
 ./mvnw -Punit-tests clean verify
 ./mvnw -Pintegration-tests clean verify
 ./mvnw -Pe2e-tests clean verify
-./mvnw spring-boot:run
+./mvnw -Punit-tests -DskipUnitTests=true clean package
+java -jar hosts/modulith/target/sharewise-0.0.1-SNAPSHOT.jar
 ```
 
 Frontend development, API-client tests, styling conventions and quality checks are documented together in the [frontend development guide](development/frontend.md). Its commands run from `src/frontend/` using the checked-in npm lockfile; the isolated Vitest project includes the API-client test suite.
@@ -178,25 +179,21 @@ GitLab publishes versioned images through a daemonless builder only for protecte
 
 ## Application modules
 
-The backend is divided into Spring Modulith application modules; the [application architecture](architecture.md#module-structure-and-published-apis) defines their structure and dependency rules. The POM imports the Spring Modulith 2.2.0 BOM. `spring-modulith-api` provides the `@ApplicationModule` and `@NamedInterface` annotations on the compile classpath, and `spring-modulith-core` performs verification in test scope only. No Spring Modulith runtime feature, such as event publication, is installed.
+The backend combines [closed logical application modules and physical Maven artifacts](architecture.md#physical-artifacts-and-composition). The parent imports the Spring Modulith 2.2.0 BOM; module annotations express logical dependencies, and the host verifies the assembled module graph. Each library controls its bean discovery through explicit composition configuration. The host chooses those configurations; application code must not import another context's composition or implementation.
 
-A vertical slice that introduces a module creates its package directly below `de.hsh.favs.sharewise` and declares every module API or named interface that the module uses in its `package-info.java`:
+A new logical module creates its package directly below `de.hsh.favs.sharewise` and declares every module API or named interface that the module uses in its `package-info.java`:
 
 ```java
-// Finance module declaration
+// Illustrative module declaration
 @ApplicationModule(allowedDependencies = { "shared::jooq" })
-package de.hsh.favs.sharewise.finance;
+package de.hsh.favs.sharewise.example;
 
 import org.springframework.modulith.ApplicationModule;
 ```
 
 A module without dependencies declares `allowedDependencies = {}`. `ApplicationModuleStructureTests` pins the current list of modules, so the slice that adds a module also updates that expectation. To publish a sub-package to other modules, annotate its `package-info.java` with `@NamedInterface("<name>")`; consumers then declare `"<module> :: <name>"`. Keep a named interface limited to the contracts other modules need.
 
-The full backend build runs module verification. From `src/backend/sharewise`, run only the verification tests with:
-
-```bash
-./mvnw test -Dtest=ApplicationModuleStructureTests,ModuleVerificationFixtureTests
-```
+The full backend Unit build runs module and artifact verification, including `ApplicationModuleStructureTests` and `ModuleVerificationFixtureTests` in the host. Run `./mvnw -Punit-tests clean verify` from the reactor root. For a focused host selection, use the [guarded reactor test selection](development/tests.md#run-the-suites).
 
 A violation names the modules and types involved, for example `Module 'consumer' depends on module 'provider' via ...Consumer -> ...ProviderApi. Allowed targets: none.` Fix it by using the other module's published API or, when the dependency is intended, by adding it to the consumer's `allowedDependencies` for review. Do not publish internal packages or open a module merely to silence verification; `ApplicationModuleStructureTests` rejects open modules and publication from any module’s internal implementation packages, which Spring Modulith alone accepts.
 
@@ -250,7 +247,7 @@ try (ServiceScope scope = scopeFactory.createScope()) {
 
 The factory may create independent nested DI scopes, but **nested `OperationDispatcher.dispatch(...)` calls are prohibited**. Do not use the outer scope's provider or already-created services from within a nested activation. Scopes and providers are confined to their creating thread; after closure, references must not be retained or used. Singleton-to-scoped dependency capture and escaped references are code-review concerns, not guarantees of automatic lifetime analysis.
 
-The Unit suite exercises these contracts without PostgreSQL. From `src/backend/sharewise`, run `./mvnw -Punit-tests test -Dtest=ServiceScopeTests,OperationDispatcherTests,MultipleApplicationContextIsolationTests,OperationScopeTestSeamTests`, or run all Unit tests with `./mvnw -Punit-tests clean verify`. Offline cache settings and PostgreSQL-backed test commands are documented in [Backend testing](development/tests.md).
+The Unit suite exercises these contracts without PostgreSQL. From `src/backend/sharewise`, run `./mvnw -pl shared -Punit-tests -Dtest=ServiceScopeTests,OperationDispatcherTests,MultipleApplicationContextIsolationTests clean test` for the shared scope contracts, or the full Unit gate `./mvnw -Punit-tests clean verify` for the host seam and the other module tests. Offline cache settings and PostgreSQL-backed test commands are documented in [Backend testing](development/tests.md).
 
 ## Transaction and persistence adapter usage
 
@@ -289,7 +286,7 @@ public Optional<Thing> getThingById(UUID id) {
 
 The examples use illustrative domain types and a generated `THING` table, not existing business classes. An accessor can be retained by the operation-scoped repository; **the returned jOOQ/JPA facade, queries and managed entities cannot be retained across calls or transaction segments**. Once a segment ends, obtaining another facade through the accessor is valid in a subsequent segment, but previously issued facades remain invalid. See the [transaction architecture](architecture/transactions.md) for outcomes, lifecycle and failure semantics.
 
-From `src/backend/sharewise`, run fake-manager transaction contract tests with `mvn -Punit-tests test -Dtest=TransactionsTests`. Run rollback-isolated PostgreSQL operations with `mvn -Pintegration-tests verify`, or real-commit mixed-adapter workflows with `mvn -Pe2e-tests verify -Dit.test=RelationalTransactionE2E`. The PostgreSQL suites exercise physical SQL, isolation and commit/failure behavior; the Unit suite does not contact a database.
+From `src/backend/sharewise`, run the Unit gate with `./mvnw -Punit-tests clean verify` (including the host's fake-manager `TransactionsTests`). Run rollback-isolated PostgreSQL operations with `mvn -Pintegration-tests verify`, or real-commit mixed-adapter workflows with `mvn -Pe2e-tests verify -Dit.test=RelationalTransactionE2E`. The PostgreSQL suites exercise physical SQL, isolation and commit/failure behavior; the Unit suite does not contact a database.
 
 ## Development conventions
 
@@ -363,4 +360,4 @@ The Maven cache is populated by running the actual `-Punit-tests clean verify` l
 
 The verifier hashes the required original toolchain archives, extracts them to temporary storage, checks the selected source dependency descriptors and runs the corresponding backend tests and/or frontend lint/build without network access. If the vendor archives live elsewhere, supply `--toolchains /path/to/archives`. Verification needs Linux x64, `tar` and basic Unix checksum utilities, plus Python 3 when verifying Maven builds (to unpack the original Maven ZIP), but not preinstalled language toolchains. See `README-OFFLINE.md` within the dependency archive for more information.
 
-Ordinary source changes do **not** invalidate the handoff. Changes to the **selected** project's `pom.xml`, Maven wrapper properties, `package.json` or `package-lock.json` invalidate it conservatively. Container images, PostgreSQL and external services are not included and require separate provisioning. The frontend starter avoids build-time Google Fonts network requests.
+Ordinary source changes do **not** invalidate the handoff. Changes to the **selected** project's dependency descriptors invalidate it conservatively: the Maven manifest covers every reactor POM (parent, libraries and host) and the wrapper properties; the npm manifest covers `package.json` and `package-lock.json`. Adding or removing a reactor POM also changes the Maven manifest. Refresh only the affected handoff. Container images, PostgreSQL and external services are not included and require separate provisioning. The frontend starter avoids build-time Google Fonts network requests.
