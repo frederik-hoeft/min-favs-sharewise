@@ -1,17 +1,17 @@
 package de.hsh.favs.sharewise;
 
 import de.hsh.favs.sharewise.shared.composition.SharedInfrastructureConfiguration;
+import de.hsh.favs.sharewise.identity.composition.IamAuthorityConfiguration;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.context.annotation.Import;
 
 @SpringBootApplication(scanBasePackages = {
-    "de.hsh.favs.sharewise.identity",
     "de.hsh.favs.sharewise.groups",
     "de.hsh.favs.sharewise.finance",
     "de.hsh.favs.sharewise.system"
 })
-@Import({SharedInfrastructureConfiguration.class, ApiHttpSecurityConfiguration.class})
+@Import({SharedInfrastructureConfiguration.class, IamAuthorityConfiguration.class, ApiHttpSecurityConfiguration.class})
 public class ShareWiseApplication {
 
     public static void main(String[] args) {

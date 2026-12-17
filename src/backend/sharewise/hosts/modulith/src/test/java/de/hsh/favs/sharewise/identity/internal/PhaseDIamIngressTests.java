@@ -30,6 +30,7 @@ import de.hsh.favs.sharewise.shared.infra.di.ScopedServiceInitializer;
 import de.hsh.favs.sharewise.shared.infra.di.ContributingOperationDispatcher;
 import de.hsh.favs.sharewise.identity.internal.web.IamBearerIngressFilter;
 import de.hsh.favs.sharewise.identity.internal.web.IamHttpSecurityConfiguration;
+import de.hsh.favs.sharewise.identity.internal.web.IamBearerSecurityConfiguration;
 import de.hsh.favs.sharewise.identity.internal.web.IamIdentityExceptionHandler;
 import de.hsh.favs.sharewise.identity.internal.web.HttpIamInputContributor;
 import org.springframework.security.web.FilterChainProxy;
@@ -465,7 +466,7 @@ class PhaseDIamIngressTests {
     @TestConfiguration(proxyBeanMethods = false)
     @Import({IamOperationSecurityConfiguration.class, IamIngressInitializer.class,
         IamPrimaryCredentialProvider.class, IamCredentialVerifier.class,
-        ApiHttpSecurityConfiguration.class, IamHttpSecurityConfiguration.class, HttpIamInputContributor.class, IamIdentityExceptionHandler.class,
+        ApiHttpSecurityConfiguration.class, IamHttpSecurityConfiguration.class, IamBearerSecurityConfiguration.class, HttpIamInputContributor.class, IamIdentityExceptionHandler.class,
         DefaultIdentityContext.class, TestAccessTokenConfiguration.class})
     static class Fixture {
         @Bean

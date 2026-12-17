@@ -16,6 +16,8 @@
     <modules>
         <module>shared</module>
         <module>test-support</module>
+        <module>iam-client</module>
+        <module>iam</module>
         <module>hosts/modulith</module>
     </modules>
     <description>sharewise</description>

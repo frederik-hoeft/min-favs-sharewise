@@ -15,6 +15,8 @@ import de.hsh.favs.sharewise.identity.IdentityPort;
 import de.hsh.favs.sharewise.identity.IdentityVerificationFailure;
 import de.hsh.favs.sharewise.identity.UnauthenticatedCallerException;
 import de.hsh.favs.sharewise.identity.VerifiedIdentity;
+import de.hsh.favs.sharewise.identity.composition.IamClientConfiguration;
+import de.hsh.favs.sharewise.identity.composition.IamAuthorityConfiguration;
 import de.hsh.favs.sharewise.shared.composition.SharedInfrastructureConfiguration;
 import de.hsh.favs.sharewise.shared.infra.di.OperationDispatcher;
 import de.hsh.favs.sharewise.tests.configuration.ReactorTestClasses;
@@ -156,6 +158,18 @@ class ApplicationModuleStructureTests {
         assertFalse(modules.contains(OperationTestHarness.class), "test support is not a production module");
         assertEquals(List.of("shared :: composition publishes " + SharedInfrastructureConfiguration.class.getName()),
             ModulePublications.publishedTypesIn(modules, SharedInfrastructureConfiguration.class.getPackageName()));
+    }
+
+    @Test
+    void iamClientAndAuthorityAreDistinctArtifactsOfTheSameClosedModule() {
+        assertNotEquals(IdentityContext.class.getProtectionDomain().getCodeSource(),
+            IamAuthorityConfiguration.class.getProtectionDomain().getCodeSource());
+        assertEquals(IdentityContext.class.getProtectionDomain().getCodeSource(),
+            IamClientConfiguration.class.getProtectionDomain().getCodeSource());
+        assertEquals(List.of(
+            "identity :: composition publishes " + IamAuthorityConfiguration.class.getName(),
+            "identity :: composition publishes " + IamClientConfiguration.class.getName()),
+            ModulePublications.publishedTypesIn(modules, IamClientConfiguration.class.getPackageName()));
     }
 
     private ApplicationModule sharedModule() {

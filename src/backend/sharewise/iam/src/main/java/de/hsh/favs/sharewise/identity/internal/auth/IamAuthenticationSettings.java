@@ -1,15 +1,16 @@
 package de.hsh.favs.sharewise.identity.internal.auth;
 
+import de.hsh.favs.sharewise.identity.internal.IamPrimaryTrustSettings;
 import de.hsh.favs.sharewise.identity.internal.auth.account.LoginLockoutPolicy;
 import de.hsh.favs.sharewise.identity.internal.auth.session.SessionPolicy;
 import java.time.Duration;
 import java.util.List;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
-/** Deployment-supplied IAM trust and bounded authentication policies. */
+/** Deployment-supplied IAM signing and bounded authentication policies. */
 @ConfigurationProperties(prefix = "sharewise.iam.auth")
 public record IamAuthenticationSettings(
-        String issuer, String audience, String activeKeyId, List<Key> keys,
+        String activeKeyId, List<Key> keys,
         Session session, Lockout lockout) {
 
     public IamAuthenticationSettings {
@@ -17,12 +18,12 @@ public record IamAuthenticationSettings(
         lockout = lockout == null ? new Lockout(null, null) : lockout;
     }
 
-    public record Key(String id, String publicKeyFile, String privateKeyFile) { }
+    public record Key(String id, String privateKeyFile) { }
 
     public record Session(Duration accessLifetime, Duration minimumAccessLifetime,
             Duration idleLifetime, Duration absoluteLifetime) {
         public Session {
-            accessLifetime = accessLifetime == null ? Duration.ofMinutes(5) : accessLifetime;
+            accessLifetime = IamPrimaryTrustSettings.normalizeAccessLifetime(accessLifetime);
             minimumAccessLifetime = minimumAccessLifetime == null ? Duration.ofMinutes(1) : minimumAccessLifetime;
             idleLifetime = idleLifetime == null ? Duration.ofDays(7) : idleLifetime;
             absoluteLifetime = absoluteLifetime == null ? Duration.ofDays(30) : absoluteLifetime;
@@ -30,7 +31,6 @@ public record IamAuthenticationSettings(
             // safety floor even when the operator reduces the configured minimum.
             if (minimumAccessLifetime.compareTo(Duration.ofSeconds(2)) < 0
                     || accessLifetime.compareTo(minimumAccessLifetime) < 0
-                    || accessLifetime.compareTo(Duration.ofHours(1)) > 0
                     || idleLifetime.compareTo(accessLifetime) < 0
                     || idleLifetime.compareTo(Duration.ofDays(90)) > 0
                     || absoluteLifetime.compareTo(idleLifetime) < 0

@@ -8,7 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import de.hsh.favs.sharewise.identity.internal.IamClockConfiguration;
-import de.hsh.favs.sharewise.identity.internal.auth.token.PrimaryAccessTokenIssuer;
+import de.hsh.favs.sharewise.identity.internal.auth.token.AccessTokenIssuer;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -59,7 +59,7 @@ class IamAuthenticationConfigurationTests {
     }
 
     @Test
-    void configuredPrimaryProfileUsesSameCodecForIssuanceAndVerification() throws Exception {
+    void configuredPrimaryProfileSharesTrustBetweenIssuanceAndVerification() throws Exception {
         KeyPair pair = newEcPair();
         Path publicKey = directory.resolve("public.pem");
         Path privateKey = directory.resolve("private.pem");
@@ -79,7 +79,7 @@ class IamAuthenticationConfigurationTests {
                     assertTrue(context.containsBean("iamRegistrationService"));
                     assertTrue(context.containsBean("iamLoginService"));
                     JwtCredentialCodec codec = context.getBean("iamPrimaryJwtCredentialCodec", JwtCredentialCodec.class);
-                    PrimaryAccessTokenIssuer issuer = new PrimaryAccessTokenIssuer(codec);
+                    AccessTokenIssuer issuer = context.getBean(AccessTokenIssuer.class);
                     UUID user = UUID.fromString("40000000-4000-7000-8000-000000000001");
                     UUID session = UUID.fromString("40000000-4000-7000-8000-000000000002");
                     Instant now = Instant.now();
@@ -93,6 +93,26 @@ class IamAuthenticationConfigurationTests {
                             de.hsh.favs.sharewise.identity.internal.auth.credential.CredentialEncoder.class)
                             .matches("unlikely-actual-password", dummy));
                 });
+    }
+
+    @Test
+    void publicTrustWithoutTheMatchingPrivateKeyCannotStartAnAuthority() throws Exception {
+        KeyPair pair = newEcPair();
+        Path publicKey = directory.resolve("public.pem");
+        Path wrongPrivateKey = directory.resolve("wrong-private.pem");
+        writePem(publicKey, "PUBLIC KEY", pair.getPublic().getEncoded());
+        writePem(wrongPrivateKey, "PRIVATE KEY", newEcPair().getPrivate().getEncoded());
+        ApplicationContextRunner configured = new ApplicationContextRunner()
+            .withUserConfiguration(IamAuthenticationConfiguration.class)
+            .withPropertyValues("sharewise.iam.auth.enabled=true",
+                "sharewise.iam.auth.issuer=https://iam.sharewise.example",
+                "sharewise.iam.auth.audience=sw-api-v1",
+                "sharewise.iam.auth.active-key-id=active",
+                "sharewise.iam.auth.keys[0].id=active",
+                "sharewise.iam.auth.keys[0].public-key-file=" + publicKey);
+        configured.run(context -> assertNotNull(context.getStartupFailure()));
+        configured.withPropertyValues("sharewise.iam.auth.keys[0].private-key-file=" + wrongPrivateKey)
+            .run(context -> assertNotNull(context.getStartupFailure()));
     }
 
     private static KeyPair newEcPair() throws Exception {

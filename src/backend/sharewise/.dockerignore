@@ -5,6 +5,10 @@
 !shared/**
 !test-support/
 !test-support/**
+!iam-client/
+!iam-client/**
+!iam/
+!iam/**
 !hosts/
 !hosts/**
 # Ensure generated outputs and local config never enter build context.

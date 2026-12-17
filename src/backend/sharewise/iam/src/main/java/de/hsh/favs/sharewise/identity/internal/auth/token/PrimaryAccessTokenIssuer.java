@@ -9,7 +9,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
-/** IAM primary-access issuance through the same trusted P2.1.0 codec used for ingress. */
+/** IAM primary-access issuance through the same trusted profile and public keys used for ingress. */
 public final class PrimaryAccessTokenIssuer implements AccessTokenIssuer {
     private final JwtCredentialCodec codec;
 

@@ -11,7 +11,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.stereotype.Component;
 
-/** Trusted IAM profile selection; production keys/codecs are provisioned by later IAM configuration. */
+/** Trusted IAM profile selection and semantic primary credential verification. */
 @Component
 public final class IamCredentialVerifier {
     /** Maximum compact IAM access JWT length permitted by the HTTP transport contract. */

@@ -1,6 +1,7 @@
 package de.hsh.favs.sharewise;
 
 import de.hsh.favs.sharewise.identity.transport.IamApiSecurityContribution;
+import de.hsh.favs.sharewise.identity.transport.IamCredentialEntrySecurityContribution;
 import java.util.List;
 import de.hsh.favs.sharewise.shared.infra.web.SupplementaryApiSecurityContribution;
 import de.hsh.favs.sharewise.shared.infra.web.SupplementaryHttpSecurityConfiguration;
@@ -31,6 +32,7 @@ public class ApiHttpSecurityConfiguration {
     @Bean
     @Order(1)
     SecurityFilterChain apiSecurityFilterChain(HttpSecurity http, IamApiSecurityContribution iam,
+            IamCredentialEntrySecurityContribution credentialEntry,
             ObjectProvider<RequestMappingHandlerMapping> mappings, List<ApiCustomAccessPolicy> policies,
             SupplementaryApiSecurityContribution supplementary)
             throws Exception {
@@ -41,6 +43,7 @@ public class ApiHttpSecurityConfiguration {
             .authorizeHttpRequests(authorize -> authorize.anyRequest().access(
                     new ApiRouteAuthorizationManager(mappings, iam, policies)));
         iam.contribute(api);
+        credentialEntry.contribute(api);
         supplementary.contribute(api, iam::hasVerifiedIdentity);
         return api.build();
     }

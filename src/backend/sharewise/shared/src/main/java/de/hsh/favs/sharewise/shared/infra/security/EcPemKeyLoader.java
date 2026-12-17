@@ -24,12 +24,21 @@ public final class EcPemKeyLoader {
 
     public static JwtEcKey signing(String id, String publicKeyFile, String privateKeyFile) {
         try {
+            return signing(verification(id, publicKeyFile), privateKeyFile);
+        } catch (Exception failure) {
+            throw new IllegalStateException("Invalid locally configured JWT signing key");
+        }
+    }
+
+    /** Adds private material to an already loaded trusted public key, proving the pair matches. */
+    public static JwtEcKey signing(JwtEcKey trusted, String privateKeyFile) {
+        try {
             PrivateKey privateKey = KeyFactory.getInstance("EC").generatePrivate(
                     new PKCS8EncodedKeySpec(pem(privateKeyFile, "PRIVATE KEY")));
             if (!(privateKey instanceof ECPrivateKey ecPrivate)) {
                 throw new IllegalArgumentException("Expected an EC signing key");
             }
-            return JwtEcKey.signing(id, new KeyPair(publicKey(publicKeyFile), ecPrivate));
+            return JwtEcKey.signing(trusted.id(), new KeyPair(trusted.publicKey(), ecPrivate));
         } catch (Exception failure) {
             // Do not put private key material or content in error messages.
             throw new IllegalStateException("Invalid locally configured JWT signing key");

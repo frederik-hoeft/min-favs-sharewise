@@ -16,20 +16,17 @@ import de.hsh.favs.sharewise.identity.internal.auth.token.PrimaryAccessTokenIssu
 import de.hsh.favs.sharewise.shared.infra.security.ApplicationTokenGenerator;
 import de.hsh.favs.sharewise.shared.infra.security.ApplicationTokenParser;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
-import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
 import de.hsh.favs.sharewise.shared.infra.transactions.Transactions;
 import de.hsh.favs.sharewise.identity.IdentityContext;
 import de.hsh.favs.sharewise.identity.internal.IamClockConfiguration;
+import de.hsh.favs.sharewise.identity.internal.IamPrimaryTrust;
+import de.hsh.favs.sharewise.identity.internal.IamPrimaryVerificationConfiguration;
 import de.hsh.favs.sharewise.identity.internal.profile.AccountProfileService;
 import de.hsh.favs.sharewise.identity.internal.profile.ProfileLookupService;
 import de.hsh.favs.sharewise.identity.internal.profile.AccountProfileStore;
 import java.security.SecureRandom;
 import java.time.Clock;
-import java.time.Duration;
 import java.util.Base64;
-import java.util.Objects;
-import java.util.Optional;
-import java.util.Set;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -47,7 +44,7 @@ import org.springframework.context.annotation.Scope;
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "sharewise.iam.auth", name = "enabled", havingValue = "true")
 @EnableConfigurationProperties(IamAuthenticationSettings.class)
-@Import(IamClockConfiguration.class)
+@Import({IamClockConfiguration.class, IamPrimaryVerificationConfiguration.class})
 class IamAuthenticationConfiguration {
 
     @Bean
@@ -71,27 +68,17 @@ class IamAuthenticationConfiguration {
 
     record DummyVerifier(String encoded) { }
 
-    @Bean("iamPrimaryJwtCredentialCodec")
-    JwtCredentialCodec iamPrimaryJwtCredentialCodec(IamAuthenticationSettings settings,
-            @Qualifier("iamClock") Clock clock) {
-        if (settings.issuer() == null || settings.issuer().isBlank()
-                || settings.audience() == null || settings.audience().isBlank()
-                || settings.activeKeyId() == null || settings.activeKeyId().isBlank()
-                || settings.keys() == null || settings.keys().isEmpty()) {
-            throw new IllegalStateException("IAM primary JWT trust and signing configuration is required");
-        }
-        JwtCredentialProfile profile = new JwtCredentialProfile(
-                "iam-access", settings.issuer(), "sw-iam-access+jwt", Set.of(settings.audience()),
-                JwtCredentialProfile.Kind.PRIMARY, Set.of(), settings.session().accessLifetime(),
-                Duration.ofSeconds(30), 4096);
-        return new JwtCredentialCodec(profile,
-                JwtPemKeyConfiguration.load(settings.keys().stream().map(key -> new JwtPemKeyConfiguration.Key(
-                    key.id(), key.publicKeyFile(), key.privateKeyFile())).toList(), Optional.of(settings.activeKeyId())), clock);
-    }
-
     @Bean
-    AccessTokenIssuer iamAccessTokenIssuer(@Qualifier("iamPrimaryJwtCredentialCodec") JwtCredentialCodec codec) {
-        return new PrimaryAccessTokenIssuer(codec);
+    AccessTokenIssuer iamAccessTokenIssuer(IamAuthenticationSettings settings, IamPrimaryTrust trust,
+            @Qualifier("iamClock") Clock clock) {
+        if (settings.keys() == null || settings.keys().isEmpty()) {
+            throw new IllegalStateException("IAM primary JWT signing configuration is required");
+        }
+        JwtCredentialCodec signing = new JwtCredentialCodec(trust.profile(),
+            JwtPemKeyConfiguration.signing(trust.keys(), settings.keys().stream()
+                .map(key -> new JwtPemKeyConfiguration.SigningKey(key.id(), key.privateKeyFile())).toList(),
+                settings.activeKeyId()), clock);
+        return new PrimaryAccessTokenIssuer(signing);
     }
 
     @Bean

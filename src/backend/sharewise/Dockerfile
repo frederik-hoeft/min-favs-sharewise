@@ -4,6 +4,8 @@ WORKDIR /build
 COPY pom.xml ./
 COPY shared ./shared
 COPY test-support ./test-support
+COPY iam-client ./iam-client
+COPY iam ./iam
 COPY hosts ./hosts
 RUN mvn -B -ntp -Punit-tests -DskipUnitTests=true clean package \
     && cp hosts/modulith/target/sharewise-0.0.1-SNAPSHOT.jar /build/app.jar
