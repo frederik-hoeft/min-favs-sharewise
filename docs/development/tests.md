@@ -63,10 +63,12 @@ Integration methods share one migrated database and Spring application context, 
 
 Spring Boot's per-context logging initialization reconfigures a JVM-global Logback instance and is not safe when test-created contexts start simultaneously. The test runners disable Boot's logging-system initialization and use a static test-only Logback configuration at WARN level, with startup banners disabled. This preserves failure diagnostics without interleaving framework startup banners, and does not affect production logging. Disposable E2E contexts use a test-only Hikari pool of at most three connections with no minimum idle connections; this bounds connection demand when many contexts share one PostgreSQL server while leaving the shared Integration context sized for concurrent rollback operations. The limit also applies to the Spring TestContext-managed E2E fixtures, and does not change production datasource settings. Parallel PostgreSQL suites still increase startup, migration and database load; tune the worker count against the actual server rather than assuming that more workers are always faster. GitLab CI uses 16 JUnit workers per backend Unit, Integration and E2E job, independently of how many GitLab runners execute jobs. The default unparameterized local build remains sequential.
 
-An offline development environment can run the Unit gate with the supplied Maven executable on `PATH` and cached dependencies. Use the extracted Maven 3.10.0 directly when the wrapper distribution is not already cached:
+Copy [`.agents/local.toml.example`](../../.agents/local.toml.example) to gitignored `.agents/local.toml` and set `testParallelism` to a machine-appropriate worker count. Autonomous quality gates read that file for full-suite Maven runs.
+
+An offline development environment can run the Unit gate with cached Maven dependencies:
 
 ```bash
-mvn -B -ntp -o -Punit-tests clean verify
+./mvnw -B -ntp -o -Punit-tests clean verify
 ```
 
 Use `-Dmaven.repo.local=/path/to/cache` when the supplied offline handoff is unpacked into an isolated Maven repository. The Unit gate requires neither PostgreSQL nor a Docker daemon. A successful Unit run does **not** validate the PostgreSQL suites.

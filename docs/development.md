@@ -4,7 +4,7 @@
 
 ## VS Code Dev Containers
 
-A [Dev Container](https://code.visualstudio.com/docs/devcontainers/containers) is a repository-defined Docker development environment to which VS Code attaches. ShareWise's [`.devcontainer/`](../.devcontainer/devcontainer.json) configuration uses Docker Compose to provide a shared Linux environment with Java 25, Maven, Node.js 24 and project-relevant VS Code extensions. The repository is mounted at `/workspace`, and Maven/npm caches are kept in Docker volumes. This avoids requiring each developer to install and align language toolchains on the host.
+A [Dev Container](https://code.visualstudio.com/docs/devcontainers/containers) is a repository-defined Docker development environment to which VS Code attaches. ShareWise's [`.devcontainer/`](../.devcontainer/devcontainer.json) configuration uses Docker Compose to provide a shared Linux environment with Java 25, Maven, Node.js 24, Grok Build and project-relevant VS Code extensions. The repository is mounted at `/workspace`. Named Docker volumes keep the Maven and npm caches, Zsh history, Grok Build home, GitHub CLI config and PostgreSQL data across container rebuilds. This avoids requiring each developer to install and align language toolchains on the host.
 
 To get started:
 
@@ -12,7 +12,33 @@ To get started:
 2. Open the repository root in VS Code. From the Command Palette (`Ctrl+Shift+P`), select **Dev Containers: Reopen in Container**. VS Code builds and starts the configured container and runs its initialization steps; the initial setup requires network access to obtain images and dependencies.
 3. Use VS Code's terminal inside the container to run the commands below. The backend and frontend ports (`8080` and `3000`) are explicitly forwarded to the host; automatic forwarding of other detected ports is disabled. After changing `.devcontainer/` configuration, run **Dev Containers: Rebuild Container**.
 
-The source checkout remains on the host and survives container rebuilds. Tools or files installed only inside an individual container should not be treated as persistent project state.
+The source checkout remains on the host and survives container rebuilds. Tools or files that exist only in a container's writable layer should not be treated as persistent project state.
+
+### Named volumes
+
+Named volumes in `.devcontainer/docker-compose.yml` survive a rebuild: Docker mounts them onto the new container after the image is built, so a Dockerfile change does not replace an already-initialized volume. An empty volume is seeded once from the image directory at the mount point.
+
+| Volume | Mount | Reset |
+| --- | --- | --- |
+| `maven-cache` | `/home/vscode/.m2` | `docker volume rm <folder>_devcontainer_maven-cache` |
+| `npm-cache` | `/home/vscode/.npm` | `docker volume rm <folder>_devcontainer_npm-cache` |
+| `zsh-history` | `/home/vscode/.local/share/zsh-history` | `docker volume rm <folder>_devcontainer_zsh-history` |
+| `grok-home` | `/home/vscode/.grok` | `docker volume rm <folder>_devcontainer_grok-home` |
+| `gh-config` | `/home/vscode/.config/gh` | `docker volume rm <folder>_devcontainer_gh-config` |
+| `postgres-data` | `/var/lib/postgresql` | `docker volume rm <folder>_devcontainer_postgres-data` |
+
+`<folder>` is the name of the checkout folder (`docker volume ls` shows the exact names). Docker refuses `docker volume rm` while any container still references the volume, including a stopped container. Closing or stopping the Dev Container leaves the Compose services in place (`shutdownAction` is `stopCompose`). From the host repository root, remove those containers without deleting volumes, remove only the intended volume, then rebuild:
+
+```bash
+docker compose -p <folder>_devcontainer -f .devcontainer/docker-compose.yml down
+docker volume rm <folder>_devcontainer_grok-home
+```
+
+Then run **Dev Containers: Rebuild Container**. Do not pass `-v` to `docker compose down`; that deletes every named volume, including `postgres-data`.
+
+`grok-home` holds Grok Build credentials, sessions, memory, settings and the installed CLI; the image install seeds an empty volume. Deleting that volume returns to the image-installed CLI and a signed-out home. `gh-config` holds GitHub CLI tokens and settings (`hosts.yml`, `config.yml`); `gh` itself stays in the image. Deleting that volume signs GitHub CLI out. The first rebuild that creates either volume is seeded from the image, so a login that lived only in a previous container's writable layer is not carried over.
+
+Git identity stays in `~/.gitconfig`, which VS Code copies from the host on each create. When GitHub CLI is already authenticated on `gh-config`, container setup configures `git` to use that token for HTTPS access to GitHub.
 
 Git stores executable permissions independently of host/mount permissions. Windows/NTFS-mounted files may appear executable inside a devcontainer even when Git records mode `100644`, which breaks fresh Linux CI checkouts. Keep executable shebang scripts at Git mode `100755` (`git update-index --chmod=+x path/to/script`) and run `python3 scripts/ci/check-script-modes.py` before pushing; the `pre-build` CI gate runs the same check. Source-only shell fragments should not have a shebang.
 
@@ -55,7 +81,7 @@ The development container supplies the development-only `JOOQ_CODEGEN_PASSWORD`;
 
 The mandatory GitLab job `verify-backend-jooq-codegen` bootstraps its own PostgreSQL 18 service using the existing role and database grants, applies Flyway migrations, removes tracked generated metadata in its disposable checkout, and invokes the actual Maven generation profile. It fails on any modification, deletion or untracked source in the backend tree, including stale files from an omitted generator execution. The job has a separate Maven cache; normal Unit, Integration and E2E builds do not resolve the generation or migration-tool plugins. See [CI and diagnostics](development/tests.md#ci-and-diagnostics).
 
-`application.properties` contains dev-only defaults for the dev-container database. The production image uses the `production` profile and required password files via the [Compose runtime configuration](development/production-compose.md). Other non-production environments may override the dev values with `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`, `SPRING_FLYWAY_USER` and `SPRING_FLYWAY_PASSWORD`. To inspect the database, use the PostgreSQL extension installed in the dev container (server `postgres`) or `docker exec <folder>_devcontainer-postgres-1 psql -U postgres -d sharewise`, where `<folder>` is the name of your checkout folder (`docker ps --filter name=postgres` shows the exact name). Rebuilding the dev container keeps this volume, so the database and its Flyway history survive a rebuild. To reset the local database, stop the dev container and remove the `<folder>_devcontainer_postgres-data` volume (`docker volume ls --filter name=postgres-data`); the roles are recreated on the next start.
+`application.properties` contains dev-only defaults for the dev-container database. The production image uses the `production` profile and required password files via the [Compose runtime configuration](development/production-compose.md). Other non-production environments may override the dev values with `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`, `SPRING_FLYWAY_USER` and `SPRING_FLYWAY_PASSWORD`. To inspect the database, use the PostgreSQL extension installed in the dev container (server `postgres`) or `docker exec <folder>_devcontainer-postgres-1 psql -U postgres -d sharewise`, where `<folder>` is the name of your checkout folder (`docker ps --filter name=postgres` shows the exact name). Rebuilding the Dev Container keeps this volume, so the database and its Flyway history survive a rebuild. To reset the local database, use the [named-volume reset](#named-volumes) for `postgres-data`; the roles are recreated on the next start.
 
 The backend has independent **Unit**, **Integration** and **E2E** test gates. Unit tests run offline; Integration and E2E tests require PostgreSQL 18. The [test architecture](architecture/tests.md) explains their isolation and evidence boundaries; [Backend testing](development/tests.md) documents local configuration, fixture APIs, CI and diagnostics. The separate [disposable Compose smoke](../deploy/README.md#disposable-end-to-end-acceptance) exercises deployment and frontend authorization interoperability locally; no automated deployed GitLab gate is configured.
 
