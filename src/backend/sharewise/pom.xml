@@ -42,6 +42,7 @@
         <spring-modulith.version>2.2.0</spring-modulith.version>
         <!-- Surefire owns offline Unit tests. Failsafe owns real PostgreSQL suites. -->
         <skipUnitTests>false</skipUnitTests>
+        <requireUnitTests>true</requireUnitTests>
         <skipDatabaseTests>false</skipDatabaseTests>
         <databaseTestIncludes>**/*IT.java,**/*E2E.java</databaseTestIncludes>
         <!-- One bounded JUnit worker by default; override with -DtestParallelism=N. -->
@@ -104,6 +105,7 @@
                     <artifactId>maven-surefire-plugin</artifactId>
                     <configuration>
                         <skipTests>${skipUnitTests}</skipTests>
+                        <failIfNoTests>${requireUnitTests}</failIfNoTests>
                         <!-- Spring Boot's logging initialization mutates a JVM-global Logback context.
                              Concurrent disposable application contexts must not reconfigure it. -->
                         <systemPropertyVariables>
@@ -148,6 +150,147 @@
                 <skipUnitTests>true</skipUnitTests>
                 <databaseTestIncludes>**/*E2E.java</databaseTestIncludes>
             </properties>
+        </profile>
+
+        <!-- Opt-in, PostgreSQL-first jOOQ generation: one execution per context schema, each
+             writing into its owning module's private persistence package. Generated sources are
+             committed under src/main/java, so ordinary builds need neither a database nor this
+             plugin. Run it only against a Flyway-migrated database; a missing schema fails the run:
+             ./mvnw -N -Pjooq-codegen -Djooq.codegen.jdbc.url=... -Djooq.codegen.jdbc.user=... generate-sources
+             A single context regenerates with org.jooq:jooq-codegen-maven:generate@<execution-id>.
+             Generator settings shared by all contexts are declared once below; Maven merges them
+             into each execution, which only names its schema and target package. -->
+        <profile>
+            <id>jooq-codegen</id>
+            <build>
+                <plugins>
+                    <!-- Explicit migration goal for disposable generation databases; never bound
+                         to a lifecycle phase or resolved by ordinary builds. -->
+                    <plugin>
+                        <groupId>org.flywaydb</groupId>
+                        <artifactId>flyway-maven-plugin</artifactId>
+                        <inherited>false</inherited>
+                        <version>${flyway.version}</version>
+                        <dependencies>
+                            <dependency>
+                                <groupId>org.flywaydb</groupId>
+                                <artifactId>flyway-database-postgresql</artifactId>
+                                <version>${flyway.version}</version>
+                            </dependency>
+                            <dependency>
+                                <groupId>org.postgresql</groupId>
+                                <artifactId>postgresql</artifactId>
+                                <version>${postgresql.version}</version>
+                            </dependency>
+                        </dependencies>
+                        <configuration>
+                            <url>${jooq.codegen.jdbc.url}</url>
+                            <user>${jooq.codegen.jdbc.user}</user>
+                            <password>${env.JOOQ_CODEGEN_PASSWORD}</password>
+                            <locations>
+                                <location>filesystem:${project.basedir}/hosts/modulith/src/main/resources/db/migration</location>
+                            </locations>
+                            <defaultSchema>flyway</defaultSchema>
+                            <schemas><schema>flyway</schema></schemas>
+                            <outOfOrder>false</outOfOrder>
+                        </configuration>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.jooq</groupId>
+                        <artifactId>jooq-codegen-maven</artifactId>
+                        <inherited>false</inherited>
+                        <version>${jooq.version}</version>
+                        <dependencies>
+                            <dependency>
+                                <groupId>org.postgresql</groupId>
+                                <artifactId>postgresql</artifactId>
+                                <version>${postgresql.version}</version>
+                            </dependency>
+                        </dependencies>
+                        <configuration>
+                            <!-- An unmigrated database has no context schema. jOOQ would treat the
+                                 schema as empty and delete the committed sources of its package
+                                 while reporting success; failing on metadata problems aborts the
+                                 run before any file is written or removed. -->
+                            <onMetadataProblem>FAIL</onMetadataProblem>
+                            <jdbc>
+                                <driver>org.postgresql.Driver</driver>
+                                <url>${jooq.codegen.jdbc.url}</url>
+                                <user>${jooq.codegen.jdbc.user}</user>
+                                <password>${env.JOOQ_CODEGEN_PASSWORD}</password>
+                            </jdbc>
+                            <generator>
+                                <name>org.jooq.codegen.JavaGenerator</name>
+                                <database>
+                                    <name>org.jooq.meta.postgres.PostgresDatabase</name>
+                                    <includes>.*</includes>
+                                </database>
+                                <generate>
+                                    <daos>false</daos>
+                                    <pojos>false</pojos>
+                                    <records>true</records>
+                                </generate>
+                            </generator>
+                        </configuration>
+                        <executions>
+                            <execution>
+                                <id>identity</id>
+                                <phase>generate-sources</phase>
+                                <goals>
+                                    <goal>generate</goal>
+                                </goals>
+                                <configuration>
+                                    <generator>
+                                        <database>
+                                            <inputSchema>identity</inputSchema>
+                                        </database>
+                                        <target>
+                                            <packageName>de.hsh.favs.sharewise.identity.internal.auth.persistence.generated</packageName>
+                                            <directory>${project.basedir}/iam/src/main/java</directory>
+                                        </target>
+                                    </generator>
+                                </configuration>
+                            </execution>
+                            <execution>
+                                <id>groups</id>
+                                <phase>generate-sources</phase>
+                                <goals>
+                                    <goal>generate</goal>
+                                </goals>
+                                <configuration>
+                                    <generator>
+                                        <database>
+                                            <inputSchema>groups</inputSchema>
+                                        </database>
+                                        <target>
+                                            <packageName>de.hsh.favs.sharewise.groups.internal.persistence.generated</packageName>
+                                            <directory>${project.basedir}/groups/src/main/java</directory>
+                                        </target>
+                                    </generator>
+                                </configuration>
+                            </execution>
+                            <execution>
+                                <id>finance</id>
+                                <phase>generate-sources</phase>
+                                <goals>
+                                    <goal>generate</goal>
+                                </goals>
+                                <configuration>
+                                    <generator>
+                                        <database>
+                                            <inputSchema>finance</inputSchema>
+                                        </database>
+                                        <target>
+                                            <packageName>de.hsh.favs.sharewise.finance.internal.persistence.generated</packageName>
+                                            <directory>${project.basedir}/finance/src/main/java</directory>
+                                        </target>
+                                    </generator>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
         </profile>
     </profiles>
 

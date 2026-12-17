@@ -11,6 +11,11 @@
     <artifactId>sharewise-test-support</artifactId>
     <name>ShareWise reusable test support</name>
 
+    <!-- This module is a fixture library; its consumers exercise its fixtures. -->
+    <properties>
+        <requireUnitTests>false</requireUnitTests>
+    </properties>
+
     <dependencies>
         <dependency>
             <groupId>de.hsh.favs</groupId>

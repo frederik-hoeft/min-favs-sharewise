@@ -189,19 +189,13 @@ verify-backend-jooq-codegen:
         -f test-support/src/main/resources/db/bootstrap/02-grant-database-access.sql
     # Remove tracked metadata in this disposable checkout so an omitted execution
     # or relocated output cannot leave stale files looking unchanged.
-    - git ls-files -z ':(glob)hosts/modulith/src/main/java/**/persistence/generated/**' ':(glob)iam/src/main/java/**/persistence/generated/**' ':(glob)groups/src/main/java/**/persistence/generated/**' ':(glob)finance/src/main/java/**/persistence/generated/**' | xargs -0 -r rm --
+    - '"$CI_PROJECT_DIR/scripts/ci/verify-jooq-metadata.sh" prepare'
     - |
-      ./mvnw -B -ntp -pl hosts/modulith -Pjooq-codegen \
+      ./mvnw -B -ntp -N -Pjooq-codegen \
         -Djooq.codegen.jdbc.url="jdbc:postgresql://postgres:5432/$POSTGRES_DB" \
         -Djooq.codegen.jdbc.user=sharewise_migrator \
         org.flywaydb:flyway-maven-plugin:migrate generate-sources
-    - |
-      changes=$(git status --porcelain=v1 --untracked-files=all -- hosts/modulith/src/main/java iam/src/main/java groups/src/main/java finance/src/main/java)
-      if [ -n "$changes" ]; then
-        printf 'Committed jOOQ metadata is stale:\n%s\n' "$changes" >&2
-        git diff -- hosts/modulith/src/main/java iam/src/main/java groups/src/main/java finance/src/main/java
-        exit 1
-      fi
+    - '"$CI_PROJECT_DIR/scripts/ci/verify-jooq-metadata.sh" check'
 
 test-backend-e2e:
   extends: [.postgres-tests, .backend-test-reports]
@@ -272,6 +266,17 @@ test-offline-handoff:
     - apt-get update && apt-get install -y --no-install-recommends xz-utils
   script:
     - ./scripts/test-offline-handoff.sh
+
+# Verify the Maven reactor topology and disposable metadata freshness gate.
+test-backend-reactor-tooling:
+  stage: pre-build
+  image: python:3.12-alpine
+  interruptible: true
+  dependencies: []
+  before_script:
+    - apk add --no-cache git bash
+  script:
+    - python3 -m unittest discover -s scripts/ci/tests -p 'test_backend_reactor.py' -v
 
 # Check version construction before building, including non-publishing MRs.
 test-image-version:
