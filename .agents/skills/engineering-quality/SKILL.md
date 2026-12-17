@@ -58,4 +58,4 @@ This is not a mandate to refactor everything encountered. Weigh benefits against
 - Keep documentation oriented around **steady-state responsibilities, data flow, guarantees and rationale**. Explain what a component does and why non-obvious decisions matter. Update related documentation when a change affects its contracts; avoid narrating development history.
 - Communicate material tradeoffs, residual risks and architectural alternatives clearly. Separate necessary corrections from optional improvements, and avoid burying a serious design concern under stylistic notes.
 
-Use [the review checklist](references/review-checklist.md) for a deeper pass when the change warrants it. Apply it proportionally to the actual risks rather than as a mechanical checklist for every trivial edit.
+Use [the review checklist](references/review-checklist.md) for a deeper pass when the change warrants it. Apply it proportionally to the actual risks rather than as a mechanical checklist for every trivial edit. Autonomous implementation checkpoints, human review gates and task completion follow [autonomous review](../autonomous-review/SKILL.md).
