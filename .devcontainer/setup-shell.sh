@@ -80,3 +80,9 @@ sed -i '1i HISTFILE="$HOME/.local/share/zsh-history/.zsh_history"' "$HOME/.zshrc
 
 # WSL volume mounts cause git to report dubious ownership
 git config --global --add safe.directory '*'
+
+# Rewire GitHub.com credentials to the persisted gh token after a rebuild.
+# Leave Git helpers unchanged when gh is logged out so VS Code's helper remains.
+if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
+    gh auth setup-git
+fi

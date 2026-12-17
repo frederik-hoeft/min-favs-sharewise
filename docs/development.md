@@ -4,7 +4,7 @@
 
 ## VS Code Dev Containers
 
-A [Dev Container](https://code.visualstudio.com/docs/devcontainers/containers) is a repository-defined Docker development environment to which VS Code attaches. ShareWise's [`.devcontainer/`](../.devcontainer/devcontainer.json) configuration uses Docker Compose to provide a shared Linux environment with Java 25, Maven, Node.js 24, Grok Build and project-relevant VS Code extensions. The repository is mounted at `/workspace`. Named Docker volumes keep the Maven and npm caches, Zsh history, Grok Build home and PostgreSQL data across container rebuilds. This avoids requiring each developer to install and align language toolchains on the host.
+A [Dev Container](https://code.visualstudio.com/docs/devcontainers/containers) is a repository-defined Docker development environment to which VS Code attaches. ShareWise's [`.devcontainer/`](../.devcontainer/devcontainer.json) configuration uses Docker Compose to provide a shared Linux environment with Java 25, Maven, Node.js 24, Grok Build and project-relevant VS Code extensions. The repository is mounted at `/workspace`. Named Docker volumes keep the Maven and npm caches, Zsh history, Grok Build home, GitHub CLI config and PostgreSQL data across container rebuilds. This avoids requiring each developer to install and align language toolchains on the host.
 
 To get started:
 
@@ -24,6 +24,7 @@ Named volumes in `.devcontainer/docker-compose.yml` survive a rebuild: Docker mo
 | `npm-cache` | `/home/vscode/.npm` | `docker volume rm <folder>_devcontainer_npm-cache` |
 | `zsh-history` | `/home/vscode/.local/share/zsh-history` | `docker volume rm <folder>_devcontainer_zsh-history` |
 | `grok-home` | `/home/vscode/.grok` | `docker volume rm <folder>_devcontainer_grok-home` |
+| `gh-config` | `/home/vscode/.config/gh` | `docker volume rm <folder>_devcontainer_gh-config` |
 | `postgres-data` | `/var/lib/postgresql` | `docker volume rm <folder>_devcontainer_postgres-data` |
 
 `<folder>` is the name of the checkout folder (`docker volume ls` shows the exact names). Docker refuses `docker volume rm` while any container still references the volume, including a stopped container. Closing or stopping the Dev Container leaves the Compose services in place (`shutdownAction` is `stopCompose`). From the host repository root, remove those containers without deleting volumes, remove only the intended volume, then rebuild:
@@ -33,7 +34,11 @@ docker compose -p <folder>_devcontainer -f .devcontainer/docker-compose.yml down
 docker volume rm <folder>_devcontainer_grok-home
 ```
 
-Then run **Dev Containers: Rebuild Container**. Do not pass `-v` to `docker compose down`; that deletes every named volume, including `postgres-data`. `grok-home` holds Grok Build credentials, sessions, memory, settings and the installed CLI; the image install seeds an empty volume. Deleting that volume returns to the image-installed CLI and a signed-out home. The first rebuild that creates `grok-home` is seeded from the image, so a login that lived only in a previous container's writable layer is not carried over.
+Then run **Dev Containers: Rebuild Container**. Do not pass `-v` to `docker compose down`; that deletes every named volume, including `postgres-data`.
+
+`grok-home` holds Grok Build credentials, sessions, memory, settings and the installed CLI; the image install seeds an empty volume. Deleting that volume returns to the image-installed CLI and a signed-out home. `gh-config` holds GitHub CLI tokens and settings (`hosts.yml`, `config.yml`); `gh` itself stays in the image. Deleting that volume signs GitHub CLI out. The first rebuild that creates either volume is seeded from the image, so a login that lived only in a previous container's writable layer is not carried over.
+
+Git identity stays in `~/.gitconfig`, which VS Code copies from the host on each create. When GitHub CLI is already authenticated on `gh-config`, container setup configures `git` to use that token for HTTPS access to GitHub.
 
 Git stores executable permissions independently of host/mount permissions. Windows/NTFS-mounted files may appear executable inside a devcontainer even when Git records mode `100644`, which breaks fresh Linux CI checkouts. Keep executable shebang scripts at Git mode `100755` (`git update-index --chmod=+x path/to/script`) and run `python3 scripts/ci/check-script-modes.py` before pushing; the `pre-build` CI gate runs the same check. Source-only shell fragments should not have a shebang.
 

@@ -5,9 +5,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends wget python3 vi
     && rm -rf /var/lib/apt/lists/*
 
 # Docker initializes named volumes from these directories on first use.
-# Make sure the non-root workspace user owns the Maven, npm, Zsh history and Grok home volumes.
+# Make sure the non-root workspace user owns the Maven, npm, Zsh history, Grok home and GitHub CLI volumes.
 USER vscode
-RUN mkdir -p ~/.m2 ~/.npm ~/.local/share/zsh-history ~/.grok
+RUN mkdir -p ~/.m2 ~/.npm ~/.local/share/zsh-history ~/.grok ~/.config/gh
 # install Grok Build TUI for the non-root workspace user
 RUN curl -fsSL https://x.ai/cli/unified/install.sh | bash
 # workaround currently needed for internal TeachxAI accounts / doesn't work yet with the unified Grok Build/Cursor version
