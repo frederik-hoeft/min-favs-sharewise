@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
+import de.hsh.favs.sharewise.groups.composition.GroupAuthorityConfiguration;
+import de.hsh.favs.sharewise.groups.composition.GroupClientConfiguration;
 import de.hsh.favs.sharewise.groups.GroupAuthorizationContext;
 import de.hsh.favs.sharewise.groups.GroupAuthorizationFailure;
 import de.hsh.favs.sharewise.groups.GroupRole;
@@ -170,6 +172,18 @@ class ApplicationModuleStructureTests {
             "identity :: composition publishes " + IamAuthorityConfiguration.class.getName(),
             "identity :: composition publishes " + IamClientConfiguration.class.getName()),
             ModulePublications.publishedTypesIn(modules, IamClientConfiguration.class.getPackageName()));
+    }
+
+    @Test
+    void groupsClientAndAuthorityAreDistinctArtifactsOfTheSameClosedModule() {
+        assertNotEquals(GroupAuthorizationContext.class.getProtectionDomain().getCodeSource(),
+            GroupAuthorityConfiguration.class.getProtectionDomain().getCodeSource());
+        assertEquals(GroupAuthorizationContext.class.getProtectionDomain().getCodeSource(),
+            GroupClientConfiguration.class.getProtectionDomain().getCodeSource());
+        assertEquals(List.of(
+            "groups :: composition publishes " + GroupAuthorityConfiguration.class.getName(),
+            "groups :: composition publishes " + GroupClientConfiguration.class.getName()),
+            ModulePublications.publishedTypesIn(modules, GroupClientConfiguration.class.getPackageName()));
     }
 
     private ApplicationModule sharedModule() {

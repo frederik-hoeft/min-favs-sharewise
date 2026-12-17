@@ -5,6 +5,8 @@ import de.hsh.favs.sharewise.groups.GroupAuthorizationFailure;
 import de.hsh.favs.sharewise.groups.GroupRole;
 import de.hsh.favs.sharewise.identity.IdentityContext;
 import de.hsh.favs.sharewise.shared.infra.claims.AuthorizationContext;
+import de.hsh.favs.sharewise.shared.infra.claims.AuthorizationCredential;
+import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
 import de.hsh.favs.sharewise.shared.result.Result;
 import java.util.Objects;
 import java.util.Map;
@@ -28,9 +30,9 @@ final class DefaultGroupAuthorizationContext implements GroupAuthorizationContex
         GroupMembershipTrust configured = trust.getIfAvailable();
         Map<UUID, GroupRole> admitted = new HashMap<>();
         if (configured != null && identity.isAuthenticated()) {
-            var profile = configured.codec().profile();
-            for (var credential : authorization.credentialsFrom(profile.issuer(), profile.name())) {
-                var assertion = GroupMembershipEvidence.parse(credential);
+            JwtCredentialProfile profile = configured.codec().profile();
+            for (AuthorizationCredential credential : authorization.credentialsFrom(profile.issuer(), profile.name())) {
+                GroupMembershipEvidence assertion = GroupMembershipEvidence.parse(credential);
                 GroupRole previous = admitted.putIfAbsent(assertion.groupId(), assertion.role());
                 if (previous != null && previous != assertion.role()) {
                     throw new IllegalStateException("Conflicting Group evidence escaped credential admission");

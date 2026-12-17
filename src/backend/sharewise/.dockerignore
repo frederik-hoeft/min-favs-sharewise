@@ -9,6 +9,10 @@
 !iam-client/**
 !iam/
 !iam/**
+!groups-client/
+!groups-client/**
+!groups/
+!groups/**
 !hosts/
 !hosts/**
 # Ensure generated outputs and local config never enter build context.

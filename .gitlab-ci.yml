@@ -189,17 +189,17 @@ verify-backend-jooq-codegen:
         -f test-support/src/main/resources/db/bootstrap/02-grant-database-access.sql
     # Remove tracked metadata in this disposable checkout so an omitted execution
     # or relocated output cannot leave stale files looking unchanged.
-    - git ls-files -z ':(glob)hosts/modulith/src/main/java/**/persistence/generated/**' ':(glob)iam/src/main/java/**/persistence/generated/**' | xargs -0 -r rm --
+    - git ls-files -z ':(glob)hosts/modulith/src/main/java/**/persistence/generated/**' ':(glob)iam/src/main/java/**/persistence/generated/**' ':(glob)groups/src/main/java/**/persistence/generated/**' | xargs -0 -r rm --
     - |
       ./mvnw -B -ntp -pl hosts/modulith -Pjooq-codegen \
         -Djooq.codegen.jdbc.url="jdbc:postgresql://postgres:5432/$POSTGRES_DB" \
         -Djooq.codegen.jdbc.user=sharewise_migrator \
         org.flywaydb:flyway-maven-plugin:migrate generate-sources
     - |
-      changes=$(git status --porcelain=v1 --untracked-files=all -- hosts/modulith/src/main/java iam/src/main/java)
+      changes=$(git status --porcelain=v1 --untracked-files=all -- hosts/modulith/src/main/java iam/src/main/java groups/src/main/java)
       if [ -n "$changes" ]; then
         printf 'Committed jOOQ metadata is stale:\n%s\n' "$changes" >&2
-        git diff -- hosts/modulith/src/main/java iam/src/main/java
+        git diff -- hosts/modulith/src/main/java iam/src/main/java groups/src/main/java
         exit 1
       fi
 

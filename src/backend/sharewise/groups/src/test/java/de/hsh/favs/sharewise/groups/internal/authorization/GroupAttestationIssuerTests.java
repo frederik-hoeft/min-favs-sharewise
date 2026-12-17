@@ -59,15 +59,15 @@ class GroupAttestationIssuerTests {
         JwtCredentialProfile profile = GroupMembershipTrust.profile("https://groups.example", "sw-api-v1", IAM, Duration.ofSeconds(15));
         codec = new JwtCredentialCodec(profile, signer, clock);
         StaticListableBeanFactory beans = new StaticListableBeanFactory();
-        beans.addBean("trust", new GroupMembershipTrust(codec, true));
-        ObjectProvider<GroupMembershipTrust> trust = beans.getBeanProvider(GroupMembershipTrust.class);
+        beans.addBean("trust", new GroupAttestationSigning(Optional.of(codec)));
+        ObjectProvider<GroupAttestationSigning> signing = beans.getBeanProvider(GroupAttestationSigning.class);
         when(identity.requireUserId()).thenReturn(USER);
         when(identity.requireSessionId()).thenReturn(SESSION);
         ClaimOrigin origin = new ClaimOrigin(IAM, "iam-access", Set.of("sw-api-v1"), Optional.of(USER.toString()),
             Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
         when(authorization.credentialsFrom(IAM, "iam-access")).thenReturn(List.of(new AuthorizationCredential(origin, List.of())));
         when(memberships.verifyCurrent(GROUP)).thenReturn(Result.ok(new VerifiedGroupMembership(USER, GROUP, GroupRole.MEMBER, OBSERVED)));
-        issuer = new GroupAttestationIssuer(identity, authorization, memberships, trust, clock);
+        issuer = new GroupAttestationIssuer(identity, authorization, memberships, signing, clock);
     }
 
     @Test

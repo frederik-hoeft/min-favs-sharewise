@@ -6,6 +6,7 @@ import de.hsh.favs.sharewise.groups.VerifiedGroupMembership;
 import de.hsh.favs.sharewise.identity.IdentityContext;
 import de.hsh.favs.sharewise.shared.infra.claims.AuthorizationContext;
 import de.hsh.favs.sharewise.shared.infra.claims.AuthorizationCredential;
+import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
 import de.hsh.favs.sharewise.shared.infra.security.JwtIssueRequest;
 import de.hsh.favs.sharewise.shared.result.Result;
@@ -32,16 +33,16 @@ public final class GroupAttestationIssuer {
     private final IdentityContext identity;
     private final AuthorizationContext authorization;
     private final GroupAuthorizationPort memberships;
-    private final ObjectProvider<GroupMembershipTrust> trust;
+    private final ObjectProvider<GroupAttestationSigning> signing;
     private final Clock clock;
 
     GroupAttestationIssuer(IdentityContext identity, AuthorizationContext authorization,
-            GroupAuthorizationPort memberships, ObjectProvider<GroupMembershipTrust> trust,
+            GroupAuthorizationPort memberships, ObjectProvider<GroupAttestationSigning> signing,
             @Qualifier("groupAuthorizationClock") Clock clock) {
         this.identity = Objects.requireNonNull(identity);
         this.authorization = Objects.requireNonNull(authorization);
         this.memberships = Objects.requireNonNull(memberships);
-        this.trust = Objects.requireNonNull(trust);
+        this.signing = Objects.requireNonNull(signing);
         this.clock = Objects.requireNonNull(clock);
     }
 
@@ -49,18 +50,19 @@ public final class GroupAttestationIssuer {
         UUID userId = identity.requireUserId();
         UUID sessionId = identity.requireSessionId();
         Objects.requireNonNull(groupId);
-        GroupMembershipTrust configured = trust.getIfAvailable();
-        if (configured == null || !configured.signingEnabled()) return unavailable();
-        JwtCredentialProfile.Id primary = configured.codec().profile().trustedPrimaryProfiles().iterator().next();
+        GroupAttestationSigning configured = signing.getIfAvailable();
+        if (configured == null || configured.codec().isEmpty()) return unavailable();
+        JwtCredentialCodec codec = configured.codec().orElseThrow();
+        JwtCredentialProfile.Id primary = codec.profile().trustedPrimaryProfiles().iterator().next();
         List<AuthorizationCredential> admitted = authorization.credentialsFrom(primary.issuer(), primary.name());
         if (admitted.size() != 1 || !admitted.getFirst().origin().subject().equals(Optional.of(userId.toString()))) {
             // Incorrect authority trust configuration must not mint a credential claiming another primary issuer.
             return unavailable();
         }
-        return memberships.verifyCurrent(groupId).flatMap(current -> sign(configured, primary, userId, sessionId, groupId, current));
+        return memberships.verifyCurrent(groupId).flatMap(current -> sign(codec, primary, userId, sessionId, groupId, current));
     }
 
-    private Result<IssuedGroupAttestation, GroupAuthorizationVerificationFailure> sign(GroupMembershipTrust configured,
+    private Result<IssuedGroupAttestation, GroupAuthorizationVerificationFailure> sign(JwtCredentialCodec codec,
             JwtCredentialProfile.Id primary, UUID userId, UUID sessionId, UUID groupId, VerifiedGroupMembership current) {
         if (!userId.equals(current.userId()) || !groupId.equals(current.groupId())) {
             throw new IllegalStateException("Membership authority returned unrelated evidence");
@@ -70,7 +72,7 @@ public final class GroupAttestationIssuer {
         Instant expires = observed.plus(GroupMembershipTrust.LIFETIME);
         if (!clock.instant().isBefore(expires)) return unavailable();
         try {
-            String token = configured.codec().sign(new JwtIssueRequest(userId, sessionId.toString(), UUID.randomUUID().toString(),
+            String token = codec.sign(new JwtIssueRequest(userId, sessionId.toString(), UUID.randomUUID().toString(),
                 observed, observed, expires, Optional.of(primary.issuer()),
                 Map.of("group_id", groupId.toString(), "role", current.role().name())));
             return clock.instant().isBefore(expires) ? Result.ok(new IssuedGroupAttestation(token, expires)) : unavailable();

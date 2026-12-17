@@ -6,6 +6,8 @@ COPY shared ./shared
 COPY test-support ./test-support
 COPY iam-client ./iam-client
 COPY iam ./iam
+COPY groups-client ./groups-client
+COPY groups ./groups
 COPY hosts ./hosts
 RUN mvn -B -ntp -Punit-tests -DskipUnitTests=true clean package \
     && cp hosts/modulith/target/sharewise-0.0.1-SNAPSHOT.jar /build/app.jar

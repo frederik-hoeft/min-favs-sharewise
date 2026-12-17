@@ -57,15 +57,16 @@ class GroupAttestationConfigurationTests {
             .run(context -> {
                 assertNull(context.getStartupFailure());
                 assertTrue(context.containsBean("groupCredentialValidator"));
-                var verifier = context.getBean(SupplementaryCredentialVerifier.class);
-                var profile = verifier.profile();
+                SupplementaryCredentialVerifier verifier = context.getBean(SupplementaryCredentialVerifier.class);
+                JwtCredentialProfile profile = verifier.profile();
                 assertEquals(Set.of("sw-api-v1"), profile.audiences());
                 assertEquals(Set.of(new JwtCredentialProfile.Id(PRIMARY_ISSUER, "iam-access")), profile.trustedPrimaryProfiles());
                 assertEquals(Duration.ofSeconds(120), profile.maximumLifetime());
                 assertEquals(Duration.ofSeconds(15), profile.clockSkew());
-                var request = request();
+                JwtIssueRequest request = request();
                 assertEquals(request.subject(), verifier.verify(signer(profile, "first", pair).sign(request)).userId());
                 assertThrows(IllegalStateException.class, () -> context.getBean(GroupMembershipTrust.class).codec().sign(request));
+                assertTrue(context.getBean(GroupAttestationSigning.class).codec().isEmpty());
             });
     }
 
@@ -75,8 +76,8 @@ class GroupAttestationConfigurationTests {
         KeyPair newPair = keyPair();
         Path oldPublic = writePublic("old.pem", oldPair);
         Path newPublic = writePublic("new.pem", newPair);
-        var profile = GroupMembershipTrust.profile(GROUP_ISSUER, "sw-api-v1-finance", PRIMARY_ISSUER, Duration.ofSeconds(15));
-        var request = request();
+        JwtCredentialProfile profile = GroupMembershipTrust.profile(GROUP_ISSUER, "sw-api-v1-finance", PRIMARY_ISSUER, Duration.ofSeconds(15));
+        JwtIssueRequest request = request();
         String oldToken = signer(profile, "old", oldPair).sign(request);
         String newToken = signer(profile, "new", newPair).sign(request);
         String wrongAudience = signer(GroupMembershipTrust.profile(GROUP_ISSUER, "sw-api-v1", PRIMARY_ISSUER,
@@ -85,7 +86,7 @@ class GroupAttestationConfigurationTests {
             PREFIX + "keys[0].public-key-file=" + oldPublic, PREFIX + "keys[1].id=new", PREFIX + "keys[1].public-key-file=" + newPublic)
             .run(context -> {
                 assertNull(context.getStartupFailure());
-                var verifier = context.getBean(SupplementaryCredentialVerifier.class);
+                SupplementaryCredentialVerifier verifier = context.getBean(SupplementaryCredentialVerifier.class);
                 assertEquals(request.subject(), verifier.verify(oldToken).userId());
                 assertEquals(request.subject(), verifier.verify(newToken).userId());
                 assertThrows(JwtCredentialException.class, () -> verifier.verify(wrongAudience));
@@ -93,7 +94,7 @@ class GroupAttestationConfigurationTests {
         configured().withPropertyValues(PREFIX + "audience=sw-api-v1-finance", PREFIX + "keys[0].id=new",
             PREFIX + "keys[0].public-key-file=" + newPublic).run(context -> {
                 assertNull(context.getStartupFailure());
-                var verifier = context.getBean(SupplementaryCredentialVerifier.class);
+                SupplementaryCredentialVerifier verifier = context.getBean(SupplementaryCredentialVerifier.class);
                 assertEquals(request.subject(), verifier.verify(newToken).userId());
                 assertThrows(JwtCredentialException.class, () -> verifier.verify(oldToken));
             });
@@ -117,14 +118,17 @@ class GroupAttestationConfigurationTests {
             .run(context -> {
                 assertNull(context.getStartupFailure());
                 GroupMembershipTrust trust = context.getBean(GroupMembershipTrust.class);
-                assertTrue(trust.signingEnabled());
-                String issued = trust.codec().sign(request);
+                assertThrows(IllegalStateException.class, () -> trust.codec().sign(request));
+                String issued = context.getBean(GroupAttestationSigning.class).codec().orElseThrow().sign(request);
                 assertEquals(request.subject(), signer(profile, "new", newPair).verify(issued).userId());
                 assertEquals(request.subject(), trust.codec().verify(oldToken).userId());
                 assertThrows(JwtCredentialException.class, () -> signer(profile, "old", oldPair).verify(issued));
             });
         configured().withPropertyValues(PREFIX + "active-key-id=missing", PREFIX + "keys[0].id=new",
             PREFIX + "keys[0].public-key-file=" + newPublic).run(context -> assertNotNull(context.getStartupFailure()));
+        configured().withPropertyValues(PREFIX + "active-key-id=new", PREFIX + "keys[0].id=new",
+            PREFIX + "keys[0].public-key-file=" + oldPublic, PREFIX + "keys[0].private-key-file=" + newPrivate)
+            .run(context -> assertNotNull(context.getStartupFailure()));
         configured().withPropertyValues(PREFIX + "keys[0].id=new", PREFIX + "keys[0].public-key-file=" + newPublic,
             PREFIX + "keys[0].private-key-file=" + newPrivate).run(context -> assertNotNull(context.getStartupFailure()));
     }

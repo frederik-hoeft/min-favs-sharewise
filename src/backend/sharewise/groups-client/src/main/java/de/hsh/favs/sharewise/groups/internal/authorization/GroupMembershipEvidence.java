@@ -5,6 +5,7 @@ import de.hsh.favs.sharewise.shared.infra.claims.AuthorizationCredential;
 import de.hsh.favs.sharewise.shared.infra.claims.Claim;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialException;
 import java.util.UUID;
+import java.util.List;
 
 /** Parses correlated assertions from one credential only; never flattens resource and role across proofs. */
 record GroupMembershipEvidence(UUID groupId, GroupRole role) {
@@ -20,7 +21,7 @@ record GroupMembershipEvidence(UUID groupId, GroupRole role) {
     }
 
     private static String single(AuthorizationCredential credential, String type) {
-        var values = credential.claims().stream().filter(claim -> claim.type().equals(type)).map(Claim::value).toList();
+        List<String> values = credential.claims().stream().filter(claim -> claim.type().equals(type)).map(Claim::value).toList();
         if (values.size() != 1) throw new JwtCredentialException();
         return values.getFirst();
     }
