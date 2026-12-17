@@ -1,11 +1,11 @@
 ---
 name: autonomous-review
-description: Self-review and quality gates for autonomous implementation. Use at every autonomous phase checkpoint, before human review gates, and before calling a task done. Covers engineering self-review, smallest-necessary tests, and full-suite Maven runs using gitignored local testParallelism.
+description: Self-review and quality gates for autonomous implementation. Use incremental verification at ordinary phase checkpoints, and full-suite Maven runs with gitignored local testParallelism at human gates, task completion and unchanged-baseline verification.
 ---
 
 # Autonomous review and quality gates
 
-Follow this skill at every autonomous implementation checkpoint, before a human review gate, and before declaring a phase or task done. Implementation still follows [engineering quality](../engineering-quality/SKILL.md); documentation follows [documentation](../documentation/SKILL.md). Independent merge-request review continues to use the [engineering review checklist](../engineering-quality/references/review-checklist.md).
+Follow this skill at every autonomous implementation checkpoint, before a human review gate, and before declaring a task done. Ordinary checkpoints use self-review and [incremental verification](#incremental-verification). Full-suite runs belong at mandatory human gates, task completion and unchanged-baseline verification, and when the change's risk warrants an extra full run. Implementation still follows [engineering quality](../engineering-quality/SKILL.md); documentation follows [documentation](../documentation/SKILL.md). Independent merge-request review continues to use the [engineering review checklist](../engineering-quality/references/review-checklist.md).
 
 ## Self-review
 
@@ -55,20 +55,20 @@ From `src/frontend`:
 npx vitest run --config tests/vitest.config.mts tests/<file>
 ```
 
-When `.agents/local.toml` is present, pass `-DtestParallelism=<n>` on Maven runs that execute more than one class or method-parallel Integration/E2E. Isolated class-level work uses these focused selectors, not a full suite. Compile tests that cannot execute locally and record the missing capability. An unavailable check is not a pass.
+When `.agents/local.toml` is present, pass `-DtestParallelism=<n>` on Maven runs that execute more than one class or method-parallel Integration/E2E. Isolated class-level work uses these focused selectors, not a full suite. These incremental commands may reuse existing build outputs. Compile tests that cannot execute locally and record the missing capability. An unavailable check is not a pass.
 
 ## Full-suite gate
 
-Run the **entire applicable suite** before presenting work at a mandatory human gate (aggregate implementation acceptance, final review and merge), before declaring a phase or task done, and when verifying the unchanged autonomous baseline.
+Run the **entire applicable suite** before presenting work at a mandatory human gate (aggregate implementation acceptance, final review and merge), before declaring a task done, and when verifying the unchanged autonomous baseline. Ordinary phase checkpoints use [incremental verification](#incremental-verification). Run an additional full suite when the change's risk warrants it.
 
 Read [`.agents/local.toml`](../../local.toml). Use `testParallelism` as a positive integer on every Maven suite in this gate. If the file is missing or the value is invalid, ask the human for a worker count and wait. Maven's default of `1` and GitLab CI's `16` are not local policy. After the human supplies a value, write it to `.agents/local.toml` using [the example](../../local.toml.example) so later gates reuse it.
 
 From `src/backend/sharewise`:
 
 ```bash
-./mvnw -B -ntp -Punit-tests -DtestParallelism=<n> verify
-./mvnw -B -ntp -Pintegration-tests -DtestParallelism=<n> verify
-./mvnw -B -ntp -Pe2e-tests -DtestParallelism=<n> verify
+./mvnw -B -ntp -Punit-tests -DtestParallelism=<n> clean verify
+./mvnw -B -ntp -Pintegration-tests -DtestParallelism=<n> clean verify
+./mvnw -B -ntp -Pe2e-tests -DtestParallelism=<n> clean verify
 ```
 
 From `src/frontend` run `npm run lint`, `npm run typecheck`, `npm run test:typecheck` and `npm run test`. Add `npm run build`, `npm run build:static` and `npm run test:static-export` when UI, routing or export behavior changed.

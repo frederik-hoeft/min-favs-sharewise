@@ -57,6 +57,6 @@
       "onAutoForward": "notify"
     }
   },
-  "postCreateCommand": "bash .devcontainer/setup-shell.sh && mvn -version && echo \"Node version: $(node --version)\" && echo \"NPM version: $(npm --version)\"",
+  "postCreateCommand": "bash .devcontainer/setup-shell.sh && mvn -version && node --version && npm --version",
   "remoteUser": "vscode"
 }

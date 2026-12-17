@@ -62,7 +62,7 @@ State already written into the current container’s writable layer is not on `g
 
 - A volume that Docker cannot mount fails container start; there is no fallback to an ephemeral `~/.grok`.
 - A volume left owned by `root` from a mistaken image layer prevents Grok from writing `auth.json` (mode `0600`); ownership is established in the image as `vscode` before first volume initialization.
-- Removing the volume is destructive and is the documented reset path, parallel to removing `postgres-data`.
+- Removing the volume is destructive and is the documented reset path, parallel to removing `postgres-data`. Docker refuses `docker volume rm` while a container, including a stopped one, still references the volume; the reset removes the Compose containers without `-v` first.
 
 ## Acceptance criteria and test cases
 
@@ -70,9 +70,9 @@ Manual Dev Container rebuilds are the evidence. Automated Maven, frontend and Co
 
 | ID | Setup | Action | Expected outcome | Verification |
 | --- | --- | --- | --- | --- |
-| GH-T01 | Empty `grok-home` (new volume or after `docker volume rm`) | Build and start the Dev Container | `grok` runs; `~/.grok` is the named volume, owned by `vscode`; no developer `auth.json` yet | `grok --version`; `docker inspect` mount; `ls -ld ~/.grok` |
+| GH-T01 | Empty `grok-home` (new volume or after the [named-volume reset](../../../development.md#named-volumes)) | Build and start the Dev Container | `grok` runs; `~/.grok` is the named volume, owned by `vscode`; no developer `auth.json` yet | `grok --version`; `docker inspect` mount; `ls -ld ~/.grok` |
 | GH-T02 | Container from GH-T01; developer signed in; a session and a memory note exist | Rebuild the container, keeping named volumes | Same `auth.json`, session directory and memory files; `grok` still runs without a new login | File identity (content or checksum) of `auth.json` and a chosen session/memory path before and after |
-| GH-T03 | Populated `grok-home` | Remove `grok-home` and rebuild | Image-seeded CLI; previous `auth.json` and sessions absent | `test ! -f ~/.grok/auth.json`; `grok --version` |
+| GH-T03 | Populated `grok-home` | Remove the Compose containers without `-v`, delete only `grok-home`, and rebuild | Image-seeded CLI; previous `auth.json` and sessions absent | `test ! -f ~/.grok/auth.json`; `grok --version` |
 | GH-T04 | Running container | Confirm `GROK_AGENT_HOST_RUNTIME_DIR` is unset and runtime lives under `~/.grok` | No overlayfs workaround env; runtime on the volume | `echo ${GROK_AGENT_HOST_RUNTIME_DIR-}` empty; runtime path under `~/.grok` |
 
 ## Open questions and deferrals
