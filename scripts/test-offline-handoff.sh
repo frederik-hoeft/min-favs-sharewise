@@ -45,6 +45,9 @@ cat > "$source/src/backend/sharewise/pom.xml" <<'XML'
 </project>
 XML
 printf 'wrapper descriptor\n' > "$source/src/backend/sharewise/.mvn/wrapper/maven-wrapper.properties"
+mkdir -p "$source/src/backend/sharewise/hosts/modulith" "$source/src/backend/sharewise/target/ignored"
+printf 'child descriptor\n' > "$source/src/backend/sharewise/hosts/modulith/pom.xml"
+printf 'ignored generated descriptor\n' > "$source/src/backend/sharewise/target/ignored/pom.xml"
 printf 'frontend descriptor\n' > "$source/src/frontend/package.json"
 printf 'frontend lock\n' > "$source/src/frontend/package-lock.json"
 printf 'shared test resource\n' > "$source/src/tests/shared-resource.txt"
@@ -69,6 +72,7 @@ for arg in "$@"; do case "$arg" in -Dmaven.repo.local=*) repo=${arg#*=} ;; esac;
 [[ " $* " != *' org.jooq:jooq-codegen-maven:generate '* ]] || exit 5
 [[ " $* " == *' -Punit-tests clean verify'* ]] || exit 6
 [[ -f ../../tests/shared-resource.txt ]] || { echo 'Missing shared test resource' >&2; exit 7; }
+[[ -f hosts/modulith/pom.xml && ! -e target/ignored/pom.xml ]] || exit 8
 if [[ " $* " == *' -o '* ]]; then
     [[ -f "$repo/cached-maven-artifact" ]] || exit 3
 else
@@ -141,6 +145,13 @@ assert_absent "$work/node/toolchains/jdk.tar.gz"
 assert_absent "$work/node/toolchains/maven.zip"
 [[ $(wc -l < "$work/node/deps/manifest/toolchain-files.txt") == 1 ]] || die 'node toolchains'
 
+# Every source POM is included; generated targets and unselected inputs are not.
+manifest="$work/maven/deps/manifest/dependencies.sha256"
+grep -q '  src/backend/sharewise/hosts/modulith/pom.xml$' "$manifest" || die 'missing child descriptor'
+[[ $(wc -l < "$manifest") == 3 ]] || die 'unexpected Maven descriptors'
+[[ $(wc -l < "$work/all/deps/manifest/dependencies.sha256") == 5 ]] || die 'unexpected combined descriptors'
+[[ $(wc -l < "$work/node/deps/manifest/dependencies.sha256") == 2 ]] || die 'unexpected Node descriptors'
+
 # Unselected descriptors/projects are not required for partial verification.
 cp -a "$source" "$work/node-source"
 rm -rf "$work/node-source/src/backend"
@@ -154,6 +165,21 @@ rm -rf "$work/maven-source/src/frontend"
 run_checked "$work/maven/deps/verify-offline.sh" verify "$work/maven/deps" --source "$work/maven-source" \
     --toolchains "$work/maven/toolchains"
 printf 'changed backend POM\n' > "$work/maven-source/src/backend/sharewise/pom.xml"
+should_fail "$work/maven/deps/verify-offline.sh" verify "$work/maven/deps" --source "$work/maven-source" \
+    --toolchains "$work/maven/toolchains"
+
+# The exact descriptor set matters even when all originally listed hashes match.
+cp -a "$source/src/backend/sharewise/pom.xml" "$work/maven-source/src/backend/sharewise/pom.xml"
+child="$work/maven-source/src/backend/sharewise/hosts/modulith/pom.xml"
+printf 'changed child descriptor\n' > "$child"
+should_fail "$work/maven/deps/verify-offline.sh" verify "$work/maven/deps" --source "$work/maven-source" \
+    --toolchains "$work/maven/toolchains"
+rm "$child"
+should_fail "$work/maven/deps/verify-offline.sh" verify "$work/maven/deps" --source "$work/maven-source" \
+    --toolchains "$work/maven/toolchains"
+cp "$source/src/backend/sharewise/hosts/modulith/pom.xml" "$child"
+mkdir -p "$work/maven-source/src/backend/sharewise/extra"
+printf 'new child descriptor\n' > "$work/maven-source/src/backend/sharewise/extra/pom.xml"
 should_fail "$work/maven/deps/verify-offline.sh" verify "$work/maven/deps" --source "$work/maven-source" \
     --toolchains "$work/maven/toolchains"
 

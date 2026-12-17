@@ -57,7 +57,7 @@ workflow:
   cache: &backend_maven_cache
     key:
       files:
-        - src/backend/sharewise/pom.xml
+        - src/backend/sharewise/**/pom.xml
         - src/backend/sharewise/.mvn/wrapper/maven-wrapper.properties
       prefix: backend-maven
     paths:
@@ -102,8 +102,8 @@ workflow:
     when: always
     reports:
       junit:
-        - src/backend/sharewise/target/surefire-reports/TEST-*.xml
-        - src/backend/sharewise/target/failsafe-reports/TEST-*.xml
+        - src/backend/sharewise/**/target/surefire-reports/TEST-*.xml
+        - src/backend/sharewise/**/target/failsafe-reports/TEST-*.xml
     expire_in: 1 day
 
 .frontend-npm:
@@ -133,7 +133,7 @@ build-backend:
     - ./mvnw -B -ntp -Punit-tests -DskipUnitTests=true clean package
   artifacts:
     paths:
-      - src/backend/sharewise/target/*.jar
+      - src/backend/sharewise/hosts/modulith/target/sharewise-0.0.1-SNAPSHOT.jar
     expire_in: 1 hour
 
 build-frontend:
@@ -173,7 +173,7 @@ verify-backend-jooq-codegen:
     <<: *backend_maven_cache
     key:
       files:
-        - src/backend/sharewise/pom.xml
+        - src/backend/sharewise/**/pom.xml
         - src/backend/sharewise/.mvn/wrapper/maven-wrapper.properties
       prefix: backend-codegen
     policy: pull-push
@@ -185,21 +185,21 @@ verify-backend-jooq-codegen:
     - |
       PGPASSWORD="$POSTGRES_PASSWORD" psql -X -v ON_ERROR_STOP=1 \
         -h postgres -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
-        -f src/test/resources/db/bootstrap/01-create-roles.sql \
-        -f src/test/resources/db/bootstrap/02-grant-database-access.sql
+        -f hosts/modulith/src/test/resources/db/bootstrap/01-create-roles.sql \
+        -f hosts/modulith/src/test/resources/db/bootstrap/02-grant-database-access.sql
     # Remove tracked metadata in this disposable checkout so an omitted execution
     # or relocated output cannot leave stale files looking unchanged.
-    - git ls-files -z ':(glob)src/main/java/**/persistence/generated/**' | xargs -0 -r rm --
+    - git ls-files -z ':(glob)hosts/modulith/src/main/java/**/persistence/generated/**' | xargs -0 -r rm --
     - |
-      ./mvnw -B -ntp -Pjooq-codegen \
+      ./mvnw -B -ntp -pl hosts/modulith -Pjooq-codegen \
         -Djooq.codegen.jdbc.url="jdbc:postgresql://postgres:5432/$POSTGRES_DB" \
         -Djooq.codegen.jdbc.user=sharewise_migrator \
         org.flywaydb:flyway-maven-plugin:migrate generate-sources
     - |
-      changes=$(git status --porcelain=v1 --untracked-files=all -- src/main/java)
+      changes=$(git status --porcelain=v1 --untracked-files=all -- hosts/modulith/src/main/java)
       if [ -n "$changes" ]; then
         printf 'Committed jOOQ metadata is stale:\n%s\n' "$changes" >&2
-        git diff -- src/main/java
+        git diff -- hosts/modulith/src/main/java
         exit 1
       fi
 

@@ -1,6 +1,6 @@
 # P9.1b - Maven reactor and published client libraries
 
-**Status:** Proposed for maintainer review. **Scope:** [P9.1b](../backlog.md#p91---transition-foundation-and-behavioral-baseline). **Plan:** [Implementation plan](plan.md).
+**Status:** Approved for implementation. **Scope:** [P9.1b](../backlog.md#p91---transition-foundation-and-behavioral-baseline). **Plan:** [Implementation plan](plan.md).
 
 The [Phase 9 foundation](../../integration/phase-9-foundation.md#service-ownership-and-composition) establishes the transition from the modulith to independently composed services. P9.1b creates the physical build and composition boundaries needed for that transition while preserving the running modulith. In particular, a consumer of another context's credentials, authority or integration facts must be able to depend on that context's client library without depending on the authoritative implementation.
 

@@ -22,9 +22,9 @@ public final class SplitVectors {
     private record Corpus(int version, List<Vector> cases) {}
 
     public static List<Vector> load() {
-        String basedir = System.getProperty("basedir");
-        assertNotNull(basedir, "Maven test module directory required");
-        Path file = Path.of(basedir, "../../tests/resources/finance/split-vectors.json").normalize();
+        String resources = System.getProperty("sharewise.test.resources");
+        assertNotNull(resources, "Shared test resources directory required");
+        Path file = Path.of(resources, "finance/split-vectors.json").normalize();
         Corpus corpus = JsonMapper.builder().build().readValue(file.toFile(), Corpus.class);
         assertEquals(2, corpus.version());
         assertTrue(corpus.cases().size() >= 34);
