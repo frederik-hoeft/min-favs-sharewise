@@ -9,6 +9,7 @@ services:
       - maven-cache:/home/vscode/.m2
       - npm-cache:/home/vscode/.npm
       - zsh-history:/home/vscode/.local/share/zsh-history
+      - grok-home:/home/vscode/.grok
     init: true
     # Host-published deployment ports are on the Docker daemon host, not in this container.
     extra_hosts:
@@ -45,3 +46,4 @@ volumes:
   npm-cache:
   postgres-data:
   zsh-history:
+  grok-home:

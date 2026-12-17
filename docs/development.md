@@ -4,7 +4,7 @@
 
 ## VS Code Dev Containers
 
-A [Dev Container](https://code.visualstudio.com/docs/devcontainers/containers) is a repository-defined Docker development environment to which VS Code attaches. ShareWise's [`.devcontainer/`](../.devcontainer/devcontainer.json) configuration uses Docker Compose to provide a shared Linux environment with Java 25, Maven, Node.js 24 and project-relevant VS Code extensions. The repository is mounted at `/workspace`, and Maven/npm caches are kept in Docker volumes. This avoids requiring each developer to install and align language toolchains on the host.
+A [Dev Container](https://code.visualstudio.com/docs/devcontainers/containers) is a repository-defined Docker development environment to which VS Code attaches. ShareWise's [`.devcontainer/`](../.devcontainer/devcontainer.json) configuration uses Docker Compose to provide a shared Linux environment with Java 25, Maven, Node.js 24, Grok Build and project-relevant VS Code extensions. The repository is mounted at `/workspace`. Named Docker volumes keep the Maven and npm caches, Zsh history, Grok Build home and PostgreSQL data across container rebuilds. This avoids requiring each developer to install and align language toolchains on the host.
 
 To get started:
 
@@ -12,7 +12,17 @@ To get started:
 2. Open the repository root in VS Code. From the Command Palette (`Ctrl+Shift+P`), select **Dev Containers: Reopen in Container**. VS Code builds and starts the configured container and runs its initialization steps; the initial setup requires network access to obtain images and dependencies.
 3. Use VS Code's terminal inside the container to run the commands below. The backend and frontend ports (`8080` and `3000`) are explicitly forwarded to the host; automatic forwarding of other detected ports is disabled. After changing `.devcontainer/` configuration, run **Dev Containers: Rebuild Container**.
 
-The source checkout remains on the host and survives container rebuilds. Tools or files installed only inside an individual container should not be treated as persistent project state.
+The source checkout remains on the host and survives container rebuilds. Named volumes in `.devcontainer/docker-compose.yml` also survive a rebuild: Docker mounts them onto the new container after the image is built, so a Dockerfile change does not replace an already-initialized volume. An empty volume is seeded once from the image directory at the mount point. Tools or files that exist only in a container's writable layer should not be treated as persistent project state.
+
+| Volume | Mount | Reset |
+| --- | --- | --- |
+| `maven-cache` | `/home/vscode/.m2` | `docker volume rm <folder>_devcontainer_maven-cache` |
+| `npm-cache` | `/home/vscode/.npm` | `docker volume rm <folder>_devcontainer_npm-cache` |
+| `zsh-history` | `/home/vscode/.local/share/zsh-history` | `docker volume rm <folder>_devcontainer_zsh-history` |
+| `grok-home` | `/home/vscode/.grok` | `docker volume rm <folder>_devcontainer_grok-home` |
+| `postgres-data` | `/var/lib/postgresql` | `docker volume rm <folder>_devcontainer_postgres-data` |
+
+`<folder>` is the name of the checkout folder (`docker volume ls` shows the exact names). Stop the Dev Container before removing a volume. `grok-home` holds Grok Build credentials, sessions, memory, settings and the installed CLI; the image install seeds an empty volume. Deleting that volume is the way to return to the image-installed CLI and a signed-out home. The first rebuild that introduces `grok-home` starts from the image copy, so an existing in-container login must be repeated once.
 
 Git stores executable permissions independently of host/mount permissions. Windows/NTFS-mounted files may appear executable inside a devcontainer even when Git records mode `100644`, which breaks fresh Linux CI checkouts. Keep executable shebang scripts at Git mode `100755` (`git update-index --chmod=+x path/to/script`) and run `python3 scripts/ci/check-script-modes.py` before pushing; the `pre-build` CI gate runs the same check. Source-only shell fragments should not have a shebang.
 
