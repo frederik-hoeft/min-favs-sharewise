@@ -1,6 +1,10 @@
 # The Maven builder needs only the reactor POM and module source trees.
 *
 !pom.xml
+!shared/
+!shared/**
+!test-support/
+!test-support/**
 !hosts/
 !hosts/**
 # Ensure generated outputs and local config never enter build context.

@@ -130,9 +130,10 @@ class ModuleVerificationFixtureTests {
         assertEquals(List.of(
                         "consumer -> provider :: *",
                         "consumer -> provider::**",
-                        "consumer -> shared"),
+                        "consumer -> shared",
+                        "consumer -> shared :: composition"),
                 ModuleDependencyDeclarations.forbiddenDependencyGrants("consumer",
-                        List.of("provider", "provider :: *", "provider::**", "shared", "shared :: di"))
+                        List.of("provider", "provider :: *", "provider::**", "shared", "shared :: di", "shared :: composition"))
                         .sorted().toList());
         assertEquals(List.of("system -> identity", "system -> shared :: di"),
                 ModuleDependencyDeclarations.forbiddenDependencyGrants("system",

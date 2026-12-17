@@ -67,6 +67,7 @@ final class ModuleDependencyDeclarations {
         String normalized = dependency.replaceAll("\\s+", "");
         return normalized.endsWith("::*") || normalized.endsWith("::**")
                 || normalized.equals("shared")
+                || normalized.equals("shared::composition")
                 || module.equals("system") && !normalized.equals("shared::health")
                         && !normalized.equals("shared::web");
     }

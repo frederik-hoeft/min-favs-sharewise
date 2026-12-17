@@ -185,8 +185,8 @@ verify-backend-jooq-codegen:
     - |
       PGPASSWORD="$POSTGRES_PASSWORD" psql -X -v ON_ERROR_STOP=1 \
         -h postgres -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
-        -f hosts/modulith/src/test/resources/db/bootstrap/01-create-roles.sql \
-        -f hosts/modulith/src/test/resources/db/bootstrap/02-grant-database-access.sql
+        -f test-support/src/main/resources/db/bootstrap/01-create-roles.sql \
+        -f test-support/src/main/resources/db/bootstrap/02-grant-database-access.sql
     # Remove tracked metadata in this disposable checkout so an omitted execution
     # or relocated output cannot leave stale files looking unchanged.
     - git ls-files -z ':(glob)hosts/modulith/src/main/java/**/persistence/generated/**' | xargs -0 -r rm --

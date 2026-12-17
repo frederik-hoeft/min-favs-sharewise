@@ -6,6 +6,7 @@ import de.hsh.favs.sharewise.testsupport.postgres.PostgresTestDatabase;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import javax.sql.DataSource;
@@ -81,7 +82,18 @@ public final class IntegrationTestContext implements AutoCloseable {
             throw new IllegalArgumentException("At least one application source is required");
         }
 
-        return startConfigured(connections, preparation, WebApplicationType.NONE, Map.of(), true, applicationSources);
+        return start(connections, preparation, List.of("classpath:db/migration"), applicationSources);
+    }
+
+    /** Uses migration locations selected by the consuming application. */
+    public static IntegrationTestContext start(
+        PostgresTestDatabase.ConnectionSettings connections,
+        DatabasePreparation preparation,
+        List<String> migrationLocations,
+        Class<?>... applicationSources
+    ) {
+        return startConfigured(connections, preparation, WebApplicationType.NONE, Map.of(), true,
+            migrationLocations, applicationSources);
     }
 
     /** Starts the Integration suite's shared context with capacity for concurrent rollback operations. */
@@ -90,7 +102,8 @@ public final class IntegrationTestContext implements AutoCloseable {
         DatabasePreparation preparation,
         Class<?>... applicationSources
     ) {
-        return startConfigured(connections, preparation, WebApplicationType.NONE, Map.of(), false, applicationSources);
+        return startConfigured(connections, preparation, WebApplicationType.NONE, Map.of(), false,
+            List.of("classpath:db/migration"), applicationSources);
     }
 
     /** Starts a real servlet HTTP application backed by a disposable migrated database. */
@@ -101,7 +114,8 @@ public final class IntegrationTestContext implements AutoCloseable {
         Class<?>... applicationSources
     ) {
         Objects.requireNonNull(webProperties, "webProperties");
-        return startConfigured(connections, preparation, WebApplicationType.SERVLET, webProperties, true, applicationSources);
+        return startConfigured(connections, preparation, WebApplicationType.SERVLET, webProperties, true,
+            List.of("classpath:db/migration"), applicationSources);
     }
 
     private static IntegrationTestContext startConfigured(
@@ -110,6 +124,7 @@ public final class IntegrationTestContext implements AutoCloseable {
         WebApplicationType webType,
         Map<String, Object> overrides,
         boolean isolatedPool,
+        List<String> migrationLocations,
         Class<?>... applicationSources
     ) {
         Objects.requireNonNull(connections, "connections");
@@ -118,7 +133,8 @@ public final class IntegrationTestContext implements AutoCloseable {
         if (applicationSources.length == 0) {
             throw new IllegalArgumentException("At least one application source is required");
         }
-        PostgresTestDatabase database = PostgresTestDatabase.createMigrated(connections);
+        PostgresTestDatabase database = PostgresTestDatabase.createMigrated(connections,
+            List.copyOf(migrationLocations).toArray(String[]::new));
 
         try {
             preparation.prepare(database);

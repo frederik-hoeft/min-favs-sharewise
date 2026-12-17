@@ -2,6 +2,8 @@
 FROM maven:3.10.0-eclipse-temurin-25-noble AS builder
 WORKDIR /build
 COPY pom.xml ./
+COPY shared ./shared
+COPY test-support ./test-support
 COPY hosts ./hosts
 RUN mvn -B -ntp -Punit-tests -DskipUnitTests=true clean package \
     && cp hosts/modulith/target/sharewise-0.0.1-SNAPSHOT.jar /build/app.jar

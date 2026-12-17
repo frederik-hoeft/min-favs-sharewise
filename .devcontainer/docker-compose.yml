@@ -31,7 +31,7 @@ services:
       # PostgreSQL 18 images keep their data below /var/lib/postgresql.
       - postgres-data:/var/lib/postgresql
       # Runs once on an empty volume: creates the ShareWise roles and database grants.
-      - ../src/backend/sharewise/hosts/modulith/src/test/resources/db/bootstrap:/docker-entrypoint-initdb.d:ro
+      - ../src/backend/sharewise/test-support/src/main/resources/db/bootstrap:/docker-entrypoint-initdb.d:ro
     healthcheck:
       # TCP probe: the image's temporary init server listens only on the Unix socket, so this
       # succeeds only after the bootstrap scripts have run and the final server is up.

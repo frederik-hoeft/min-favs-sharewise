@@ -6,12 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
-import com.tngtech.archunit.core.importer.ClassFileImporter;
-import com.tngtech.archunit.core.importer.ImportOption;
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.List;
+import de.hsh.favs.sharewise.tests.configuration.ReactorTestClasses;
+import de.hsh.favs.sharewise.testsupport.operation.OperationTestHarness;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -29,18 +25,18 @@ class TestSelectionConventionsTests {
     }
     
     @Test
-    void compiledTestClassesAgreeWithTheirExecutionCategories() throws ClassNotFoundException {
-        JavaClasses testClasses = new ClassFileImporter()
-            .withImportOption(new ImportOption.OnlyIncludeTests())
-            .importPackages("de.hsh.favs.sharewise");
+    void compiledTestClassesAgreeWithTheirExecutionCategories() {
+        JavaClasses testClasses = ReactorTestClasses.all();
+        assertTrue(testClasses.contain("de.hsh.favs.sharewise.shared.result.ResultTests"),
+            "shared module test output must be inspected");
+        assertTrue(testClasses.contain(getClass()), "host test output must be inspected");
+        assertTrue(testClasses.contain(OperationTestHarness.class), "reusable fixture artifact must be inspected");
         for (JavaClass testClass : testClasses) {
             String name = testClass.getSimpleName();
             if (!name.endsWith("IT") && !name.endsWith("E2E") && !name.endsWith("Tests")) {
                 continue;
             }
-            Class<?> compiled = Class.forName(testClass.getName(), false,
-                TestSelectionConventionsTests.class.getClassLoader());
-            Tag tag = compiled.getDeclaredAnnotation(Tag.class);
+            Tag tag = testClass.tryGetAnnotationOfType(Tag.class).orElse(null);
             if (name.endsWith("IT")) {
                 assertNotNull(tag, "Integration test requires explicit @Tag: " + name);
                 assertEquals("integration", tag.value(), name);
@@ -50,7 +46,7 @@ class TestSelectionConventionsTests {
             } else {
                 assertTrue(tag == null || (!tag.value().equals("integration") && !tag.value().equals("e2e")),
                     "Database tests cannot use Unit-test filename: " + name);
-                assertTrue(!compiled.isAnnotationPresent(DatabaseIntegrationTest.class),
+                assertTrue(!testClass.isAnnotatedWith(DatabaseIntegrationTest.class),
                     "Database integration tests must use the *IT suffix: " + name);
             }
         }

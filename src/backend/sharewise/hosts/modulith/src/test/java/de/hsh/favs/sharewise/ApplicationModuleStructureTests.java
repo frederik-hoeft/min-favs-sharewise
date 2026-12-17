@@ -1,6 +1,8 @@
 package de.hsh.favs.sharewise;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 import de.hsh.favs.sharewise.groups.GroupAuthorizationContext;
 import de.hsh.favs.sharewise.groups.GroupAuthorizationFailure;
@@ -13,6 +15,10 @@ import de.hsh.favs.sharewise.identity.IdentityPort;
 import de.hsh.favs.sharewise.identity.IdentityVerificationFailure;
 import de.hsh.favs.sharewise.identity.UnauthenticatedCallerException;
 import de.hsh.favs.sharewise.identity.VerifiedIdentity;
+import de.hsh.favs.sharewise.shared.composition.SharedInfrastructureConfiguration;
+import de.hsh.favs.sharewise.shared.infra.di.OperationDispatcher;
+import de.hsh.favs.sharewise.tests.configuration.ReactorTestClasses;
+import de.hsh.favs.sharewise.testsupport.operation.OperationTestHarness;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -29,7 +35,7 @@ import org.springframework.modulith.core.ApplicationModules;
  */
 class ApplicationModuleStructureTests {
 
-    private final ApplicationModules modules = ApplicationModules.of(ShareWiseApplication.class);
+    private final ApplicationModules modules = ApplicationModules.of(ShareWiseApplication.class, ReactorTestClasses.productionOnly());
 
     @Test
     void applicationModuleStructureIsValid() {
@@ -139,6 +145,17 @@ class ApplicationModuleStructureTests {
         assertEquals(List.of(), ModulePublications.publishedTypesDirectlyIn(modules, sharedBasePackage),
                 "shared publishes capabilities only through dedicated named interfaces, never from "
                         + sharedBasePackage);
+    }
+
+    @Test
+    void sharedInfrastructureIsAnIndependentArtifactAndOnlyCompositionIsHostFacing() {
+        assertNotEquals(ShareWiseApplication.class.getProtectionDomain().getCodeSource(),
+            OperationDispatcher.class.getProtectionDomain().getCodeSource());
+        assertNotEquals(OperationDispatcher.class.getProtectionDomain().getCodeSource(),
+            OperationTestHarness.class.getProtectionDomain().getCodeSource());
+        assertFalse(modules.contains(OperationTestHarness.class), "test support is not a production module");
+        assertEquals(List.of("shared :: composition publishes " + SharedInfrastructureConfiguration.class.getName()),
+            ModulePublications.publishedTypesIn(modules, SharedInfrastructureConfiguration.class.getPackageName()));
     }
 
     private ApplicationModule sharedModule() {

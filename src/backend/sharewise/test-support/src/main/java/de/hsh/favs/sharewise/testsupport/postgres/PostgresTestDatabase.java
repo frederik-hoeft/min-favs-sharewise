@@ -123,11 +123,20 @@ public final class PostgresTestDatabase implements TestDatabase {
 
     /** Reuses P1.2's migration path with explicit connection settings. */
     public static PostgresTestDatabase createMigrated(ConnectionSettings connections) {
+        return createMigrated(connections, "classpath:db/migration");
+    }
+
+    /** Applies migrations selected by the consuming application's fixture. */
+    public static PostgresTestDatabase createMigrated(ConnectionSettings connections, String... locations) {
+        Objects.requireNonNull(locations, "locations");
+        if (locations.length == 0) {
+            throw new IllegalArgumentException("At least one migration location is required");
+        }
         PostgresTestDatabase database = createBootstrapped(connections);
         try {
             Flyway.configure()
                 .dataSource(database.jdbcUrl, MIGRATOR_USER, connections.migratorPassword())
-                .locations("classpath:db/migration")
+                .locations(locations)
                 .defaultSchema("flyway")
                 .schemas("flyway")
                 .load()
