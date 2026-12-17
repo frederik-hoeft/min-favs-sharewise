@@ -11,7 +11,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 /** Adapts the HTTP request to the independently validated password-change command. */
-@Component
+@Component("passwordChangeCommandFactory")
 @ConditionalOnProperty(prefix = "sharewise.iam.auth", name = "enabled", havingValue = "true")
 final class PasswordChangeCommandFactory
         implements DomainObjectFactory<ChangePasswordCommand, ChangePasswordRequest> {

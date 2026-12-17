@@ -14,6 +14,11 @@
     <dependencies>
         <dependency>
             <groupId>de.hsh.favs</groupId>
+            <artifactId>sharewise-finance</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>de.hsh.favs</groupId>
             <artifactId>sharewise-groups-client</artifactId>
             <version>${project.version}</version>
         </dependency>
@@ -264,7 +269,7 @@
                                         </database>
                                         <target>
                                             <packageName>de.hsh.favs.sharewise.finance.internal.persistence.generated</packageName>
-                                            <directory>${project.basedir}/src/main/java</directory>
+                                            <directory>${project.basedir}/../../finance/src/main/java</directory>
                                         </target>
                                     </generator>
                                 </configuration>

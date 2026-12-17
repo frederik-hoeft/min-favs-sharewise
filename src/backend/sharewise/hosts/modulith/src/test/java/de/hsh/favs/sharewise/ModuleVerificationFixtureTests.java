@@ -1,10 +1,13 @@
 package de.hsh.favs.sharewise;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.tngtech.archunit.core.importer.ImportOption;
 import de.hsh.favs.modulithfixtures.implicitshared.ImplicitSharedApplication;
+import de.hsh.favs.modulithfixtures.identityboundary.groups.GroupConsumer;
+import de.hsh.favs.modulithfixtures.identityboundary.identity.internal.IdentityImplementation;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.modulith.core.ApplicationModules;
@@ -61,6 +64,8 @@ class ModuleVerificationFixtureTests {
     void groupConsumerMayUsePublishedIamApiButNotIamImplementation() {
         // The Group fixture declares an IAM dependency and references both its
         // published API and an internal implementation. Only the latter violates the boundary.
+        assertNotEquals(GroupConsumer.class.getProtectionDomain().getCodeSource(),
+            IdentityImplementation.class.getProtectionDomain().getCodeSource());
         Violations violations = fixture("identityboundary").detectViolations();
 
         assertSingleViolation(violations,

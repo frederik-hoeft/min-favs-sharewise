@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
+import de.hsh.favs.sharewise.finance.composition.FinanceConfiguration;
 import de.hsh.favs.sharewise.groups.composition.GroupAuthorityConfiguration;
 import de.hsh.favs.sharewise.groups.composition.GroupClientConfiguration;
 import de.hsh.favs.sharewise.groups.GroupAuthorizationContext;
@@ -184,6 +185,14 @@ class ApplicationModuleStructureTests {
             "groups :: composition publishes " + GroupAuthorityConfiguration.class.getName(),
             "groups :: composition publishes " + GroupClientConfiguration.class.getName()),
             ModulePublications.publishedTypesIn(modules, GroupClientConfiguration.class.getPackageName()));
+    }
+
+    @Test
+    void financeIsAnIndependentArtifactWithOnlyHostFacingComposition() {
+        assertNotEquals(ShareWiseApplication.class.getProtectionDomain().getCodeSource(),
+            FinanceConfiguration.class.getProtectionDomain().getCodeSource());
+        assertEquals(List.of("finance :: composition publishes " + FinanceConfiguration.class.getName()),
+            ModulePublications.publishedTypesIn(modules, FinanceConfiguration.class.getPackageName()));
     }
 
     private ApplicationModule sharedModule() {

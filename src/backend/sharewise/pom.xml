@@ -20,6 +20,7 @@
         <module>iam</module>
         <module>groups-client</module>
         <module>groups</module>
+        <module>finance</module>
         <module>hosts/modulith</module>
     </modules>
     <description>sharewise</description>

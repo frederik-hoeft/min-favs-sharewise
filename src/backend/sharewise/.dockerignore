@@ -13,6 +13,8 @@
 !groups-client/**
 !groups/
 !groups/**
+!finance/
+!finance/**
 !hosts/
 !hosts/**
 # Ensure generated outputs and local config never enter build context.

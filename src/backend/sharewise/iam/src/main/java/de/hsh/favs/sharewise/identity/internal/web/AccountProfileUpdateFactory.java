@@ -9,7 +9,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 /** Maps the HTTP profile DTO to a domain-validated display-name assignment. */
-@Component
+@Component("accountProfileUpdateFactory")
 @ConditionalOnProperty(prefix = "sharewise.iam.auth", name = "enabled", havingValue = "true")
 final class AccountProfileUpdateFactory
         implements DomainObjectFactory<DisplayName, AccountProfileUpdateRequest> {

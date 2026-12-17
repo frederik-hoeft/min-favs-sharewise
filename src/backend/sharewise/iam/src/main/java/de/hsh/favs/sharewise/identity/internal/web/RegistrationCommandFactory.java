@@ -11,7 +11,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 /** HTTP DTO adapter; domain validation remains in IAM command construction. */
-@Component
+@Component("registrationCommandFactory")
 @ConditionalOnProperty(prefix = "sharewise.iam.auth", name = "enabled", havingValue = "true")
 final class RegistrationCommandFactory
         implements DomainObjectFactory<RegistrationCommand, RegistrationRequest> {
