@@ -24,6 +24,8 @@ if str(_BENCH) not in sys.path:
     sys.path.insert(0, str(_BENCH))
 
 import summary as accounting  # noqa: E402
+from scenarios import BALANCES, EXPENSE, HISTORY, SETTLEMENT  # noqa: E402
+from scenarios import load as load_scenario  # noqa: E402
 
 
 REVISION = re.compile(r"^[0-7][0-9a-f]{15}$")
@@ -74,7 +76,7 @@ class Session:
     session_id: str
     cookie: str
     attestations: dict[str, str] = field(default_factory=dict)
-    refresh_lock: threading.Lock = field(default_factory=threading.Lock)
+    refresh_lock: threading.RLock = field(default_factory=threading.RLock)
 
 
 @dataclass
@@ -84,16 +86,8 @@ class Clock:
 
 
 def assign_group(worker_index: int, iteration: int, groups: Sequence[str], concurrency: int) -> tuple[str, str]:
-    """Pin worker 0 to the hot group when concurrency >= 2; a single worker alternates."""
-    hot = groups[0]
-    spread = groups[1:]
-    if concurrency >= 2:
-        if worker_index == 0:
-            return hot, accounting.HOT
-        return spread[(iteration + worker_index) % len(spread)], accounting.SPREAD
-    if iteration % 2 == 0:
-        return hot, accounting.HOT
-    return spread[(iteration // 2) % len(spread)], accounting.SPREAD
+    """Default hot-spread assignment; named scenarios supply their own assign()."""
+    return load_scenario("hot-spread").assign(worker_index, iteration, groups, concurrency, 1)
 
 
 def run(
@@ -110,6 +104,7 @@ def run(
 ) -> dict[str, Any]:
     """Execute setup, discarded warmup, the measured mix and the post-window revision check."""
     samples: list[dict[str, Any]] = []
+    scenario = load_scenario(str(parameters["scenario"]))
 
     def finish(ok_required: bool) -> dict[str, Any]:
         report = accounting.summarize(
@@ -121,10 +116,10 @@ def run(
 
     try:
         sessions, groups, setup_revisions = _setup(
-            parameters, transport, clock, identities, origin, samples, setup_timeout_seconds,
+            parameters, scenario, transport, clock, identities, origin, samples, setup_timeout_seconds,
         )
-        _drive(parameters, transport, clock, sessions, groups, origin, samples)
-        _assert_progress(transport, sessions[0], groups, setup_revisions, origin)
+        _drive(parameters, scenario, transport, clock, sessions, groups, origin, samples)
+        _assert_progress(transport, sessions[0], scenario, groups, setup_revisions, origin, parameters, samples)
     except WorkloadError as error:
         report = finish(ok_required=False)
         report["ok"] = False
@@ -132,7 +127,7 @@ def run(
     return finish(ok_required=True)
 
 
-def _setup(parameters, transport, clock, identities, origin, samples, setup_timeout):
+def _setup(parameters, scenario, transport, clock, identities, origin, samples, setup_timeout):
     if len(identities) != parameters["users"]:
         raise WorkloadError("identity count must match SHAREWISE_BENCH_USERS")
     sessions = [_register(transport, origin, email, password, samples) for email, password in identities]
@@ -146,8 +141,7 @@ def _setup(parameters, transport, clock, identities, origin, samples, setup_time
             session.attestations[group_id] = _attest(transport, session, group_id, origin, samples)
     setup_revisions: dict[str, str] = {}
     for index, group_id in enumerate(groups):
-        expenses = parameters["hot_expenses"] if index == 0 else parameters["setup_expenses"]
-        settlements = parameters["hot_settlements"] if index == 0 else parameters["setup_settlements"]
+        expenses, settlements = scenario.history(index, parameters)
         for _ in range(expenses):
             _expense(transport, owner, group_id, [item.user_id for item in sessions], origin, samples, accounting.SETUP)
         for _ in range(settlements):
@@ -157,10 +151,11 @@ def _setup(parameters, transport, clock, identities, origin, samples, setup_time
     return sessions, groups, setup_revisions
 
 
-def _drive(parameters, transport, clock, sessions, groups, origin, samples):
+def _drive(parameters, scenario, transport, clock, sessions, groups, origin, samples):
     warmup = float(parameters["warmup_seconds"])
     duration = float(parameters["duration_seconds"])
     concurrency = int(parameters["concurrency"])
+    hot_groups = int(parameters.get("hot_groups", 1))
     started = clock.monotonic()
     measure_at = started + warmup
     ends_at = measure_at + duration
@@ -170,11 +165,11 @@ def _drive(parameters, transport, clock, sessions, groups, origin, samples):
         session = sessions[worker_index % len(sessions)]
         while clock.monotonic() < ends_at:
             window = accounting.WARMUP if clock.monotonic() < measure_at else accounting.MEASURED
-            group_id, series = assign_group(worker_index, iteration, groups, concurrency)
-            _expense(transport, session, group_id, members, origin, samples, window, series)
-            _settlement(transport, session, group_id, sessions, origin, samples, window, series)
-            _measured_finance(transport, session, group_id, "balances", origin, samples, window, series)
-            _measured_finance(transport, session, group_id, "history", origin, samples, window, series)
+            group_id, series = scenario.assign(worker_index, iteration, groups, concurrency, hot_groups)
+            for operation in scenario.OPERATIONS:
+                _perform(
+                    operation, transport, session, group_id, members, sessions, origin, samples, window, series,
+                )
             iteration += 1
             time.sleep(0)
 
@@ -191,15 +186,32 @@ def _drive(parameters, transport, clock, sessions, groups, origin, samples):
         thread.join()
 
 
-def _assert_progress(transport, session, groups, setup_revisions, origin):
-    hot = groups[0]
-    independent = groups[1]
-    for group_id in (hot, independent):
+def _perform(operation, transport, session, group_id, members, sessions, origin, samples, window, series):
+    if operation == EXPENSE:
+        _expense(transport, session, group_id, members, origin, samples, window, series)
+        return
+    if operation == SETTLEMENT:
+        _settlement(transport, session, group_id, sessions, origin, samples, window, series)
+        return
+    if operation == BALANCES:
+        _measured_finance(transport, session, group_id, "balances", origin, samples, window, series)
+        return
+    if operation == HISTORY:
+        _measured_finance(transport, session, group_id, "history", origin, samples, window, series)
+        return
+    raise WorkloadError(f"unsupported scenario operation {operation!r}")
+
+
+def _assert_progress(transport, session, scenario, groups, setup_revisions, origin, parameters, samples):
+    representatives = scenario.representatives(groups, parameters)
+    if not representatives:
+        raise WorkloadError("scenario declared no post-window groups")
+    for group_id in representatives.values():
         for resource in ("balances", "history"):
-            response = _call(
-                transport, "GET", _finance(group_id, resource),
-                bearer=session.access_token, attestation=session.attestations[group_id],
-                origin=origin,
+            response = _authed(
+                transport, session, "GET", _finance(group_id, resource), origin,
+                attestation=session.attestations.get(group_id),
+                samples=samples, window=accounting.SETUP,
             )
             if response.timed_out or response.status != 200 or not isinstance(response.body, dict):
                 raise WorkloadError(f"post-window {resource} for {group_id} was not HTTP 200")
@@ -331,7 +343,8 @@ def _expense(transport, session, group_id, participant_ids, origin, samples, win
 
 
 def _settlement(transport, session, group_id, sessions, origin, samples, window, series=None):
-    sender, recipient = sessions[0].user_id, sessions[1].user_id
+    sender = session.user_id
+    recipient = next(item.user_id for item in sessions if item.user_id != sender)
     body = {"senderId": sender, "recipientId": recipient, "amountMinor": SETTLEMENT_AMOUNT_MINOR}
     _measured_or_setup(
         transport, session, "POST", _finance(group_id, "settlements"), origin, samples, window, series,
@@ -367,17 +380,26 @@ def _measured_or_setup(transport, session, method, path, origin, samples, window
 
 
 def _authed(transport, session, method, path, origin, *, json_body=None, attestation=None, samples, window, series=None):
+    current_attestation = attestation
     response = _call(
         transport, method, path, json_body=json_body, bearer=session.access_token,
-        attestation=attestation, cookie=session.cookie, origin=origin,
+        attestation=current_attestation, cookie=session.cookie, origin=origin,
     )
-    if response.status == 401 and not response.timed_out:
+    recoveries = 0
+    while response.status == 401 and not response.timed_out and recoveries < 2:
+        code = response.body.get("code") if isinstance(response.body, dict) else None
         with session.refresh_lock:
-            _refresh(transport, session, origin, samples)
+            if code in {"attestation_required", "invalid_attestation"} and "/finance/" in path:
+                group_id = _group_from_path(path)
+                session.attestations[group_id] = _attest(transport, session, group_id, origin, samples)
+                current_attestation = session.attestations[group_id]
+            else:
+                _refresh(transport, session, origin, samples)
             response = _call(
                 transport, method, path, json_body=json_body, bearer=session.access_token,
-                attestation=attestation, cookie=session.cookie, origin=origin,
+                attestation=current_attestation, cookie=session.cookie, origin=origin,
             )
+        recoveries += 1
     _record(samples, window, series or accounting.SPREAD, response)
     return response
 

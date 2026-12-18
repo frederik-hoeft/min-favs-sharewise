@@ -36,30 +36,48 @@ The client must match the public session contract of the stack it drives. The la
 
 ### D5 - Setup and measured work are different phases
 
-Setup is untimed and must be clean. It registers the configured users, creates the configured groups, joins members through the public invitation flow, and waits, with a bounded timeout, until Finance reports those members active. That wait is the cross-context membership projection. Setup then creates a small committed history of expenses and settlements on every group, including a deeper history on one hot group, and records each group's revision.
+Setup is untimed and must be clean. It registers the scenario's users, creates its groups, joins members through the public invitation flow, and waits, with a bounded timeout, until Finance reports those members active. That wait is the cross-context membership projection. Setup then writes the scenario's committed expense and settlement history and records each group's revision.
 
-The measured window starts only after the edge is healthy, setup has committed, and a warmup interval has been discarded. Workers then repeat a fixed mix: create an expense, create a settlement, read current balances, and read the group journal. One worker stays on the hot group whenever concurrency is at least two. The other workers round-robin the remaining groups. With a single worker, iterations alternate between the hot group and the other groups, and the report still separates the two series. Amounts use the existing equal-split expense and settlement commands between admitted members. The seed is produced only by those public operations, never by SQL against either the Compose database or the devcontainer database.
+The measured window starts only after the edge is healthy, setup has committed, and a warmup interval has been discarded. Workers repeat the scenario's operation list until the window ends. Amounts use the existing equal-split expense and settlement commands between admitted members. The seed is produced only by those public operations, never by SQL against either the Compose database or the devcontainer database. Access tokens and group attestations are reacquired through the public refresh and issuance endpoints when a 401 recovery applies; those calls are untimed and are not Finance samples.
 
-Warmup and measurement durations, concurrency, group and user counts, and setup history depth are environment-overridable. The defaults below are a laptop-sized run, not a capacity target.
+### D7 - Named scenarios
+
+The launcher selects one named scenario. Shared code owns Compose, sessions, curl, summary and teardown. Each scenario is a module that supplies seed size, worker-to-group assignment, the per-iteration operation list and the series names in the report. `bench-compose.sh --scenario NAME` and `SHAREWISE_BENCH_SCENARIO` select it. The default is `hot-spread`. An unknown name fails before any container CLI invocation.
+
+| Name | Question | Seed | Assignment | Iteration |
+| --- | --- | --- | --- | --- |
+| `hot-spread` | Does one busy group stay serialized while others proceed? | Four groups, four users; deeper history on one hot group | Worker 0 pinned to the hot group when concurrency is at least two; others round-robin the rest. A single worker alternates. | expense, settlement, balances, journal |
+| `independent` | Does equal load across groups aggregate? | Same counts as `hot-spread`, even history | Every worker round-robins every group | Same four operations |
+| `multi-hot` | Do several busy groups stay independent of the spread set? | Four groups, four users; deeper history on two hot groups | Two workers pinned to the two hot groups when concurrency allows; the rest spread | Same four operations |
+| `read-heavy` | Do lock-free reads behave differently from the mixed case? | Same seed and assignment as `hot-spread` | Same as `hot-spread` | expense, settlement, then four balances and four journal reads |
+| `write-heavy` | Does write contention dominate? | Same seed and assignment as `hot-spread` | Same as `hot-spread` | four expenses, two settlements, one balances read |
+| `large-group` | How do deep journals and wide memberships cost? | Two groups, sixteen users, all members of both; deep history on both | All workers round-robin those groups | Same four operations as `hot-spread` |
+| `many-small` | How does a large group count behave before sharding? | Sixteen groups, two users, both members of every group; shallow history | All workers round-robin every group | Same four operations |
+
+Environment overrides still apply. A scenario that needs more groups or users than the override supplies fails at parameter resolution. `SHAREWISE_BENCH_HOT_GROUPS` selects how many groups `multi-hot` pins, default 2, minimum 2, and must be less than the group count.
+
+The report contains one series per label the scenario uses. `hot-spread`, `multi-hot`, `read-heavy` and `write-heavy` keep separate hot and spread series. `independent`, `large-group` and `many-small` use a single series. After the window, the client reads balances and the journal for one group in each series. Each read must return HTTP 200, and that group's revision must be strictly greater than its setup revision.
+
+Warmup, duration and concurrency are environment-overridable. The coded defaults are a 60-second discarded warmup and a 180-second measured window, set after a `hot-spread` trial on this host: that window covers at least one group-attestation lifetime and tens of thousands of samples. Longer overrides remain valid; journal bodies grow with the window, so a multi-minute run is a deeper-history experiment as well as a longer sample. There is no throughput or latency target. The error ceiling is a validity check: a run that mostly fails is not a performance sample.
 
 | Parameter | Default | Override |
 | --- | --- | --- |
-| Groups, including the hot group | 4, minimum 2 | `SHAREWISE_BENCH_GROUPS` |
-| Users | 4, minimum 2 | `SHAREWISE_BENCH_USERS` |
+| Scenario | `hot-spread` | `SHAREWISE_BENCH_SCENARIO` / `--scenario` |
+| Groups | Scenario seed, minimum 1 | `SHAREWISE_BENCH_GROUPS` |
+| Users | Scenario seed, minimum 2 | `SHAREWISE_BENCH_USERS` |
 | Setup expenses on each independent group | 2 | `SHAREWISE_BENCH_SETUP_EXPENSES` |
 | Setup settlements on each independent group | 1 | `SHAREWISE_BENCH_SETUP_SETTLEMENTS` |
-| Setup expenses on the hot group | 8 | `SHAREWISE_BENCH_HOT_EXPENSES` |
-| Setup settlements on the hot group | 4 | `SHAREWISE_BENCH_HOT_SETTLEMENTS` |
+| Setup expenses on each hot group | 8 | `SHAREWISE_BENCH_HOT_EXPENSES` |
+| Setup settlements on each hot group | 4 | `SHAREWISE_BENCH_HOT_SETTLEMENTS` |
+| Hot groups (`multi-hot`) | 2, minimum 2 | `SHAREWISE_BENCH_HOT_GROUPS` |
 | Concurrent workers | 4 | `SHAREWISE_BENCH_CONCURRENCY` |
-| Discarded warmup | 15 seconds | `SHAREWISE_BENCH_WARMUP_SECONDS` |
-| Measured window | 60 seconds | `SHAREWISE_BENCH_DURATION_SECONDS` |
+| Discarded warmup | 60 seconds | `SHAREWISE_BENCH_WARMUP_SECONDS` |
+| Measured window | 180 seconds | `SHAREWISE_BENCH_DURATION_SECONDS` |
 | Measured error ceiling | 1 percent | `SHAREWISE_BENCH_MAX_ERROR_RATE` |
-
-There is no throughput or latency target. The ceiling is a validity check: a run that mostly fails is not a performance sample.
 
 ### D6 - The report describes the run and stays local
 
-The launcher writes one JSON report under `deploy/.local/bench/` in the harness checkout. `.local/` is already ignored. The report identifies the launcher (`compose`), the system-under-test Git revision, whether that tree was dirty, the resolved seed and timing parameters, and, separately for the hot group and the spread groups, the request counts, error and timeout rate, throughput, and latency percentiles of the measured window. It does not include passwords, cookies, access tokens, attestation JWTs or invitation tokens. A dirty tree is recorded and does not by itself fail the run; it is not a clean-revision comparison. Image build and stack startup are outside the measured window.
+The launcher writes one JSON report under `deploy/.local/bench/` in the harness checkout. `.local/` is already ignored. The report identifies the launcher (`compose`), the scenario name, the system-under-test Git revision, whether that tree was dirty, the resolved seed and timing parameters, and, for each scenario series, the request counts, error and timeout rate, throughput, and latency percentiles of the measured window. It does not include passwords, cookies, access tokens, attestation JWTs or invitation tokens. A dirty tree is recorded and does not by itself fail the run; it is not a clean-revision comparison. Image build and stack startup are outside the measured window.
 
 Resource limits stay those of the system-under-test Compose files. The reference stack sets none. The launcher does not add a default CPU or memory cap, because an older checkout would not have that cap either.
 
@@ -67,15 +85,15 @@ Resource limits stay those of the system-under-test Compose files. The reference
 
 Setup failure, an edge that does not become healthy, or a membership projection that does not become ready fails the run before any measured sample is reported as a result. The same is true of a non-positive duration, warmup or concurrency, or of a group or user count below its minimum. The partial report may still be written for diagnosis.
 
-During the measured window, HTTP error responses and client timeouts count toward the error rate. Exceeding the ceiling fails the run. After the window, a single-threaded client reads balances and the group journal for the hot group and for one independent group. Each read must return HTTP 200, and each group's revision must be strictly greater than the revision recorded at the end of setup. That check shows the group is still readable and that at least one measured write committed. It does not require an exact balance under concurrent writers; conservation remains the responsibility of the existing Finance tests.
+During the measured window, HTTP error responses and client timeouts count toward the error rate. Exceeding the ceiling fails the run. After the window, a single-threaded client reads balances and the group journal for one group in each series. Each read must return HTTP 200, and each group's revision must be strictly greater than the revision recorded at the end of setup. That check shows the group is still readable and that at least one measured write committed. It does not require an exact balance under concurrent writers; conservation remains the responsibility of the existing Finance tests.
 
 The client container is removed on success and on failure. The disposable project and its volumes are removed unless the operator asks to keep them. The project name uses a dedicated `sharewise-local-bench` prefix, added to the destructive-cleanup allowlist, and distinct from the smoke prefix and from the long-lived local project. The launcher refuses a populated benchmark volume and refuses any project name outside that prefix.
 
 ## Scope
 
-The implementation adds a Compose launcher and client beside the smoke, the allowlist entry that makes their teardown safe, and daemon-free unit tests for project-name checks, sample accounting and redaction. Those unit tests join the existing deployment-contract CI job because that job already discovers `deploy/tests`. The live benchmark does not. GitLab does not gain a Docker-in-Docker job, and `test-compose.sh` does not grow a benchmark mode.
+The implementation adds a Compose launcher and client beside the smoke, named scenario modules, the allowlist entry that makes their teardown safe, and daemon-free unit tests for project-name checks, sample accounting, assignment, mix and redaction. Those unit tests join the existing deployment-contract CI job because that job already discovers `deploy/tests`. The live benchmark does not. GitLab does not gain a Docker-in-Docker job, and `test-compose.sh` does not grow a benchmark mode.
 
-No application module, schema, public route, credential rule, production image or smoke assertion changes. k3d and university K3s are later origins for the same style of client. This task does not add a cluster launcher. P9.1c remains the K3s feasibility gate. P9.4c remains the metrics stack. P9.4e remains the scaled comparison, including host resource and lock evidence, and it reruns this workload rather than reading a stored report.
+No application module, schema, public route, credential rule, production image or smoke assertion changes. k3d and university K3s are later origins for the same style of client. This task does not add a cluster launcher. P9.1c remains the K3s feasibility gate. P9.4c remains the metrics stack. P9.4e remains the scaled comparison, including host resource and lock evidence. It reruns these named scenarios on the comparison host rather than reading a stored report. It may emphasize a subset per topology; P9.1a still ships the full catalog so later work does not invent a second harness.
 
 An offline agent run once reported six frontend accessibility failures. They have not been reproduced locally, in CI or in production. The observation stays a watch item. This task does not assign it to an owner and does not treat it as a baseline defect.
 
@@ -86,7 +104,8 @@ The live rows are local operator runs. The unit rows execute without a daemon an
 | Id | Setup | Action | Expected outcome |
 | --- | --- | --- | --- |
 | P91A-T01 | Deployment-contract unit tests, no Docker daemon. | Evaluate the smoke prefix, the long-lived local project, and a name outside `sharewise-local-bench`. | The launcher logic rejects each of them before any destructive command. |
-| P91A-T02 | Recorded samples from setup, warmup and the measured window, plus a fixture report. | Summarize a run. | Only measured-window samples contribute to throughput, latency and error rate. Hot and spread series stay separate. The report contains the revision, dirty flag, launcher and parameters, and no credential material. |
+| P91A-T02 | Recorded samples from setup, warmup and the measured window, plus a fixture report. | Summarize a run. | Only measured-window samples contribute to throughput, latency and error rate. Declared series stay separate. The report contains the scenario, revision, dirty flag, launcher and parameters, and no credential material. |
+| P91A-T08 | Daemon-free scenario modules. | Resolve each named scenario and assign workers. | `hot-spread` and `multi-hot` pin hot workers; `independent`, `large-group` and `many-small` round-robin; `read-heavy` and `write-heavy` keep the hot-spread assignment with their documented operation lists. An unknown name is rejected before any Docker call. |
 | P91A-T03 | A fake client container specification. | Choose the network attachment. | The container joins only the edge network of the project the launcher started. It is not the backend, frontend or database container. |
 | P91A-T04 | A system-under-test directory other than the harness checkout. | Resolve Compose inputs and the report path. | Builds use that directory's `deploy/` files. The report is written in the harness checkout. Teardown targets only the allowlisted project the launcher created. |
 | P91A-T05 | Disposable Compose stack from the approved revision, on a Docker-capable host. | Run the default benchmark to completion. | Setup is untimed, warmup is discarded, and the report separates hot and spread series. Sampled balance and history reads succeed with revisions above the setup revisions. The project and client container are gone afterward. |

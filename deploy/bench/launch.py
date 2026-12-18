@@ -15,6 +15,14 @@ import sys
 from collections.abc import Mapping
 from pathlib import Path
 
+_BENCH = Path(__file__).resolve().parent
+if str(_BENCH) not in sys.path:
+    sys.path.insert(0, str(_BENCH))
+
+import summary as accounting  # noqa: E402
+from scenarios import DEFAULT as DEFAULT_SCENARIO  # noqa: E402
+from scenarios import UnknownScenario, load as load_scenario  # noqa: E402
+
 
 DEFAULT_PROJECT = "sharewise-local-bench"
 PROJECT_PATTERN = re.compile(r"^sharewise-local-bench[a-z0-9_-]*$")
@@ -25,6 +33,18 @@ FORBIDDEN_NETWORKS = ("data",)
 
 class LaunchError(ValueError):
     """The requested benchmark project or checkout cannot be used."""
+
+
+def resolve_scenario(name: str | None, environ: Mapping[str, str] | None = None) -> str:
+    """Admit only catalog names. Unknown values fail before any container CLI invocation."""
+    env = os.environ if environ is None else environ
+    resolved = name if name not in (None, "") else env.get("SHAREWISE_BENCH_SCENARIO")
+    if resolved is None or resolved == "":
+        resolved = DEFAULT_SCENARIO
+    try:
+        return load_scenario(resolved).NAME
+    except UnknownScenario as error:
+        raise LaunchError(str(error)) from error
 
 
 def resolve_project(name: str | None) -> str:
@@ -70,15 +90,22 @@ def plan(
     harness: Path,
     sut: Path | None = None,
     project: str | None = None,
+    scenario: str | None = None,
     environ: Mapping[str, str] | None = None,
 ) -> dict[str, object]:
     env = os.environ if environ is None else environ
     name = project if project is not None else env.get("SHAREWISE_COMPOSE_BENCH_PROJECT")
     admitted = resolve_project(name)
+    admitted_scenario = resolve_scenario(scenario, env)
+    try:
+        accounting.parse_parameters({**dict(env), "SHAREWISE_BENCH_SCENARIO": admitted_scenario})
+    except accounting.ParameterError as error:
+        raise LaunchError(str(error)) from error
     paths = resolve_paths(harness, sut)
     attachment = client_attachment(admitted)
     return {
         "project": admitted,
+        "scenario": admitted_scenario,
         "compose_dir": str(paths["compose_dir"]),
         "report_dir": str(paths["report_dir"]),
         "harness": str(paths["harness"]),
@@ -101,9 +128,14 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="System-under-test checkout (owns Compose files). Defaults to the harness.",
     )
+    parser.add_argument(
+        "--scenario",
+        default=None,
+        help="Named workload scenario. Defaults to hot-spread or SHAREWISE_BENCH_SCENARIO.",
+    )
     try:
         args = parser.parse_args(argv)
-        document = plan(harness=args.harness, sut=args.sut)
+        document = plan(harness=args.harness, sut=args.sut, scenario=args.scenario)
     except LaunchError as error:
         print(error, file=sys.stderr)
         return 2

@@ -10,21 +10,28 @@ import json
 import math
 import os
 import re
+import sys
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any
+
+_BENCH = Path(__file__).resolve().parent
+if str(_BENCH) not in sys.path:
+    sys.path.insert(0, str(_BENCH))
+
+from scenarios import ALL, DEFAULT, HOT, SPREAD, UnknownScenario  # noqa: E402
+from scenarios import load as load_scenario  # noqa: E402
 
 
 SETUP = "setup"
 WARMUP = "warmup"
 MEASURED = "measured"
-HOT = "hot"
-SPREAD = "spread"
 SUCCESS = "success"
 HTTP_ERROR = "http_error"
 TIMEOUT = "timeout"
 PERCENTILE_METHOD = "nearest-rank"
 WINDOWS = frozenset({SETUP, WARMUP, MEASURED})
-SERIES = frozenset({HOT, SPREAD})
+SERIES = frozenset({HOT, SPREAD, ALL})
 OUTCOMES = frozenset({SUCCESS, HTTP_ERROR, TIMEOUT})
 PERCENTILES = (50, 95, 99)
 
@@ -42,18 +49,30 @@ class ParameterError(ValueError):
 def parse_parameters(environ: Mapping[str, str] | None = None) -> dict[str, Any]:
     """Resolve specification defaults and environment overrides."""
     env = os.environ if environ is None else environ
-    groups = _int(env, "SHAREWISE_BENCH_GROUPS", 4, minimum=2)
-    users = _int(env, "SHAREWISE_BENCH_USERS", 4, minimum=2)
+    raw_name = env.get("SHAREWISE_BENCH_SCENARIO")
+    name = DEFAULT if raw_name is None or raw_name == "" else raw_name
+    try:
+        scenario = load_scenario(name)
+    except UnknownScenario as error:
+        raise ParameterError(str(error)) from error
+    groups = _int(env, "SHAREWISE_BENCH_GROUPS", scenario.SEED_GROUPS, minimum=scenario.MIN_GROUPS)
+    users = _int(env, "SHAREWISE_BENCH_USERS", scenario.SEED_USERS, minimum=scenario.MIN_USERS)
+    hot_groups = _int(env, "SHAREWISE_BENCH_HOT_GROUPS", 2, minimum=2)
+    if scenario.NAME == "multi-hot" and hot_groups >= groups:
+        raise ParameterError("SHAREWISE_BENCH_HOT_GROUPS must be less than the group count")
     return {
+        "scenario": scenario.NAME,
+        "series": list(scenario.SERIES),
         "groups": groups,
         "users": users,
         "setup_expenses": _int(env, "SHAREWISE_BENCH_SETUP_EXPENSES", 2, minimum=0),
         "setup_settlements": _int(env, "SHAREWISE_BENCH_SETUP_SETTLEMENTS", 1, minimum=0),
         "hot_expenses": _int(env, "SHAREWISE_BENCH_HOT_EXPENSES", 8, minimum=0),
         "hot_settlements": _int(env, "SHAREWISE_BENCH_HOT_SETTLEMENTS", 4, minimum=0),
+        "hot_groups": hot_groups,
         "concurrency": _int(env, "SHAREWISE_BENCH_CONCURRENCY", 4, positive=True),
-        "warmup_seconds": _positive_number(env, "SHAREWISE_BENCH_WARMUP_SECONDS", 15),
-        "duration_seconds": _positive_number(env, "SHAREWISE_BENCH_DURATION_SECONDS", 60),
+        "warmup_seconds": _positive_number(env, "SHAREWISE_BENCH_WARMUP_SECONDS", 60),
+        "duration_seconds": _positive_number(env, "SHAREWISE_BENCH_DURATION_SECONDS", 180),
         "max_error_rate_percent": _non_negative_number(env, "SHAREWISE_BENCH_MAX_ERROR_RATE", 1),
     }
 
@@ -79,18 +98,24 @@ def summarize(
     """Build a report whose throughput, latency and error rate use measured samples only."""
     duration = float(parameters["duration_seconds"])
     ceiling = float(parameters["max_error_rate_percent"]) / 100.0
-    hot = _summarize_series(_measured(samples, HOT), duration, ceiling)
-    spread = _summarize_series(_measured(samples, SPREAD), duration, ceiling)
-    return {
+    series_names = tuple(parameters.get("series") or (HOT, SPREAD))
+    if not series_names:
+        raise ParameterError("a scenario must declare at least one series")
+    report: dict[str, Any] = {
         "launcher": launcher,
+        "scenario": parameters.get("scenario") or DEFAULT,
         "revision": revision,
         "dirty": bool(dirty),
         "percentile_method": PERCENTILE_METHOD,
         "parameters": dict(parameters),
-        "hot": hot,
-        "spread": spread,
-        "ok": bool(hot["ok"] and spread["ok"]),
     }
+    ok = True
+    for name in series_names:
+        series = _summarize_series(_measured(samples, name), duration, ceiling)
+        report[name] = series
+        ok = ok and bool(series["ok"])
+    report["ok"] = ok
+    return report
 
 
 def redact(value: Any) -> Any:

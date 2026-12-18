@@ -48,7 +48,7 @@ class FakeApi:
     """In-memory public API. Records calls; never opens a socket."""
 
     def __init__(self, clock: FakeClock, *, actors_not_ready=0, fail_register=False, measured_error=None,
-                 timeout_path=None, expire_once=False, post_revision=None):
+                 timeout_path=None, expire_once=False, expire_attestation_once=False, post_revision=None):
         self.clock = clock
         self.calls = []
         self.actors_not_ready = actors_not_ready
@@ -56,6 +56,7 @@ class FakeApi:
         self.measured_error = measured_error
         self.timeout_path = timeout_path
         self.expire_once = expire_once
+        self.expire_attestation_once = expire_attestation_once
         self.post_revision = post_revision
         self.users = []
         self.groups = {}
@@ -129,6 +130,9 @@ class FakeApi:
         if self.expire_once and resource == "history" and method == "GET":
             self.expire_once = False
             return self._ok(401, {"code": "authentication_required"})
+        if self.expire_attestation_once and resource == "history" and method == "GET":
+            self.expire_attestation_once = False
+            return self._ok(401, {"code": "invalid_attestation"})
         if self.measured_error and resource == self.measured_error:
             return self._ok(500, {"code": "unavailable"})
         if method == "POST" and resource in ("expenses", "settlements"):
@@ -158,8 +162,9 @@ class FakeApi:
         return workload.HttpResponse(status, body, 0.01)
 
 
-def parameters(**overrides):
+def parameters(scenario="hot-spread", **overrides):
     values = summary.parse_parameters({
+        "SHAREWISE_BENCH_SCENARIO": scenario,
         "SHAREWISE_BENCH_GROUPS": "2",
         "SHAREWISE_BENCH_USERS": "2",
         "SHAREWISE_BENCH_SETUP_EXPENSES": "1",
@@ -211,6 +216,7 @@ class WorkloadDriverTests(unittest.TestCase):
         report = execute(api, clock)
         self.assertTrue(report["ok"])
         self.assertEqual(report["launcher"], "compose")
+        self.assertEqual(report["scenario"], "hot-spread")
         self.assertGreater(report["hot"]["successes"], 0)
         self.assertGreater(report["spread"]["successes"], 0)
         actor_calls = [call for call in api.calls if call[1].endswith("/actors")]
@@ -219,6 +225,9 @@ class WorkloadDriverTests(unittest.TestCase):
         self.assertTrue(all(call[2]["splitStrategy"] == "equal" for call in expenses))
         settlements = [call for call in api.calls if call[0] == "POST" and call[1].endswith("/settlements")]
         self.assertTrue(all(call[2]["senderId"] != call[2]["recipientId"] for call in settlements))
+        for call in settlements:
+            caller = workload._jwt_sub(call[3])
+            self.assertIn(caller, (call[2]["senderId"], call[2]["recipientId"]))
         self.assertNotIn("password-one", json.dumps(report))
 
     def test_setup_failure_is_not_a_successful_measured_series(self):
@@ -255,12 +264,31 @@ class WorkloadDriverTests(unittest.TestCase):
         self.assertTrue(report["ok"])
         self.assertEqual(api.refreshes, 1)
 
+    def test_expired_attestation_is_reissued(self):
+        clock = FakeClock()
+        api = FakeApi(clock, expire_attestation_once=True)
+        report = execute(api, clock)
+        self.assertTrue(report["ok"])
+        attestations = [call for call in api.calls if call[1].endswith("/domain-principal/attestations")]
+        self.assertGreaterEqual(len(attestations), 5)
+        self.assertEqual(api.refreshes, 0)
+
     def test_post_window_requires_a_strictly_greater_revision(self):
         clock = FakeClock()
         api = FakeApi(clock, post_revision=hex_revision(0))
         with self.assertRaises(workload.WorkloadError) as raised:
             execute(api, clock)
         self.assertIn("did not advance", str(raised.exception))
+
+    def test_independent_uses_a_single_series(self):
+        clock = FakeClock()
+        api = FakeApi(clock)
+        report = execute(api, clock, parameters("independent"))
+        self.assertTrue(report["ok"])
+        self.assertEqual(report["scenario"], "independent")
+        self.assertGreater(report["all"]["successes"], 0)
+        self.assertNotIn("hot", report)
+        self.assertNotIn("spread", report)
 
     def test_does_not_import_the_smoke(self):
         self.assertNotIn("api_http_smoke", sys.modules)

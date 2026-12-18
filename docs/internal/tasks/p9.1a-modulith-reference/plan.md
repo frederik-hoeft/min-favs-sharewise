@@ -138,15 +138,39 @@ Suggested commit: `P9.1a-D: Launch the benchmark client on the edge network`
 
 **Agent-verified D (2026-12-18):** `client.py`, `deploy/bench/Dockerfile` and `bench-compose.sh` attach a dedicated client to the project edge network. `python3 -m unittest discover -s deploy/tests -p 'test_bench_*.py' -v` passed 29 tests; `test_cleanup.py` passed. `git diff --stat` has no application, smoke, Compose-service or CI-job edits. Live T05–T07 are unclaimed. Self-review: no remaining findings. Maintainer checkbox stays unchecked.
 
+## Phase F - Named scenarios
+
+**Covers:** D7, P91A-T02 report `scenario` field, P91A-T08.
+
+**Create:** `deploy/bench/scenarios/` modules (`hot_spread`, `independent`, `multi_hot`, `read_heavy`, `write_heavy`, `large_group`, `many_small`) and `deploy/tests/test_bench_scenarios.py`.
+
+**Modify:** `workload.py`, `summary.py`, `client.py`, `Dockerfile`, `bench-compose.sh`, `launch.py` as needed for `--scenario` / `SHAREWISE_BENCH_SCENARIO`, `test_bench_workload.py`, `test_bench_compose.py`, `test_bench_summary.py`.
+
+Shared driver, transport and Compose stay in the existing modules. Each scenario file exports name, seed, assignment, iteration operations and series labels. Default `hot-spread` preserves today's mix. An unknown name fails in `launch.py` before Docker. Post-window checks one group per declared series.
+
+**Gate F:** `python3 -m unittest discover -s deploy/tests -p 'test_bench_*.py' -v` passes. Smoke and application trees are unmodified.
+
+Suggested commit: `P9.1a-F: Add named benchmark scenarios`
+
+**Agent-verified F (2026-12-18):** Named catalog under `deploy/bench/scenarios/` with shared driver, `--scenario` / `SHAREWISE_BENCH_SCENARIO`, and daemon-free T08. `python3 -m unittest discover -s deploy/tests -p 'test_bench_*.py' -v` passed 44 tests; `test_cleanup.py`, `check-script-modes.py` and `git diff --check` passed. A 180-second `hot-spread` edge run completed `ok: true` with zero measured errors (7648 hot / 22992 spread successes). Coded defaults are warmup 60s and duration 180s. Self-review findings below. Maintainer checkbox stays unchecked.
+
+Self-review:
+
+- **High — expired group attestations:** 120-second membership JWTs made a 10-minute run report ~80% HTTP errors. Disposition: reacquire on `attestation_required` / `invalid_attestation` through the public issuance endpoint; recovery is untimed. Regression: `test_expired_attestation_is_reissued` and the 180-second live run.
+- **High — settlement caller was not a party:** workers above index 1 posted settlements between users 0 and 1 and received 403. Disposition: the calling session is the sender. Regression: workload happy-path asserts the bearer is a party; 180-second live run had zero errors.
+- **High — post-window skipped 401 recovery:** a clean measured window still failed the revision check. Disposition: post-window reads go through `_authed`. Regression: 180-second live run exited 0.
+- **Medium — seed below a scenario minimum spun Compose:** `launch.py` now resolves parameters before any Docker call. Regression: `test_seed_below_scenario_minimum_makes_no_docker_call`.
+
 ## H1 - Live evidence
 
-The agent stops here. The maintainer runs these on a Docker-capable host, from the harness checkout, and records the revision, command and result in this plan. A missing run is not a pass.
+The agent stops here. The maintainer runs these on a Docker-capable host, from the harness checkout, and records the revision, command and result in this plan. A missing run is not a pass. Daemon-free T08 is the Phase F gate.
 
 **Agent live debug (2026-12-18):** Compose projects are `sharewise-local`, `sharewise-local-smoke*` and `sharewise-local-bench*`. A shortened edge run (`GROUPS=2`, `USERS=2`, `CONCURRENCY=2`, `WARMUP_SECONDS=5`, `DURATION_SECONDS=15`) completed with `ok: true`, zero errors, separate hot/spread series, and teardown of `sharewise-local-bench`. Default-duration T05 remains the maintainer row. The client copies `/out/result.json` with `docker cp` because a bind mount from the devcontainer is not a daemon-host path.
 
-- [ ] **P91A-T05.** `deploy/scripts/bench-compose.sh` with the defaults reaches a successful report. Hot and spread series are separate, setup and warmup are absent from them, and the sampled revisions are greater than the setup revisions. The project and client container are gone afterward.
+- [ ] **P91A-T05.** `deploy/scripts/bench-compose.sh` with the defaults (scenario `hot-spread`) reaches a successful report. Hot and spread series are separate, setup and warmup are absent from them, and the sampled revisions are greater than the setup revisions. The project and client container are gone afterward.
 - [ ] **P91A-T06.** A forced measured failure, or an edge stopped before setup completes, fails the run and does not present a successful series. The stack is still removed.
 - [ ] **P91A-T07.** A second checkout is passed as `--sut`. Its Compose files are the ones built. That checkout does not contain the harness. The report records its revision.
+- [ ] Remaining catalog names (`independent`, `multi-hot`, `read-heavy`, `write-heavy`, `large-group`, `many-small`) each complete at least once at a short or intermediate duration.
 - [ ] `deploy/scripts/test-compose.sh` still passes against the same revision. The benchmark did not change the smoke.
 
 ## Phase E - Steady-state documentation

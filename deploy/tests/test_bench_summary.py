@@ -37,30 +37,36 @@ def sample(window, series, latency, outcome=summary.SUCCESS):
 class ParseParametersTests(unittest.TestCase):
     def test_defaults_match_the_specification_table(self):
         parsed = summary.parse_parameters({})
+        self.assertEqual(parsed["scenario"], "hot-spread")
+        self.assertEqual(parsed["series"], ["hot", "spread"])
         self.assertEqual(parsed["groups"], 4)
         self.assertEqual(parsed["users"], 4)
         self.assertEqual(parsed["setup_expenses"], 2)
         self.assertEqual(parsed["setup_settlements"], 1)
         self.assertEqual(parsed["hot_expenses"], 8)
         self.assertEqual(parsed["hot_settlements"], 4)
+        self.assertEqual(parsed["hot_groups"], 2)
         self.assertEqual(parsed["concurrency"], 4)
-        self.assertEqual(parsed["warmup_seconds"], 15)
-        self.assertEqual(parsed["duration_seconds"], 60)
+        self.assertEqual(parsed["warmup_seconds"], 60)
+        self.assertEqual(parsed["duration_seconds"], 180)
         self.assertEqual(parsed["max_error_rate_percent"], 1)
 
     def test_environment_overrides_are_applied(self):
         parsed = summary.parse_parameters({
+            "SHAREWISE_BENCH_SCENARIO": "hot-spread",
             "SHAREWISE_BENCH_GROUPS": "3",
             "SHAREWISE_BENCH_USERS": "5",
             "SHAREWISE_BENCH_SETUP_EXPENSES": "0",
             "SHAREWISE_BENCH_SETUP_SETTLEMENTS": "2",
             "SHAREWISE_BENCH_HOT_EXPENSES": "9",
             "SHAREWISE_BENCH_HOT_SETTLEMENTS": "3",
+            "SHAREWISE_BENCH_HOT_GROUPS": "2",
             "SHAREWISE_BENCH_CONCURRENCY": "2",
             "SHAREWISE_BENCH_WARMUP_SECONDS": "1.5",
             "SHAREWISE_BENCH_DURATION_SECONDS": "8",
             "SHAREWISE_BENCH_MAX_ERROR_RATE": "2.5",
         })
+        self.assertEqual(parsed["scenario"], "hot-spread")
         self.assertEqual(parsed["groups"], 3)
         self.assertEqual(parsed["users"], 5)
         self.assertEqual(parsed["setup_expenses"], 0)
@@ -84,6 +90,8 @@ class ParseParametersTests(unittest.TestCase):
     def test_rejects_group_and_user_counts_below_minima(self):
         with self.assertRaises(summary.ParameterError):
             summary.parse_parameters({"SHAREWISE_BENCH_GROUPS": "1"})
+        with self.assertRaises(summary.ParameterError):
+            summary.parse_parameters({"SHAREWISE_BENCH_GROUPS": "0"})
         with self.assertRaises(summary.ParameterError):
             summary.parse_parameters({"SHAREWISE_BENCH_USERS": "1"})
         parsed = summary.parse_parameters({
@@ -117,6 +125,7 @@ class SummarizeTests(unittest.TestCase):
         ]
         report = self.report(samples, duration_seconds=10, max_error_rate_percent=50)
         self.assertEqual(report["launcher"], "compose")
+        self.assertEqual(report["scenario"], "hot-spread")
         self.assertEqual(report["revision"], "abc1234")
         self.assertFalse(report["dirty"])
         self.assertEqual(report["percentile_method"], "nearest-rank")
@@ -151,6 +160,19 @@ class SummarizeTests(unittest.TestCase):
         self.assertIsNone(report["spread"]["latency"])
         self.assertEqual(report["spread"]["throughput"], 0.0)
         self.assertFalse(report["ok"])
+
+    def test_undeclared_series_do_not_fail_the_run(self):
+        samples = [
+            sample(summary.SETUP, summary.HOT, 0.5),
+            sample(summary.MEASURED, summary.ALL, 0.1),
+            sample(summary.MEASURED, summary.HOT, 0.2),
+        ]
+        report = self.report(samples, series=("all",), scenario="independent")
+        self.assertTrue(report["ok"])
+        self.assertEqual(report["scenario"], "independent")
+        self.assertEqual(report["all"]["successes"], 1)
+        self.assertNotIn("hot", report)
+        self.assertNotIn("spread", report)
 
     def test_error_ceiling_fails_the_run_using_only_measured_errors(self):
         samples = [
@@ -202,6 +224,7 @@ class RedactionTests(unittest.TestCase):
         text = summary.report_json(report)
         parsed = json.loads(text)
         self.assertEqual(parsed["launcher"], "compose")
+        self.assertEqual(parsed["scenario"], "hot-spread")
         self.assertEqual(parsed["revision"], "def5678")
         self.assertTrue(parsed["dirty"])
         self.assertIn("parameters", parsed)

@@ -4,22 +4,29 @@
 set -euo pipefail
 usage() {
     cat <<'USAGE'
-Usage: deploy/scripts/bench-compose.sh [--sut DIR] [--keep]
+Usage: deploy/scripts/bench-compose.sh [--sut DIR] [--keep] [--scenario NAME]
 
-  --sut DIR  System-under-test checkout. Defaults to this harness repository.
-  --keep     Preserve the disposable Compose project after the client exits.
+  --sut DIR       System-under-test checkout. Defaults to this harness repository.
+  --keep          Preserve the disposable Compose project after the client exits.
+  --scenario NAME Named workload (default hot-spread). Unknown names fail before Docker.
 
 Reports are written under the harness checkout's deploy/.local/bench/.
 USAGE
 }
 keep=false
 sut=""
+scenario_arg=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --keep) keep=true; shift ;;
         --sut)
             [[ $# -ge 2 ]] || { usage >&2; exit 2; }
             sut="$2"
+            shift 2
+            ;;
+        --scenario)
+            [[ $# -ge 2 ]] || { usage >&2; exit 2; }
+            scenario_arg="$2"
             shift 2
             ;;
         -h|--help) usage; exit 0 ;;
@@ -33,14 +40,20 @@ harness_root="$(cd "$harness_deploy/.." && pwd)"
 [[ -n "$sut" ]] || sut="$harness_root"
 sut="$(cd "$sut" && pwd)"
 
-# Reject a bad project name before any container CLI invocation.
-plan="$(python3 "$harness_deploy/bench/launch.py" --harness "$harness_root" --sut "$sut")" || exit $?
+# Reject a bad project name or unknown scenario before any container CLI invocation.
+launch_cmd=(python3 "$harness_deploy/bench/launch.py" --harness "$harness_root" --sut "$sut")
+if [[ -n "$scenario_arg" ]]; then
+    launch_cmd+=(--scenario "$scenario_arg")
+fi
+plan="$("${launch_cmd[@]}")" || exit $?
 read_plan() {
     python3 -c 'import json,sys; print(json.load(sys.stdin)['"$1"'])'
 }
 project="$(printf '%s\n' "$plan" | read_plan '"project"')"
 compose_dir="$(printf '%s\n' "$plan" | read_plan '"compose_dir"')"
 report_dir="$(printf '%s\n' "$plan" | read_plan '"report_dir"')"
+scenario="$(printf '%s\n' "$plan" | read_plan '"scenario"')"
+export SHAREWISE_BENCH_SCENARIO="$scenario"
 
 cli="${CONTAINER_CLI:-docker}"
 export COMPOSE_FILE="$compose_dir/compose.yaml"

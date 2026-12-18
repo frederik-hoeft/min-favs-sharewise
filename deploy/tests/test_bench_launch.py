@@ -80,6 +80,7 @@ class PlanCliTests(unittest.TestCase):
                 environ={"SHAREWISE_COMPOSE_BENCH_PROJECT": "sharewise-local-bench-ci"},
             )
             self.assertEqual(document["project"], "sharewise-local-bench-ci")
+            self.assertEqual(document["scenario"], "hot-spread")
             self.assertEqual(document["compose_dir"], str(sut.resolve() / "deploy"))
             self.assertEqual(document["report_dir"], str(harness.resolve() / "deploy" / ".local" / "bench"))
             self.assertEqual(document["teardown_project"], "sharewise-local-bench-ci")
@@ -98,3 +99,33 @@ class PlanCliTests(unittest.TestCase):
             self.assertEqual(status, 2)
             self.assertEqual(stdout.getvalue(), "")
             self.assertIn("sharewise-local-smoke", stderr.getvalue())
+
+    def test_unknown_scenario_is_rejected_before_a_plan_is_printed(self):
+        import io
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as harness_name:
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with patch("sys.stdout", stdout), patch("sys.stderr", stderr):
+                status = launch.main(["--harness", harness_name, "--scenario", "not-a-scenario"])
+            self.assertEqual(status, 2)
+            self.assertEqual(stdout.getvalue(), "")
+            self.assertIn("not-a-scenario", stderr.getvalue())
+
+    def test_plan_resolves_a_catalog_scenario(self):
+        with tempfile.TemporaryDirectory() as harness_name:
+            document = launch.plan(
+                harness=Path(harness_name),
+                scenario="independent",
+                environ={},
+            )
+            self.assertEqual(document["scenario"], "independent")
+
+    def test_plan_rejects_a_seed_below_the_scenario_minimum(self):
+        with tempfile.TemporaryDirectory() as harness_name:
+            with self.assertRaises(launch.LaunchError):
+                launch.plan(
+                    harness=Path(harness_name),
+                    scenario="hot-spread",
+                    environ={"SHAREWISE_BENCH_GROUPS": "1"},
+                )

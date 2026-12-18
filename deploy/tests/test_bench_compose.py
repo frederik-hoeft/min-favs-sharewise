@@ -38,6 +38,12 @@ class BenchComposeTests(unittest.TestCase):
         (self.deploy / "bench").mkdir()
         shutil.copy2(DEPLOY / "scripts/bench-compose.sh", self.deploy / "scripts/bench-compose.sh")
         shutil.copy2(DEPLOY / "bench/launch.py", self.deploy / "bench/launch.py")
+        shutil.copy2(DEPLOY / "bench/summary.py", self.deploy / "bench/summary.py")
+        shutil.copytree(
+            DEPLOY / "bench/scenarios",
+            self.deploy / "bench/scenarios",
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
         (self.deploy / "bench/Dockerfile").write_text("FROM python:3.12.10-alpine3.21\n")
         (self.deploy / ".env").write_text(
             "COMPOSE_PROJECT_NAME=sharewise-local\n"
@@ -54,6 +60,7 @@ class BenchComposeTests(unittest.TestCase):
         }
         self.env.pop("SHAREWISE_COMPOSE_BENCH_PROJECT", None)
         self.env.pop("COMPOSE_PROJECT_NAME", None)
+        self.env.pop("SHAREWISE_BENCH_SCENARIO", None)
 
     def invoke(self, *args, extra_env=None):
         env = dict(self.env)
@@ -83,6 +90,19 @@ class BenchComposeTests(unittest.TestCase):
         self.assertNotIn(" --network data", log)
         self.assertIn("compose --project-directory", log)
         self.assertIn("-p sharewise-local-bench down --volumes --remove-orphans", log)
+        self.assertIn("-e SHAREWISE_BENCH_SCENARIO", log)
+
+    def test_unknown_scenario_makes_no_docker_call(self):
+        result = self.invoke("--scenario", "not-a-scenario")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.calls.read_text(), "")
+        self.assertIn("not-a-scenario", result.stderr)
+
+    def test_seed_below_scenario_minimum_makes_no_docker_call(self):
+        result = self.invoke(extra_env={"SHAREWISE_BENCH_GROUPS": "1"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.calls.read_text(), "")
+        self.assertIn("SHAREWISE_BENCH_GROUPS", result.stderr)
 
     def test_keep_leaves_the_project_and_still_removes_the_client(self):
         result = self.invoke("--keep")
