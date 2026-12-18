@@ -4,6 +4,7 @@ import base64
 import json
 import sys
 import threading
+import time
 import unittest
 from pathlib import Path
 import importlib.util
@@ -42,6 +43,7 @@ class FakeClock:
     def sleep(self, seconds):
         with self.lock:
             self.now += seconds
+        time.sleep(0)
 
 
 class FakeApi:

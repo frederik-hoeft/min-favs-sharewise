@@ -159,7 +159,9 @@ def _drive(parameters, scenario, transport, clock, sessions, groups, origin, sam
     started = clock.monotonic()
     measure_at = started + warmup
     ends_at = measure_at + duration
+    ready = threading.Barrier(concurrency)
     def worker_loop(worker_index: int) -> None:
+        ready.wait()  # every worker must be running before the timed window starts
         iteration = 0
         members = [item.user_id for item in sessions]
         session = sessions[worker_index % len(sessions)]
