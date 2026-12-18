@@ -17,6 +17,8 @@ E2E here denotes an application scenario with a real database and commit boundar
 
 The three active suites are independently selectable Maven test executions and separate GitLab CI gates. They share neither a database fixture nor an active transaction across CI jobs. Unit tests run in their owning Maven artifacts, including isolated client and authority composition tests; the modulith host owns the full application architecture verification and database-backed Integration and E2E executions. The test-only `test-support` library shares fixture mechanisms, not production beans or a second DI container.
 
+PostgreSQL `*IT` and `*E2E` classes live in `hosts/modulith` because only that artifact binds Failsafe. Library modules run Unit tests that do not require the combined production composition.
+
 ## Fixture and transaction ownership
 
 The fixture model separates **database and application-context lifetime** from **operation and physical-transaction lifetime**. A test database is disposable infrastructure with an exclusive owner; Spring's application context supplies production wiring, while the production operation-scope mechanism controls scoped service instances.

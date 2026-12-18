@@ -30,6 +30,7 @@ import org.springframework.jdbc.datasource.AbstractDataSource;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import tools.jackson.databind.json.JsonMapper;
@@ -74,10 +75,17 @@ public class RestrictedCompositionFixture {
     @Bean DSLContext dslContext() { return DSL.using(SQLDialect.POSTGRES); }
 
     /**
-     * Configures a temporary locally generated key. Only an authority receives its private key.
-     * The same property names are used by the production configuration.
+     * Public-key Spring properties plus the generated pair so a test can mint matching evidence.
+     * Only an authority composition receives the private key as a configuration property.
      */
+    public record TrustMaterial(List<String> properties, KeyPair pair) { }
+
     public static List<String> trust(Path directory, String prefix, String issuer, boolean signing) throws Exception {
+        return provision(directory, prefix, issuer, signing).properties();
+    }
+
+    public static TrustMaterial provision(Path directory, String prefix, String issuer, boolean signing)
+            throws Exception {
         KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
         generator.initialize(new ECGenParameterSpec("secp256r1"));
         KeyPair pair = generator.generateKeyPair();
@@ -92,14 +100,21 @@ public class RestrictedCompositionFixture {
             values.add(prefix + ".active-key-id=test");
             values.add(prefix + ".keys[0].private-key-file=" + privateFile);
         }
-        return List.copyOf(values);
+        return new TrustMaterial(List.copyOf(values), pair);
     }
 
     public static Set<String> routes(ApplicationContext context) {
         Set<String> routes = new TreeSet<>();
-        context.getBean(RequestMappingHandlerMapping.class).getHandlerMethods().forEach((mapping, handler) ->
-            mapping.getMethodsCondition().getMethods().forEach(method ->
-                mapping.getPatternValues().forEach(path -> routes.add(method + " " + path))));
+        context.getBean(RequestMappingHandlerMapping.class).getHandlerMethods().forEach((mapping, handler) -> {
+            Set<RequestMethod> methods = mapping.getMethodsCondition().getMethods();
+            mapping.getPatternValues().forEach(path -> {
+                if (methods.isEmpty()) {
+                    routes.add("* " + path);
+                } else {
+                    methods.forEach(method -> routes.add(method + " " + path));
+                }
+            });
+        });
         return Set.copyOf(routes);
     }
 

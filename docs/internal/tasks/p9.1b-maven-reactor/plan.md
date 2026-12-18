@@ -1,6 +1,6 @@
 # P9.1b - Implementation plan
 
-**Status:** Phases A-F complete locally; aggregate human acceptance (H2) pending. Follows the [AI development workflow](../../../development/ai-development-workflow.md) and its autonomous extension.
+**Status:** Phases A–G complete; H2 accepted. H3 independent review follow-up in progress. Follows the [AI development workflow](../../../development/ai-development-workflow.md) and its autonomous extension.
 
 ## Baseline and authorization
 

@@ -41,10 +41,10 @@ After implementation and after review fixes, run the **smallest test set that ca
 
 Passing Unit never establishes PostgreSQL correctness. Persistence, locking, constraints and commit behavior require Integration and/or E2E against PostgreSQL.
 
-From `src/backend/sharewise`:
+From `src/backend/sharewise`, select tests by owning artifact. A reactor-root `-Dtest=` selector is passed to every module and fails in modules that do not contain the class. Use the [backend test guide](../../../docs/development/tests.md) for `-pl` selection and the guarded single-class Unit command. Database suites stay at the host:
 
 ```bash
-./mvnw -B -ntp -Punit-tests -Dtest=FooTests,BarTests test
+./mvnw -B -ntp -pl shared -Punit-tests -Dtest=ServiceScopeTests clean test
 ./mvnw -B -ntp -Pintegration-tests -Dit.test=FooIT,BarIT verify
 ./mvnw -B -ntp -Pe2e-tests -Dit.test=FooE2E,BarE2E verify
 ```

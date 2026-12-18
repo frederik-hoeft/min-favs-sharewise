@@ -32,7 +32,7 @@ Select a library and its reactor dependencies with `-pl <directory> -am`; use Su
 ./mvnw -B -ntp -Pe2e-tests -Dit.test=PostgresDatabaseLifecycleE2E verify
 ```
 
-Maven Surefire selects the Unit `*Test`/`*Tests` classes; Failsafe selects `*IT` or `*E2E` under the corresponding PostgreSQL profile. Each database-backed profile skips Unit execution; the Unit profile skips the database-backed suites. Plain `./mvnw clean verify` runs all three when PostgreSQL is available. The parent POM defines the suite profiles and Unit conventions; only `hosts/modulith` binds Failsafe. Every production library and the host must execute nonempty Unit suites; the fixture-only `test-support` artifact is exempt. Missing specified tests fail by default.
+Maven Surefire selects the Unit `*Test`/`*Tests` classes; Failsafe selects `*IT` or `*E2E` under the corresponding PostgreSQL profile. Each database-backed profile skips Unit execution; the Unit profile skips the database-backed suites. Plain `./mvnw clean verify` runs all three when PostgreSQL is available. The parent POM defines the suite profiles and Unit conventions; only `hosts/modulith` binds Failsafe. PostgreSQL `*IT` and `*E2E` classes therefore live in the modulith host; a library module's Unit suite does not execute them. Every production library and the host must execute nonempty Unit suites; the fixture-only `test-support` artifact is exempt. Missing specified tests fail by default.
 
 A focused Unit class in a consuming module does not exist in every dependency module selected by `-am`. Relax the missing-class and empty-Unit checks only for that invocation, and require a fresh report from the intended owner so a typo cannot succeed:
 

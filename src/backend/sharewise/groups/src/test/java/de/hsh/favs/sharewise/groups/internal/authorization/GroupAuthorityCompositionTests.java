@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import de.hsh.favs.sharewise.groups.GroupAuthorizationPort;
 import de.hsh.favs.sharewise.groups.composition.GroupAuthorityConfiguration;
+import de.hsh.favs.sharewise.groups.internal.application.group.GroupCreationService;
 import de.hsh.favs.sharewise.identity.IdentityPort;
 import de.hsh.favs.sharewise.identity.IdentityVerificationFailure;
 import de.hsh.favs.sharewise.identity.composition.IamClientConfiguration;
@@ -67,6 +68,8 @@ class GroupAuthorityCompositionTests {
                 assertEquals(List.of("unavailableIamAuthority"), List.of(context.getBeanNamesForType(IdentityPort.class)));
                 assertEquals(Result.err(IdentityVerificationFailure.UNAVAILABLE),
                     dispatcher.dispatch(IdentityPort.class, IdentityPort::verifyCurrent));
+                assertEquals("GroupCreationService", dispatcher.dispatch(GroupCreationService.class,
+                    service -> service.getClass().getSimpleName()));
             });
     }
 

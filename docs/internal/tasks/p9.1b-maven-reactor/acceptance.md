@@ -86,7 +86,7 @@ PGPASSWORD="$POSTGRES_PASSWORD" psql -X -v ON_ERROR_STOP=1 \
 
 The check must return zero and leave the backend tree unchanged. The generator writes identity, groups and finance to their respective iam, groups and finance module source trees, preserving their private generated packages. The freshness gate removes tracked generated files before invocation and detects missing, changed, added and relocated output, including in additional module source roots. The prepare step refuses a dirty backend checkout. Do not hand-edit generated files to make the check pass.
 
-Exercise the upgrade path against a disposable copy of the previous schema and pending event publications: no new migrations, checksums, type identities or listener IDs are expected. Verify outstanding publications are delivered and completed after restart, with no duplicate financial effects. Compare P9.1a's separate reference workload and performance evidence to the integrated tree before accepting runtime equivalence; that evidence was not supplied to this workspace.
+P91B-T07 requires unchanged migration checksums, public event FQCNs and listener IDs, plus same-version publication recovery on a fresh PostgreSQL 18 database. It does not require booting this binary against pending `messaging.event_publication` rows written by the pre-reactor JAR. Verify outstanding publications written by this revision are delivered after restart, with no duplicate financial effects. Compare P9.1a's separate reference workload and performance evidence to the integrated tree before accepting runtime equivalence; that evidence was not supplied to this workspace.
 
 ## Refresh the Maven-only offline handoff
 

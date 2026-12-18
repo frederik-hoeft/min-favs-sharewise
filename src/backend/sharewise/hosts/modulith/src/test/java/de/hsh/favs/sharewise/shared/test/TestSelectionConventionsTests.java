@@ -37,6 +37,11 @@ class TestSelectionConventionsTests {
                 continue;
             }
             Tag tag = testClass.tryGetAnnotationOfType(Tag.class).orElse(null);
+            if (name.endsWith("IT") || name.endsWith("E2E")) {
+                String source = testClass.getSource().map(origin -> origin.getUri().toString()).orElse("");
+                assertTrue(source.contains("/hosts/modulith/target/test-classes/"),
+                    "PostgreSQL Integration and E2E tests must live in hosts/modulith: " + testClass.getName());
+            }
             if (name.endsWith("IT")) {
                 assertNotNull(tag, "Integration test requires explicit @Tag: " + name);
                 assertEquals("integration", tag.value(), name);

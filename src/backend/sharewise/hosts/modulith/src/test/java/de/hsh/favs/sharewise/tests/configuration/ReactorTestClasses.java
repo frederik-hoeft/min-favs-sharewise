@@ -33,7 +33,9 @@ public final class ReactorTestClasses {
             "Maven reactor directory required"));
         List<Location> locations = new ArrayList<>();
         try (Stream<Path> modules = Files.walk(root, 3)) {
+            // The aggregator POM is not a test artifact.
             modules.filter(Files::isDirectory)
+                .filter(directory -> !root.equals(directory))
                 .filter(directory -> Files.isRegularFile(directory.resolve("pom.xml")))
                 .map(directory -> directory.resolve("target/test-classes"))
                 .filter(Files::isDirectory)

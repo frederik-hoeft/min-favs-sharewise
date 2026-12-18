@@ -5,39 +5,65 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
+import de.hsh.favs.sharewise.finance.internal.lifecycle.LifecycleCommand;
+import de.hsh.favs.sharewise.finance.internal.lifecycle.LifecycleFailure;
+import de.hsh.favs.sharewise.finance.internal.lifecycle.LifecycleService;
 import de.hsh.favs.sharewise.groups.GroupAuthorizationPort;
 import de.hsh.favs.sharewise.groups.GroupAuthorizationVerificationFailure;
 import de.hsh.favs.sharewise.groups.composition.GroupClientConfiguration;
 import de.hsh.favs.sharewise.identity.IdentityPort;
 import de.hsh.favs.sharewise.identity.composition.IamClientConfiguration;
 import de.hsh.favs.sharewise.shared.composition.SharedInfrastructureConfiguration;
+import de.hsh.favs.sharewise.shared.infra.claims.SupplementaryCredentialInputs;
 import de.hsh.favs.sharewise.shared.infra.di.OperationDispatcher;
+import de.hsh.favs.sharewise.shared.infra.security.Es256JwtSignatureService;
+import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
+import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
+import de.hsh.favs.sharewise.shared.infra.security.JwtEcKey;
+import de.hsh.favs.sharewise.shared.infra.security.JwtIssueRequest;
 import de.hsh.favs.sharewise.shared.infra.security.SupplementaryCredentialVerifier;
+import de.hsh.favs.sharewise.shared.infra.security.VerifiedJwtCredentialCandidate;
 import de.hsh.favs.sharewise.shared.result.Result;
 import de.hsh.favs.sharewise.testsupport.configuration.RestrictedCompositionFixture;
+import de.hsh.favs.sharewise.testsupport.configuration.RestrictedCompositionFixture.TrustMaterial;
 import java.nio.file.Path;
+import java.security.KeyPair;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
+import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Scope;
 import org.springframework.security.web.csrf.CsrfTokenRepository;
 
 class FinanceCompositionTests {
+    private static final String IAM = "https://iam.example.test";
+    private static final String GROUPS = "https://groups.example.test";
+    private static final UUID USER = UUID.fromString("40000000-4000-7000-8000-000000000001");
+    private static final UUID SESSION = UUID.fromString("40000000-4000-7000-8000-000000000002");
+    private static final UUID GROUP = UUID.fromString("40000000-4000-7000-8000-000000000003");
+
     @TempDir Path directory;
 
     @Test
     void financeHostUsesBothClientsAndOnlyExplicitGroupAuthoritySubstitute() throws Exception {
-        List<String> properties = new ArrayList<>(RestrictedCompositionFixture.trust(directory,
-            "sharewise.iam.auth", "https://iam.example.test", false));
-        properties.addAll(RestrictedCompositionFixture.trust(directory, "sharewise.groups.attestation",
-            "https://groups.example.test", false));
-        properties.add("sharewise.groups.attestation.trusted-primary-issuer=https://iam.example.test");
+        TrustMaterial iam = RestrictedCompositionFixture.provision(directory, "sharewise.iam.auth", IAM, false);
+        TrustMaterial groups = RestrictedCompositionFixture.provision(directory,
+            "sharewise.groups.attestation", GROUPS, false);
+        List<String> properties = new ArrayList<>(iam.properties());
+        properties.addAll(groups.properties());
+        properties.add("sharewise.groups.attestation.trusted-primary-issuer=" + IAM);
         new WebApplicationContextRunner().withInitializer(RestrictedCompositionFixture::excludeTestComponents)
             .withUserConfiguration(SharedInfrastructureConfiguration.class,
                 IamClientConfiguration.class, GroupClientConfiguration.class, FinanceConfiguration.class,
@@ -69,7 +95,32 @@ class FinanceCompositionTests {
                 assertEquals(Result.err(GroupAuthorizationVerificationFailure.UNAVAILABLE),
                     context.getBean(OperationDispatcher.class).dispatch(GroupAuthorizationPort.class,
                         port -> port.verifyCurrent(UUID.randomUUID())));
+                assertEquals(Result.err(new LifecycleFailure.AuthorityUnavailable()),
+                    archive(context, iam.pair(), groups.pair()));
             });
+    }
+
+    private static Result<?, LifecycleFailure> archive(ApplicationContext context, KeyPair iam, KeyPair groups) {
+        Instant now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+        JwtCredentialCodec primaryCodec = context.getBean("iamPrimaryJwtCredentialCodec", JwtCredentialCodec.class);
+        SupplementaryCredentialVerifier verifier = context.getBean(SupplementaryCredentialVerifier.class);
+        VerifiedJwtCredentialCandidate primary = primaryCodec.verify(signer(primaryCodec.profile(), iam)
+            .sign(new JwtIssueRequest(USER, SESSION.toString(), UUID.randomUUID().toString(),
+                now, now, now.plusSeconds(60), Optional.empty(), Map.of())));
+        VerifiedJwtCredentialCandidate admin = verifier.verify(signer(verifier.profile(), groups).sign(
+            new JwtIssueRequest(USER, SESSION.toString(), UUID.randomUUID().toString(),
+                now, now, now.plusSeconds(120), Optional.of(IAM),
+                Map.of("group_id", GROUP.toString(), "role", "ADMIN"))));
+        return context.getBean(OperationDispatcher.class).dispatch(inputs -> {
+            inputs.add(VerifiedJwtCredentialCandidate.class, primary);
+            inputs.add(SupplementaryCredentialInputs.class, new SupplementaryCredentialInputs(List.of(admin)));
+        }, LifecycleService.class, service -> service.transition(
+            new LifecycleCommand(GROUP, "archived", Result.ok(new FinancialRevision(1)))));
+    }
+
+    private static JwtCredentialCodec signer(JwtCredentialProfile profile, KeyPair pair) {
+        return new JwtCredentialCodec(profile, new Es256JwtSignatureService(
+            List.of(JwtEcKey.signing("test", pair)), Optional.of("test")), Clock.systemUTC());
     }
 
     @TestConfiguration(proxyBeanMethods = false)
