@@ -10,9 +10,11 @@ Usage: deploy/scripts/cleanup.sh <tls|test|tests|local> [test-project] [--yes]
 
   tls            Stop the local stack and remove only its imported TLS volume
                  and generated local certificate files. Preserve DB + passwords.
-  test [name]    Destroy one disposable acceptance project and its volumes.
-                 Default: sharewise-p26ab-smoke.
-  tests          Destroy ALL discovered sharewise-p26ab-smoke* projects/volumes.
+  test [name]    Destroy one disposable acceptance or benchmark project and its volumes.
+                 Default: sharewise-p26ab-smoke. Allowed prefixes: sharewise-p26ab-smoke,
+                 sharewise-p26ab-bench.
+  tests          Destroy ALL discovered sharewise-p26ab-smoke* and sharewise-p26ab-bench*
+                 projects/volumes.
   local          Destroy the local stack, all its volumes, and deploy/.env +
                  deploy/.local. Deletes local PostgreSQL data and credentials!
 
@@ -72,7 +74,8 @@ confirm() {
 }
 
 is_test_project() {
-    [[ "$1" =~ ^sharewise-p26ab-smoke[a-z0-9_-]*$ && "$1" != "$local_project" ]]
+    [[ "$1" != "$local_project" ]] || return 1
+    [[ "$1" =~ ^sharewise-p26ab-smoke[a-z0-9_-]*$ || "$1" =~ ^sharewise-p26ab-bench[a-z0-9_-]*$ ]]
 }
 
 cleanup_test() {

@@ -74,6 +74,8 @@ In `cleanup.sh`, extend `is_test_project` with a second alternative for the benc
 
 Suggested commit: `P9.1a-B: Restrict benchmark project teardown`
 
+**Agent-verified B (2026-12-18):** `launch.py` owns project, path, edge-network and teardown decisions. `cleanup.sh` admits the bench prefix beside the smoke prefix and still rejects `sharewise-p26ab-other` and the local project. `python3 -m unittest discover -s deploy/tests -p 'test_bench_*.py' -v` and `test_cleanup.py` passed. `git diff --check` passed. Self-review: no remaining findings. Maintainer checkbox stays unchecked.
+
 ## Phase C - Workload driver
 
 **Covers:** D3 session boundary, D5 setup and measured mix, the post-window revision check. P91A-T02's window rule is exercised again through this driver.

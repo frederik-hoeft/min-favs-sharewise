@@ -94,10 +94,21 @@ class CleanupTests(unittest.TestCase):
         self.assertFalse(self.local.exists())
 
     def test_test_cleanup_rejects_normal_and_unrelated_project_names(self):
-        for name in ("sharewise-p26ab-local", "some-other-app", "sharewise-p26ab-smoke;rm -rf /"):
+        for name in (
+            "sharewise-p26ab-local",
+            "some-other-app",
+            "sharewise-p26ab-other",
+            "sharewise-p26ab-smoke;rm -rf /",
+        ):
             with self.subTest(name=name):
                 self.assertNotEqual(self.invoke("test", name, "--yes").returncode, 0)
         self.assertEqual(self.calls.read_text(), "")
+
+    def test_test_cleanup_accepts_the_benchmark_prefix(self):
+        result = self.invoke("test", "sharewise-p26ab-bench", "--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("compose -p sharewise-p26ab-bench down --volumes --remove-orphans", self.calls.read_text())
+        self.assertNotIn("compose -p sharewise-p26ab-local", self.calls.read_text())
 
     def test_test_cleanup_deletes_only_explicit_disposable_project(self):
         result = self.invoke("test", "sharewise-p26ab-smoke2", "--yes")
