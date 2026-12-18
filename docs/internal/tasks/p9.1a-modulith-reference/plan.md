@@ -1,0 +1,154 @@
+# P9.1a - Implementation plan
+
+**Status:** Proposed for review. Follows the approved [specification](specification.md) and the [AI development workflow](../../../development/ai-development-workflow.md). Human review gates are mandatory. This plan does not authorize autonomous execution.
+
+The implementing agent works on the GitLab task branch that mirrors to GitHub. Do not use the patch-exchange workflow, do not merge to `main`, and do not open a pull request unless the maintainer asks. One phase is one commit. Leave every checkbox unchecked; the maintainer checks it after accepting that phase.
+
+## How to execute a phase
+
+Before editing, read [AGENTS.md](../../../../AGENTS.md), the [engineering-quality skill](../../../../.agents/skills/engineering-quality/SKILL.md), and the specification sections named by the phase. Read the [documentation skill](../../../../.agents/skills/documentation/SKILL.md) before Phase E. Read the files the phase names. Do not start the next phase because its shape is predictable.
+
+Stay inside the phase's file list. The benchmark must not change application behavior, the production Compose services, the smoke, or CI's job graph. In particular, do not modify:
+
+- `deploy/scripts/api-http-smoke.py` and `deploy/scripts/test-compose.sh`
+- `deploy/compose.yaml` and every production Dockerfile
+- `.gitlab-ci.yml`, the image release scripts, and backend or frontend source
+
+Do not insert into `groups.users` or any other table. Registration publishes the user, and group creation and invitation redemption already reconcile a missing caller. A `503 group_identity_unavailable` fails setup. It is not a signal to seed SQL. Copy the smoke's public session and Finance request shapes, not its database fixture.
+
+Daemon-free tests are the agent's gate. Live Compose runs are the maintainer's gate. Never report T05–T07 as passed from a fake transport or from a run that did not happen.
+
+From the repository root, the usual checks are:
+
+```bash
+python3 -m unittest discover -s deploy/tests -p 'test_bench_*.py' -v
+python3 -m unittest discover -s deploy/tests -p 'test_cleanup.py' -v
+python3 scripts/ci/check-script-modes.py
+git diff --check
+```
+
+When Python, Bash, Git, Nginx, OpenSSL and `envsubst` are available, also run `python3 -m unittest discover -s deploy/tests -p 'test_*.py' -v`. If a prerequisite is missing, record which command did not run. Do not weaken a test to avoid it. A new shell script needs a shebang and Git mode `100755` (`git update-index --chmod=+x`).
+
+Load new Python modules from their file path with `importlib`, as `deploy/tests/test_api_http_smoke.py` does. Add no dependency to `requirements` or the frontend.
+
+## H0 - Plan approval
+
+- [ ] Maintainer approves this plan against the specification. Implementation stays stopped until that approval is recorded here.
+
+## Phase A - Measurement summary
+
+**Covers:** D2, D5 defaults, D6 report fields, the validity rules in the specification's failure section, P91A-T02.
+
+**Create:** `deploy/bench/summary.py`, `deploy/tests/test_bench_summary.py`.
+
+**Do not create** the HTTP client, Docker image, or launcher in this phase.
+
+The module is pure. It parses the specification's environment overrides, rejects a non-positive duration, warmup or concurrency, and rejects group or user counts below the stated minima. Defaults match the specification table. It classifies samples as setup, warmup or measured. Throughput, latency and error rate use only measured samples. Compute p50, p95 and p99 by nearest rank on the ascending measured latencies, and name that method in the report. An empty measured series is a failed run, not a zero latency. Successful requests divided by the measured duration are the throughput. HTTP errors and timeouts are errors and are not successes. Hot-group and spread samples stay in separate series.
+
+The report object contains `launcher`, the system-under-test revision, the dirty flag, the resolved parameters, and those two series. `redact` removes passwords, cookies, access tokens, attestation JWTs and invitation tokens from the serialized JSON. The test plants each of those strings and asserts that the serialized report does not contain them.
+
+**Gate A:** The new unit module passes. No other tree is modified. Stop for review.
+
+Suggested commit: `P9.1a-A: Add benchmark summary accounting`
+
+## Phase B - Launch decisions and cleanup allowlist
+
+**Covers:** D4, D6 teardown, P91A-T01 and P91A-T04.
+
+**Create:** `deploy/bench/launch.py`, `deploy/tests/test_bench_launch.py`.
+
+**Modify:** `deploy/scripts/cleanup.sh`, `deploy/tests/test_cleanup.py`.
+
+`launch.py` owns the decisions. The later shell must call it rather than reimplement them.
+
+- The default project is `sharewise-p26ab-bench`. `SHAREWISE_COMPOSE_BENCH_PROJECT` may select another name only when it matches `^sharewise-p26ab-bench[a-z0-9_-]*$`. Reject the smoke prefix, `sharewise-p26ab-local`, and any other name before a destructive command is possible.
+- The system-under-test directory defaults to the repository that contains the harness. Compose files come from `<sut>/deploy`. The report directory is `<harness>/deploy/.local/bench`, even when the system under test is a different checkout.
+- The client network is the Compose network labeled `com.docker.compose.network=edge` for the project the launcher started. The planned container is not the backend, frontend or database container, and it is not attached to the `data` network.
+- Teardown names only that allowlisted project. It does not invoke the system-under-test's `cleanup.sh`.
+
+In `cleanup.sh`, extend `is_test_project` with a second alternative for the bench prefix. Do not replace the smoke pattern and do not widen it to every `sharewise-p26ab-` name. Keep the rejection of the local project name. Update the `tests` usage line so it names both prefixes. Existing cleanup tests must stay valid. Add tests that `cleanup.sh test sharewise-p26ab-bench --yes` is accepted, that `sharewise-p26ab-other` is rejected, and that a rejected name records no Docker call.
+
+**Gate B:** `test_bench_launch.py` and `test_cleanup.py` pass, and `git diff --check` is clean. Stop for review.
+
+Suggested commit: `P9.1a-B: Restrict benchmark project teardown`
+
+## Phase C - Workload driver
+
+**Covers:** D3 session boundary, D5 setup and measured mix, the post-window revision check. P91A-T02's window rule is exercised again through this driver.
+
+**Create:** `deploy/bench/workload.py`, `deploy/tests/test_bench_workload.py`.
+
+The driver accepts an injected transport. Unit tests use a scripted fake. They do not open sockets, start Docker, or import `api-http-smoke.py`.
+
+Setup, all untimed:
+
+1. Register the configured users through the public IAM session flow and retain access tokens. Do not put registration inside the measured window.
+2. Create the configured groups, invite and redeem so every user is a member, and attest group membership.
+3. Poll `GET /api/finance/v1/groups/{groupId}/actors` until every expected member is `active` or the setup timeout elapses. `409 finance_group_not_ready` is a retry, not a measured error.
+4. Create the configured setup expenses and settlements. Read the top-level `revision` on the balance or journal body and store it per group.
+
+Measured window, after discarded warmup:
+
+- Each iteration creates an expense, creates a settlement, reads current balances, and reads the group journal.
+- Expense bodies use `splitStrategy: "equal"` and the admitted `participantIds`, in the shape already sent by the smoke.
+- Settlement bodies use `senderId`, `recipientId` and a positive `amountMinor` for two distinct admitted members, matching `SettlementRequests.Create`.
+- One worker stays on the hot group when concurrency is at least two. The others round-robin the remaining groups. A single worker alternates and the report still separates the series.
+- Finance calls send the group attestation. Refresh an access token only when the existing session contract requires it.
+
+After the window, one untimed read of balances and one of the group journal, for the hot group and one independent group, must return HTTP 200. Each top-level `revision` must match `[0-7][0-9a-f]{15}` and parse as a hexadecimal integer strictly greater than that group's setup revision. Any other outcome fails the run. The check does not recompute balances.
+
+A transport failure during setup fails the run before a measured series can be reported as successful. Measured HTTP errors and timeouts feed the Phase A error rate. Above the ceiling, the run fails.
+
+**Gate C:** The workload tests pass without a daemon, and the smoke file is unmodified (`git diff -- deploy/scripts/api-http-smoke.py` is empty). Stop for review.
+
+Suggested commit: `P9.1a-C: Drive the benchmark through a fake transport`
+
+## Phase D - Launcher and client container
+
+**Covers:** D3, D4 and D6 wiring, P91A-T03. The live rows remain unclaimed.
+
+**Create:** `deploy/bench/client.py`, `deploy/bench/Dockerfile`, `deploy/scripts/bench-compose.sh`, `deploy/tests/test_bench_compose.py`.
+
+**Do not modify** `test-compose.sh` or add a Compose service.
+
+`client.py` is the container entrypoint. It adapts curl to the Phase C transport, using the smoke's rule that secrets travel on stdin and are not process arguments. It runs inside the client container. It does not use `docker compose exec`.
+
+The image is local to this benchmark. Base it on a pinned Python tag, not `latest`, and include `curl`. Do not add the image to the release descriptor or to a GitLab publish job. The image's only job is to run `client.py` with the bench modules on `PYTHONPATH`.
+
+`bench-compose.sh` is a thin wrapper:
+
+- Call `launch.py` for the project, the system-under-test `deploy/` directory, the report path and the rejection of a bad project name. On rejection, exit before invoking the container CLI.
+- Use `COMPOSE_FILE=compose.yaml` so the disposable stack ignores a local PostgreSQL port override. Refuse an existing `${project}_postgres_data` volume, as `test-compose.sh` does.
+- Build and start with the system-under-test directory as the Compose project directory. Wait until the edge health response is UP. Startup time is not a sample.
+- Discover the edge network by the Compose project and `com.docker.compose.network=edge` labels. Run a new container on that network only. Preserve the stack's public hostname for SNI and Host, connecting to the frontend service on port 443.
+- Write the report under the harness checkout's `deploy/.local/bench/`. Remove the client container and, unless `--keep` was passed, the project and its volumes on every exit, including setup failure. Removal uses the current harness's allowlisted project, not the system-under-test's cleanup script.
+- Accept `--sut DIR` and `--keep`. Default `--sut` to the harness repository.
+
+`test_bench_compose.py` uses a fake container CLI, in the style of `test_cleanup.py`. Assert that a rejected project performs no Docker call, that the client invocation names the edge network and does not exec into `backend`, and that teardown's project is the bench project. Also assert the shell script's Git mode.
+
+**Gate D:** The daemon-free bench and cleanup tests pass, script-mode check passes, and `git diff --stat` shows no application, smoke, Compose-service or CI-job edits. Stop for review. Do not claim a live benchmark.
+
+Suggested commit: `P9.1a-D: Launch the benchmark client on the edge network`
+
+## H1 - Live evidence
+
+The agent stops here. The maintainer runs these on a Docker-capable host, from the harness checkout, and records the revision, command and result in this plan. A missing run is not a pass.
+
+- [ ] **P91A-T05.** `deploy/scripts/bench-compose.sh` with the defaults reaches a successful report. Hot and spread series are separate, setup and warmup are absent from them, and the sampled revisions are greater than the setup revisions. The project and client container are gone afterward.
+- [ ] **P91A-T06.** A forced measured failure, or an edge stopped before setup completes, fails the run and does not present a successful series. The stack is still removed.
+- [ ] **P91A-T07.** A second checkout is passed as `--sut`. Its Compose files are the ones built. That checkout does not contain the harness. The report records its revision.
+- [ ] `deploy/scripts/test-compose.sh` still passes against the same revision. The benchmark did not change the smoke.
+
+## Phase E - Steady-state documentation
+
+Start only after H1 is accepted. Read the documentation skill. Update [deploy/README.md](../../../../deploy/README.md) beside the disposable acceptance section: what `bench-compose.sh` runs, that it is outside CI, that reports stay in ignored `deploy/.local/bench/`, and how `--sut` selects another checkout. State the Docker-outside-of-Docker constraint in the same terms as the smoke: the client joins the edge network because the devcontainer does not share the daemon host's loopback. Do not restate domain journeys, invariants or the task plan. Do not edit architecture documents unless a sentence there is now false.
+
+Then set this plan's phase record and leave final acceptance unchecked until the maintainer confirms the docs.
+
+**Gate E:** `git diff --check` is clean, links resolve, and the README describes the launcher that H1 actually ran.
+
+Suggested commit: `P9.1a-E: Document the modulith benchmark`
+
+## H2 - Acceptance
+
+- [ ] Maintainer accepts the branch against the specification: daemon-free tests, H1 results, unchanged smoke, and the README. Independent review and merge to `main` are separate later decisions. The agent does not merge.
