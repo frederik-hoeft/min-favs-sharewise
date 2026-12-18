@@ -1,8 +1,8 @@
 # P9.1a - Implementation plan
 
-**Status:** Proposed for review. Follows the approved [specification](specification.md) and the [AI development workflow](../../../development/ai-development-workflow.md). Human review gates are mandatory. This plan does not authorize autonomous execution.
+**Status:** Approved. Follows the approved [specification](specification.md) and the [AI development workflow](../../../development/ai-development-workflow.md). On 2026-12-18 the maintainer authorized autonomous execution of Phases A–D with the documented self-review workflow and a local commit after each phase. H1 live evidence, Phase E documentation, and H2 acceptance remain human gates. Do not merge to `main` or open a pull request unless the maintainer asks.
 
-The implementing agent works on the GitLab task branch that mirrors to GitHub. Do not use the patch-exchange workflow, do not merge to `main`, and do not open a pull request unless the maintainer asks. One phase is one commit. Leave every checkbox unchecked; the maintainer checks it after accepting that phase.
+The implementing agent works on the GitLab task branch that mirrors to GitHub. One phase is one commit. Maintainer checkboxes stay unchecked until the maintainer accepts that gate. Agent-verified checkpoints are recorded in the phase notes.
 
 ## How to execute a phase
 
@@ -50,6 +50,8 @@ The report object contains `launcher`, the system-under-test revision, the dirty
 **Gate A:** The new unit module passes. No other tree is modified. Stop for review.
 
 Suggested commit: `P9.1a-A: Add benchmark summary accounting`
+
+**Agent-verified A (2026-12-18):** `deploy/bench/summary.py` and `deploy/tests/test_bench_summary.py` added. `python3 -m unittest discover -s deploy/tests -p 'test_bench_summary.py' -v` passed 9 tests. `git diff --check` and `python3 scripts/ci/check-script-modes.py` passed. Full `deploy/tests` is expected to fail in this host environment; it is not this phase's gate. Self-review: no remaining findings. Maintainer checkbox stays unchecked.
 
 ## Phase B - Launch decisions and cleanup allowlist
 
