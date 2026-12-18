@@ -1,6 +1,6 @@
 # P9.1a - Modulith performance reference
 
-**Status:** Proposed for review. **Scope:** [P9.1a](../backlog.md#p91---transition-foundation-and-behavioral-baseline). The implementation plan follows approval of this specification.
+**Status:** Approved. **Scope:** [P9.1a](../backlog.md#p91---transition-foundation-and-behavioral-baseline). **Plan:** [Implementation plan](plan.md).
 
 The [Phase 9 foundation](../../integration/phase-9-foundation.md#resilience-observability-and-performance) compares later Finance topologies with the post-reactor modulith. That runtime includes the [P9.1b reactor](../p9.1b-maven-reactor/specification.md). P9.1a supplies a workload that can be run again against it, and later against extracted or sharded deployments, on the machine where the comparison is made. It does not restate business journeys or invariants. Those remain in the domain and architecture docs and in the accepted task records.
 
