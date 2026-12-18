@@ -107,6 +107,8 @@ A transport failure during setup fails the run before a measured series can be r
 
 Suggested commit: `P9.1a-C: Drive the benchmark through a fake transport`
 
+**Agent-verified C (2026-12-18):** `workload.py` drives setup, discarded warmup, the finance mix and the post-window revision check through an injected transport. `python3 -m unittest discover -s deploy/tests -p 'test_bench_*.py' -v` passed 25 tests. `git diff -- deploy/scripts/api-http-smoke.py` is empty. Self-review: no remaining findings. Maintainer checkbox stays unchecked.
+
 ## Phase D - Launcher and client container
 
 **Covers:** D3, D4 and D6 wiring, P91A-T03. The live rows remain unclaimed.
