@@ -23,15 +23,27 @@ cd src/backend/sharewise
 ./mvnw -B -ntp -Pe2e-tests clean verify
 ```
 
-To run a focused class instead of a full suite, use Surefire's `-Dtest` or Failsafe's `-Dit.test` selector:
+Select a library and its reactor dependencies with `-pl <directory> -am`; use Surefire's `-Dtest` in the owning artifact and Failsafe's `-Dit.test` at the reactor root for host-owned database suites:
 
 ```bash
-./mvnw -B -ntp -Punit-tests -Dtest=ServiceScopeTests test
+./mvnw -B -ntp -pl finance -am -Punit-tests clean verify
+./mvnw -B -ntp -pl shared -Punit-tests -Dtest=ServiceScopeTests clean test
 ./mvnw -B -ntp -Pintegration-tests -Dit.test=PostgresRollbackOperationIT verify
 ./mvnw -B -ntp -Pe2e-tests -Dit.test=PostgresDatabaseLifecycleE2E verify
 ```
 
-Maven Surefire selects the Unit `*Test`/`*Tests` classes; Failsafe selects `*IT` or `*E2E` under the corresponding PostgreSQL profile. Each database-backed profile skips Unit execution; the Unit profile skips the database-backed suites. Plain `./mvnw clean verify` runs all three when PostgreSQL is available. The three selectors are implemented in the backend `pom.xml`, not separate Maven modules.
+Maven Surefire selects the Unit `*Test`/`*Tests` classes; Failsafe selects `*IT` or `*E2E` under the corresponding PostgreSQL profile. Each database-backed profile skips Unit execution; the Unit profile skips the database-backed suites. Plain `./mvnw clean verify` runs all three when PostgreSQL is available. The parent POM defines the suite profiles and Unit conventions; only `hosts/modulith` binds Failsafe. PostgreSQL `*IT` and `*E2E` classes therefore live in the modulith host; a library module's Unit suite does not execute them. Every production library and the host must execute nonempty Unit suites; the fixture-only `test-support` artifact is exempt. Missing specified tests fail by default.
+
+A focused Unit class in a consuming module does not exist in every dependency module selected by `-am`. Relax the missing-class and empty-Unit checks only for that invocation, and require a fresh report from the intended owner so a typo cannot succeed:
+
+```bash
+./mvnw -B -ntp -pl finance -am -Punit-tests \
+  -Dtest=FinanceCompositionTests -Dsurefire.failIfNoSpecifiedTests=false \
+  -DrequireUnitTests=false clean verify &&
+  test -s finance/target/surefire-reports/TEST-de.hsh.favs.sharewise.finance.composition.FinanceCompositionTests.xml
+```
+
+Keep the default strict selectors for full suites and CI. Database-backed focused tests need no such overrides because only the host executes Failsafe.
 
 ### Bounded parallel execution
 
@@ -61,11 +73,11 @@ An offline development environment can run the Unit gate with cached Maven depen
 
 Use `-Dmaven.repo.local=/path/to/cache` when the supplied offline handoff is unpacked into an isolated Maven repository. The Unit gate requires neither PostgreSQL nor a Docker daemon. A successful Unit run does **not** validate the PostgreSQL suites.
 
-Test reports are written to `target/surefire-reports/` (Unit) and `target/failsafe-reports/` (Integration/E2E). If a database-backed suite cannot connect to PostgreSQL, it fails; no H2 fallback or implicit skip exists.
+Unit reports are written to each owning artifact's `target/surefire-reports/`; Integration and E2E reports are written to `hosts/modulith/target/failsafe-reports/`. The shared fixture library carries test utilities and bootstrap resources, not production components. If a database-backed suite cannot connect to PostgreSQL, it fails; no H2 fallback or implicit skip exists.
 
 ## Shared cross-language test resources
 
-When a contract must be exercised by more than one language, keep its language-neutral test data in `src/tests/resources/<domain>/` rather than in either application module or task documentation. The [Finance split corpus](../../src/tests/resources/finance/split-vectors.json) is the common mathematical oracle for Java and TypeScript. Both harnesses read the same file directly from the repository checkout: Java resolves the path relative to Maven’s module `basedir`, and TypeScript resolves it relative to its test module URL. Update the corpus and consumers together. Do not duplicate the file into module resources or include shared test data in production builds.
+When a contract must be exercised by more than one language, keep its language-neutral test data in `src/tests/resources/<domain>/` rather than in either application module or task documentation. The [Finance split corpus](../../src/tests/resources/finance/split-vectors.json) is the common mathematical oracle for Java and TypeScript. Both harnesses read the same file directly from the repository checkout: Java resolves the path using the reactor-relative `sharewise.test.resources` property supplied by Maven, and TypeScript resolves it relative to its test module URL. Update the corpus and consumers together. Do not duplicate the file into module resources or include shared test data in production builds.
 
 ## PostgreSQL prerequisites
 

@@ -1,8 +1,22 @@
-# The Maven builder needs only pom.xml and src/.
+# The Maven builder needs only the reactor POM and module source trees.
 *
 !pom.xml
-!src/
-!src/**
+!shared/
+!shared/**
+!test-support/
+!test-support/**
+!iam-client/
+!iam-client/**
+!iam/
+!iam/**
+!groups-client/
+!groups-client/**
+!groups/
+!groups/**
+!finance/
+!finance/**
+!hosts/
+!hosts/**
 # Ensure generated outputs and local config never enter build context.
 **/target/
 **/.env*

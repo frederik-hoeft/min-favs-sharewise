@@ -2,7 +2,7 @@
 
 **Status:** Technical overview of the preliminary target architecture. The implementation status of each technology is listed below; the [development guide](../development.md) describes the current local runtime.
 
-ShareWise's frontend uses **Next.js, React and TypeScript**. The local production-style deployment serves its static export through **Nginx**, which terminates TLS and routes `/api/*` requests to the **Java/Spring Boot API**. The backend runs initially as a **modular monolith**, with independently owned modules and ports-and-adapters boundaries. **PostgreSQL** provides local transactional storage; durable asynchronous communication through **Spring Modulith** supports IAM-to-Group registration projection. Separately deployed services and a message broker are supported extraction options, not dependencies of the modulith.
+ShareWise's frontend uses **Next.js, React and TypeScript**. The local production-style deployment serves its static export through **Nginx**, which terminates TLS and routes `/api/*` requests to the **Java/Spring Boot API**. The backend runs initially as a **modular monolith**, whose Maven reactor separates client contracts, authority implementations, shared infrastructure and the executable host. The logical ports-and-adapters boundaries span those artifacts; see [physical artifacts and composition](../architecture.md#physical-artifacts-and-composition). **PostgreSQL** provides local transactional storage; durable asynchronous communication through **Spring Modulith** supports IAM-to-Group registration and Group-to-Finance projections. Separately deployed services and a message broker are supported extraction options, not dependencies of the modulith.
 
 ## Runtime architecture
 

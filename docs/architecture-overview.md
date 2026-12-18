@@ -16,7 +16,7 @@ The architecture favors local ACID transactions where immediate consistency is n
 
 ### System topology and context boundaries
 
-The browser runs a statically exported Next.js/React application. Nginx serves the frontend, terminates TLS and proxies REST requests to a Java/Spring Boot backend. The backend runs as a single process and uses PostgreSQL for authoritative relational state.
+The browser runs a statically exported Next.js/React application. Nginx serves the frontend, terminates TLS and proxies REST requests to a Java/Spring Boot backend. The backend runs as a single process and uses PostgreSQL for authoritative relational state. Its executable host explicitly composes the business and shared infrastructure libraries in a Maven reactor; the IAM and Group client libraries let consumers verify evidence and depend on authority contracts without importing authority implementations.
 
 ```mermaid
 flowchart TB
@@ -32,6 +32,7 @@ flowchart TB
         Groups -->|Group and membership facts| Events
         Events --> Finance
         Groups -->|Authoritative lookup on miss| IAM
+        Finance -->|Fresh membership lookup| Groups
     end
     subgraph DB[PostgreSQL]
         ID[(Identity schema)]
@@ -55,7 +56,7 @@ The three business contexts have distinct ownership:
 
 File and Notification Management are additional boundaries in the wider [domain model](data-model-design.md), outside the scope of this overview. Shared infrastructure and host-level health endpoints are technical modules, not independent business contexts.
 
-Spring Modulith enforces closed modules, explicitly published interfaces and declared dependencies. Architecture tests reject undeclared dependencies, access to module internals and dependency cycles. Each context owns its persistence schema and accesses it through private adapters using jOOQ or JPA. The shared PostgreSQL deployment provides physical transaction infrastructure but does not confer shared business ownership: business operations do not join or mutate another context's tables directly.
+Across these [physical artifact boundaries](architecture.md#physical-artifacts-and-composition), Spring Modulith enforces closed logical modules, explicitly published interfaces and declared dependencies across those artifacts. Architecture tests reject undeclared dependencies, access to module internals and dependency cycles. Each context owns its persistence schema and accesses it through private adapters using jOOQ or JPA. The shared PostgreSQL deployment provides physical transaction infrastructure but does not confer shared business ownership: business operations do not join or mutate another context's tables directly.
 
 See the [application architecture](architecture.md), [persistence architecture](architecture/persistence.md), [frontend architecture](architecture/frontend.md) and [technical stack](stack/overview.md) for the detailed component model.
 

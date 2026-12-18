@@ -1,0 +1,14 @@
+package de.hsh.favs.sharewise.identity.composition;
+
+import de.hsh.favs.sharewise.identity.internal.IamClientComponentsConfiguration;
+import de.hsh.favs.sharewise.identity.internal.web.HttpIamInputContributor;
+import de.hsh.favs.sharewise.identity.internal.web.IamBearerSecurityConfiguration;
+import de.hsh.favs.sharewise.identity.internal.web.IamIdentityExceptionHandler;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
+
+/** IAM credentials and semantic identity in a consuming HTTP application. */
+@Configuration(proxyBeanMethods = false)
+@Import({IamClientComponentsConfiguration.class, IamBearerSecurityConfiguration.class,
+    HttpIamInputContributor.class, IamIdentityExceptionHandler.class})
+public class IamClientConfiguration { }

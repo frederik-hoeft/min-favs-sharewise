@@ -1,0 +1,242 @@
+package de.hsh.favs.sharewise.testsupport.integration;
+
+import de.hsh.favs.sharewise.testsupport.database.TestDatabase;
+import de.hsh.favs.sharewise.testsupport.postgres.IsolatedPostgresPool;
+import de.hsh.favs.sharewise.testsupport.postgres.PostgresTestDatabase;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import javax.sql.DataSource;
+import org.springframework.boot.Banner;
+import org.springframework.boot.WebApplicationType;
+import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.core.env.MapPropertySource;
+
+/**
+ * Owns a fresh, migrated PostgreSQL database and an uncached production Spring context.
+ * E2E tests own one instance per scenario; the Integration suite owns one shared instance. Closing the context releases its connection pool before database drop.
+ * No Docker API or Spring TestContext caching participates in fixture creation.
+ */
+public final class IntegrationTestContext implements AutoCloseable {
+
+    @FunctionalInterface
+    public interface DatabasePreparation {
+        /** Runs after Flyway migration but before the application context starts. */
+        void prepare(TestDatabase database) throws Exception;
+    }
+
+    @FunctionalInterface
+    public interface DatabaseSeed {
+        void seed(Connection connection) throws SQLException;
+    }
+
+    /** Seeds as the application role in a physically committed, independently owned transaction. */
+    public static void seedCommitted(TestDatabase database, DatabaseSeed seeder) throws SQLException {
+        Objects.requireNonNull(database, "database");
+        Objects.requireNonNull(seeder, "seeder");
+        try (Connection connection = database.connectAsApplication()) {
+            connection.setAutoCommit(false);
+            try {
+                seeder.seed(connection);
+                connection.commit();
+            } catch (SQLException | RuntimeException | Error failure) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollbackFailure) {
+                    failure.addSuppressed(rollbackFailure);
+                }
+                throw failure;
+            }
+        }
+    }
+
+    private final TestDatabase database;
+    private final ConfigurableApplicationContext context;
+    private boolean closed;
+
+    private IntegrationTestContext(TestDatabase database, ConfigurableApplicationContext context) {
+        this.database = database;
+        this.context = context;
+    }
+
+    /** Starts an independent context with the supplied production application and test configurations. */
+    public static IntegrationTestContext start(Class<?>... applicationSources) {
+        return start(PostgresTestDatabase.ConnectionSettings.fromEnvironment(), database -> { },
+            applicationSources);
+    }
+
+    /** Uses explicit credentials and a bounded pool for one disposable E2E application context. */
+    public static IntegrationTestContext start(
+        PostgresTestDatabase.ConnectionSettings connections,
+        DatabasePreparation preparation,
+        Class<?>... applicationSources
+    ) {
+        Objects.requireNonNull(connections, "connections");
+        Objects.requireNonNull(preparation, "preparation");
+        Objects.requireNonNull(applicationSources, "applicationSources");
+        if (applicationSources.length == 0) {
+            throw new IllegalArgumentException("At least one application source is required");
+        }
+
+        return start(connections, preparation, List.of("classpath:db/migration"), applicationSources);
+    }
+
+    /** Uses migration locations selected by the consuming application. */
+    public static IntegrationTestContext start(
+        PostgresTestDatabase.ConnectionSettings connections,
+        DatabasePreparation preparation,
+        List<String> migrationLocations,
+        Class<?>... applicationSources
+    ) {
+        return startConfigured(connections, preparation, WebApplicationType.NONE, Map.of(), true,
+            migrationLocations, applicationSources);
+    }
+
+    /** Starts the Integration suite's shared context with capacity for concurrent rollback operations. */
+    public static IntegrationTestContext startShared(
+        PostgresTestDatabase.ConnectionSettings connections,
+        DatabasePreparation preparation,
+        Class<?>... applicationSources
+    ) {
+        return startConfigured(connections, preparation, WebApplicationType.NONE, Map.of(), false,
+            List.of("classpath:db/migration"), applicationSources);
+    }
+
+    /** Starts a real servlet HTTP application backed by a disposable migrated database. */
+    public static IntegrationTestContext startServlet(
+        PostgresTestDatabase.ConnectionSettings connections,
+        DatabasePreparation preparation,
+        Map<String, Object> webProperties,
+        Class<?>... applicationSources
+    ) {
+        Objects.requireNonNull(webProperties, "webProperties");
+        return startConfigured(connections, preparation, WebApplicationType.SERVLET, webProperties, true,
+            List.of("classpath:db/migration"), applicationSources);
+    }
+
+    private static IntegrationTestContext startConfigured(
+        PostgresTestDatabase.ConnectionSettings connections,
+        DatabasePreparation preparation,
+        WebApplicationType webType,
+        Map<String, Object> overrides,
+        boolean isolatedPool,
+        List<String> migrationLocations,
+        Class<?>... applicationSources
+    ) {
+        Objects.requireNonNull(connections, "connections");
+        Objects.requireNonNull(preparation, "preparation");
+        Objects.requireNonNull(applicationSources, "applicationSources");
+        if (applicationSources.length == 0) {
+            throw new IllegalArgumentException("At least one application source is required");
+        }
+        PostgresTestDatabase database = PostgresTestDatabase.createMigrated(connections,
+            List.copyOf(migrationLocations).toArray(String[]::new));
+
+        try {
+            preparation.prepare(database);
+            Map<String, Object> properties = new LinkedHashMap<>();
+            if (isolatedPool) {
+                IsolatedPostgresPool.configure(properties);
+            }
+            properties.put("spring.datasource.url", database.jdbcUrl());
+            properties.put("spring.datasource.username", PostgresTestDatabase.APPLICATION_USER);
+            properties.put("spring.datasource.password", connections.applicationPassword());
+            // Flyway has already migrated this fixture with the migrator, before context startup.
+            properties.put("spring.flyway.enabled", "false");
+            properties.put("spring.jpa.hibernate.ddl-auto", "validate");
+            properties.put("spring.jpa.open-in-view", "false");
+            if (webType == WebApplicationType.SERVLET) {
+                properties.put("server.port", "0");
+            }
+            // Test-specific overrides must never replace the fixture's database or role ownership.
+            for (Map.Entry<String, Object> entry : overrides.entrySet()) {
+                if (entry.getKey().startsWith("spring.datasource.")
+                        || entry.getKey().startsWith("spring.flyway.")) {
+                    throw new IllegalArgumentException("Cannot override fixture database or migration properties");
+                }
+                properties.put(entry.getKey(), entry.getValue());
+            }
+
+            ConfigurableApplicationContext context = new SpringApplicationBuilder(applicationSources)
+                .bannerMode(Banner.Mode.OFF)
+                .logStartupInfo(false)
+                .web(webType)
+                .initializers(application -> application.getEnvironment().getPropertySources()
+                    .addFirst(new MapPropertySource("isolated-postgres-fixture", properties)))
+                .run();
+            return new IntegrationTestContext(database, context);
+        } catch (Throwable failure) {
+            try {
+                database.close();
+            } catch (RuntimeException cleanupFailure) {
+                failure.addSuppressed(cleanupFailure);
+            }
+            if (failure instanceof RuntimeException runtimeFailure) {
+                throw runtimeFailure;
+            }
+            if (failure instanceof Error error) {
+                throw error;
+            }
+            throw new IllegalStateException("Failed to prepare application test context", failure);
+        }
+    }
+
+    public TestDatabase database() {
+        requireOpen();
+        return database;
+    }
+
+    public ConfigurableApplicationContext context() {
+        requireOpen();
+        return context;
+    }
+
+    /** Opens an independent, application-role connection for committed-state assertions. */
+    public Connection connectAsApplication() throws SQLException {
+        requireOpen();
+        return database.connectAsApplication();
+    }
+
+    public DataSource dataSource() {
+        return context().getBean(DataSource.class);
+    }
+
+    private void requireOpen() {
+        if (closed || !context.isActive()) {
+            throw new IllegalStateException("PostgreSQL application fixture is closed");
+        }
+    }
+
+    @Override
+    public void close() {
+        if (closed) {
+            return;
+        }
+        closed = true;
+        Throwable failure = null;
+        try {
+            context.close();
+        } catch (RuntimeException | Error closeFailure) {
+            failure = closeFailure;
+        }
+        try {
+            database.close();
+        } catch (RuntimeException | Error dropFailure) {
+            if (failure == null) {
+                failure = dropFailure;
+            } else {
+                failure.addSuppressed(dropFailure);
+            }
+        }
+        if (failure instanceof Error error) {
+            throw error;
+        }
+        if (failure instanceof RuntimeException runtimeFailure) {
+            throw runtimeFailure;
+        }
+    }
+}

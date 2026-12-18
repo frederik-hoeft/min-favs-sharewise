@@ -13,7 +13,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 COMPOSE = ROOT / "deploy/compose.yaml"
 PRODUCTION = (
-    ROOT / "src/backend/sharewise/src/main/resources/application-production.properties"
+    ROOT / "src/backend/sharewise/hosts/modulith/src/main/resources/application-production.properties"
 )
 BOOTSTRAP = ROOT / "deploy/postgres/10-create-roles.sh"
 

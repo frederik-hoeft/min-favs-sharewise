@@ -2,9 +2,16 @@
 FROM maven:3.10.0-eclipse-temurin-25-noble AS builder
 WORKDIR /build
 COPY pom.xml ./
-COPY src ./src
+COPY shared ./shared
+COPY test-support ./test-support
+COPY iam-client ./iam-client
+COPY iam ./iam
+COPY groups-client ./groups-client
+COPY groups ./groups
+COPY finance ./finance
+COPY hosts ./hosts
 RUN mvn -B -ntp -Punit-tests -DskipUnitTests=true clean package \
-    && cp target/*.jar /build/app.jar
+    && cp hosts/modulith/target/sharewise-0.0.1-SNAPSHOT.jar /build/app.jar
 
 # Debian 13 provides a JRE-only package through its security repository.
 FROM debian:trixie-slim AS runtime
@@ -36,7 +43,7 @@ ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 # Only the explicit disposable smoke target contains the test fixture. It uses
 # the same production app.jar and dependencies; no test framework is shipped.
 FROM builder AS authorization-smoke-fixture
-RUN jar --create --file /build/authorization-smoke.jar -C target/test-classes sharewise/deploymentfixture \
+RUN jar --create --file /build/authorization-smoke.jar -C hosts/modulith/target/test-classes sharewise/deploymentfixture \
     && jar tf /build/app.jar > /tmp/production-entries \
     && ! grep -q '^BOOT-INF/classes/sharewise/deploymentfixture/' /tmp/production-entries
 

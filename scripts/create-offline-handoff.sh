@@ -428,23 +428,40 @@ copy_project_sources() {
         -cf - "${projects[@]}" | tar -xf - -C "$destination"
 }
 
-# Fingerprint only the dependency descriptors relevant to the selected cache.
-write_dependency_manifest() {
-    local source="$1" root="$2" selection="$3"
+# Fingerprint every source POM in the reactor, including newly added modules.
+# Exclude build outputs and other non-source trees as in copy_project_sources.
+dependency_checksums() {
+    local source="$1" selection="$2" poms
     local -a descriptors=()
     if uses_maven "$selection"; then
-        descriptors+=(src/backend/sharewise/pom.xml src/backend/sharewise/.mvn/wrapper/maven-wrapper.properties)
+        [[ -f "$source/src/backend/sharewise/pom.xml" ]] || die 'Missing backend project.'
+        poms=$(cd "$source" && find src/backend/sharewise \
+            -type d \( -name target -o -name build -o -name out -o -name node_modules -o -name .git -o -name .next -o -name coverage \) -prune -o \
+            -type f -name pom.xml -print | LC_ALL=C sort) || die 'Cannot enumerate backend POMs.'
+        mapfile -t descriptors <<< "$poms"
+        descriptors+=(src/backend/sharewise/.mvn/wrapper/maven-wrapper.properties)
     fi
     if uses_node "$selection"; then
         descriptors+=(src/frontend/package.json src/frontend/package-lock.json)
     fi
-    (cd "$source" && sha256sum "${descriptors[@]}") > "$root/manifest/dependencies.sha256"
+    (cd "$source" && sha256sum "${descriptors[@]}")
+}
+
+write_dependency_manifest() {
+    local source="$1" root="$2" selection="$3"
+    dependency_checksums "$source" "$selection" > "$root/manifest/dependencies.sha256"
 }
 
 check_dependency_manifest() {
-    local source="$1" root="$2"
+    local source="$1" root="$2" selection="$3" actual expected
     [[ -f "$root/manifest/dependencies.sha256" ]] || die 'Dependency manifest not found in bundle.'
-    (cd "$source" && sha256sum -c "$root/manifest/dependencies.sha256") ||
+    # Compare exact descriptor sets as well as hashes. An old manifest's listed
+    # hashes may still match even when a new module descriptor has appeared.
+    actual=$(dependency_checksums "$source" "$selection" | LC_ALL=C sort) ||
+        die 'Cannot fingerprint source dependency descriptors.'
+    expected=$(LC_ALL=C sort "$root/manifest/dependencies.sha256") ||
+        die 'Cannot read dependency manifest.'
+    [[ "$actual" == "$expected" ]] ||
         die 'Source dependency descriptors differ from this bundle. Regenerate the bundle from the updated repository.'
 }
 
@@ -468,7 +485,7 @@ verify_bundle() (
     source=$(cd "$source" && pwd -P) || die "Cannot locate source directory: $source"
     archives=$(cd "$archives" && pwd -P) || die "Cannot locate toolchain archive directory: $archives"
     selection=$(read_dependency_selection "$bundle")
-    check_dependency_manifest "$source" "$bundle"
+    check_dependency_manifest "$source" "$bundle" "$selection"
     verify_temp=$(mktemp -d)
     trap 'rm -rf -- "$verify_temp"' EXIT
     tools="$verify_temp/tools"

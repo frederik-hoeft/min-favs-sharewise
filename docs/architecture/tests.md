@@ -15,7 +15,9 @@ The distinction matters most for persistence: a transaction that requests `COMMI
 
 E2E here denotes an application scenario with a real database and commit boundaries. It need not use a browser or a deployed system. HTTP-level scenarios within one context can belong to E2E; cross-process delivery and system recovery belong to the smoke category. The [deployment guide](../../deploy/README.md#disposable-end-to-end-acceptance) describes the local Compose probe; it is separate from Maven and the three backend CI suites.
 
-The three active suites are independently selectable Maven test executions and separate GitLab CI gates. They share neither a database fixture nor an active transaction across CI jobs. There is no second application module or separate test DI container.
+The three active suites are independently selectable Maven test executions and separate GitLab CI gates. They share neither a database fixture nor an active transaction across CI jobs. Unit tests run in their owning Maven artifacts, including isolated client and authority composition tests; the modulith host owns the full application architecture verification and database-backed Integration and E2E executions. The test-only `test-support` library shares fixture mechanisms, not production beans or a second DI container.
+
+PostgreSQL `*IT` and `*E2E` classes live in `hosts/modulith` because only that artifact binds Failsafe. Library modules run Unit tests that do not require the combined production composition.
 
 ## Fixture and transaction ownership
 
@@ -68,7 +70,7 @@ E2E isolation is a database ownership guarantee, not a guarantee that arbitrary 
 
 ## Discovery and extension boundaries
 
-Production services follow the application's normal Spring Boot component discovery. Test-local beans are marked with Spring Boot's `@TestConfiguration` or `@TestComponent` and are **explicitly selected** by the tests that need them. Lightweight Spring contexts have constrained infrastructure scans and never acquire other test classes' fixtures through package-wide scanning. Architecture checks enforce these conventions.
+Production services enter the application through explicitly selected module configurations; tests can import a limited composition or start the full modulith. Test-local beans are marked with Spring Boot's `@TestConfiguration` or `@TestComponent` and are **explicitly selected** by the tests that need them. Lightweight Spring contexts have constrained infrastructure scans and never acquire other test classes' fixtures through package-wide scanning. Architecture checks enforce these conventions.
 
 The testing infrastructure owns test database creation, test context lifetime, callback failure reporting, physical rollback and pending-state inspection. It does not redefine the production `ServiceScope`, `OperationDispatcher`, `Transactions`, `TransactionOutcome`, `JooqAccess` or `JpaAccess` contracts. Production DI, transaction and persistence semantics remain defined by [operation-scoped dependency injection](dependency-injection.md), [transactions](transactions.md) and [persistence](persistence.md).
 

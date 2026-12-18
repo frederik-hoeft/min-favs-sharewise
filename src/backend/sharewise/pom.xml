@@ -9,9 +9,20 @@
         <relativePath/> <!-- lookup parent from repository -->
     </parent>
     <groupId>de.hsh.favs</groupId>
-    <artifactId>sharewise</artifactId>
+    <artifactId>sharewise-parent</artifactId>
     <version>0.0.1-SNAPSHOT</version>
-    <name>sharewise</name>
+    <packaging>pom</packaging>
+    <name>ShareWise reactor</name>
+    <modules>
+        <module>shared</module>
+        <module>test-support</module>
+        <module>iam-client</module>
+        <module>iam</module>
+        <module>groups-client</module>
+        <module>groups</module>
+        <module>finance</module>
+        <module>hosts/modulith</module>
+    </modules>
     <description>sharewise</description>
     <url/>
     <licenses>
@@ -31,6 +42,7 @@
         <spring-modulith.version>2.2.0</spring-modulith.version>
         <!-- Surefire owns offline Unit tests. Failsafe owns real PostgreSQL suites. -->
         <skipUnitTests>false</skipUnitTests>
+        <requireUnitTests>true</requireUnitTests>
         <skipDatabaseTests>false</skipDatabaseTests>
         <databaseTestIncludes>**/*IT.java,**/*E2E.java</databaseTestIncludes>
         <!-- One bounded JUnit worker by default; override with -DtestParallelism=N. -->
@@ -47,152 +59,75 @@
             </dependency>
         </dependencies>
     </dependencyManagement>
-    <dependencies>
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-data-jpa</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-jooq</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-webmvc</artifactId>
-        </dependency>
-
-        <!-- Boot-managed servlet security chain and shared JWT/JWS primitives. -->
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-security</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework.security</groupId>
-            <artifactId>spring-security-oauth2-jose</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework.security</groupId>
-            <artifactId>spring-security-oauth2-resource-server</artifactId>
-        </dependency>
-
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-flyway</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>org.flywaydb</groupId>
-            <artifactId>flyway-database-postgresql</artifactId>
-        </dependency>
-
-        <dependency>
-            <groupId>org.postgresql</groupId>
-            <artifactId>postgresql</artifactId>
-            <scope>runtime</scope>
-        </dependency>
-        <!-- jOOQ's optional JAXB annotations are inspected by javac. -->
-        <dependency>
-            <groupId>jakarta.xml.bind</groupId>
-            <artifactId>jakarta.xml.bind-api</artifactId>
-            <scope>provided</scope>
-        </dependency>
-        <!-- Module declaration annotations only; verification is test-scoped. -->
-        <dependency>
-            <groupId>org.springframework.modulith</groupId>
-            <artifactId>spring-modulith-api</artifactId>
-        </dependency>
-        <!-- Durable event publication registry (P2.4a). Flyway owns its schema; see
-             docs/architecture/messaging.md. Versions come from the Spring Modulith BOM. -->
-        <dependency>
-            <groupId>org.springframework.modulith</groupId>
-            <artifactId>spring-modulith-events-jdbc</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework.modulith</groupId>
-            <artifactId>spring-modulith-events-jackson</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-data-jpa-test</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-webmvc-test</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework.modulith</groupId>
-            <artifactId>spring-modulith-core</artifactId>
-            <scope>test</scope>
-        </dependency>
-    </dependencies>
-
     <build>
-        <plugins>
-            <plugin>
-                <groupId>org.springframework.boot</groupId>
-                <artifactId>spring-boot-maven-plugin</artifactId>
-            </plugin>
-            <!-- PostgreSQL integration tests (*IT) run in `verify`; see docs/development.md#database. -->
-            <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-failsafe-plugin</artifactId>
-                <configuration>
-                    <classesDirectory>${project.build.outputDirectory}</classesDirectory>
-                    <skipITs>${skipDatabaseTests}</skipITs>
-                    <!-- One JUnit launcher and one Integration fixture per Failsafe fork. -->
-                    <forkCount>1</forkCount>
-                    <reuseForks>true</reuseForks>
-                    <includes>
-                        <include>${databaseTestIncludes}</include>
-                    </includes>
-                    <failIfNoTests>true</failIfNoTests>
-                    <!-- Spring Boot's logging initialization mutates a JVM-global Logback context.
-                         Concurrent disposable application contexts must not reconfigure it. -->
-                    <systemPropertyVariables>
-                        <org.springframework.boot.logging.LoggingSystem>none</org.springframework.boot.logging.LoggingSystem>
-                        <spring.main.banner-mode>off</spring.main.banner-mode>
-                        <junit.jupiter.execution.parallel.enabled>true</junit.jupiter.execution.parallel.enabled>
-                        <junit.jupiter.execution.parallel.mode.default>same_thread</junit.jupiter.execution.parallel.mode.default>
-                        <junit.jupiter.execution.parallel.mode.classes.default>concurrent</junit.jupiter.execution.parallel.mode.classes.default>
-                        <junit.jupiter.execution.parallel.config.strategy>fixed</junit.jupiter.execution.parallel.config.strategy>
-                        <junit.jupiter.execution.parallel.config.fixed.parallelism>${testParallelism}</junit.jupiter.execution.parallel.config.fixed.parallelism>
-                        <junit.jupiter.execution.parallel.config.fixed.max-pool-size>${testParallelism}</junit.jupiter.execution.parallel.config.fixed.max-pool-size>
-                    </systemPropertyVariables>
-                </configuration>
-                <executions>
-                    <execution>
-                        <goals>
-                            <goal>integration-test</goal>
-                            <goal>verify</goal>
-                        </goals>
-                    </execution>
-                </executions>
-            </plugin>
-            <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-surefire-plugin</artifactId>
-                <configuration>
-                    <skipTests>${skipUnitTests}</skipTests>
-                    <!-- Spring Boot's logging initialization mutates a JVM-global Logback context.
-                         Concurrent disposable application contexts must not reconfigure it. -->
-                    <systemPropertyVariables>
-                        <org.springframework.boot.logging.LoggingSystem>none</org.springframework.boot.logging.LoggingSystem>
-                        <spring.main.banner-mode>off</spring.main.banner-mode>
-                        <junit.jupiter.execution.parallel.enabled>true</junit.jupiter.execution.parallel.enabled>
-                        <junit.jupiter.execution.parallel.mode.default>same_thread</junit.jupiter.execution.parallel.mode.default>
-                        <junit.jupiter.execution.parallel.mode.classes.default>concurrent</junit.jupiter.execution.parallel.mode.classes.default>
-                        <junit.jupiter.execution.parallel.config.strategy>fixed</junit.jupiter.execution.parallel.config.strategy>
-                        <junit.jupiter.execution.parallel.config.fixed.parallelism>${testParallelism}</junit.jupiter.execution.parallel.config.fixed.parallelism>
-                        <junit.jupiter.execution.parallel.config.fixed.max-pool-size>${testParallelism}</junit.jupiter.execution.parallel.config.fixed.max-pool-size>
-                    </systemPropertyVariables>
-                    <includes>
-                        <include>**/*Tests.java</include>
-                        <include>**/*Test.java</include>
-                    </includes>
-                </configuration>
-            </plugin>
-        </plugins>
+        <pluginManagement>
+            <plugins>
+                <!-- PostgreSQL integration tests (*IT) run in `verify`; see docs/development.md#database. -->
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-failsafe-plugin</artifactId>
+                    <configuration>
+                        <classesDirectory>${project.build.outputDirectory}</classesDirectory>
+                        <skipITs>${skipDatabaseTests}</skipITs>
+                        <!-- One JUnit launcher and one Integration fixture per Failsafe fork. -->
+                        <forkCount>1</forkCount>
+                        <reuseForks>true</reuseForks>
+                        <includes>
+                            <include>${databaseTestIncludes}</include>
+                        </includes>
+                        <failIfNoTests>true</failIfNoTests>
+                        <!-- Spring Boot's logging initialization mutates a JVM-global Logback context.
+                             Concurrent disposable application contexts must not reconfigure it. -->
+                        <systemPropertyVariables>
+                            <sharewise.reactor.root>${maven.multiModuleProjectDirectory}</sharewise.reactor.root>
+                            <sharewise.test.resources>${maven.multiModuleProjectDirectory}/../../tests/resources</sharewise.test.resources>
+                            <org.springframework.boot.logging.LoggingSystem>none</org.springframework.boot.logging.LoggingSystem>
+                            <spring.main.banner-mode>off</spring.main.banner-mode>
+                            <junit.jupiter.execution.parallel.enabled>true</junit.jupiter.execution.parallel.enabled>
+                            <junit.jupiter.execution.parallel.mode.default>same_thread</junit.jupiter.execution.parallel.mode.default>
+                            <junit.jupiter.execution.parallel.mode.classes.default>concurrent</junit.jupiter.execution.parallel.mode.classes.default>
+                            <junit.jupiter.execution.parallel.config.strategy>fixed</junit.jupiter.execution.parallel.config.strategy>
+                            <junit.jupiter.execution.parallel.config.fixed.parallelism>${testParallelism}</junit.jupiter.execution.parallel.config.fixed.parallelism>
+                            <junit.jupiter.execution.parallel.config.fixed.max-pool-size>${testParallelism}</junit.jupiter.execution.parallel.config.fixed.max-pool-size>
+                        </systemPropertyVariables>
+                    </configuration>
+                    <executions>
+                        <execution>
+                            <goals>
+                                <goal>integration-test</goal>
+                                <goal>verify</goal>
+                            </goals>
+                        </execution>
+                    </executions>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-surefire-plugin</artifactId>
+                    <configuration>
+                        <skipTests>${skipUnitTests}</skipTests>
+                        <failIfNoTests>${requireUnitTests}</failIfNoTests>
+                        <!-- Spring Boot's logging initialization mutates a JVM-global Logback context.
+                             Concurrent disposable application contexts must not reconfigure it. -->
+                        <systemPropertyVariables>
+                            <sharewise.reactor.root>${maven.multiModuleProjectDirectory}</sharewise.reactor.root>
+                            <sharewise.test.resources>${maven.multiModuleProjectDirectory}/../../tests/resources</sharewise.test.resources>
+                            <org.springframework.boot.logging.LoggingSystem>none</org.springframework.boot.logging.LoggingSystem>
+                            <spring.main.banner-mode>off</spring.main.banner-mode>
+                            <junit.jupiter.execution.parallel.enabled>true</junit.jupiter.execution.parallel.enabled>
+                            <junit.jupiter.execution.parallel.mode.default>same_thread</junit.jupiter.execution.parallel.mode.default>
+                            <junit.jupiter.execution.parallel.mode.classes.default>concurrent</junit.jupiter.execution.parallel.mode.classes.default>
+                            <junit.jupiter.execution.parallel.config.strategy>fixed</junit.jupiter.execution.parallel.config.strategy>
+                            <junit.jupiter.execution.parallel.config.fixed.parallelism>${testParallelism}</junit.jupiter.execution.parallel.config.fixed.parallelism>
+                            <junit.jupiter.execution.parallel.config.fixed.max-pool-size>${testParallelism}</junit.jupiter.execution.parallel.config.fixed.max-pool-size>
+                        </systemPropertyVariables>
+                        <includes>
+                            <include>**/*Tests.java</include>
+                            <include>**/*Test.java</include>
+                        </includes>
+                    </configuration>
+                </plugin>
+            </plugins>
+        </pluginManagement>
     </build>
 
     <profiles>
@@ -216,11 +151,12 @@
                 <databaseTestIncludes>**/*E2E.java</databaseTestIncludes>
             </properties>
         </profile>
+
         <!-- Opt-in, PostgreSQL-first jOOQ generation: one execution per context schema, each
              writing into its owning module's private persistence package. Generated sources are
              committed under src/main/java, so ordinary builds need neither a database nor this
              plugin. Run it only against a Flyway-migrated database; a missing schema fails the run:
-             ./mvnw -Pjooq-codegen -Djooq.codegen.jdbc.url=... -Djooq.codegen.jdbc.user=... generate-sources
+             ./mvnw -N -Pjooq-codegen -Djooq.codegen.jdbc.url=... -Djooq.codegen.jdbc.user=... generate-sources
              A single context regenerates with org.jooq:jooq-codegen-maven:generate@<execution-id>.
              Generator settings shared by all contexts are declared once below; Maven merges them
              into each execution, which only names its schema and target package. -->
@@ -233,6 +169,7 @@
                     <plugin>
                         <groupId>org.flywaydb</groupId>
                         <artifactId>flyway-maven-plugin</artifactId>
+                        <inherited>false</inherited>
                         <version>${flyway.version}</version>
                         <dependencies>
                             <dependency>
@@ -251,7 +188,7 @@
                             <user>${jooq.codegen.jdbc.user}</user>
                             <password>${env.JOOQ_CODEGEN_PASSWORD}</password>
                             <locations>
-                                <location>filesystem:${project.basedir}/src/main/resources/db/migration</location>
+                                <location>filesystem:${project.basedir}/hosts/modulith/src/main/resources/db/migration</location>
                             </locations>
                             <defaultSchema>flyway</defaultSchema>
                             <schemas><schema>flyway</schema></schemas>
@@ -261,6 +198,7 @@
                     <plugin>
                         <groupId>org.jooq</groupId>
                         <artifactId>jooq-codegen-maven</artifactId>
+                        <inherited>false</inherited>
                         <version>${jooq.version}</version>
                         <dependencies>
                             <dependency>
@@ -308,7 +246,7 @@
                                         </database>
                                         <target>
                                             <packageName>de.hsh.favs.sharewise.identity.internal.auth.persistence.generated</packageName>
-                                            <directory>${project.basedir}/src/main/java</directory>
+                                            <directory>${project.basedir}/iam/src/main/java</directory>
                                         </target>
                                     </generator>
                                 </configuration>
@@ -326,7 +264,7 @@
                                         </database>
                                         <target>
                                             <packageName>de.hsh.favs.sharewise.groups.internal.persistence.generated</packageName>
-                                            <directory>${project.basedir}/src/main/java</directory>
+                                            <directory>${project.basedir}/groups/src/main/java</directory>
                                         </target>
                                     </generator>
                                 </configuration>
@@ -344,7 +282,7 @@
                                         </database>
                                         <target>
                                             <packageName>de.hsh.favs.sharewise.finance.internal.persistence.generated</packageName>
-                                            <directory>${project.basedir}/src/main/java</directory>
+                                            <directory>${project.basedir}/finance/src/main/java</directory>
                                         </target>
                                     </generator>
                                 </configuration>
