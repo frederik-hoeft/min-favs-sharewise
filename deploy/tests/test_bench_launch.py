@@ -14,18 +14,18 @@ SPEC.loader.exec_module(launch)
 
 class ResolveProjectTests(unittest.TestCase):
     def test_default_project_is_the_bench_prefix(self):
-        self.assertEqual(launch.resolve_project(None), "sharewise-p26ab-bench")
-        self.assertEqual(launch.resolve_project(""), "sharewise-p26ab-bench")
-        self.assertEqual(launch.resolve_project("sharewise-p26ab-bench2"), "sharewise-p26ab-bench2")
+        self.assertEqual(launch.resolve_project(None), "sharewise-local-bench")
+        self.assertEqual(launch.resolve_project(""), "sharewise-local-bench")
+        self.assertEqual(launch.resolve_project("sharewise-local-bench2"), "sharewise-local-bench2")
 
     def test_rejects_smoke_local_and_unrelated_names_before_any_cli(self):
         for name in (
-            "sharewise-p26ab-smoke",
-            "sharewise-p26ab-smoke2",
-            "sharewise-p26ab-local",
-            "sharewise-p26ab-other",
+            "sharewise-local-smoke",
+            "sharewise-local-smoke2",
+            "sharewise-local",
+            "sharewise-local-other",
             "sharewise",
-            "sharewise-p26ab-bench;rm",
+            "sharewise-local-bench;rm",
         ):
             with self.subTest(name=name):
                 with self.assertRaises(launch.LaunchError):
@@ -53,20 +53,20 @@ class ResolvePathsTests(unittest.TestCase):
 
 class ClientAttachmentTests(unittest.TestCase):
     def test_client_joins_only_the_project_edge_network(self):
-        attachment = launch.client_attachment("sharewise-p26ab-bench")
+        attachment = launch.client_attachment("sharewise-local-bench")
         self.assertEqual(attachment["network_labels"]["com.docker.compose.network"], "edge")
         self.assertEqual(
             attachment["network_labels"]["com.docker.compose.project"],
-            "sharewise-p26ab-bench",
+            "sharewise-local-bench",
         )
         self.assertEqual(attachment["forbidden_services"], ["backend", "frontend", "postgres"])
         self.assertEqual(attachment["forbidden_networks"], ["data"])
-        self.assertEqual(attachment["teardown_project"], "sharewise-p26ab-bench")
+        self.assertEqual(attachment["teardown_project"], "sharewise-local-bench")
         self.assertFalse(attachment["invoke_sut_cleanup"])
 
     def test_attachment_rejects_a_non_bench_project(self):
         with self.assertRaises(launch.LaunchError):
-            launch.client_attachment("sharewise-p26ab-smoke")
+            launch.client_attachment("sharewise-local-smoke")
 
 
 class PlanCliTests(unittest.TestCase):
@@ -77,12 +77,12 @@ class PlanCliTests(unittest.TestCase):
             document = launch.plan(
                 harness=harness,
                 sut=sut,
-                environ={"SHAREWISE_COMPOSE_BENCH_PROJECT": "sharewise-p26ab-bench-ci"},
+                environ={"SHAREWISE_COMPOSE_BENCH_PROJECT": "sharewise-local-bench-ci"},
             )
-            self.assertEqual(document["project"], "sharewise-p26ab-bench-ci")
+            self.assertEqual(document["project"], "sharewise-local-bench-ci")
             self.assertEqual(document["compose_dir"], str(sut.resolve() / "deploy"))
             self.assertEqual(document["report_dir"], str(harness.resolve() / "deploy" / ".local" / "bench"))
-            self.assertEqual(document["teardown_project"], "sharewise-p26ab-bench-ci")
+            self.assertEqual(document["teardown_project"], "sharewise-local-bench-ci")
             self.assertFalse(document["invoke_sut_cleanup"])
 
     def test_cli_rejects_a_bad_project_without_printing_a_plan(self):
@@ -92,9 +92,9 @@ class PlanCliTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as harness_name:
             stdout = io.StringIO()
             stderr = io.StringIO()
-            with patch.dict(os.environ, {"SHAREWISE_COMPOSE_BENCH_PROJECT": "sharewise-p26ab-smoke"}):
+            with patch.dict(os.environ, {"SHAREWISE_COMPOSE_BENCH_PROJECT": "sharewise-local-smoke"}):
                 with patch("sys.stdout", stdout), patch("sys.stderr", stderr):
                     status = launch.main(["--harness", harness_name])
             self.assertEqual(status, 2)
             self.assertEqual(stdout.getvalue(), "")
-            self.assertIn("sharewise-p26ab-smoke", stderr.getvalue())
+            self.assertIn("sharewise-local-smoke", stderr.getvalue())

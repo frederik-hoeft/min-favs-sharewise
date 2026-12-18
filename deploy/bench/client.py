@@ -21,9 +21,11 @@ import workload
 
 
 class CurlTransport:
-    def __init__(self, host: str, cookie_dir: Path):
+    def __init__(self, host: str, port: str, cookie_dir: Path):
         self.host = host
+        self.port = port
         self.cookie_dir = cookie_dir
+        self.origin_host = host if port in {"443", "https"} else f"{host}:{port}"
 
     def request(
         self,
@@ -52,15 +54,17 @@ class CurlTransport:
         argv = [
             "curl", "-q", "--silent", "--show-error", "--insecure",
             "--max-time", "20",
-            "--connect-to", f"{self.host}:443:frontend:443",
+            "--connect-to", f"{self.host}:{self.port}:frontend:443",
             "--write-out", "\\n%{http_code}",
             "--request", method,
             "--config", "-",
         ]
         if cookie is not None:
-            jar = str(self.cookie_dir / f"{cookie}.jar")
+            jar_path = self.cookie_dir / f"{cookie}.jar"
+            jar_path.touch(exist_ok=True)
+            jar = str(jar_path)
             argv.extend(["--cookie", jar, "--cookie-jar", jar])
-        argv.append(f"https://{self.host}{path}")
+        argv.append(f"https://{self.origin_host}{path}")
         started = time.monotonic()
         try:
             completed = subprocess.run(
@@ -93,7 +97,8 @@ def identities(count: int) -> list[tuple[str, str]]:
 
 def main() -> int:
     host = os.environ["SHAREWISE_PUBLIC_HOST"]
-    origin = f"https://{host}"
+    port = os.environ.get("SHAREWISE_HTTPS_PORT", "443")
+    origin = f"https://{host}" if port in {"443", "https"} else f"https://{host}:{port}"
     report_path = Path(os.environ["SHAREWISE_BENCH_REPORT"])
     revision = os.environ.get("SHAREWISE_BENCH_REVISION", "unknown")
     dirty = os.environ.get("SHAREWISE_BENCH_DIRTY", "false").lower() == "true"
@@ -103,7 +108,7 @@ def main() -> int:
         try:
             report = workload.run(
                 parameters=parameters,
-                transport=CurlTransport(host, Path(cookie_home)),
+                transport=CurlTransport(host, port, Path(cookie_home)),
                 clock=workload.Clock(),
                 identities=identities(parameters["users"]),
                 origin=origin,

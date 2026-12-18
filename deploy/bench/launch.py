@@ -16,8 +16,8 @@ from collections.abc import Mapping
 from pathlib import Path
 
 
-DEFAULT_PROJECT = "sharewise-p26ab-bench"
-PROJECT_PATTERN = re.compile(r"^sharewise-p26ab-bench[a-z0-9_-]*$")
+DEFAULT_PROJECT = "sharewise-local-bench"
+PROJECT_PATTERN = re.compile(r"^sharewise-local-bench[a-z0-9_-]*$")
 EDGE_NETWORK = "edge"
 FORBIDDEN_SERVICES = ("backend", "frontend", "postgres")
 FORBIDDEN_NETWORKS = ("data",)

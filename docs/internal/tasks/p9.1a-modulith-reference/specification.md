@@ -69,7 +69,7 @@ Setup failure, an edge that does not become healthy, or a membership projection 
 
 During the measured window, HTTP error responses and client timeouts count toward the error rate. Exceeding the ceiling fails the run. After the window, a single-threaded client reads balances and the group journal for the hot group and for one independent group. Each read must return HTTP 200, and each group's revision must be strictly greater than the revision recorded at the end of setup. That check shows the group is still readable and that at least one measured write committed. It does not require an exact balance under concurrent writers; conservation remains the responsibility of the existing Finance tests.
 
-The client container is removed on success and on failure. The disposable project and its volumes are removed unless the operator asks to keep them. The project name uses a dedicated `sharewise-p26ab-bench` prefix, added to the destructive-cleanup allowlist, and distinct from the smoke prefix and from the long-lived local project. The launcher refuses a populated benchmark volume and refuses any project name outside that prefix.
+The client container is removed on success and on failure. The disposable project and its volumes are removed unless the operator asks to keep them. The project name uses a dedicated `sharewise-local-bench` prefix, added to the destructive-cleanup allowlist, and distinct from the smoke prefix and from the long-lived local project. The launcher refuses a populated benchmark volume and refuses any project name outside that prefix.
 
 ## Scope
 
@@ -85,7 +85,7 @@ The live rows are local operator runs. The unit rows execute without a daemon an
 
 | Id | Setup | Action | Expected outcome |
 | --- | --- | --- | --- |
-| P91A-T01 | Deployment-contract unit tests, no Docker daemon. | Evaluate the smoke prefix, the long-lived local project, and a name outside `sharewise-p26ab-bench`. | The launcher logic rejects each of them before any destructive command. |
+| P91A-T01 | Deployment-contract unit tests, no Docker daemon. | Evaluate the smoke prefix, the long-lived local project, and a name outside `sharewise-local-bench`. | The launcher logic rejects each of them before any destructive command. |
 | P91A-T02 | Recorded samples from setup, warmup and the measured window, plus a fixture report. | Summarize a run. | Only measured-window samples contribute to throughput, latency and error rate. Hot and spread series stay separate. The report contains the revision, dirty flag, launcher and parameters, and no credential material. |
 | P91A-T03 | A fake client container specification. | Choose the network attachment. | The container joins only the edge network of the project the launcher started. It is not the backend, frontend or database container. |
 | P91A-T04 | A system-under-test directory other than the harness checkout. | Resolve Compose inputs and the report path. | Builds use that directory's `deploy/` files. The report is written in the harness checkout. Teardown targets only the allowlisted project the launcher created. |

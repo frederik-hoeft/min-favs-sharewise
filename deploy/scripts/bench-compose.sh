@@ -43,7 +43,7 @@ compose_dir="$(printf '%s\n' "$plan" | read_plan '"compose_dir"')"
 report_dir="$(printf '%s\n' "$plan" | read_plan '"report_dir"')"
 
 cli="${CONTAINER_CLI:-docker}"
-export COMPOSE_FILE=compose.yaml
+export COMPOSE_FILE="$compose_dir/compose.yaml"
 export COMPOSE_PROJECT_NAME="$project"
 export SHAREWISE_HTTP_BIND=127.0.0.1 SHAREWISE_HTTPS_BIND=127.0.0.1
 export SHAREWISE_HTTP_PORT="${SHAREWISE_BENCH_HTTP_PORT:-28081}"
@@ -64,6 +64,8 @@ fi
 
 host="$(sed -n 's/^SHAREWISE_PUBLIC_HOST=//p' "$compose_dir/.env" | tail -n 1)"
 [[ -n "$host" ]] || { echo 'SHAREWISE_PUBLIC_HOST is missing from the system-under-test .env' >&2; exit 1; }
+export SHAREWISE_IAM_ISSUER="https://${host}:${SHAREWISE_HTTPS_PORT}"
+export SHAREWISE_GROUPS_ISSUER="$SHAREWISE_IAM_ISSUER/api/groups/v1/domain-principal"
 
 revision="$(git -C "$sut" rev-parse HEAD 2>/dev/null || printf 'unknown')"
 if [[ -n "$(git -C "$sut" status --porcelain 2>/dev/null)" ]]; then
@@ -74,14 +76,20 @@ fi
 
 image="sharewise-bench-client:local"
 client_name="${project}-client"
+copy_report() {
+    mkdir -p "$report_dir"
+    "$cli" cp "$client_name:/out/result.json" "$report_dir/result.json" >/dev/null 2>&1 || true
+}
 cleanup() {
     local status="$?"
+    if (( status != 0 )); then
+        "$cli" compose --project-directory "$compose_dir" -p "$project" logs --tail 120 >&2 || true
+        printf 'Benchmark did not complete; inspect with: %s compose -p %s --project-directory %s ps -a\n' "$cli" "$project" "$compose_dir" >&2
+    fi
+    copy_report
     "$cli" rm -f "$client_name" >/dev/null 2>&1 || true
     if [[ "$keep" != true ]]; then
         "$cli" compose --project-directory "$compose_dir" -p "$project" down --volumes --remove-orphans >/dev/null 2>&1 || true
-    fi
-    if (( status != 0 )); then
-        printf 'Benchmark did not complete; inspect with: %s compose -p %s --project-directory %s ps -a\n' "$cli" "$project" "$compose_dir" >&2
     fi
 }
 trap cleanup EXIT
@@ -92,7 +100,6 @@ if [[ -x "$compose_dir/scripts/import-assets.sh" ]]; then
     (cd "$compose_dir" && ./scripts/import-assets.sh)
 fi
 "$cli" compose --project-directory "$compose_dir" -p "$project" --env-file "$compose_dir/.env" up --build --wait -d
-started=true
 
 network="$("$cli" network ls -q --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.network=edge")"
 [[ -n "$network" && "$network" != *$'\n'* ]] || {
@@ -102,17 +109,23 @@ network="$("$cli" network ls -q --filter "label=com.docker.compose.project=$proj
 
 "$cli" run --rm --network "$network" --entrypoint curl "$image" \
     --silent --show-error --fail --insecure --max-time 10 \
-    --connect-to "$host:443:frontend:443" \
-    "https://$host/api/system/v1/health" | grep -q '"status":"UP"' || {
+    --connect-to "$host:${SHAREWISE_HTTPS_PORT}:frontend:443" \
+    "https://$host:${SHAREWISE_HTTPS_PORT}/api/system/v1/health" | grep -q '"status":"UP"' || {
     echo 'Edge health response was not UP' >&2
     exit 1
 }
 
-report_file="$report_dir/result.json"
+client_env=(
+    -e "SHAREWISE_PUBLIC_HOST=$host"
+    -e "SHAREWISE_HTTPS_PORT=$SHAREWISE_HTTPS_PORT"
+    -e "SHAREWISE_BENCH_REPORT=/out/result.json"
+    -e "SHAREWISE_BENCH_REVISION=$revision"
+    -e "SHAREWISE_BENCH_DIRTY=$dirty"
+)
+while IFS='=' read -r name _; do
+    [[ "$name" == SHAREWISE_BENCH_* ]] || continue
+    client_env+=(-e "$name")
+done < <(env)
 "$cli" run --name "$client_name" --network "$network" \
-    -e "SHAREWISE_PUBLIC_HOST=$host" \
-    -e "SHAREWISE_BENCH_REPORT=/out/result.json" \
-    -e "SHAREWISE_BENCH_REVISION=$revision" \
-    -e "SHAREWISE_BENCH_DIRTY=$dirty" \
-    -v "$report_dir:/out" \
+    "${client_env[@]}" \
     "$image"

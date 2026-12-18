@@ -21,7 +21,7 @@ import uuid
 
 
 REFRESH_COOKIE = "__Host-sharewise-refresh"
-DISPOSABLE_PROJECT = re.compile(r"sharewise-p26ab-smoke[a-z0-9_-]*|sharewise-rehearsal")
+DISPOSABLE_PROJECT = re.compile(r"sharewise-local-smoke[a-z0-9_-]*|sharewise-rehearsal")
 
 
 _service_containers: dict[str, str] = {}

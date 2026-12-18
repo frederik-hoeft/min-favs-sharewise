@@ -209,11 +209,11 @@ def _assert_progress(transport, session, groups, setup_revisions, origin):
 
 
 def _register(transport, origin, email, password, samples) -> Session:
-    csrf = _csrf(transport, origin)
+    csrf = _csrf(transport, origin, cookie=email)
     response = _call(
         transport, "POST", "/api/iam/v1/auth/register",
         json_body={"email": email, "password": password, "displayName": DISPLAY_NAME},
-        origin=origin, csrf=csrf, cookie="new",
+        origin=origin, csrf=csrf, cookie=email,
     )
     _record(samples, accounting.SETUP, accounting.SPREAD, response)
     if response.timed_out or response.status != 201 or not isinstance(response.body, dict):
@@ -222,7 +222,7 @@ def _register(transport, origin, email, password, samples) -> Session:
     session_id = response.body.get("sessionId")
     if not isinstance(token, str) or not isinstance(session_id, str):
         raise WorkloadError("registration did not return a session")
-    return Session(email, password, _jwt_sub(token), token, session_id, cookie=email)
+    return Session(email, password, _jwt_sub(token), token, str(session_id), cookie=email)
 
 
 def _jwt_sub(token: str) -> str:
@@ -240,11 +240,13 @@ def _jwt_sub(token: str) -> str:
     return subject
 
 
-def _csrf(transport, origin) -> str:
-    response = _call(transport, "GET", "/api/iam/v1/auth/csrf", origin=origin)
+def _csrf(transport, origin, cookie: str | None = None) -> str:
+    response = _call(transport, "GET", "/api/iam/v1/auth/csrf", origin=origin, cookie=cookie)
     token = response.body.get("token") if isinstance(response.body, dict) else None
     if response.timed_out or response.status != 200 or not isinstance(token, str) or not token:
-        raise WorkloadError("IAM CSRF bootstrap failed")
+        raise WorkloadError(
+            f"IAM CSRF bootstrap failed (timeout={response.timed_out} HTTP {response.status})"
+        )
     return token
 
 
@@ -381,7 +383,7 @@ def _authed(transport, session, method, path, origin, *, json_body=None, attesta
 
 
 def _refresh(transport, session, origin, samples) -> None:
-    csrf = _csrf(transport, origin)
+    csrf = _csrf(transport, origin, cookie=session.cookie)
     response = _call(
         transport, "POST", "/api/iam/v1/auth/refresh",
         json_body={"expectedSessionId": session.session_id},

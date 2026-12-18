@@ -19,15 +19,15 @@ with open(os.environ["DOCKER_CALLS"], "a", encoding="utf-8") as output:
     output.write(" ".join(args) + "\n")
 if args[:2] == ["volume", "inspect"]:
     if "-f" in args:
-        print("sharewise-p26ab-smoke2")
+        print("sharewise-local-smoke2")
         sys.exit(0)
     sys.exit(0 if args[-1].endswith("_tls_certs") else 1)
 if args[:2] == ["volume", "ls"]:
-    print("sharewise-p26ab-smoke2_postgres_data")
+    print("sharewise-local-smoke2_postgres_data")
 if args[:2] == ["network", "ls"]:
     pass
 if args[:2] == ["ps", "-a"]:
-    print("sharewise-p26ab-smoke")
+    print("sharewise-local-smoke")
 '''
 
 
@@ -41,7 +41,7 @@ class CleanupTests(unittest.TestCase):
         scripts.mkdir(parents=True)
         shutil.copy2(ROOT / "scripts/cleanup.sh", scripts / "cleanup.sh")
         (self.deploy / ".env").write_text(
-            "COMPOSE_PROJECT_NAME=sharewise-p26ab-local\n"
+            "COMPOSE_PROJECT_NAME=sharewise-local\n"
             "SHAREWISE_PUBLIC_HOST=localhost\n"
         )
         self.local = self.deploy / ".local"
@@ -81,50 +81,50 @@ class CleanupTests(unittest.TestCase):
         self.assertTrue((self.deploy / ".env").exists())
         self.assertFalse((self.local / "tls/fullchain.pem").exists())
         log = self.calls.read_text()
-        self.assertIn("compose -p sharewise-p26ab-local down", log)
-        self.assertIn("volume rm sharewise-p26ab-local_tls_certs", log)
+        self.assertIn("compose -p sharewise-local down", log)
+        self.assertIn("volume rm sharewise-local_tls_certs", log)
         self.assertNotIn("--volumes", log)
         self.assertNotIn("postgres_data", log)
 
     def test_local_reset_requires_explicit_yes_and_deletes_local_configuration(self):
         result = self.invoke("local", "--yes")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("compose -p sharewise-p26ab-local down --volumes --remove-orphans", self.calls.read_text())
+        self.assertIn("compose -p sharewise-local down --volumes --remove-orphans", self.calls.read_text())
         self.assertFalse((self.deploy / ".env").exists())
         self.assertFalse(self.local.exists())
 
     def test_test_cleanup_rejects_normal_and_unrelated_project_names(self):
         for name in (
-            "sharewise-p26ab-local",
+            "sharewise-local",
             "some-other-app",
-            "sharewise-p26ab-other",
-            "sharewise-p26ab-smoke;rm -rf /",
+            "sharewise-local-other",
+            "sharewise-local-smoke;rm -rf /",
         ):
             with self.subTest(name=name):
                 self.assertNotEqual(self.invoke("test", name, "--yes").returncode, 0)
         self.assertEqual(self.calls.read_text(), "")
 
     def test_test_cleanup_accepts_the_benchmark_prefix(self):
-        result = self.invoke("test", "sharewise-p26ab-bench", "--yes")
+        result = self.invoke("test", "sharewise-local-bench", "--yes")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("compose -p sharewise-p26ab-bench down --volumes --remove-orphans", self.calls.read_text())
-        self.assertNotIn("compose -p sharewise-p26ab-local", self.calls.read_text())
+        self.assertIn("compose -p sharewise-local-bench down --volumes --remove-orphans", self.calls.read_text())
+        self.assertNotIn("compose -p sharewise-local down", self.calls.read_text())
 
     def test_test_cleanup_deletes_only_explicit_disposable_project(self):
-        result = self.invoke("test", "sharewise-p26ab-smoke2", "--yes")
+        result = self.invoke("test", "sharewise-local-smoke2", "--yes")
         self.assertEqual(result.returncode, 0, result.stderr)
         log = self.calls.read_text()
-        self.assertIn("compose -p sharewise-p26ab-smoke2 down --volumes --remove-orphans", log)
-        self.assertNotIn("compose -p sharewise-p26ab-local", log)
+        self.assertIn("compose -p sharewise-local-smoke2 down --volumes --remove-orphans", log)
+        self.assertNotIn("compose -p sharewise-local down", log)
         self.assertTrue(self.local.exists())
 
     def test_bulk_cleanup_discovers_only_reserved_test_projects(self):
         result = self.invoke("tests", "--yes")
         self.assertEqual(result.returncode, 0, result.stderr)
         log = self.calls.read_text()
-        self.assertIn("compose -p sharewise-p26ab-smoke down --volumes --remove-orphans", log)
-        self.assertIn("compose -p sharewise-p26ab-smoke2 down --volumes --remove-orphans", log)
-        self.assertNotIn("compose -p sharewise-p26ab-local", log)
+        self.assertIn("compose -p sharewise-local-smoke down --volumes --remove-orphans", log)
+        self.assertIn("compose -p sharewise-local-smoke2 down --volumes --remove-orphans", log)
+        self.assertNotIn("compose -p sharewise-local down", log)
         self.assertTrue((self.deploy / ".env").exists())
 
 

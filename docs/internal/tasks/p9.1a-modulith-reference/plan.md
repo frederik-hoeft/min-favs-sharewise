@@ -63,18 +63,18 @@ Suggested commit: `P9.1a-A: Add benchmark summary accounting`
 
 `launch.py` owns the decisions. The later shell must call it rather than reimplement them.
 
-- The default project is `sharewise-p26ab-bench`. `SHAREWISE_COMPOSE_BENCH_PROJECT` may select another name only when it matches `^sharewise-p26ab-bench[a-z0-9_-]*$`. Reject the smoke prefix, `sharewise-p26ab-local`, and any other name before a destructive command is possible.
+- The default project is `sharewise-local-bench`. `SHAREWISE_COMPOSE_BENCH_PROJECT` may select another name only when it matches `^sharewise-local-bench[a-z0-9_-]*$`. Reject the smoke prefix, `sharewise-local`, and any other name before a destructive command is possible.
 - The system-under-test directory defaults to the repository that contains the harness. Compose files come from `<sut>/deploy`. The report directory is `<harness>/deploy/.local/bench`, even when the system under test is a different checkout.
 - The client network is the Compose network labeled `com.docker.compose.network=edge` for the project the launcher started. The planned container is not the backend, frontend or database container, and it is not attached to the `data` network.
 - Teardown names only that allowlisted project. It does not invoke the system-under-test's `cleanup.sh`.
 
-In `cleanup.sh`, extend `is_test_project` with a second alternative for the bench prefix. Do not replace the smoke pattern and do not widen it to every `sharewise-p26ab-` name. Keep the rejection of the local project name. Update the `tests` usage line so it names both prefixes. Existing cleanup tests must stay valid. Add tests that `cleanup.sh test sharewise-p26ab-bench --yes` is accepted, that `sharewise-p26ab-other` is rejected, and that a rejected name records no Docker call.
+In `cleanup.sh`, extend `is_test_project` with a second alternative for the bench prefix. Do not replace the smoke pattern and do not widen it to every `sharewise-local-` name. Keep the rejection of the local project name. Update the `tests` usage line so it names both prefixes. Existing cleanup tests must stay valid. Add tests that `cleanup.sh test sharewise-local-bench --yes` is accepted, that `sharewise-local-other` is rejected, and that a rejected name records no Docker call.
 
 **Gate B:** `test_bench_launch.py` and `test_cleanup.py` pass, and `git diff --check` is clean. Stop for review.
 
 Suggested commit: `P9.1a-B: Restrict benchmark project teardown`
 
-**Agent-verified B (2026-12-18):** `launch.py` owns project, path, edge-network and teardown decisions. `cleanup.sh` admits the bench prefix beside the smoke prefix and still rejects `sharewise-p26ab-other` and the local project. `python3 -m unittest discover -s deploy/tests -p 'test_bench_*.py' -v` and `test_cleanup.py` passed. `git diff --check` passed. Self-review: no remaining findings. Maintainer checkbox stays unchecked.
+**Agent-verified B (2026-12-18):** `launch.py` owns project, path, edge-network and teardown decisions. `cleanup.sh` admits the bench prefix beside the smoke prefix and still rejects `sharewise-local-other` and the local project. `python3 -m unittest discover -s deploy/tests -p 'test_bench_*.py' -v` and `test_cleanup.py` passed. `git diff --check` passed. Self-review: no remaining findings. Maintainer checkbox stays unchecked.
 
 ## Phase C - Workload driver
 
@@ -141,6 +141,8 @@ Suggested commit: `P9.1a-D: Launch the benchmark client on the edge network`
 ## H1 - Live evidence
 
 The agent stops here. The maintainer runs these on a Docker-capable host, from the harness checkout, and records the revision, command and result in this plan. A missing run is not a pass.
+
+**Agent live debug (2026-12-18):** Compose projects are `sharewise-local`, `sharewise-local-smoke*` and `sharewise-local-bench*`. A shortened edge run (`GROUPS=2`, `USERS=2`, `CONCURRENCY=2`, `WARMUP_SECONDS=5`, `DURATION_SECONDS=15`) completed with `ok: true`, zero errors, separate hot/spread series, and teardown of `sharewise-local-bench`. Default-duration T05 remains the maintainer row. The client copies `/out/result.json` with `docker cp` because a bind mount from the devcontainer is not a daemon-host path.
 
 - [ ] **P91A-T05.** `deploy/scripts/bench-compose.sh` with the defaults reaches a successful report. Hot and spread series are separate, setup and warmup are absent from them, and the sampled revisions are greater than the setup revisions. The project and client container are gone afterward.
 - [ ] **P91A-T06.** A forced measured failure, or an edge stopped before setup completes, fails the run and does not present a successful series. The stack is still removed.

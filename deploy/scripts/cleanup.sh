@@ -11,9 +11,9 @@ Usage: deploy/scripts/cleanup.sh <tls|test|tests|local> [test-project] [--yes]
   tls            Stop the local stack and remove only its imported TLS volume
                  and generated local certificate files. Preserve DB + passwords.
   test [name]    Destroy one disposable acceptance or benchmark project and its volumes.
-                 Default: sharewise-p26ab-smoke. Allowed prefixes: sharewise-p26ab-smoke,
-                 sharewise-p26ab-bench.
-  tests          Destroy ALL discovered sharewise-p26ab-smoke* and sharewise-p26ab-bench*
+                 Default: sharewise-local-smoke. Allowed prefixes: sharewise-local-smoke,
+                 sharewise-local-bench.
+  tests          Destroy ALL discovered sharewise-local-smoke* and sharewise-local-bench*
                  projects/volumes.
   local          Destroy the local stack, all its volumes, and deploy/.env +
                  deploy/.local. Deletes local PostgreSQL data and credentials!
@@ -75,7 +75,7 @@ confirm() {
 
 is_test_project() {
     [[ "$1" != "$local_project" ]] || return 1
-    [[ "$1" =~ ^sharewise-p26ab-smoke[a-z0-9_-]*$ || "$1" =~ ^sharewise-p26ab-bench[a-z0-9_-]*$ ]]
+    [[ "$1" =~ ^sharewise-local-smoke[a-z0-9_-]*$ || "$1" =~ ^sharewise-local-bench[a-z0-9_-]*$ ]]
 }
 
 cleanup_test() {
@@ -111,7 +111,7 @@ case "$mode" in
         echo 'Local deployment reset. Run ./scripts/bootstrap.sh to create a new empty stack.'
         ;;
     test)
-        project="${project_arg:-sharewise-p26ab-smoke}"
+        project="${project_arg:-sharewise-local-smoke}"
         is_test_project "$project" || { echo "Refusing non-test project: $project" >&2; exit 2; }
         confirm "test project $project: DELETE its containers, networks, and data/asset volumes"
         cleanup_test "$project"
