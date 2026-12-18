@@ -262,6 +262,14 @@ The smoke generates disposable credentials and does not print passwords, cookies
 
 For independent production-image smoke checks, use `./scripts/test-images.sh`. Focused static/integration tests run with `python3 -m unittest discover -s tests -p 'test_*.py' -v` (Nginx, OpenSSL and `envsubst` are needed for the Nginx tests).
 
+## Modulith performance benchmark
+
+A separate disposable launcher measures public HTTPS Finance load against a fresh `sharewise-local-bench` stack. It is outside CI and does not extend `test-compose.sh`. Reports stay in ignored `deploy/.local/bench/<scenario>.result.json`. The client joins the Compose edge network because the devcontainer does not share the daemon host's loopback. See the [modulith performance benchmark](../docs/development/benchmark.md) for scenarios, `--sut`, `--run-all` and teardown.
+
+```sh
+./scripts/bench-compose.sh
+```
+
 ## Cleanup and resetting local state
 
 **Ordinary shutdown is just `docker compose down`.** Cleanup is deliberately separate and always requires interactive confirmation or an explicit `--yes`. From `deploy/`:
@@ -269,11 +277,11 @@ For independent production-image smoke checks, use `./scripts/test-images.sh`. F
 ```sh
 ./scripts/cleanup.sh test                # Destroy default disposable test project + volumes
 ./scripts/cleanup.sh test sharewise-local-smoke2
-./scripts/cleanup.sh tests               # Discover and destroy ALL disposable test projects
+./scripts/cleanup.sh tests               # Discover and destroy ALL disposable smoke and benchmark projects
 ./scripts/cleanup.sh tls                 # Replace TLS only; preserve database/passwords
 ./scripts/cleanup.sh local               # DANGER: delete local database + ALL local configuration
 ```
 
-`local` removes the normal Compose project's data/credential/certificate/**IAM and Group signing-key** volumes and ignored `deploy/.env`/`.local` state, so the next bootstrap starts completely fresh. `tests` discovers projects by Docker's Compose project labels and the reserved test prefix, including orphaned test volumes. It does not target the normal local project. The `tls` mode stops the normal stack and removes just its TLS volume and local certificate files, preserving PostgreSQL data, database passwords and `.env`. Bootstrap and start again afterward.
+`local` removes the normal Compose project's data/credential/certificate/**IAM and Group signing-key** volumes and ignored `deploy/.env`/`.local` state, so the next bootstrap starts completely fresh. `tests` discovers projects by Docker's Compose project labels and the reserved smoke and benchmark prefixes, including orphaned test volumes. It does not target the normal local project. The `tls` mode stops the normal stack and removes just its TLS volume and local certificate files, preserving PostgreSQL data, database passwords and `.env`. Bootstrap and start again afterward.
 
 If `docker compose up` fails due to a host-port conflict, choose free loopback ports in `.env`; this does not require regenerating secrets or rebuilding images. Inspect `docker compose ps` and `docker compose logs` for startup failures. Database role initialization happens **only on an empty database volume**; do not delete that volume to retry a persistent installation. A backend readiness failure may indicate unavailable PostgreSQL, migration failure or a missing required secret.

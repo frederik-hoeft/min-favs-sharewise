@@ -185,13 +185,15 @@ The agent stops here. The maintainer runs these on a Docker-capable host, from t
 
 ## Phase E - Steady-state documentation
 
-Start only after H1 is accepted. Read the documentation skill. Update [deploy/README.md](../../../../deploy/README.md) beside the disposable acceptance section: what `bench-compose.sh` runs, that it is outside CI, that reports stay in ignored `deploy/.local/bench/`, and how `--sut` selects another checkout. State the Docker-outside-of-Docker constraint in the same terms as the smoke: the client joins the edge network because the devcontainer does not share the daemon host's loopback. Do not restate domain journeys, invariants or the task plan. Do not edit architecture documents unless a sentence there is now false.
+Start only after H1 is accepted. Read the documentation skill. The maintainer asked for a dedicated guide under `docs/development/` as the authoritative operator document, with short pointers from the development index and [deploy/README.md](../../../../deploy/README.md). Cover what `bench-compose.sh` runs, that it is outside CI, that reports stay in ignored `deploy/.local/bench/<scenario>.result.json`, how `--scenario` / `--run-all` / `--sut` select work, and the Docker-outside-of-Docker constraint in the same terms as the smoke: the client joins the edge network because the devcontainer does not share the daemon host's loopback. Do not restate domain journeys, invariants or the task plan. Do not edit architecture documents unless a sentence there is now false.
 
 Then set this plan's phase record and leave final acceptance unchecked until the maintainer confirms the docs.
 
-**Gate E:** `git diff --check` is clean, links resolve, and the README describes the launcher that H1 actually ran.
+**Gate E:** `git diff --check` is clean, links resolve, and the development guide describes the launcher that H1 actually ran.
 
 Suggested commit: `P9.1a-E: Document the modulith benchmark`
+
+**Agent-verified E (2026-12-18):** Added [docs/development/benchmark.md](../../../development/benchmark.md) and linked it from the development index, `docs/development.md` and `deploy/README.md`. `git diff --check` is clean. Maintainer checkbox stays unchecked.
 
 ## H2 - Acceptance
 
