@@ -136,6 +136,8 @@ The image is local to this benchmark. Base it on a pinned Python tag, not `lates
 
 Suggested commit: `P9.1a-D: Launch the benchmark client on the edge network`
 
+**Agent-verified D (2026-12-18):** `client.py`, `deploy/bench/Dockerfile` and `bench-compose.sh` attach a dedicated client to the project edge network. `python3 -m unittest discover -s deploy/tests -p 'test_bench_*.py' -v` passed 29 tests; `test_cleanup.py` passed. `git diff --stat` has no application, smoke, Compose-service or CI-job edits. Live T05–T07 are unclaimed. Self-review: no remaining findings. Maintainer checkbox stays unchecked.
+
 ## H1 - Live evidence
 
 The agent stops here. The maintainer runs these on a Docker-capable host, from the harness checkout, and records the revision, command and result in this plan. A missing run is not a pass.

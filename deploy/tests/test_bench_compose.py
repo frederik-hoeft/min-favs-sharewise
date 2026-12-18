@@ -1,0 +1,105 @@
+"""Daemon-free Compose launcher tests for the modulith benchmark (P91A-T03)."""
+
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[2]
+DEPLOY = ROOT / "deploy"
+MOCK_DOCKER = r'''#!/usr/bin/env python3
+import os
+import sys
+args = sys.argv[1:]
+with open(os.environ["DOCKER_CALLS"], "a", encoding="utf-8") as output:
+    output.write(" ".join(args) + "\n")
+if args[:2] == ["volume", "inspect"]:
+    sys.exit(1)
+if args[:2] == ["network", "ls"]:
+    print("edge-net-id")
+    sys.exit(0)
+if args[0] == "run" and "--entrypoint" in args:
+    print('{"status":"UP"}')
+sys.exit(0)
+'''
+
+
+class BenchComposeTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.deploy = self.root / "deploy"
+        (self.deploy / "scripts").mkdir(parents=True)
+        (self.deploy / "bench").mkdir()
+        shutil.copy2(DEPLOY / "scripts/bench-compose.sh", self.deploy / "scripts/bench-compose.sh")
+        shutil.copy2(DEPLOY / "bench/launch.py", self.deploy / "bench/launch.py")
+        (self.deploy / "bench/Dockerfile").write_text("FROM python:3.12.10-alpine3.21\n")
+        (self.deploy / ".env").write_text(
+            "COMPOSE_PROJECT_NAME=sharewise-p26ab-local\n"
+            "SHAREWISE_PUBLIC_HOST=localhost\n"
+        )
+        self.docker = self.root / "docker"
+        self.docker.write_text(MOCK_DOCKER)
+        self.docker.chmod(0o755)
+        self.calls = self.root / "docker-calls"
+        self.calls.write_text("")
+        self.env = os.environ | {
+            "CONTAINER_CLI": str(self.docker),
+            "DOCKER_CALLS": str(self.calls),
+        }
+        self.env.pop("SHAREWISE_COMPOSE_BENCH_PROJECT", None)
+        self.env.pop("COMPOSE_PROJECT_NAME", None)
+
+    def invoke(self, *args, extra_env=None):
+        env = dict(self.env)
+        if extra_env:
+            env.update(extra_env)
+        return subprocess.run(
+            ["bash", str(self.deploy / "scripts/bench-compose.sh"), *args],
+            env=env, capture_output=True, text=True, cwd=self.root,
+        )
+
+    def test_rejected_project_makes_no_docker_call(self):
+        result = self.invoke(extra_env={"SHAREWISE_COMPOSE_BENCH_PROJECT": "sharewise-p26ab-smoke"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.calls.read_text(), "")
+        self.assertIn("sharewise-p26ab-smoke", result.stderr)
+
+    def test_client_joins_edge_network_and_does_not_exec_backend(self):
+        result = self.invoke()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        log = self.calls.read_text()
+        self.assertIn("com.docker.compose.network=edge", log)
+        self.assertIn("--network edge-net-id", log)
+        self.assertIn("sharewise-p26ab-bench-client", log)
+        self.assertNotIn("exec backend", log)
+        self.assertNotIn("compose exec", log)
+        self.assertNotIn(" --network data", log)
+        self.assertIn("compose --project-directory", log)
+        self.assertIn("-p sharewise-p26ab-bench down --volumes --remove-orphans", log)
+
+    def test_keep_leaves_the_project_and_still_removes_the_client(self):
+        result = self.invoke("--keep")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        log = self.calls.read_text()
+        self.assertIn("rm -f sharewise-p26ab-bench-client", log)
+        self.assertNotIn("down --volumes", log)
+
+    def test_script_is_executable(self):
+        script = DEPLOY / "scripts/bench-compose.sh"
+        self.assertTrue(script.stat().st_mode & stat.S_IXUSR)
+        listed = subprocess.run(
+            ["git", "ls-files", "-s", "deploy/scripts/bench-compose.sh"],
+            cwd=ROOT, capture_output=True, text=True, check=True,
+        ).stdout
+        if listed.strip():
+            self.assertTrue(listed.startswith("100755"))
+
+
+if __name__ == "__main__":
+    unittest.main()
