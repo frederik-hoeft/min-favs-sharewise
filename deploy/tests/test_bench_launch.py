@@ -81,6 +81,7 @@ class PlanCliTests(unittest.TestCase):
             )
             self.assertEqual(document["project"], "sharewise-local-bench-ci")
             self.assertEqual(document["scenario"], "hot-spread")
+            self.assertEqual(document["report_file"], "hot-spread.result.json")
             self.assertEqual(document["compose_dir"], str(sut.resolve() / "deploy"))
             self.assertEqual(document["report_dir"], str(harness.resolve() / "deploy" / ".local" / "bench"))
             self.assertEqual(document["teardown_project"], "sharewise-local-bench-ci")
@@ -120,6 +121,27 @@ class PlanCliTests(unittest.TestCase):
                 environ={},
             )
             self.assertEqual(document["scenario"], "independent")
+            self.assertEqual(document["report_file"], "independent.result.json")
+
+    def test_list_scenarios_prints_catalog_order(self):
+        import io
+        from unittest.mock import patch
+        stdout = io.StringIO()
+        with patch("sys.stdout", stdout):
+            status = launch.main(["--list-scenarios"])
+        self.assertEqual(status, 0)
+        self.assertEqual(
+            stdout.getvalue().splitlines(),
+            [
+                "hot-spread",
+                "independent",
+                "multi-hot",
+                "read-heavy",
+                "write-heavy",
+                "large-group",
+                "many-small",
+            ],
+        )
 
     def test_plan_rejects_a_seed_below_the_scenario_minimum(self):
         with tempfile.TemporaryDirectory() as harness_name:

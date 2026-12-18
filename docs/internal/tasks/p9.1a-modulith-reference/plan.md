@@ -161,6 +161,16 @@ Self-review:
 - **High — post-window skipped 401 recovery:** a clean measured window still failed the revision check. Disposition: post-window reads go through `_authed`. Regression: 180-second live run exited 0.
 - **Medium — seed below a scenario minimum spun Compose:** `launch.py` now resolves parameters before any Docker call. Regression: `test_seed_below_scenario_minimum_makes_no_docker_call`.
 
+## Follow-up - Per-scenario reports and `--run-all`
+
+**Modify:** `launch.py`, `bench-compose.sh`, `test_bench_compose.py`, `test_bench_launch.py`, the specification D6/D7 wording.
+
+Reports land at `deploy/.local/bench/<scenario>.result.json`. `--run-all` re-invokes the launcher once per catalog name; `--keep` applies only to the last child.
+
+**Gate:** `python3 -m unittest discover -s deploy/tests -p 'test_bench_*.py' -v` passes. Smoke and application trees are unmodified.
+
+Suggested commit: `P9.1a: Name reports after the scenario and add --run-all`
+
 ## H1 - Live evidence
 
 The agent stops here. The maintainer runs these on a Docker-capable host, from the harness checkout, and records the revision, command and result in this plan. A missing run is not a pass. Daemon-free T08 is the Phase F gate.

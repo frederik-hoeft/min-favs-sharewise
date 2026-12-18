@@ -85,12 +85,53 @@ class BenchComposeTests(unittest.TestCase):
         self.assertIn("--network edge-net-id", log)
         self.assertIn("sharewise-local-bench-client", log)
         self.assertIn("cp sharewise-local-bench-client:/out/result.json", log)
+        self.assertIn("hot-spread.result.json", log)
         self.assertNotIn("exec backend", log)
         self.assertNotIn("compose exec", log)
         self.assertNotIn(" --network data", log)
         self.assertIn("compose --project-directory", log)
         self.assertIn("-p sharewise-local-bench down --volumes --remove-orphans", log)
         self.assertIn("-e SHAREWISE_BENCH_SCENARIO", log)
+
+    def test_named_scenario_copies_its_own_report_file(self):
+        result = self.invoke("--scenario", "independent")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        log = self.calls.read_text()
+        self.assertIn("independent.result.json", log)
+        self.assertNotIn("hot-spread.result.json", log)
+
+    def test_run_all_executes_every_catalog_scenario(self):
+        result = self.invoke("--run-all")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        log = self.calls.read_text()
+        names = (
+            "hot-spread",
+            "independent",
+            "multi-hot",
+            "read-heavy",
+            "write-heavy",
+            "large-group",
+            "many-small",
+        )
+        for name in names:
+            with self.subTest(name=name):
+                self.assertIn(f"{name}.result.json", log)
+        self.assertEqual(log.count("down --volumes --remove-orphans"), 7)
+
+    def test_run_all_keep_tears_down_intermediate_projects(self):
+        result = self.invoke("--run-all", "--keep")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        log = self.calls.read_text()
+        self.assertEqual(log.count("down --volumes --remove-orphans"), 6)
+        self.assertIn("rm -f sharewise-local-bench-client", log)
+
+    def test_run_all_rejects_scenario_selection(self):
+        result = self.invoke("--run-all", "--scenario", "hot-spread")
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(self.calls.read_text(), "")
+        result = self.invoke("--run-all", extra_env={"SHAREWISE_BENCH_SCENARIO": "independent"})
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(self.calls.read_text(), "")
 
     def test_unknown_scenario_makes_no_docker_call(self):
         result = self.invoke("--scenario", "not-a-scenario")

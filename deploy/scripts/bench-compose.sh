@@ -4,18 +4,20 @@
 set -euo pipefail
 usage() {
     cat <<'USAGE'
-Usage: deploy/scripts/bench-compose.sh [--sut DIR] [--keep] [--scenario NAME]
+Usage: deploy/scripts/bench-compose.sh [--sut DIR] [--keep] [--scenario NAME | --run-all]
 
   --sut DIR       System-under-test checkout. Defaults to this harness repository.
   --keep          Preserve the disposable Compose project after the client exits.
   --scenario NAME Named workload (default hot-spread). Unknown names fail before Docker.
+  --run-all       Run every catalog scenario sequentially, each with its own report file.
 
-Reports are written under the harness checkout's deploy/.local/bench/.
+Reports are written under the harness checkout's deploy/.local/bench/<scenario>.result.json.
 USAGE
 }
 keep=false
 sut=""
 scenario_arg=""
+run_all=false
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --keep) keep=true; shift ;;
@@ -29,6 +31,7 @@ while [[ $# -gt 0 ]]; do
             scenario_arg="$2"
             shift 2
             ;;
+        --run-all) run_all=true; shift ;;
         -h|--help) usage; exit 0 ;;
         *) usage >&2; exit 2 ;;
     esac
@@ -39,6 +42,28 @@ harness_deploy="$(cd "$scripts_dir/.." && pwd)"
 harness_root="$(cd "$harness_deploy/.." && pwd)"
 [[ -n "$sut" ]] || sut="$harness_root"
 sut="$(cd "$sut" && pwd)"
+
+if [[ "$run_all" == true ]]; then
+    if [[ -n "$scenario_arg" ]]; then
+        echo 'Use --run-all or --scenario, not both.' >&2
+        exit 2
+    fi
+    if [[ -n "${SHAREWISE_BENCH_SCENARIO:-}" ]]; then
+        echo 'SHAREWISE_BENCH_SCENARIO cannot be set with --run-all.' >&2
+        exit 2
+    fi
+    mapfile -t names < <(python3 "$harness_deploy/bench/launch.py" --list-scenarios)
+    [[ ${#names[@]} -gt 0 ]] || { echo 'Benchmark catalog is empty' >&2; exit 1; }
+    last="${names[-1]}"
+    for name in "${names[@]}"; do
+        child=("$scripts_dir/bench-compose.sh" --sut "$sut" --scenario "$name")
+        if [[ "$keep" == true && "$name" == "$last" ]]; then
+            child+=(--keep)
+        fi
+        "${child[@]}"
+    done
+    exit 0
+fi
 
 # Reject a bad project name or unknown scenario before any container CLI invocation.
 launch_cmd=(python3 "$harness_deploy/bench/launch.py" --harness "$harness_root" --sut "$sut")
@@ -52,6 +77,7 @@ read_plan() {
 project="$(printf '%s\n' "$plan" | read_plan '"project"')"
 compose_dir="$(printf '%s\n' "$plan" | read_plan '"compose_dir"')"
 report_dir="$(printf '%s\n' "$plan" | read_plan '"report_dir"')"
+report_file="$(printf '%s\n' "$plan" | read_plan '"report_file"')"
 scenario="$(printf '%s\n' "$plan" | read_plan '"scenario"')"
 export SHAREWISE_BENCH_SCENARIO="$scenario"
 
@@ -91,7 +117,7 @@ image="sharewise-bench-client:local"
 client_name="${project}-client"
 copy_report() {
     mkdir -p "$report_dir"
-    "$cli" cp "$client_name:/out/result.json" "$report_dir/result.json" >/dev/null 2>&1 || true
+    "$cli" cp "$client_name:/out/result.json" "$report_dir/$report_file" >/dev/null 2>&1 || true
 }
 cleanup() {
     local status="$?"

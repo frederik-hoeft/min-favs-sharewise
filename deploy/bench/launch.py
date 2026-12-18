@@ -20,7 +20,7 @@ if str(_BENCH) not in sys.path:
     sys.path.insert(0, str(_BENCH))
 
 import summary as accounting  # noqa: E402
-from scenarios import DEFAULT as DEFAULT_SCENARIO  # noqa: E402
+from scenarios import CATALOG, DEFAULT as DEFAULT_SCENARIO  # noqa: E402
 from scenarios import UnknownScenario, load as load_scenario  # noqa: E402
 
 
@@ -33,6 +33,16 @@ FORBIDDEN_NETWORKS = ("data",)
 
 class LaunchError(ValueError):
     """The requested benchmark project or checkout cannot be used."""
+
+
+def catalog_names() -> list[str]:
+    """Catalog names in declaration order."""
+    return list(CATALOG)
+
+
+def report_file(scenario: str) -> str:
+    """Host report file for a catalog scenario."""
+    return f"{scenario}.result.json"
 
 
 def resolve_scenario(name: str | None, environ: Mapping[str, str] | None = None) -> str:
@@ -106,6 +116,7 @@ def plan(
     return {
         "project": admitted,
         "scenario": admitted_scenario,
+        "report_file": report_file(admitted_scenario),
         "compose_dir": str(paths["compose_dir"]),
         "report_dir": str(paths["report_dir"]),
         "harness": str(paths["harness"]),
@@ -133,8 +144,16 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Named workload scenario. Defaults to hot-spread or SHAREWISE_BENCH_SCENARIO.",
     )
+    parser.add_argument(
+        "--list-scenarios",
+        action="store_true",
+        help="Print catalog names in declaration order and exit.",
+    )
     try:
         args = parser.parse_args(argv)
+        if args.list_scenarios:
+            sys.stdout.write("\n".join(catalog_names()) + "\n")
+            return 0
         document = plan(harness=args.harness, sut=args.sut, scenario=args.scenario)
     except LaunchError as error:
         print(error, file=sys.stderr)

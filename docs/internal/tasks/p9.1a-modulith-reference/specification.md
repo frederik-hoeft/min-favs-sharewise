@@ -42,7 +42,7 @@ The measured window starts only after the edge is healthy, setup has committed, 
 
 ### D7 - Named scenarios
 
-The launcher selects one named scenario. Shared code owns Compose, sessions, curl, summary and teardown. Each scenario is a module that supplies seed size, worker-to-group assignment, the per-iteration operation list and the series names in the report. `bench-compose.sh --scenario NAME` and `SHAREWISE_BENCH_SCENARIO` select it. The default is `hot-spread`. An unknown name fails before any container CLI invocation.
+The launcher selects one named scenario. Shared code owns Compose, sessions, curl, summary and teardown. Each scenario is a module that supplies seed size, worker-to-group assignment, the per-iteration operation list and the series names in the report. `bench-compose.sh --scenario NAME` and `SHAREWISE_BENCH_SCENARIO` select it. The default is `hot-spread`. An unknown name fails before any container CLI invocation. `bench-compose.sh --run-all` runs every catalog name in declaration order, each as its own stack and report file. It cannot be combined with `--scenario` or with `SHAREWISE_BENCH_SCENARIO`. A failure stops the remaining names. Intermediate stacks are always removed so the next scenario does not reuse a populated volume; `--keep` applies only to the last name.
 
 | Name | Question | Seed | Assignment | Iteration |
 | --- | --- | --- | --- | --- |
@@ -62,7 +62,7 @@ Warmup, duration and concurrency are environment-overridable. The coded defaults
 
 | Parameter | Default | Override |
 | --- | --- | --- |
-| Scenario | `hot-spread` | `SHAREWISE_BENCH_SCENARIO` / `--scenario` |
+| Scenario | `hot-spread` | `SHAREWISE_BENCH_SCENARIO` / `--scenario` / `--run-all` |
 | Groups | Scenario seed, minimum 1 | `SHAREWISE_BENCH_GROUPS` |
 | Users | Scenario seed, minimum 2 | `SHAREWISE_BENCH_USERS` |
 | Setup expenses on each independent group | 2 | `SHAREWISE_BENCH_SETUP_EXPENSES` |
@@ -77,7 +77,7 @@ Warmup, duration and concurrency are environment-overridable. The coded defaults
 
 ### D6 - The report describes the run and stays local
 
-The launcher writes one JSON report under `deploy/.local/bench/` in the harness checkout. `.local/` is already ignored. The report identifies the launcher (`compose`), the scenario name, the system-under-test Git revision, whether that tree was dirty, the resolved seed and timing parameters, and, for each scenario series, the request counts, error and timeout rate, throughput, and latency percentiles of the measured window. It does not include passwords, cookies, access tokens, attestation JWTs or invitation tokens. A dirty tree is recorded and does not by itself fail the run; it is not a clean-revision comparison. Image build and stack startup are outside the measured window.
+The launcher writes one JSON report per scenario under `deploy/.local/bench/` in the harness checkout, named `<scenario>.result.json`. `.local/` is already ignored. The report identifies the launcher (`compose`), the scenario name, the system-under-test Git revision, whether that tree was dirty, the resolved seed and timing parameters, and, for each scenario series, the request counts, error and timeout rate, throughput, and latency percentiles of the measured window. It does not include passwords, cookies, access tokens, attestation JWTs or invitation tokens. A dirty tree is recorded and does not by itself fail the run; it is not a clean-revision comparison. Image build and stack startup are outside the measured window.
 
 Resource limits stay those of the system-under-test Compose files. The reference stack sets none. The launcher does not add a default CPU or memory cap, because an older checkout would not have that cap either.
 
