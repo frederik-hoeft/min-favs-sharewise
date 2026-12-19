@@ -37,14 +37,13 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-canonical_dir() {
-    CDPATH= cd "$1" && pwd -P
-}
-scripts_dir="$(canonical_dir "$(dirname "${BASH_SOURCE[0]}")")"
-harness_deploy="$(canonical_dir "$scripts_dir/..")"
-harness_root="$(canonical_dir "$harness_deploy/..")"
+script_path="$(realpath -e -- "${BASH_SOURCE[0]}")"
+scripts_dir="$(dirname -- "$script_path")"
+harness_deploy="$(dirname -- "$scripts_dir")"
+harness_root="$(dirname -- "$harness_deploy")"
 [[ -n "$sut" ]] || sut="$harness_root"
-sut="$(canonical_dir "$sut")" || { echo "System-under-test is not a directory: $sut" >&2; exit 2; }
+sut="$(realpath -e -- "$sut")"
+[[ -d "$sut" ]] || { echo "System-under-test is not a directory: $sut" >&2; exit 2; }
 
 if [[ "$run_all" == true ]]; then
     if [[ -n "$scenario_arg" ]]; then
