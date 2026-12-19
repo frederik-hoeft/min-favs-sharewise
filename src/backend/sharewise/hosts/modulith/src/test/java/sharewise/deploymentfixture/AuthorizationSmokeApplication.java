@@ -57,7 +57,7 @@ public class AuthorizationSmokeApplication {
 
     public static void main(String[] args) {
         String project = System.getenv("SHAREWISE_SMOKE_PROJECT");
-        if (project == null || !project.matches("sharewise-p26ab-smoke[a-z0-9_-]*")) {
+        if (project == null || !project.matches("sharewise-local-smoke[a-z0-9_-]*")) {
             throw new IllegalStateException("Fixture requires a reserved disposable Compose project");
         }
         SpringApplication.run(new Class<?>[] { ShareWiseApplication.class, AuthorizationSmokeApplication.class }, args);

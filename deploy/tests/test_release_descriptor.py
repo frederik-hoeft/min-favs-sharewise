@@ -191,7 +191,7 @@ class ComposeCheckTests(unittest.TestCase):
 
     def test_mismatching_models_are_rejected(self):
         cases = []
-        model = self.model(); model["name"] = "sharewise-p26ab-local"; cases.append((model, "project name"))
+        model = self.model(); model["name"] = "sharewise-local"; cases.append((model, "project name"))
         model = self.model(); model["services"]["backend"]["image"] = "sharewise-backend:local"
         cases.append((model, "described backend image"))
         model = self.model(); model["services"]["postgres"]["ports"] = [{"host_ip": "0.0.0.0", "published": "5432", "target": 5432}]

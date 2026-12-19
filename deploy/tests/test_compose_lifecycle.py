@@ -108,7 +108,7 @@ class ComposeLifecycleTests(unittest.TestCase):
             "assert '--issuer' in sys.argv and '--audience' in sys.argv\n"
             "assert os.environ.get('MOCK_FAILURE') != 'api-smoke'\n"
         )
-        (self.deploy / ".env").write_text("COMPOSE_PROJECT_NAME=sharewise-p26ab-local\n")
+        (self.deploy / ".env").write_text("COMPOSE_PROJECT_NAME=sharewise-local\n")
         tls = self.deploy / ".local" / "tls"
         tls.mkdir(parents=True)
         (tls / "fullchain.pem").write_text("public-certificate-fixture")
@@ -142,9 +142,9 @@ class ComposeLifecycleTests(unittest.TestCase):
         self.assertIn("and its volumes were removed", result.stdout)
         self.assertTrue(any("run --build --no-deps -T frontend-e2e" in call for call in self.calls()))
         self.assertEqual(self.down_calls(), [
-            "compose -p sharewise-p26ab-smoke down --volumes --remove-orphans",
+            "compose -p sharewise-local-smoke down --volumes --remove-orphans",
         ])
-        self.assertNotIn("sharewise-p26ab-local", " ".join(self.down_calls()))
+        self.assertNotIn("-p sharewise-local down", " ".join(self.down_calls()))
         self.assertTrue((self.deploy / ".env").exists())
         for path in ("/app/groups", "/app/groups/view", "/invite"):
             self.assertTrue(any(call.endswith("https://localhost" + path) for call in self.calls()))
@@ -166,7 +166,7 @@ class ComposeLifecycleTests(unittest.TestCase):
             capture_output=True, text=True,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("compose -p sharewise-p26ab-smoke down --volumes --remove-orphans", self.calls())
+        self.assertIn("compose -p sharewise-local-smoke down --volumes --remove-orphans", self.calls())
 
     def test_keep_retains_successful_stack(self):
         result = self.run_smoke("--keep")
@@ -256,13 +256,13 @@ class ComposeLifecycleTests(unittest.TestCase):
         self.assertNotIn("Deployment acceptance checks passed.", result.stdout)
 
     def test_custom_disposable_project_is_removed(self):
-        result = self.run_smoke(SHAREWISE_COMPOSE_TEST_PROJECT="sharewise-p26ab-smoke2")
+        result = self.run_smoke(SHAREWISE_COMPOSE_TEST_PROJECT="sharewise-local-smoke2")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("-p", self.down_calls()[0])
-        self.assertIn("sharewise-p26ab-smoke2", self.down_calls()[0])
+        self.assertIn("sharewise-local-smoke2", self.down_calls()[0])
 
     def test_non_disposable_name_is_rejected_before_docker(self):
-        result = self.run_smoke(SHAREWISE_COMPOSE_TEST_PROJECT="sharewise-p26ab-other")
+        result = self.run_smoke(SHAREWISE_COMPOSE_TEST_PROJECT="sharewise-local-other")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("reserved", result.stderr)
         self.assertEqual(self.calls(), [])

@@ -228,7 +228,7 @@ From `deploy/`, run:
 ./scripts/test-compose.sh
 ```
 
-The script uses a separate `sharewise-p26ab-smoke` Compose project, with distinct loopback host ports (`28080`/`18443`) for the production-style smoke, and refuses to reuse an existing test database volume. It builds and starts a fresh stack, verifies PostgreSQL initialization and Flyway ownership, checks runtime-role permissions, exercises HTTPS API and proxy security (including IAM and Group Management workflows), and verifies data persistence after a database restart. After the production-style checks, it replaces the backend with the disposable authorization fixture and removes proxy host bindings while the actual frontend Node E2E runner tests the distributed authorization protocol over HTTPS. On success it **removes the disposable stack and its volumes**; on failure it preserves them for troubleshooting.
+The script uses a separate `sharewise-local-smoke` Compose project, with distinct loopback host ports (`28080`/`18443`) for the production-style smoke, and refuses to reuse an existing test database volume. It builds and starts a fresh stack, verifies PostgreSQL initialization and Flyway ownership, checks runtime-role permissions, exercises HTTPS API and proxy security (including IAM and Group Management workflows), and verifies data persistence after a database restart. After the production-style checks, it replaces the backend with the disposable authorization fixture and removes proxy host bindings while the actual frontend Node E2E runner tests the distributed authorization protocol over HTTPS. On success it **removes the disposable stack and its volumes**; on failure it preserves them for troubleshooting.
 
 For inspection after a successful run, opt out of automatic cleanup. The retained authorization fixture is unpublished:
 
@@ -239,7 +239,7 @@ For inspection after a successful run, opt out of automatic cleanup. The retaine
 A retained test stack must be removed before rerunning with the same project name because the acceptance test requires an empty database. Remove it with `./scripts/cleanup.sh test` or run an independent project:
 
 ```sh
-SHAREWISE_COMPOSE_TEST_PROJECT=sharewise-p26ab-smoke2 ./scripts/test-compose.sh --keep
+SHAREWISE_COMPOSE_TEST_PROJECT=sharewise-local-smoke2 ./scripts/test-compose.sh --keep
 ```
 
 For manual distributed authorization acceptance in a real browser, use the explicit browser mode instead:
@@ -250,11 +250,11 @@ For manual distributed authorization acceptance in a real browser, use the expli
 
 This runs the same unpublished automated tests first. On success, it retains the disposable backend and database and replaces only the proxy/frontend with a test-only image containing `/app/authorization-smoke`. The proxy publishes the smoke HTTP/HTTPS ports on `127.0.0.1`; the backend and database remain unpublished. The normal deployment image has no fixture page or fixture endpoints. Open `https://localhost:18443/` (or the configured smoke origin) on the Docker daemon host, trust the local certificate, register or sign in with a disposable account, then open `/app/authorization-smoke`. **Use a separate browser profile or a separate TLS-covered hostname from the ordinary local deployment:** cookies are scoped by hostname, not port, so the two localhost stacks can otherwise interfere with each other's authentication cookies.
 
-The fixture page seeds only the authenticated caller's Group projection and creates two real groups through the production API. Use the buttons to call the protected fixture endpoints through the normal session-scoped frontend transport. With DevTools Network open, verify cold (`401`, issuance `200`, replay `200`), warm (`200`) and cross-endpoint (`401`, replay `200`, no issuance) flows. Change the target or timestamp to exercise affinity, compare the effect counter before and after mutations, and wait for expiration to test lazy renewal. Do not export bearer/attestation headers, cookie values or unredacted HAR files. Browser mode retains the stack for manual testing; clean up with `./scripts/cleanup.sh test sharewise-p26ab-smoke` when finished.
+The fixture page seeds only the authenticated caller's Group projection and creates two real groups through the production API. Use the buttons to call the protected fixture endpoints through the normal session-scoped frontend transport. With DevTools Network open, verify cold (`401`, issuance `200`, replay `200`), warm (`200`) and cross-endpoint (`401`, replay `200`, no issuance) flows. Change the target or timestamp to exercise affinity, compare the effect counter before and after mutations, and wait for expiration to test lazy renewal. Do not export bearer/attestation headers, cookie values or unredacted HAR files. Browser mode retains the stack for manual testing; clean up with `./scripts/cleanup.sh test sharewise-local-smoke` when finished.
 
 The browser fixture also displays live diagnostic snapshots of the tab-local credential and requirement caches. See [authorization diagnostics](../docs/development/frontend.md#authorization-diagnostics) for console inspection from any page in development or this disposable build.
 
-If a test fails, inspect `docker compose -p sharewise-p26ab-smoke ps -a` and `docker compose -p sharewise-p26ab-smoke logs` before explicitly cleaning it up. The ordinary local deployment and its volumes are unaffected.
+If a test fails, inspect `docker compose -p sharewise-local-smoke ps -a` and `docker compose -p sharewise-local-smoke logs` before explicitly cleaning it up. The ordinary local deployment and its volumes are unaffected.
 
 The disposable Compose smoke performs CSRF bootstrap, registration and login through the real HTTPS proxy, rotates the refresh cookie while retaining the session ID, validates the replacement JWT against the exported public-only IAM key, and confirms that logout clears the cookie and prevents further refresh. It verifies that two accounts may share a display name, denies anonymous profile lookup, checks the minimal authenticated projection before Group provisioning and confirms rename visibility to another caller. It also checks the static Groups list, workspace and invitation routes and exercises a two-account Group lifecycle through the HTTPS API: creation and listing, outsider denial, invitation creation, preview and single-use redemption, administrator-only access, promotion, revocation and departure. It verifies that the existing bearer observes the promoted role without renewal. Until IAM-to-Group provisioning is integrated, the probe inserts only the two verified IAM user IDs into `groups.users` using the application database role; all business state changes use the public API.
 
@@ -262,18 +262,26 @@ The smoke generates disposable credentials and does not print passwords, cookies
 
 For independent production-image smoke checks, use `./scripts/test-images.sh`. Focused static/integration tests run with `python3 -m unittest discover -s tests -p 'test_*.py' -v` (Nginx, OpenSSL and `envsubst` are needed for the Nginx tests).
 
+## Modulith performance benchmark
+
+A separate disposable launcher measures public HTTPS Finance load against a fresh `sharewise-local-bench` stack. It is outside CI and does not extend `test-compose.sh`. Reports stay in ignored `deploy/.local/bench/<scenario>.result.json`. The client joins the Compose edge network because the devcontainer does not share the daemon host's loopback. See the [modulith performance benchmark](../docs/development/benchmark.md) for scenarios, `--sut`, `--run-all` and teardown.
+
+```sh
+./scripts/bench-compose.sh
+```
+
 ## Cleanup and resetting local state
 
 **Ordinary shutdown is just `docker compose down`.** Cleanup is deliberately separate and always requires interactive confirmation or an explicit `--yes`. From `deploy/`:
 
 ```sh
 ./scripts/cleanup.sh test                # Destroy default disposable test project + volumes
-./scripts/cleanup.sh test sharewise-p26ab-smoke2
-./scripts/cleanup.sh tests               # Discover and destroy ALL disposable test projects
+./scripts/cleanup.sh test sharewise-local-smoke2
+./scripts/cleanup.sh tests               # Discover and destroy ALL disposable smoke and benchmark projects
 ./scripts/cleanup.sh tls                 # Replace TLS only; preserve database/passwords
 ./scripts/cleanup.sh local               # DANGER: delete local database + ALL local configuration
 ```
 
-`local` removes the normal Compose project's data/credential/certificate/**IAM and Group signing-key** volumes and ignored `deploy/.env`/`.local` state, so the next bootstrap starts completely fresh. `tests` discovers projects by Docker's Compose project labels and the reserved test prefix, including orphaned test volumes. It does not target the normal local project. The `tls` mode stops the normal stack and removes just its TLS volume and local certificate files, preserving PostgreSQL data, database passwords and `.env`. Bootstrap and start again afterward.
+`local` removes the normal Compose project's data/credential/certificate/**IAM and Group signing-key** volumes and ignored `deploy/.env`/`.local` state, so the next bootstrap starts completely fresh. `tests` discovers projects by Docker's Compose project labels and the reserved smoke and benchmark prefixes, including orphaned test volumes. It does not target the normal local project. The `tls` mode stops the normal stack and removes just its TLS volume and local certificate files, preserving PostgreSQL data, database passwords and `.env`. Bootstrap and start again afterward.
 
 If `docker compose up` fails due to a host-port conflict, choose free loopback ports in `.env`; this does not require regenerating secrets or rebuilding images. Inspect `docker compose ps` and `docker compose logs` for startup failures. Database role initialization happens **only on an empty database volume**; do not delete that volume to retry a persistent installation. A backend readiness failure may indicate unavailable PostgreSQL, migration failure or a missing required secret.

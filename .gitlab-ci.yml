@@ -107,7 +107,7 @@ workflow:
     expire_in: 1 day
 
 .frontend-npm:
-  image: node:24-alpine
+  image: node:24-trixie-slim
   interruptible: true
   dependencies: [] # Each job installs from the lockfile, not prior outputs.
   cache: &frontend_npm_cache
@@ -304,12 +304,12 @@ test-image-registry-contract:
 # Compose/image smoke scripts are exercised with isolated Docker CLI fixtures.
 # Use the SAME Nginx release as the frontend runtime, not the host's nginx.
 test-deployment-contract:
-  image: nginx:1.30.7-alpine3.24
+  image: nginx:1.31.11-trixie
   stage: pre-build
   interruptible: true
   dependencies: []
   before_script:
-    - apk add --no-cache python3 bash openssl git
+    - apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 openssl git
     - |
       for tool in python3 nginx openssl envsubst tar bash git; do
         command -v "$tool" >/dev/null || { echo "Missing deployment test prerequisite: $tool" >&2; exit 1; }

@@ -1,0 +1,41 @@
+"""Daemon-free curl transport tests."""
+
+import importlib.util
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+
+BENCH = Path(__file__).resolve().parents[1] / "bench"
+for name in ("summary", "workload", "client"):
+    spec = importlib.util.spec_from_file_location(name, BENCH / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+
+client = sys.modules["client"]
+
+
+class CurlTransportTests(unittest.TestCase):
+    def _response(self, returncode):
+        transport = client.CurlTransport("localhost", "18444", Path("/tmp"))
+        completed = unittest.mock.Mock()
+        completed.returncode = returncode
+        completed.stdout = '{"ok":true}\n200'
+        with patch("client.subprocess.run", return_value=completed):
+            return transport.request("GET", "/api/system/v1/health")
+
+    def test_curl_timeout_exit_is_timed_out(self):
+        response = self._response(28)
+        self.assertTrue(response.timed_out)
+        self.assertEqual(response.status, 0)
+
+    def test_other_curl_failures_are_errors_not_timeouts(self):
+        response = self._response(6)
+        self.assertFalse(response.timed_out)
+        self.assertEqual(response.status, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -90,7 +90,7 @@ PUBLIC_PEM = "-----BEGIN PUBLIC KEY-----\nfixture\n-----END PUBLIC KEY-----\n"
 
 
 class IamHttpSmokeTests(unittest.TestCase):
-    def run_smoke(self, fake, fixture_status=404, project="sharewise-p26ab-smoke"):
+    def run_smoke(self, fake, fixture_status=404, project="sharewise-local-smoke"):
         with (patch.object(smoke, "compose_exec", side_effect=fake.compose_exec),
               patch.object(smoke, "curl", side_effect=fake.curl),
               patch.object(smoke, "verify_es256", return_value={"sid": SESSION_ID, "sub": SESSION_ID}),
@@ -134,7 +134,7 @@ class IamHttpSmokeTests(unittest.TestCase):
             self.run_smoke(FakeIam(deny_after_logout=False))
 
     def test_standalone_execution_refuses_non_disposable_project(self):
-        for project, compose_file in (("sharewise-p26ab-local", "compose.yaml"), ("sharewise", "compose.yaml"),
+        for project, compose_file in (("sharewise-local", "compose.yaml"), ("sharewise", "compose.yaml"),
                                       ("sharewise-rehearsal-2", "compose.yaml"), ("", "compose.yaml"),
                                       ("sharewise-rehearsal", "compose.override.yaml")):
             with (self.subTest(project=project, compose_file=compose_file),

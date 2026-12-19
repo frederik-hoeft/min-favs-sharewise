@@ -32,15 +32,15 @@ source "$deploy_dir/scripts/lib-compose.sh"
 export COMPOSE_FILE=compose.yaml
 cli="$container_cli"
 # A separate project prevents this test from touching the normal local stack.
-project="${SHAREWISE_COMPOSE_TEST_PROJECT:-sharewise-p26ab-smoke}"
+project="${SHAREWISE_COMPOSE_TEST_PROJECT:-sharewise-local-smoke}"
 # Match cleanup.sh's disposable-project allowlist so automatic teardown
 # never targets the normal deployment or an unrelated Compose project.
-[[ "$project" =~ ^sharewise-p26ab-smoke[a-z0-9_-]*$ ]] || {
-    echo 'Test project must use the reserved sharewise-p26ab-smoke prefix' >&2
+[[ "$project" =~ ^sharewise-local-smoke[a-z0-9_-]*$ ]] || {
+    echo 'Test project must use the reserved sharewise-local-smoke prefix' >&2
     exit 1
 }
 default_project="$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$deploy_dir/.env" | tail -n 1)"
-[[ "$project" != "${COMPOSE_PROJECT_NAME:-${default_project:-sharewise-p26ab-local}}" ]] || {
+[[ "$project" != "${COMPOSE_PROJECT_NAME:-${default_project:-sharewise-local}}" ]] || {
     echo 'Refusing to test against the configured default local stack' >&2; exit 1;
 }
 # Avoid collisions with a running default local stack. The inside-container

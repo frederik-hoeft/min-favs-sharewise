@@ -173,7 +173,7 @@ class IamKeyInitializationTests(unittest.TestCase):
         deploy = self.root / "deploy"
         scripts = deploy / "scripts"
         scripts.mkdir(parents=True)
-        (deploy / ".env").write_text("COMPOSE_PROJECT_NAME=sharewise-p26ab-local\n")
+        (deploy / ".env").write_text("COMPOSE_PROJECT_NAME=sharewise-local\n")
         shutil.copy2(ROOT / "deploy/scripts/lib-compose.sh", scripts / "lib-compose.sh")
         shutil.copy2(ROOT / "deploy/scripts/iam-keys.sh", scripts / "iam-keys.sh")
         shutil.copy2(ROOT / "deploy/scripts/jwt-keys.sh", scripts / "jwt-keys.sh")

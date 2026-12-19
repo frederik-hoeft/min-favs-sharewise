@@ -1,5 +1,5 @@
 # Local single-host acceptance stack. Setup and DooD asset import: deploy/README.md.
-name: ${COMPOSE_PROJECT_NAME:-sharewise-p26ab-local}
+name: ${COMPOSE_PROJECT_NAME:-sharewise-local}
 
 services:
   postgres:
@@ -91,7 +91,7 @@ services:
         condition: service_healthy
         restart: true
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8081/health"]
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:8081/health"]
       interval: 10s
       timeout: 5s
       retries: 5
