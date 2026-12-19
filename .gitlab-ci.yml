@@ -107,7 +107,7 @@ workflow:
     expire_in: 1 day
 
 .frontend-npm:
-  image: node:24-alpine
+  image: node:24-trixie-slim
   interruptible: true
   dependencies: [] # Each job installs from the lockfile, not prior outputs.
   cache: &frontend_npm_cache

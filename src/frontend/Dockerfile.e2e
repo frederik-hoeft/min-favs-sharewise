@@ -1,5 +1,5 @@
 # Disposable frontend test sources, never the static production image.
-FROM node:24-alpine AS test-source
+FROM node:24-trixie-slim AS test-source
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 COPY package.json package-lock.json .npmrc ./
