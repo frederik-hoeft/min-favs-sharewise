@@ -142,6 +142,10 @@ class PlanCliTests(unittest.TestCase):
             names,
             ["sharewise-local-bench_postgres_data", "sharewise-local-bench_tls_certs"],
         )
+        with self.assertRaises(launch.LaunchError):
+            launch.compose_volume_names({})
+        with self.assertRaises(launch.LaunchError):
+            launch.compose_volume_names({"volumes": {}})
 
     def test_plan_resolves_a_catalog_scenario(self):
         with tempfile.TemporaryDirectory() as harness_name:

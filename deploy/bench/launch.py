@@ -129,9 +129,9 @@ def plan(
 def compose_volume_names(document: Mapping[str, object]) -> list[str]:
     """Resolved volume names from `docker compose config --format json`."""
     volumes = document.get("volumes")
+    if not isinstance(volumes, Mapping) or not volumes:
+        raise LaunchError("Compose configuration did not declare named volumes")
     names: list[str] = []
-    if not isinstance(volumes, Mapping):
-        return names
     for key, spec in volumes.items():
         if isinstance(spec, Mapping):
             name = spec.get("name")
@@ -140,6 +140,8 @@ def compose_volume_names(document: Mapping[str, object]) -> list[str]:
                 continue
         if isinstance(key, str) and key:
             names.append(key)
+    if not names:
+        raise LaunchError("Compose configuration did not resolve named volumes")
     return names
 
 

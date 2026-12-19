@@ -52,7 +52,7 @@ Independent review of the harness raised measurement-validity, session, assignme
 | Finding | Decision |
 | --- | --- |
 | `grep -q` in a `pipefail` pipeline can SIGPIPE and treat an existing volume as absent | Search the listing with a here-string and treat grep exit 2 as abort. |
-| `--sut` Compose can declare an explicit volume name outside `${project}_*` | Resolve volume names from `compose config` with `-p`, require the bench prefix, refuse names that already exist. |
+| `--sut` Compose can declare an explicit volume name outside `${project}_*` | Resolve volume names from `compose config` with `-p`, require the bench prefix, refuse names that already exist. Abort when the resolved volume list is empty. |
 
 ## Product backlog
 

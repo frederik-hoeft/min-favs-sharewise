@@ -31,11 +31,13 @@ if "config" in args:
                 host = line.split("=", 1)[1].strip().strip('"').strip("'")
     project_name = args[args.index("-p") + 1] if "-p" in args else name
     volume_name = os.environ.get("BENCH_EXPLICIT_VOLUME") or f"{project_name}_postgres_data"
-    print(json.dumps({
+    document = {
         "name": name if "-p" not in args else project_name,
         "services": {"frontend": {"environment": {"SHAREWISE_PUBLIC_HOST": host}}},
-        "volumes": {"postgres_data": {"name": volume_name}},
-    }))
+    }
+    if os.environ.get("BENCH_OMIT_VOLUMES") != "1":
+        document["volumes"] = {"postgres_data": {"name": volume_name}}
+    print(json.dumps(document))
     sys.exit(0)
 if args[:1] == ["info"]:
     sys.exit(0)
@@ -194,6 +196,17 @@ class BenchComposeTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("disposable volumes must start with", result.stderr)
         self.assertNotIn("up --build", self.calls.read_text())
+
+    def test_omitted_compose_volumes_abort_before_up(self):
+        result = self.invoke(extra_env={"BENCH_OMIT_VOLUMES": "1"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("did not declare named volumes", result.stderr)
+        self.assertNotIn("up --build", self.calls.read_text())
+
+    def test_volume_match_uses_a_here_string_not_a_pipe(self):
+        source = (self.deploy / "scripts/bench-compose.sh").read_text()
+        self.assertIn('grep -Fxq -- "$volume" <<< "$listed"', source)
+        self.assertNotIn('"$listed" | grep', source)
 
     def test_volume_listing_failure_aborts_before_up(self):
         result = self.invoke(extra_env={"BENCH_VOLUME_LS_FAIL": "1"})
