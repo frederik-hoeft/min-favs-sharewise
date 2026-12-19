@@ -1,6 +1,6 @@
 # P9.1c - Local k3d development cluster
 
-**Status:** Revised for review. **Scope:** [P9.1c](../backlog.md#p91---transition-foundation-and-behavioral-baseline). No implementation plan until this specification is approved.
+**Status:** Approved. **Plan:** [Implementation plan](plan.md). **Scope:** [P9.1c](../backlog.md#p91---transition-foundation-and-behavioral-baseline).
 
 P9.1c provides a local Kubernetes cluster on which later Phase 9 tasks can deploy services and exercise their communication while the production GitOps track is still open. The cluster is created from the devcontainer with the host Docker daemon, local image builds, and one script. It is not a production platform and it is not evidence that host K3s, Flux, or the university VM work.
 
@@ -46,7 +46,7 @@ The cluster pulls images through [k3d-registry-dockerd](https://github.com/ligfx
 
 `dev.sharewise.local` is not a registry that exists on the network. A name under that host fails closed when the proxy does not have the image, instead of falling through to Docker Hub. The proxy and the socket mount are lab machinery. They are not represented in workload manifests and are not part of the production image contract. Production continues to mean a GitLab digest, pulled by the node's own containerd, configured in the infrastructure repository. This task does not prove digest pulls through the proxy; that path is a known weak point of the proxy and is outside the local track.
 
-The build list is data next to the manifests, not a pair of names hardcoded only inside the script. This task registers two probe images. A later task adds an image by extending that list and adding a workload that uses the same tag convention. It does not add a second launcher.
+The build list is data next to the manifests, not a pair of names hardcoded only inside the script. The probe phase registers two probe images. D6 adds the modulith images as further rows in that same list. A task after P9.1c adds an image by extending the list and adding a workload that uses the same tag convention. It does not add a second launcher.
 
 ### D4 - Two probes establish the communication and volume contract
 
