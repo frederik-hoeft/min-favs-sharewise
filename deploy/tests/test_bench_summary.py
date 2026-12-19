@@ -46,6 +46,7 @@ class ParseParametersTests(unittest.TestCase):
         self.assertEqual(parsed["hot_expenses"], 8)
         self.assertEqual(parsed["hot_settlements"], 4)
         self.assertEqual(parsed["hot_groups"], 2)
+        self.assertEqual(parsed["hot_workers"], 2)
         self.assertEqual(parsed["concurrency"], 4)
         self.assertEqual(parsed["warmup_seconds"], 60)
         self.assertEqual(parsed["duration_seconds"], 180)
@@ -61,7 +62,8 @@ class ParseParametersTests(unittest.TestCase):
             "SHAREWISE_BENCH_HOT_EXPENSES": "9",
             "SHAREWISE_BENCH_HOT_SETTLEMENTS": "3",
             "SHAREWISE_BENCH_HOT_GROUPS": "2",
-            "SHAREWISE_BENCH_CONCURRENCY": "2",
+            "SHAREWISE_BENCH_HOT_WORKERS": "2",
+            "SHAREWISE_BENCH_CONCURRENCY": "5",
             "SHAREWISE_BENCH_WARMUP_SECONDS": "1.5",
             "SHAREWISE_BENCH_DURATION_SECONDS": "8",
             "SHAREWISE_BENCH_MAX_ERROR_RATE": "2.5",
@@ -70,7 +72,7 @@ class ParseParametersTests(unittest.TestCase):
         self.assertEqual(parsed["groups"], 3)
         self.assertEqual(parsed["users"], 5)
         self.assertEqual(parsed["setup_expenses"], 0)
-        self.assertEqual(parsed["concurrency"], 2)
+        self.assertEqual(parsed["concurrency"], 5)
         self.assertEqual(parsed["warmup_seconds"], 1.5)
         self.assertEqual(parsed["duration_seconds"], 8)
         self.assertEqual(parsed["max_error_rate_percent"], 2.5)

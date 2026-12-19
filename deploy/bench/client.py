@@ -73,6 +73,8 @@ class CurlTransport:
         except subprocess.TimeoutExpired:
             return workload.HttpResponse(0, None, time.monotonic() - started, timed_out=True)
         latency = time.monotonic() - started
+        if completed.returncode != 0:
+            return workload.HttpResponse(0, None, latency, timed_out=True)
         output = completed.stdout
         body_text, separator, status = output.rpartition("\n")
         if not separator or not status.isdigit():

@@ -37,11 +37,13 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-scripts_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-harness_deploy="$(cd "$scripts_dir/.." && pwd)"
-harness_root="$(cd "$harness_deploy/.." && pwd)"
+script_path="$(realpath -e -- "${BASH_SOURCE[0]}")"
+scripts_dir="$(dirname -- "$script_path")"
+harness_deploy="$(dirname -- "$scripts_dir")"
+harness_root="$(dirname -- "$harness_deploy")"
 [[ -n "$sut" ]] || sut="$harness_root"
-sut="$(cd "$sut" && pwd)"
+sut="$(realpath -e -- "$sut")"
+[[ -d "$sut" ]] || { echo "System-under-test is not a directory: $sut" >&2; exit 2; }
 
 if [[ "$run_all" == true ]]; then
     if [[ -n "$scenario_arg" ]]; then
@@ -52,10 +54,12 @@ if [[ "$run_all" == true ]]; then
         echo 'SHAREWISE_BENCH_SCENARIO cannot be set with --run-all.' >&2
         exit 2
     fi
-    mapfile -t names < <(python3 "$harness_deploy/bench/launch.py" --list-scenarios)
-    [[ ${#names[@]} -gt 0 ]] || { echo 'Benchmark catalog is empty' >&2; exit 1; }
+    names_text="$(python3 "$harness_deploy/bench/launch.py" --list-scenarios)" || exit $?
+    mapfile -t names <<< "$names_text"
+    [[ ${#names[@]} -gt 0 && -n "${names[0]}" ]] || { echo 'Benchmark catalog is empty' >&2; exit 1; }
     last="${names[-1]}"
     for name in "${names[@]}"; do
+        [[ -n "$name" ]] || continue
         child=("$scripts_dir/bench-compose.sh" --sut "$sut" --scenario "$name")
         if [[ "$keep" == true && "$name" == "$last" ]]; then
             child+=(--keep)
@@ -72,29 +76,45 @@ if [[ -n "$scenario_arg" ]]; then
 fi
 plan="$("${launch_cmd[@]}")" || exit $?
 read_plan() {
-    python3 -c 'import json,sys; print(json.load(sys.stdin)['"$1"'])'
+    python3 -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"
 }
-project="$(printf '%s\n' "$plan" | read_plan '"project"')"
-compose_dir="$(printf '%s\n' "$plan" | read_plan '"compose_dir"')"
-report_dir="$(printf '%s\n' "$plan" | read_plan '"report_dir"')"
-report_file="$(printf '%s\n' "$plan" | read_plan '"report_file"')"
-scenario="$(printf '%s\n' "$plan" | read_plan '"scenario"')"
+project="$(printf '%s\n' "$plan" | read_plan project)"
+compose_dir="$(printf '%s\n' "$plan" | read_plan compose_dir)"
+report_dir="$(printf '%s\n' "$plan" | read_plan report_dir)"
+report_file="$(printf '%s\n' "$plan" | read_plan report_file)"
+scenario="$(printf '%s\n' "$plan" | read_plan scenario)"
 export SHAREWISE_BENCH_SCENARIO="$scenario"
 
 cli="${CONTAINER_CLI:-docker}"
-export COMPOSE_FILE="$compose_dir/compose.yaml"
-export COMPOSE_PROJECT_NAME="$project"
 export SHAREWISE_HTTP_BIND=127.0.0.1 SHAREWISE_HTTPS_BIND=127.0.0.1
 export SHAREWISE_HTTP_PORT="${SHAREWISE_BENCH_HTTP_PORT:-28081}"
 export SHAREWISE_HTTPS_PORT="${SHAREWISE_BENCH_HTTPS_PORT:-18444}"
 export SHAREWISE_IAM_KEY_MODE=generate-if-absent
 export SHAREWISE_GROUPS_KEY_MODE=generate-if-absent
 command -v "$cli" >/dev/null || { echo "Missing container CLI: $cli" >&2; exit 1; }
+command -v timeout >/dev/null || { echo "Missing timeout(1) for the client watchdog" >&2; exit 1; }
 [[ -f "$compose_dir/.env" && ! -L "$compose_dir/.env" ]] || {
     echo "Missing $compose_dir/.env; bootstrap the system under test first." >&2
     exit 1
 }
 
+local_project="$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$compose_dir/.env" | tail -n 1)"
+[[ "$project" != "$local_project" ]] || {
+    echo "Refusing to benchmark against the configured default local stack $project" >&2
+    exit 1
+}
+
+compose=(
+    "$cli" compose
+    --project-directory "$compose_dir"
+    --env-file "$compose_dir/.env"
+    -f "$compose_dir/compose.yaml"
+    -p "$project"
+)
+export SHAREWISE_ENV_FILE="$compose_dir/.env"
+export COMPOSE_PROJECT_NAME="$project"
+
+"$cli" info >/dev/null || { echo "Container daemon is not reachable" >&2; exit 1; }
 volume="${project}_postgres_data"
 if "$cli" volume inspect "$volume" >/dev/null 2>&1; then
     printf 'Refusing to reuse populated benchmark volume %s.\n' "$volume" >&2
@@ -103,11 +123,20 @@ fi
 
 host="$(sed -n 's/^SHAREWISE_PUBLIC_HOST=//p' "$compose_dir/.env" | tail -n 1)"
 [[ -n "$host" ]] || { echo 'SHAREWISE_PUBLIC_HOST is missing from the system-under-test .env' >&2; exit 1; }
+[[ "$host" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "SHAREWISE_PUBLIC_HOST is not a usable hostname: $host" >&2; exit 1; }
+[[ "$SHAREWISE_HTTPS_PORT" =~ ^[0-9]+$ ]] || { echo "SHAREWISE_HTTPS_PORT is not numeric" >&2; exit 1; }
 export SHAREWISE_IAM_ISSUER="https://${host}:${SHAREWISE_HTTPS_PORT}"
 export SHAREWISE_GROUPS_ISSUER="$SHAREWISE_IAM_ISSUER/api/groups/v1/domain-principal"
 
-revision="$(git -C "$sut" rev-parse HEAD 2>/dev/null || printf 'unknown')"
-if [[ -n "$(git -C "$sut" status --porcelain 2>/dev/null)" ]]; then
+revision="$(git -C "$sut" rev-parse HEAD)" || {
+    echo "Cannot read the system-under-test revision from $sut" >&2
+    exit 1
+}
+dirty_out="$(git -C "$sut" status --porcelain)" || {
+    echo "Cannot read the system-under-test worktree status from $sut" >&2
+    exit 1
+}
+if [[ -n "$dirty_out" ]]; then
     dirty=true
 else
     dirty=false
@@ -115,20 +144,29 @@ fi
 
 image="sharewise-bench-client:local"
 client_name="${project}-client"
+copy_failed=0
 copy_report() {
-    mkdir -p "$report_dir"
-    "$cli" cp "$client_name:/out/result.json" "$report_dir/$report_file" >/dev/null 2>&1 || true
+    mkdir -p "$report_dir" || return 1
+    "$cli" cp "$client_name:/out/result.json" "$report_dir/$report_file"
 }
 cleanup() {
     local status="$?"
     if (( status != 0 )); then
-        "$cli" compose --project-directory "$compose_dir" -p "$project" logs --tail 120 >&2 || true
+        "${compose[@]}" logs --tail 120 >&2 || true
         printf 'Benchmark did not complete; inspect with: %s compose -p %s --project-directory %s ps -a\n' "$cli" "$project" "$compose_dir" >&2
     fi
-    copy_report
+    if copy_report; then
+        :
+    else
+        copy_failed=1
+    fi
     "$cli" rm -f "$client_name" >/dev/null 2>&1 || true
     if [[ "$keep" != true ]]; then
-        "$cli" compose --project-directory "$compose_dir" -p "$project" down --volumes --remove-orphans >/dev/null 2>&1 || true
+        "${compose[@]}" down --volumes --remove-orphans >/dev/null 2>&1 || true
+    fi
+    if (( status == 0 && copy_failed != 0 )); then
+        echo "Failed to copy $report_file from the client container" >&2
+        exit 1
     fi
 }
 trap cleanup EXIT
@@ -138,7 +176,7 @@ mkdir -p "$report_dir"
 if [[ -x "$compose_dir/scripts/import-assets.sh" ]]; then
     (cd "$compose_dir" && ./scripts/import-assets.sh)
 fi
-"$cli" compose --project-directory "$compose_dir" -p "$project" --env-file "$compose_dir/.env" up --build --wait -d
+"${compose[@]}" up --build --wait -d
 
 network="$("$cli" network ls -q --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.network=edge")"
 [[ -n "$network" && "$network" != *$'\n'* ]] || {
@@ -161,10 +199,29 @@ client_env=(
     -e "SHAREWISE_BENCH_REVISION=$revision"
     -e "SHAREWISE_BENCH_DIRTY=$dirty"
 )
-while IFS='=' read -r name _; do
-    [[ "$name" == SHAREWISE_BENCH_* ]] || continue
-    client_env+=(-e "$name")
-done < <(env)
-"$cli" run --name "$client_name" --network "$network" \
+for name in \
+    SHAREWISE_BENCH_SCENARIO \
+    SHAREWISE_BENCH_GROUPS \
+    SHAREWISE_BENCH_USERS \
+    SHAREWISE_BENCH_SETUP_EXPENSES \
+    SHAREWISE_BENCH_SETUP_SETTLEMENTS \
+    SHAREWISE_BENCH_HOT_EXPENSES \
+    SHAREWISE_BENCH_HOT_SETTLEMENTS \
+    SHAREWISE_BENCH_HOT_GROUPS \
+    SHAREWISE_BENCH_HOT_WORKERS \
+    SHAREWISE_BENCH_CONCURRENCY \
+    SHAREWISE_BENCH_WARMUP_SECONDS \
+    SHAREWISE_BENCH_DURATION_SECONDS \
+    SHAREWISE_BENCH_MAX_ERROR_RATE
+do
+    [[ -n "${!name:-}" ]] || continue
+    client_env+=(-e "$name=${!name}")
+done
+client_limit="$(python3 -c 'import math, os
+warmup = float(os.environ.get("SHAREWISE_BENCH_WARMUP_SECONDS", "60"))
+duration = float(os.environ.get("SHAREWISE_BENCH_DURATION_SECONDS", "180"))
+print(int(math.ceil(60 + warmup + duration + 120)))')"
+timeout --preserve-status "$client_limit" "$cli" run --name "$client_name" --network "$network" \
+    --label "com.sharewise.bench.project=$project" \
     "${client_env[@]}" \
     "$image"

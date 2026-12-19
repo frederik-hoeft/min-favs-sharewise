@@ -51,15 +51,15 @@ The launcher owns Compose, sessions, curl, summary and teardown. Each catalog na
 
 | Name | Question | Seed and mix |
 | --- | --- | --- |
-| `hot-spread` | Does one busy group stay serialized while others proceed? | Four groups and four users; deeper history on one hot group. One worker stays on that group when concurrency is at least two; the others round-robin the rest. Mixed expense, settlement, balances and journal. |
+| `hot-spread` | Does one busy group stay serialized while others proceed? | Four groups and four users; deeper history on one hot group. Two workers stay on that group when concurrency is at least three; the others round-robin the rest. A single worker alternates. Mixed expense, settlement, balances and journal. |
 | `independent` | Does equal load across groups aggregate? | Same counts, even history, every worker round-robins every group. Same four operations. |
-| `multi-hot` | Do several busy groups stay independent of the spread set? | Deeper history on two hot groups (`SHAREWISE_BENCH_HOT_GROUPS`, default 2). Hot workers pin when concurrency allows; the rest spread. Same four operations. |
+| `multi-hot` | Do several busy groups stay independent of the spread set? | Deeper history on two hot groups (`SHAREWISE_BENCH_HOT_GROUPS`, default 2). One worker pins to each hot group; the rest spread. Concurrency must exceed the hot-group count. Same four operations. |
 | `read-heavy` | Do lock-free reads behave differently from the mixed case? | `hot-spread` seed and assignment; one expense and one settlement, then four balances and four journal reads. |
 | `write-heavy` | Does write contention dominate? | `hot-spread` seed and assignment; four expenses, two settlements, one balances read. |
 | `large-group` | How do deep journals and wide memberships cost? | Two groups, sixteen users, all members of both, deep history, round-robin, mixed operations. |
 | `many-small` | How does a large group count behave before sharding? | Sixteen groups, two users in every group, shallow history, round-robin, mixed operations. |
 
-A scenario that needs more groups or users than an override supplies fails before Docker. `hot-spread`, `multi-hot`, `read-heavy` and `write-heavy` keep separate hot and spread series. `independent`, `large-group` and `many-small` use a single series.
+A scenario that needs more groups or users than an override supplies fails before Docker. Two-series scenarios also fail closed when concurrency cannot cover the pinned hot workers and at least one spread worker. Extra workers log in as additional sessions of the seeded users. `hot-spread`, `multi-hot`, `read-heavy` and `write-heavy` keep separate hot and spread series. `independent`, `large-group` and `many-small` use a single series.
 
 ## Reports
 
@@ -100,6 +100,7 @@ From `deploy/`:
 | Groups | Scenario seed | `SHAREWISE_BENCH_GROUPS` |
 | Users | Scenario seed | `SHAREWISE_BENCH_USERS` |
 | Hot groups (`multi-hot`) | 2 | `SHAREWISE_BENCH_HOT_GROUPS` |
+| Hot workers (`hot-spread` family) | 2 | `SHAREWISE_BENCH_HOT_WORKERS` |
 | Concurrent workers | 4 | `SHAREWISE_BENCH_CONCURRENCY` |
 | Discarded warmup | 60 seconds | `SHAREWISE_BENCH_WARMUP_SECONDS` |
 | Measured window | 180 seconds | `SHAREWISE_BENCH_DURATION_SECONDS` |

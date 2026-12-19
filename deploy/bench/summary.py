@@ -58,8 +58,19 @@ def parse_parameters(environ: Mapping[str, str] | None = None) -> dict[str, Any]
     groups = _int(env, "SHAREWISE_BENCH_GROUPS", scenario.SEED_GROUPS, minimum=scenario.MIN_GROUPS)
     users = _int(env, "SHAREWISE_BENCH_USERS", scenario.SEED_USERS, minimum=scenario.MIN_USERS)
     hot_groups = _int(env, "SHAREWISE_BENCH_HOT_GROUPS", 2, minimum=2)
+    hot_workers = _int(env, "SHAREWISE_BENCH_HOT_WORKERS", 2, minimum=2)
+    concurrency = _int(env, "SHAREWISE_BENCH_CONCURRENCY", 4, positive=True)
     if scenario.NAME == "multi-hot" and hot_groups >= groups:
         raise ParameterError("SHAREWISE_BENCH_HOT_GROUPS must be less than the group count")
+    if concurrency >= 2:
+        if scenario.NAME in {"hot-spread", "read-heavy", "write-heavy"} and concurrency <= hot_workers:
+            raise ParameterError(
+                "SHAREWISE_BENCH_CONCURRENCY must exceed SHAREWISE_BENCH_HOT_WORKERS so the spread series has a worker"
+            )
+        if scenario.NAME == "multi-hot" and concurrency <= hot_groups:
+            raise ParameterError(
+                "SHAREWISE_BENCH_CONCURRENCY must exceed SHAREWISE_BENCH_HOT_GROUPS so the spread series has a worker"
+            )
     return {
         "scenario": scenario.NAME,
         "series": list(scenario.SERIES),
@@ -70,7 +81,8 @@ def parse_parameters(environ: Mapping[str, str] | None = None) -> dict[str, Any]
         "hot_expenses": _int(env, "SHAREWISE_BENCH_HOT_EXPENSES", 8, minimum=0),
         "hot_settlements": _int(env, "SHAREWISE_BENCH_HOT_SETTLEMENTS", 4, minimum=0),
         "hot_groups": hot_groups,
-        "concurrency": _int(env, "SHAREWISE_BENCH_CONCURRENCY", 4, positive=True),
+        "hot_workers": hot_workers,
+        "concurrency": concurrency,
         "warmup_seconds": _positive_number(env, "SHAREWISE_BENCH_WARMUP_SECONDS", 60),
         "duration_seconds": _positive_number(env, "SHAREWISE_BENCH_DURATION_SECONDS", 180),
         "max_error_rate_percent": _non_negative_number(env, "SHAREWISE_BENCH_MAX_ERROR_RATE", 1),

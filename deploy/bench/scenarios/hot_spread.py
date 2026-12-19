@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping, Sequence
 
-from .assign import HOT, SPREAD, pin_leading_hot
+from .assign import HOT, SPREAD, pin_shared_hot
 from .ops import MIXED
 
 NAME = "hot-spread"
@@ -20,8 +20,9 @@ def assign(
     groups: Sequence[str],
     concurrency: int,
     hot_groups: int,
+    hot_workers: int = 2,
 ) -> tuple[str, str]:
-    return pin_leading_hot(worker_index, iteration, groups, concurrency, 1)
+    return pin_shared_hot(worker_index, iteration, groups, concurrency, hot_workers)
 
 
 def history(group_index: int, parameters: Mapping) -> tuple[int, int]:

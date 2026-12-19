@@ -195,6 +195,10 @@ Suggested commit: `P9.1a-E: Document the modulith benchmark`
 
 **Agent-verified E (2026-12-18):** Added [docs/development/benchmark.md](../../../development/benchmark.md) and linked it from the development index, `docs/development.md` and `deploy/README.md`. `git diff --check` is clean. Maintainer checkbox stays unchecked.
 
+## Follow-up - Independent review
+
+See [follow-up.md](follow-up.md). Implements the agreed PR #64 dispositions: worker failure propagation, per-worker sessions, fail-closed assignment, two hot-spread writers, launcher hardening, and a backlog item for journal pagination. Unique project names, image-cache flags and legacy `p26ab-*` cleanup names stay deferred.
+
 ## H2 - Acceptance
 
 - [x] Maintainer accepts the branch against the specification: daemon-free tests, H1 results, unchanged smoke, and the README. Independent review and merge to `main` are separate later decisions. The agent does not merge.

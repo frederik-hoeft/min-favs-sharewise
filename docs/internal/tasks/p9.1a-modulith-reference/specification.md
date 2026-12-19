@@ -46,15 +46,15 @@ The launcher selects one named scenario. Shared code owns Compose, sessions, cur
 
 | Name | Question | Seed | Assignment | Iteration |
 | --- | --- | --- | --- | --- |
-| `hot-spread` | Does one busy group stay serialized while others proceed? | Four groups, four users; deeper history on one hot group | Worker 0 pinned to the hot group when concurrency is at least two; others round-robin the rest. A single worker alternates. | expense, settlement, balances, journal |
+| `hot-spread` | Does one busy group stay serialized while others proceed? | Four groups, four users; deeper history on one hot group | Two workers pin to the hot group when concurrency is at least three; the rest round-robin the spread set. A single worker alternates. Concurrency 2 fails closed. | expense, settlement, balances, journal |
 | `independent` | Does equal load across groups aggregate? | Same counts as `hot-spread`, even history | Every worker round-robins every group | Same four operations |
-| `multi-hot` | Do several busy groups stay independent of the spread set? | Four groups, four users; deeper history on two hot groups | Two workers pinned to the two hot groups when concurrency allows; the rest spread | Same four operations |
+| `multi-hot` | Do several busy groups stay independent of the spread set? | Four groups, four users; deeper history on two hot groups | One worker pinned to each hot group; the rest spread. Fails closed unless concurrency exceeds the hot-group count. | Same four operations |
 | `read-heavy` | Do lock-free reads behave differently from the mixed case? | Same seed and assignment as `hot-spread` | Same as `hot-spread` | expense, settlement, then four balances and four journal reads |
 | `write-heavy` | Does write contention dominate? | Same seed and assignment as `hot-spread` | Same as `hot-spread` | four expenses, two settlements, one balances read |
 | `large-group` | How do deep journals and wide memberships cost? | Two groups, sixteen users, all members of both; deep history on both | All workers round-robin those groups | Same four operations as `hot-spread` |
 | `many-small` | How does a large group count behave before sharding? | Sixteen groups, two users, both members of every group; shallow history | All workers round-robin every group | Same four operations |
 
-Environment overrides still apply. A scenario that needs more groups or users than the override supplies fails at parameter resolution. `SHAREWISE_BENCH_HOT_GROUPS` selects how many groups `multi-hot` pins, default 2, minimum 2, and must be less than the group count.
+Environment overrides still apply. A scenario that needs more groups or users than the override supplies fails at parameter resolution. `SHAREWISE_BENCH_HOT_GROUPS` selects how many groups `multi-hot` pins, default 2, minimum 2, and must be less than the group count. `SHAREWISE_BENCH_HOT_WORKERS` selects how many workers `hot-spread` (and the read/write mixes that reuse its assignment) pin to the single hot group, default 2, minimum 2. A two-series scenario fails closed when concurrency cannot cover those pinned workers and at least one spread worker.
 
 The report contains one series per label the scenario uses. `hot-spread`, `multi-hot`, `read-heavy` and `write-heavy` keep separate hot and spread series. `independent`, `large-group` and `many-small` use a single series. After the window, the client reads balances and the journal for one group in each series. Each read must return HTTP 200, and that group's revision must be strictly greater than its setup revision.
 
@@ -63,13 +63,14 @@ Warmup, duration and concurrency are environment-overridable. The coded defaults
 | Parameter | Default | Override |
 | --- | --- | --- |
 | Scenario | `hot-spread` | `SHAREWISE_BENCH_SCENARIO` / `--scenario` / `--run-all` |
-| Groups | Scenario seed, minimum 1 | `SHAREWISE_BENCH_GROUPS` |
-| Users | Scenario seed, minimum 2 | `SHAREWISE_BENCH_USERS` |
+| Groups | Scenario seed and scenario minimum | `SHAREWISE_BENCH_GROUPS` |
+| Users | Scenario seed and scenario minimum (at least 2) | `SHAREWISE_BENCH_USERS` |
 | Setup expenses on each independent group | 2 | `SHAREWISE_BENCH_SETUP_EXPENSES` |
 | Setup settlements on each independent group | 1 | `SHAREWISE_BENCH_SETUP_SETTLEMENTS` |
 | Setup expenses on each hot group | 8 | `SHAREWISE_BENCH_HOT_EXPENSES` |
 | Setup settlements on each hot group | 4 | `SHAREWISE_BENCH_HOT_SETTLEMENTS` |
 | Hot groups (`multi-hot`) | 2, minimum 2 | `SHAREWISE_BENCH_HOT_GROUPS` |
+| Hot workers (`hot-spread` family) | 2, minimum 2 | `SHAREWISE_BENCH_HOT_WORKERS` |
 | Concurrent workers | 4 | `SHAREWISE_BENCH_CONCURRENCY` |
 | Discarded warmup | 60 seconds | `SHAREWISE_BENCH_WARMUP_SECONDS` |
 | Measured window | 180 seconds | `SHAREWISE_BENCH_DURATION_SECONDS` |
@@ -85,7 +86,9 @@ Resource limits stay those of the system-under-test Compose files. The reference
 
 Setup failure, an edge that does not become healthy, or a membership projection that does not become ready fails the run before any measured sample is reported as a result. The same is true of a non-positive duration, warmup or concurrency, or of a group or user count below its minimum. The partial report may still be written for diagnosis.
 
-During the measured window, HTTP error responses and client timeouts count toward the error rate. Exceeding the ceiling fails the run. After the window, a single-threaded client reads balances and the group journal for one group in each series. Each read must return HTTP 200, and each group's revision must be strictly greater than the revision recorded at the end of setup. That check shows the group is still readable and that at least one measured write committed. It does not require an exact balance under concurrent writers; conservation remains the responsibility of the existing Finance tests.
+During the measured window, HTTP error responses, curl transport failures and client timeouts count toward the error rate. Any 2xx counts as a successful sample; expected create statuses such as 201 remain a smoke and E2E contract. Exceeding the ceiling fails the run. After the window, a single-threaded client reads balances and the group journal for one group in each series. Each read must return HTTP 200, and each group's revision must be strictly greater than the revision recorded at the end of setup. That check shows the group is still readable. It does not require an exact balance under concurrent writers; conservation remains the responsibility of the existing Finance tests. A failed run clears per-series `ok` as well as the top-level flag.
+
+Financial revision tokens on the wire are 16-digit lowercase hexadecimal with a leading nibble `0-7`, matching Finance's canonical encoding of a nonnegative 64-bit revision.
 
 The client container is removed on success and on failure. The disposable project and its volumes are removed unless the operator asks to keep them. The project name uses a dedicated `sharewise-local-bench` prefix, added to the destructive-cleanup allowlist, and distinct from the smoke prefix and from the long-lived local project. The launcher refuses a populated benchmark volume and refuses any project name outside that prefix.
 

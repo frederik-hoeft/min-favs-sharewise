@@ -20,6 +20,7 @@ def assign(
     groups: Sequence[str],
     concurrency: int,
     hot_groups: int,
+    hot_workers: int = 2,
 ) -> tuple[str, str]:
     return round_robin_all(worker_index, iteration, groups)
 

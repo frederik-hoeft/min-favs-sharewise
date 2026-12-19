@@ -17,6 +17,8 @@ import sys
 args = sys.argv[1:]
 with open(os.environ["DOCKER_CALLS"], "a", encoding="utf-8") as output:
     output.write(" ".join(args) + "\n")
+if args[:1] == ["info"]:
+    sys.exit(0)
 if args[:2] == ["volume", "inspect"]:
     sys.exit(1)
 if args[:2] == ["network", "ls"]:
@@ -49,6 +51,19 @@ class BenchComposeTests(unittest.TestCase):
             "COMPOSE_PROJECT_NAME=sharewise-local\n"
             "SHAREWISE_PUBLIC_HOST=localhost\n"
         )
+        subprocess.run(["git", "init"], cwd=self.root, check=True, capture_output=True)
+        subprocess.run(
+            ["git", "-C", str(self.root), "config", "user.email", "bench@example.invalid"],
+            check=True, capture_output=True,
+        )
+        subprocess.run(
+            ["git", "-C", str(self.root), "config", "user.name", "Bench Tests"],
+            check=True, capture_output=True,
+        )
+        subprocess.run(
+            ["git", "-C", str(self.root), "commit", "--allow-empty", "-m", "test"],
+            check=True, capture_output=True,
+        )
         self.docker = self.root / "docker"
         self.docker.write_text(MOCK_DOCKER)
         self.docker.chmod(0o755)
@@ -60,7 +75,9 @@ class BenchComposeTests(unittest.TestCase):
         }
         self.env.pop("SHAREWISE_COMPOSE_BENCH_PROJECT", None)
         self.env.pop("COMPOSE_PROJECT_NAME", None)
-        self.env.pop("SHAREWISE_BENCH_SCENARIO", None)
+        for key in list(self.env):
+            if key.startswith("SHAREWISE_BENCH_"):
+                self.env.pop(key, None)
 
     def invoke(self, *args, extra_env=None):
         env = dict(self.env)
@@ -91,7 +108,9 @@ class BenchComposeTests(unittest.TestCase):
         self.assertNotIn(" --network data", log)
         self.assertIn("compose --project-directory", log)
         self.assertIn("-p sharewise-local-bench down --volumes --remove-orphans", log)
-        self.assertIn("-e SHAREWISE_BENCH_SCENARIO", log)
+        self.assertIn("-e SHAREWISE_BENCH_SCENARIO=hot-spread", log)
+        self.assertIn("com.sharewise.bench.project=sharewise-local-bench", log)
+        self.assertIn("--env-file", log)
 
     def test_named_scenario_copies_its_own_report_file(self):
         result = self.invoke("--scenario", "independent")
@@ -132,6 +151,16 @@ class BenchComposeTests(unittest.TestCase):
         result = self.invoke("--run-all", extra_env={"SHAREWISE_BENCH_SCENARIO": "independent"})
         self.assertEqual(result.returncode, 2)
         self.assertEqual(self.calls.read_text(), "")
+
+    def test_refuses_the_configured_local_compose_project(self):
+        (self.deploy / ".env").write_text(
+            "COMPOSE_PROJECT_NAME=sharewise-local-bench\n"
+            "SHAREWISE_PUBLIC_HOST=localhost\n"
+        )
+        result = self.invoke()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.calls.read_text(), "")
+        self.assertIn("default local stack", result.stderr)
 
     def test_unknown_scenario_makes_no_docker_call(self):
         result = self.invoke("--scenario", "not-a-scenario")

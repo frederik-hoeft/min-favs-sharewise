@@ -61,6 +61,8 @@ class FakeApi:
         self.expire_attestation_once = expire_attestation_once
         self.post_revision = post_revision
         self.users = []
+        self.accounts = {}
+        self.session_n = 0
         self.groups = {}
         self.revisions = {}
         self.invitations = {}
@@ -86,10 +88,20 @@ class FakeApi:
                 return self._ok(500, {"code": "unavailable"})
             user_id = f"00000000-0000-7000-8000-00000000000{len(self.users)}"
             self.users.append(user_id)
+            self.accounts[json_body["email"]] = user_id
+            self.session_n += 1
             return self._ok(201, {
                 "accessToken": jwt_for(user_id),
                 "tokenType": "Bearer",
-                "sessionId": f"session-{len(self.users)}",
+                "sessionId": f"session-{self.session_n}",
+            })
+        if path.endswith("/auth/login") and method == "POST":
+            user_id = self.accounts[json_body["email"]]
+            self.session_n += 1
+            return self._ok(200, {
+                "accessToken": jwt_for(user_id),
+                "tokenType": "Bearer",
+                "sessionId": f"session-{self.session_n}",
             })
         if path.endswith("/auth/refresh") and method == "POST":
             self.refreshes += 1
@@ -173,7 +185,7 @@ def parameters(scenario="hot-spread", **overrides):
         "SHAREWISE_BENCH_SETUP_SETTLEMENTS": "1",
         "SHAREWISE_BENCH_HOT_EXPENSES": "2",
         "SHAREWISE_BENCH_HOT_SETTLEMENTS": "1",
-        "SHAREWISE_BENCH_CONCURRENCY": "2",
+        "SHAREWISE_BENCH_CONCURRENCY": "4",
         "SHAREWISE_BENCH_WARMUP_SECONDS": "0.2",
         "SHAREWISE_BENCH_DURATION_SECONDS": "0.4",
         "SHAREWISE_BENCH_MAX_ERROR_RATE": "50",
@@ -204,9 +216,9 @@ class AssignGroupTests(unittest.TestCase):
     def test_hot_worker_and_round_robin_and_single_worker_alternate(self):
         groups = ["hot", "a", "b"]
         self.assertEqual(workload.assign_group(0, 0, groups, 3), ("hot", summary.HOT))
-        self.assertEqual(workload.assign_group(1, 0, groups, 3)[1], summary.SPREAD)
+        self.assertEqual(workload.assign_group(1, 0, groups, 3), ("hot", summary.HOT))
         self.assertEqual(workload.assign_group(2, 0, groups, 3)[1], summary.SPREAD)
-        self.assertNotEqual(workload.assign_group(1, 0, groups, 3)[0], "hot")
+        self.assertNotEqual(workload.assign_group(2, 0, groups, 3)[0], "hot")
         self.assertEqual(workload.assign_group(0, 0, groups, 1), ("hot", summary.HOT))
         self.assertEqual(workload.assign_group(0, 1, groups, 1)[1], summary.SPREAD)
 
@@ -239,6 +251,8 @@ class WorkloadDriverTests(unittest.TestCase):
             execute(api, clock)
         self.assertIsNotNone(raised.exception.report)
         self.assertFalse(raised.exception.report["ok"])
+        self.assertFalse(raised.exception.report["hot"]["ok"])
+        self.assertFalse(raised.exception.report["spread"]["ok"])
         self.assertEqual(raised.exception.report["hot"]["successes"], 0)
         self.assertEqual(raised.exception.report["spread"]["successes"], 0)
         self.assertFalse(any("/finance/" in call[1] for call in api.calls))
@@ -281,6 +295,29 @@ class WorkloadDriverTests(unittest.TestCase):
         with self.assertRaises(workload.WorkloadError) as raised:
             execute(api, clock)
         self.assertIn("did not advance", str(raised.exception))
+
+    def test_extra_workers_log_in_as_existing_users(self):
+        clock = FakeClock()
+        api = FakeApi(clock)
+        report = execute(api, clock)
+        self.assertTrue(report["ok"])
+        logins = [call for call in api.calls if call[1].endswith("/auth/login")]
+        self.assertEqual(len(logins), 2)
+
+    def test_measured_window_does_not_start_an_operation_after_the_deadline(self):
+        clock = FakeClock()
+        api = FakeApi(clock)
+        original_sleep = api.clock.sleep
+        def slow_sleep(seconds):
+            original_sleep(0.3 if seconds == 0.01 else seconds)
+        api.clock.sleep = slow_sleep
+        report = execute(
+            api, clock, parameters("independent", warmup_seconds=0.05, duration_seconds=0.5, concurrency=1),
+        )
+        self.assertTrue(report["ok"])
+        measured = report["all"]["successes"]
+        self.assertGreater(measured, 0)
+        self.assertLess(measured, 12)
 
     def test_independent_uses_a_single_series(self):
         clock = FakeClock()

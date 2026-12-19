@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+import secrets
 import sys
 import threading
 import time
@@ -85,9 +86,17 @@ class Clock:
     sleep: Callable[[float], None] = time.sleep
 
 
-def assign_group(worker_index: int, iteration: int, groups: Sequence[str], concurrency: int) -> tuple[str, str]:
+def assign_group(
+    worker_index: int,
+    iteration: int,
+    groups: Sequence[str],
+    concurrency: int,
+    hot_workers: int = 2,
+) -> tuple[str, str]:
     """Default hot-spread assignment; named scenarios supply their own assign()."""
-    return load_scenario("hot-spread").assign(worker_index, iteration, groups, concurrency, 1)
+    return load_scenario("hot-spread").assign(
+        worker_index, iteration, groups, concurrency, 1, hot_workers,
+    )
 
 
 def run(
@@ -110,73 +119,99 @@ def run(
         report = accounting.summarize(
             samples, launcher=launcher, revision=revision, dirty=dirty, parameters=parameters,
         )
-        if ok_required and not report["ok"]:
+        if not ok_required:
+            report["ok"] = False
+            for name in report.get("parameters", {}).get("series") or ():
+                series = report.get(name)
+                if isinstance(series, dict):
+                    series["ok"] = False
+            return report
+        if not report["ok"]:
             raise WorkloadError("measured series empty or error rate above the ceiling", report)
         return report
 
     try:
-        sessions, groups, setup_revisions = _setup(
+        accounts, workers, groups, setup_revisions = _setup(
             parameters, scenario, transport, clock, identities, origin, samples, setup_timeout_seconds,
         )
-        _drive(parameters, scenario, transport, clock, sessions, groups, origin, samples)
-        _assert_progress(transport, sessions[0], scenario, groups, setup_revisions, origin, parameters, samples)
+        _drive(parameters, scenario, transport, clock, accounts, workers, groups, origin, samples)
+        _assert_progress(transport, accounts[0], scenario, groups, setup_revisions, origin, parameters, samples)
     except WorkloadError as error:
-        report = finish(ok_required=False)
-        report["ok"] = False
-        raise WorkloadError(str(error), report) from None
+        raise WorkloadError(str(error), finish(ok_required=False)) from None
     return finish(ok_required=True)
 
 
 def _setup(parameters, scenario, transport, clock, identities, origin, samples, setup_timeout):
     if len(identities) != parameters["users"]:
         raise WorkloadError("identity count must match SHAREWISE_BENCH_USERS")
-    sessions = [_register(transport, origin, email, password, samples) for email, password in identities]
-    owner = sessions[0]
+    accounts = [_register(transport, origin, email, password, samples) for email, password in identities]
+    owner = accounts[0]
     groups = [_create_group(transport, owner, origin, index, samples) for index in range(parameters["groups"])]
     for group_id in groups:
-        _fill_membership(transport, sessions, group_id, origin, samples)
+        _fill_membership(transport, accounts, group_id, origin, samples)
         owner.attestations[group_id] = _attest(transport, owner, group_id, origin, samples)
-        _wait_actors(transport, owner, group_id, sessions, origin, clock, setup_timeout, samples)
-        for session in sessions[1:]:
+        _wait_actors(transport, owner, group_id, accounts, origin, clock, setup_timeout, samples)
+        for session in accounts[1:]:
             session.attestations[group_id] = _attest(transport, session, group_id, origin, samples)
     setup_revisions: dict[str, str] = {}
+    members = [item.user_id for item in accounts]
     for index, group_id in enumerate(groups):
         expenses, settlements = scenario.history(index, parameters)
         for _ in range(expenses):
-            _expense(transport, owner, group_id, [item.user_id for item in sessions], origin, samples, accounting.SETUP)
+            _expense(transport, owner, group_id, members, origin, samples, accounting.SETUP)
         for _ in range(settlements):
-            _settlement(transport, owner, group_id, sessions, origin, samples, accounting.SETUP)
+            _settlement(transport, owner, group_id, accounts, origin, samples, accounting.SETUP)
         body = _finance_ok(transport, owner, "GET", _finance(group_id, "balances"), origin, samples, accounting.SETUP)
         setup_revisions[group_id] = _require_revision(body.get("revision") if body else None)
-    return sessions, groups, setup_revisions
+    concurrency = int(parameters["concurrency"])
+    workers = list(accounts[:concurrency])
+    while len(workers) < concurrency:
+        email, password = identities[len(workers) % len(identities)]
+        extra = _login(transport, origin, email, password, samples)
+        for group_id in groups:
+            extra.attestations[group_id] = _attest(transport, extra, group_id, origin, samples)
+        workers.append(extra)
+    return accounts, workers, groups, setup_revisions
 
 
-def _drive(parameters, scenario, transport, clock, sessions, groups, origin, samples):
+def _drive(parameters, scenario, transport, clock, accounts, workers, groups, origin, samples):
     warmup = float(parameters["warmup_seconds"])
     duration = float(parameters["duration_seconds"])
     concurrency = int(parameters["concurrency"])
     hot_groups = int(parameters.get("hot_groups", 1))
+    hot_workers = int(parameters.get("hot_workers", 2))
     started = clock.monotonic()
     measure_at = started + warmup
     ends_at = measure_at + duration
+    failures: list[BaseException] = []
     ready = threading.Barrier(concurrency)
+    members = [item.user_id for item in accounts]
     def worker_loop(worker_index: int) -> None:
-        ready.wait()  # every worker must be running before the timed window starts
-        iteration = 0
-        members = [item.user_id for item in sessions]
-        session = sessions[worker_index % len(sessions)]
-        while clock.monotonic() < ends_at:
-            window = accounting.WARMUP if clock.monotonic() < measure_at else accounting.MEASURED
-            group_id, series = scenario.assign(worker_index, iteration, groups, concurrency, hot_groups)
-            for operation in scenario.OPERATIONS:
-                _perform(
-                    operation, transport, session, group_id, members, sessions, origin, samples, window, series,
+        try:
+            ready.wait()
+            iteration = 0
+            session = workers[worker_index]
+            while clock.monotonic() < ends_at:
+                group_id, series = scenario.assign(
+                    worker_index, iteration, groups, concurrency, hot_groups, hot_workers,
                 )
-            iteration += 1
-            time.sleep(0)
+                for operation in scenario.OPERATIONS:
+                    now = clock.monotonic()
+                    if now >= ends_at:
+                        return
+                    window = accounting.WARMUP if now < measure_at else accounting.MEASURED
+                    _perform(
+                        operation, transport, session, group_id, members, accounts, origin, samples, window, series,
+                    )
+                iteration += 1
+                time.sleep(0)
+        except Exception as error:
+            failures.append(error)
 
     if concurrency == 1:
         worker_loop(0)
+        if failures:
+            raise WorkloadError(str(failures[0])) from failures[0]
         return
     threads = [
         threading.Thread(target=worker_loop, args=(index,), name=f"sharewise-bench-{index}")
@@ -186,6 +221,8 @@ def _drive(parameters, scenario, transport, clock, sessions, groups, origin, sam
         thread.start()
     for thread in threads:
         thread.join()
+    if failures:
+        raise WorkloadError(str(failures[0])) from failures[0]
 
 
 def _perform(operation, transport, session, group_id, members, sessions, origin, samples, window, series):
@@ -222,12 +259,17 @@ def _assert_progress(transport, session, scenario, groups, setup_revisions, orig
                 raise WorkloadError(f"post-window revision for {group_id} did not advance")
 
 
+def _cookie_key(label: str) -> str:
+    return f"{label}-{secrets.token_hex(8)}"
+
+
 def _register(transport, origin, email, password, samples) -> Session:
-    csrf = _csrf(transport, origin, cookie=email)
+    cookie = _cookie_key("register")
+    csrf = _csrf(transport, origin, cookie=cookie)
     response = _call(
         transport, "POST", "/api/iam/v1/auth/register",
         json_body={"email": email, "password": password, "displayName": DISPLAY_NAME},
-        origin=origin, csrf=csrf, cookie=email,
+        origin=origin, csrf=csrf, cookie=cookie,
     )
     _record(samples, accounting.SETUP, accounting.SPREAD, response)
     if response.timed_out or response.status != 201 or not isinstance(response.body, dict):
@@ -236,7 +278,25 @@ def _register(transport, origin, email, password, samples) -> Session:
     session_id = response.body.get("sessionId")
     if not isinstance(token, str) or not isinstance(session_id, str):
         raise WorkloadError("registration did not return a session")
-    return Session(email, password, _jwt_sub(token), token, str(session_id), cookie=email)
+    return Session(email, password, _jwt_sub(token), token, str(session_id), cookie=cookie)
+
+
+def _login(transport, origin, email, password, samples) -> Session:
+    cookie = _cookie_key("login")
+    csrf = _csrf(transport, origin, cookie=cookie)
+    response = _call(
+        transport, "POST", "/api/iam/v1/auth/login",
+        json_body={"email": email, "password": password},
+        origin=origin, csrf=csrf, cookie=cookie,
+    )
+    _record(samples, accounting.SETUP, accounting.SPREAD, response)
+    if response.timed_out or response.status != 200 or not isinstance(response.body, dict):
+        raise WorkloadError("login failed")
+    token = response.body.get("accessToken")
+    session_id = response.body.get("sessionId")
+    if not isinstance(token, str) or not isinstance(session_id, str):
+        raise WorkloadError("login did not return a session")
+    return Session(email, password, _jwt_sub(token), token, str(session_id), cookie=cookie)
 
 
 def _jwt_sub(token: str) -> str:

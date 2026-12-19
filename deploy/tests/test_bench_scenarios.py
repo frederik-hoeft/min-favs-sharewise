@@ -48,11 +48,12 @@ class CatalogTests(unittest.TestCase):
 class AssignmentTests(unittest.TestCase):
     def test_hot_spread_and_multi_hot_pin_hot_workers(self):
         hot_spread = scenarios.load("hot-spread")
-        self.assertEqual(hot_spread.assign(0, 0, GROUPS, 4, 1), ("g0", scenarios.HOT))
-        self.assertEqual(hot_spread.assign(1, 0, GROUPS, 4, 1)[1], scenarios.SPREAD)
-        self.assertNotEqual(hot_spread.assign(1, 0, GROUPS, 4, 1)[0], "g0")
-        self.assertEqual(hot_spread.assign(0, 0, GROUPS, 1, 1), ("g0", scenarios.HOT))
-        self.assertEqual(hot_spread.assign(0, 1, GROUPS, 1, 1)[1], scenarios.SPREAD)
+        self.assertEqual(hot_spread.assign(0, 0, GROUPS, 4, 1, 2), ("g0", scenarios.HOT))
+        self.assertEqual(hot_spread.assign(1, 0, GROUPS, 4, 1, 2), ("g0", scenarios.HOT))
+        self.assertEqual(hot_spread.assign(2, 0, GROUPS, 4, 1, 2)[1], scenarios.SPREAD)
+        self.assertNotEqual(hot_spread.assign(2, 0, GROUPS, 4, 1, 2)[0], "g0")
+        self.assertEqual(hot_spread.assign(0, 0, GROUPS, 1, 1, 2), ("g0", scenarios.HOT))
+        self.assertEqual(hot_spread.assign(0, 1, GROUPS, 1, 1, 2)[1], scenarios.SPREAD)
 
         multi_hot = scenarios.load("multi-hot")
         self.assertEqual(multi_hot.assign(0, 0, GROUPS, 4, 2), ("g0", scenarios.HOT))
@@ -82,8 +83,8 @@ class AssignmentTests(unittest.TestCase):
                 for worker in range(4):
                     for iteration in range(6):
                         self.assertEqual(
-                            module.assign(worker, iteration, GROUPS, 4, 1),
-                            hot_spread.assign(worker, iteration, GROUPS, 4, 1),
+                            module.assign(worker, iteration, GROUPS, 4, 1, 2),
+                            hot_spread.assign(worker, iteration, GROUPS, 4, 1, 2),
                         )
 
 
@@ -138,6 +139,18 @@ class MixAndSeedTests(unittest.TestCase):
                 "SHAREWISE_BENCH_SCENARIO": "multi-hot",
                 "SHAREWISE_BENCH_GROUPS": "4",
                 "SHAREWISE_BENCH_HOT_GROUPS": "4",
+            })
+        with self.assertRaises(summary.ParameterError):
+            summary.parse_parameters({
+                "SHAREWISE_BENCH_SCENARIO": "multi-hot",
+                "SHAREWISE_BENCH_GROUPS": "4",
+                "SHAREWISE_BENCH_HOT_GROUPS": "2",
+                "SHAREWISE_BENCH_CONCURRENCY": "2",
+            })
+        with self.assertRaises(summary.ParameterError):
+            summary.parse_parameters({
+                "SHAREWISE_BENCH_SCENARIO": "hot-spread",
+                "SHAREWISE_BENCH_CONCURRENCY": "2",
             })
 
 

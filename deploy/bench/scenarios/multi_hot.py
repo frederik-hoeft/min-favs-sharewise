@@ -20,6 +20,7 @@ def assign(
     groups: Sequence[str],
     concurrency: int,
     hot_groups: int,
+    hot_workers: int = 2,
 ) -> tuple[str, str]:
     return pin_leading_hot(worker_index, iteration, groups, concurrency, hot_groups)
 
