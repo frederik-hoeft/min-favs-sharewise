@@ -30,6 +30,8 @@ SUCCESS = "success"
 HTTP_ERROR = "http_error"
 TIMEOUT = "timeout"
 PERCENTILE_METHOD = "nearest-rank"
+SETUP_TIMEOUT_SECONDS = 60.0
+CLIENT_TIMEOUT_SLACK_SECONDS = 120.0
 WINDOWS = frozenset({SETUP, WARMUP, MEASURED})
 SERIES = frozenset({HOT, SPREAD, ALL})
 OUTCOMES = frozenset({SUCCESS, HTTP_ERROR, TIMEOUT})
@@ -44,6 +46,13 @@ _JWT = re.compile(r"^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$")
 
 class ParameterError(ValueError):
     """A resolved benchmark parameter is outside the specification's bounds."""
+
+
+def client_timeout_seconds(groups: int, warmup_seconds: float, duration_seconds: float) -> int:
+    """Outer client watchdog: per-group setup waits plus the timed windows and slack."""
+    return int(math.ceil(
+        groups * SETUP_TIMEOUT_SECONDS + warmup_seconds + duration_seconds + CLIENT_TIMEOUT_SLACK_SECONDS
+    ))
 
 
 def parse_parameters(environ: Mapping[str, str] | None = None) -> dict[str, Any]:
@@ -71,6 +80,8 @@ def parse_parameters(environ: Mapping[str, str] | None = None) -> dict[str, Any]
             raise ParameterError(
                 "SHAREWISE_BENCH_CONCURRENCY must exceed SHAREWISE_BENCH_HOT_GROUPS so the spread series has a worker"
             )
+    warmup_seconds = _positive_number(env, "SHAREWISE_BENCH_WARMUP_SECONDS", 60)
+    duration_seconds = _positive_number(env, "SHAREWISE_BENCH_DURATION_SECONDS", 180)
     return {
         "scenario": scenario.NAME,
         "series": list(scenario.SERIES),
@@ -83,9 +94,11 @@ def parse_parameters(environ: Mapping[str, str] | None = None) -> dict[str, Any]
         "hot_groups": hot_groups,
         "hot_workers": hot_workers,
         "concurrency": concurrency,
-        "warmup_seconds": _positive_number(env, "SHAREWISE_BENCH_WARMUP_SECONDS", 60),
-        "duration_seconds": _positive_number(env, "SHAREWISE_BENCH_DURATION_SECONDS", 180),
+        "warmup_seconds": warmup_seconds,
+        "duration_seconds": duration_seconds,
         "max_error_rate_percent": _non_negative_number(env, "SHAREWISE_BENCH_MAX_ERROR_RATE", 1),
+        "setup_timeout_seconds": SETUP_TIMEOUT_SECONDS,
+        "client_timeout_seconds": client_timeout_seconds(groups, warmup_seconds, duration_seconds),
     }
 
 
@@ -97,6 +110,16 @@ def nearest_rank(sorted_values: Sequence[float], percent: float) -> float:
         raise ParameterError("percentile must be in (0, 100]")
     rank = max(1, math.ceil(percent / 100.0 * len(sorted_values)))
     return float(sorted_values[min(rank, len(sorted_values)) - 1])
+
+
+def invalidate_report(report: dict[str, Any]) -> dict[str, Any]:
+    """Mark the run and every declared series as failed."""
+    report["ok"] = False
+    for name in report.get("parameters", {}).get("series") or ():
+        series = report.get(name)
+        if isinstance(series, dict):
+            series["ok"] = False
+    return report
 
 
 def summarize(

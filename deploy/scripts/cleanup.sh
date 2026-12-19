@@ -82,7 +82,6 @@ cleanup_test() {
     local project="$1" volume client_ids
     is_test_project "$project" || { echo "Refusing non-test project: $project" >&2; exit 2; }
     printf 'Removing disposable Compose project: %s\n' "$project"
-    "${compose[@]}" -p "$project" down --volumes --remove-orphans
     client_ids="$("$container_cli" ps -aq --filter "label=com.sharewise.bench.project=$project")" || {
         echo "Cannot list labeled benchmark clients for $project" >&2
         exit 1
@@ -92,6 +91,7 @@ cleanup_test() {
         # shellcheck disable=SC2086
         "$container_cli" rm -f $client_ids
     fi
+    "${compose[@]}" -p "$project" down --volumes --remove-orphans
     # Some old projects may have orphaned volumes no longer declared in Compose.
     # Only remove volumes explicitly labeled as belonging to this exact test project.
     local volumes
@@ -139,6 +139,11 @@ case "$mode" in
             exit 1
         }
         collect+="$ps_out"$'\n'
+        bench_out="$("$container_cli" ps -a --format '{{.Label "com.sharewise.bench.project"}}')" || {
+            echo 'Cannot list labeled benchmark clients while discovering disposable projects' >&2
+            exit 1
+        }
+        collect+="$bench_out"$'\n'
         for type in volume network; do
             objects="$("$container_cli" "$type" ls -q --filter label=com.docker.compose.project)" || {
                 echo "Cannot list ${type}s while discovering disposable projects" >&2

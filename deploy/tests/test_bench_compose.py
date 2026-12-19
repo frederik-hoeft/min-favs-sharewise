@@ -12,12 +12,37 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 DEPLOY = ROOT / "deploy"
 MOCK_DOCKER = r'''#!/usr/bin/env python3
+import json
 import os
 import sys
 args = sys.argv[1:]
 with open(os.environ["DOCKER_CALLS"], "a", encoding="utf-8") as output:
     output.write(" ".join(args) + "\n")
+if "config" in args:
+    env_file = args[args.index("--env-file") + 1] if "--env-file" in args else ""
+    name = "sharewise-local"
+    host = "localhost"
+    if env_file and os.path.isfile(env_file):
+        for line in open(env_file, encoding="utf-8"):
+            line = line.strip()
+            if line.startswith("COMPOSE_PROJECT_NAME="):
+                name = line.split("=", 1)[1].strip().strip('"').strip("'")
+            if line.startswith("SHAREWISE_PUBLIC_HOST="):
+                host = line.split("=", 1)[1].strip().strip('"').strip("'")
+    print(json.dumps({
+        "name": name,
+        "services": {"frontend": {"environment": {"SHAREWISE_PUBLIC_HOST": host}}},
+    }))
+    sys.exit(0)
 if args[:1] == ["info"]:
+    sys.exit(0)
+if args[:2] == ["volume", "ls"]:
+    if os.environ.get("BENCH_VOLUME_LS_FAIL") == "1":
+        sys.exit(1)
+    extra = os.environ.get("BENCH_EXISTING_VOLUME", "")
+    if extra:
+        print(extra)
+        print(extra + "_backup")
     sys.exit(0)
 if args[:2] == ["volume", "inspect"]:
     sys.exit(1)
@@ -152,6 +177,21 @@ class BenchComposeTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertEqual(self.calls.read_text(), "")
 
+    def test_refuses_an_existing_benchmark_volume(self):
+        result = self.invoke(extra_env={"BENCH_EXISTING_VOLUME": "sharewise-local-bench_postgres_data"})
+        self.assertNotEqual(result.returncode, 0)
+        log = self.calls.read_text()
+        self.assertIn("volume ls", log)
+        self.assertNotIn("volume inspect", log)
+        self.assertNotIn("up --build", log)
+        self.assertIn("populated benchmark volume", result.stderr)
+
+    def test_volume_listing_failure_aborts_before_up(self):
+        result = self.invoke(extra_env={"BENCH_VOLUME_LS_FAIL": "1"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Cannot list Docker volumes", result.stderr)
+        self.assertNotIn("up --build", self.calls.read_text())
+
     def test_refuses_the_configured_local_compose_project(self):
         (self.deploy / ".env").write_text(
             "COMPOSE_PROJECT_NAME=sharewise-local-bench\n"
@@ -159,8 +199,8 @@ class BenchComposeTests(unittest.TestCase):
         )
         result = self.invoke()
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(self.calls.read_text(), "")
         self.assertIn("default local stack", result.stderr)
+        self.assertNotIn("up --build", self.calls.read_text())
 
     def test_unknown_scenario_makes_no_docker_call(self):
         result = self.invoke("--scenario", "not-a-scenario")

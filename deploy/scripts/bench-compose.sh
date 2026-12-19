@@ -83,6 +83,7 @@ compose_dir="$(printf '%s\n' "$plan" | read_plan compose_dir)"
 report_dir="$(printf '%s\n' "$plan" | read_plan report_dir)"
 report_file="$(printf '%s\n' "$plan" | read_plan report_file)"
 scenario="$(printf '%s\n' "$plan" | read_plan scenario)"
+client_limit="$(printf '%s\n' "$plan" | read_plan client_timeout_seconds)"
 export SHAREWISE_BENCH_SCENARIO="$scenario"
 
 cli="${CONTAINER_CLI:-docker}"
@@ -98,11 +99,30 @@ command -v timeout >/dev/null || { echo "Missing timeout(1) for the client watch
     exit 1
 }
 
-local_project="$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$compose_dir/.env" | tail -n 1)"
+inspect_compose=(
+    "$cli" compose
+    --project-directory "$compose_dir"
+    --env-file "$compose_dir/.env"
+    -f "$compose_dir/compose.yaml"
+)
+compose_config="$("${inspect_compose[@]}" config --format json)" || {
+    echo "Cannot resolve Compose configuration for $compose_dir" >&2
+    exit 1
+}
+identity="$(printf '%s\n' "$compose_config" | python3 "$harness_deploy/bench/launch.py" --compose-identity)" || exit $?
+local_project="$(printf '%s\n' "$identity" | sed -n '1p')"
+host="$(printf '%s\n' "$identity" | sed -n '2p')"
+[[ -n "$local_project" ]] || { echo "Compose configuration did not include a project name" >&2; exit 1; }
 [[ "$project" != "$local_project" ]] || {
     echo "Refusing to benchmark against the configured default local stack $project" >&2
     exit 1
 }
+[[ -n "$host" ]] || { echo "SHAREWISE_PUBLIC_HOST is missing from the resolved Compose configuration" >&2; exit 1; }
+[[ "$host" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "SHAREWISE_PUBLIC_HOST is not a usable hostname: $host" >&2; exit 1; }
+[[ "$SHAREWISE_HTTPS_PORT" =~ ^[0-9]+$ ]] || { echo "SHAREWISE_HTTPS_PORT is not numeric" >&2; exit 1; }
+export SHAREWISE_PUBLIC_HOST="$host"
+export SHAREWISE_IAM_ISSUER="https://${host}:${SHAREWISE_HTTPS_PORT}"
+export SHAREWISE_GROUPS_ISSUER="$SHAREWISE_IAM_ISSUER/api/groups/v1/domain-principal"
 
 compose=(
     "$cli" compose
@@ -112,21 +132,16 @@ compose=(
     -p "$project"
 )
 export SHAREWISE_ENV_FILE="$compose_dir/.env"
+export COMPOSE_FILE="$compose_dir/compose.yaml"
 export COMPOSE_PROJECT_NAME="$project"
 
 "$cli" info >/dev/null || { echo "Container daemon is not reachable" >&2; exit 1; }
 volume="${project}_postgres_data"
-if "$cli" volume inspect "$volume" >/dev/null 2>&1; then
+listed="$("$cli" volume ls -q)" || { echo "Cannot list Docker volumes" >&2; exit 1; }
+if printf '%s\n' "$listed" | grep -Fxq -- "$volume"; then
     printf 'Refusing to reuse populated benchmark volume %s.\n' "$volume" >&2
     exit 1
 fi
-
-host="$(sed -n 's/^SHAREWISE_PUBLIC_HOST=//p' "$compose_dir/.env" | tail -n 1)"
-[[ -n "$host" ]] || { echo 'SHAREWISE_PUBLIC_HOST is missing from the system-under-test .env' >&2; exit 1; }
-[[ "$host" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "SHAREWISE_PUBLIC_HOST is not a usable hostname: $host" >&2; exit 1; }
-[[ "$SHAREWISE_HTTPS_PORT" =~ ^[0-9]+$ ]] || { echo "SHAREWISE_HTTPS_PORT is not numeric" >&2; exit 1; }
-export SHAREWISE_IAM_ISSUER="https://${host}:${SHAREWISE_HTTPS_PORT}"
-export SHAREWISE_GROUPS_ISSUER="$SHAREWISE_IAM_ISSUER/api/groups/v1/domain-principal"
 
 revision="$(git -C "$sut" rev-parse HEAD)" || {
     echo "Cannot read the system-under-test revision from $sut" >&2
@@ -150,7 +165,7 @@ copy_report() {
     "$cli" cp "$client_name:/out/result.json" "$report_dir/$report_file"
 }
 cleanup() {
-    local status="$?"
+    local status="$?" dispose_failed=0
     if (( status != 0 )); then
         "${compose[@]}" logs --tail 120 >&2 || true
         printf 'Benchmark did not complete; inspect with: %s compose -p %s --project-directory %s ps -a\n' "$cli" "$project" "$compose_dir" >&2
@@ -160,12 +175,21 @@ cleanup() {
     else
         copy_failed=1
     fi
-    "$cli" rm -f "$client_name" >/dev/null 2>&1 || true
-    if [[ "$keep" != true ]]; then
-        "${compose[@]}" down --volumes --remove-orphans >/dev/null 2>&1 || true
+    if ! "$cli" rm -f "$client_name" >/dev/null 2>&1; then
+        dispose_failed=1
     fi
-    if (( status == 0 && copy_failed != 0 )); then
+    if [[ "$keep" != true ]]; then
+        if ! "${compose[@]}" down --volumes --remove-orphans >/dev/null 2>&1; then
+            dispose_failed=1
+        fi
+    fi
+    if (( copy_failed != 0 )); then
         echo "Failed to copy $report_file from the client container" >&2
+    fi
+    if (( dispose_failed != 0 )); then
+        echo "Failed to remove the benchmark client or Compose project" >&2
+    fi
+    if (( status == 0 && (copy_failed != 0 || dispose_failed != 0) )); then
         exit 1
     fi
 }
@@ -174,7 +198,12 @@ trap cleanup EXIT
 mkdir -p "$report_dir"
 "$cli" build -t "$image" -f "$harness_deploy/bench/Dockerfile" "$harness_deploy/bench"
 if [[ -x "$compose_dir/scripts/import-assets.sh" ]]; then
-    (cd "$compose_dir" && ./scripts/import-assets.sh)
+    (
+        cd "$compose_dir"
+        export COMPOSE_FILE="$compose_dir/compose.yaml"
+        export SHAREWISE_ENV_FILE="$compose_dir/.env"
+        ./scripts/import-assets.sh
+    )
 fi
 "${compose[@]}" up --build --wait -d
 
@@ -217,11 +246,7 @@ do
     [[ -n "${!name:-}" ]] || continue
     client_env+=(-e "$name=${!name}")
 done
-client_limit="$(python3 -c 'import math, os
-warmup = float(os.environ.get("SHAREWISE_BENCH_WARMUP_SECONDS", "60"))
-duration = float(os.environ.get("SHAREWISE_BENCH_DURATION_SECONDS", "180"))
-print(int(math.ceil(60 + warmup + duration + 120)))')"
-timeout --preserve-status "$client_limit" "$cli" run --name "$client_name" --network "$network" \
+timeout --kill-after=30s "$client_limit" "$cli" run --name "$client_name" --network "$network" \
     --label "com.sharewise.bench.project=$project" \
     "${client_env[@]}" \
     "$image"

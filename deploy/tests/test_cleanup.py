@@ -26,8 +26,18 @@ if args[:2] == ["volume", "ls"]:
     print("sharewise-local-smoke2_postgres_data")
 if args[:2] == ["network", "ls"]:
     pass
+if args[:2] == ["ps", "-aq"] or (args[:1] == ["ps"] and "-aq" in args):
+    if any("com.sharewise.bench.project" in item for item in args):
+        print("bench-client-id")
+    sys.exit(0)
 if args[:2] == ["ps", "-a"]:
-    print("sharewise-local-smoke")
+    fmt = ""
+    if "--format" in args:
+        fmt = args[args.index("--format") + 1]
+    if "com.sharewise.bench.project" in fmt:
+        print("sharewise-local-bench")
+    else:
+        print("sharewise-local-smoke")
 '''
 
 
@@ -107,8 +117,11 @@ class CleanupTests(unittest.TestCase):
     def test_test_cleanup_accepts_the_benchmark_prefix(self):
         result = self.invoke("test", "sharewise-local-bench", "--yes")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("compose -p sharewise-local-bench down --volumes --remove-orphans", self.calls.read_text())
-        self.assertNotIn("compose -p sharewise-local down", self.calls.read_text())
+        log = self.calls.read_text()
+        self.assertIn("rm -f bench-client-id", log)
+        self.assertLess(log.find("rm -f bench-client-id"), log.find("compose -p sharewise-local-bench down"))
+        self.assertIn("compose -p sharewise-local-bench down --volumes --remove-orphans", log)
+        self.assertNotIn("compose -p sharewise-local down", log)
 
     def test_test_cleanup_deletes_only_explicit_disposable_project(self):
         result = self.invoke("test", "sharewise-local-smoke2", "--yes")
@@ -124,6 +137,7 @@ class CleanupTests(unittest.TestCase):
         log = self.calls.read_text()
         self.assertIn("compose -p sharewise-local-smoke down --volumes --remove-orphans", log)
         self.assertIn("compose -p sharewise-local-smoke2 down --volumes --remove-orphans", log)
+        self.assertIn("compose -p sharewise-local-bench down --volumes --remove-orphans", log)
         self.assertNotIn("compose -p sharewise-local down", log)
         self.assertTrue((self.deploy / ".env").exists())
 

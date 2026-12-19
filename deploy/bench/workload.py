@@ -109,25 +109,23 @@ def run(
     launcher: str,
     revision: str,
     dirty: bool,
-    setup_timeout_seconds: float = SETUP_TIMEOUT_SECONDS,
+    setup_timeout_seconds: float | None = None,
 ) -> dict[str, Any]:
     """Execute setup, discarded warmup, the measured mix and the post-window revision check."""
     samples: list[dict[str, Any]] = []
     scenario = load_scenario(str(parameters["scenario"]))
+    if setup_timeout_seconds is None:
+        setup_timeout_seconds = float(parameters.get("setup_timeout_seconds") or SETUP_TIMEOUT_SECONDS)
 
     def finish(ok_required: bool) -> dict[str, Any]:
         report = accounting.summarize(
             samples, launcher=launcher, revision=revision, dirty=dirty, parameters=parameters,
         )
-        if not ok_required:
-            report["ok"] = False
-            for name in report.get("parameters", {}).get("series") or ():
-                series = report.get(name)
-                if isinstance(series, dict):
-                    series["ok"] = False
+        if not report["ok"] or not ok_required:
+            accounting.invalidate_report(report)
+            if ok_required:
+                raise WorkloadError("measured series empty or error rate above the ceiling", report)
             return report
-        if not report["ok"]:
-            raise WorkloadError("measured series empty or error rate above the ceiling", report)
         return report
 
     try:
@@ -180,17 +178,21 @@ def _drive(parameters, scenario, transport, clock, accounts, workers, groups, or
     concurrency = int(parameters["concurrency"])
     hot_groups = int(parameters.get("hot_groups", 1))
     hot_workers = int(parameters.get("hot_workers", 2))
-    started = clock.monotonic()
-    measure_at = started + warmup
-    ends_at = measure_at + duration
+    timing = {"measure_at": 0.0, "ends_at": 0.0}
+    def arm_window() -> None:
+        started = clock.monotonic()
+        timing["measure_at"] = started + warmup
+        timing["ends_at"] = started + warmup + duration
     failures: list[BaseException] = []
-    ready = threading.Barrier(concurrency)
     members = [item.user_id for item in accounts]
-    def worker_loop(worker_index: int) -> None:
+    def worker_loop(worker_index: int, *, wait: threading.Barrier | None) -> None:
         try:
-            ready.wait()
+            if wait is not None:
+                wait.wait()
             iteration = 0
             session = workers[worker_index]
+            ends_at = timing["ends_at"]
+            measure_at = timing["measure_at"]
             while clock.monotonic() < ends_at:
                 group_id, series = scenario.assign(
                     worker_index, iteration, groups, concurrency, hot_groups, hot_workers,
@@ -209,12 +211,14 @@ def _drive(parameters, scenario, transport, clock, accounts, workers, groups, or
             failures.append(error)
 
     if concurrency == 1:
-        worker_loop(0)
+        arm_window()
+        worker_loop(0, wait=None)
         if failures:
             raise WorkloadError(str(failures[0])) from failures[0]
         return
+    ready = threading.Barrier(concurrency, action=arm_window)
     threads = [
-        threading.Thread(target=worker_loop, args=(index,), name=f"sharewise-bench-{index}")
+        threading.Thread(target=worker_loop, args=(index,), kwargs={"wait": ready}, name=f"sharewise-bench-{index}")
         for index in range(concurrency)
     ]
     for thread in threads:

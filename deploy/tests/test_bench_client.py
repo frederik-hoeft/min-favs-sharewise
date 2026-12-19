@@ -18,14 +18,22 @@ client = sys.modules["client"]
 
 
 class CurlTransportTests(unittest.TestCase):
-    def test_nonzero_curl_exit_is_a_timeout_not_http_success(self):
+    def _response(self, returncode):
         transport = client.CurlTransport("localhost", "18444", Path("/tmp"))
         completed = unittest.mock.Mock()
-        completed.returncode = 28
+        completed.returncode = returncode
         completed.stdout = '{"ok":true}\n200'
         with patch("client.subprocess.run", return_value=completed):
-            response = transport.request("GET", "/api/system/v1/health")
+            return transport.request("GET", "/api/system/v1/health")
+
+    def test_curl_timeout_exit_is_timed_out(self):
+        response = self._response(28)
         self.assertTrue(response.timed_out)
+        self.assertEqual(response.status, 0)
+
+    def test_other_curl_failures_are_errors_not_timeouts(self):
+        response = self._response(6)
+        self.assertFalse(response.timed_out)
         self.assertEqual(response.status, 0)
 
 

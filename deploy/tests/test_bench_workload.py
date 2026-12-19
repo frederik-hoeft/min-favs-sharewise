@@ -264,6 +264,8 @@ class WorkloadDriverTests(unittest.TestCase):
             execute(api, clock, parameters(max_error_rate_percent=1))
         report = raised.exception.report
         self.assertFalse(report["ok"])
+        self.assertFalse(report["hot"]["ok"])
+        self.assertFalse(report["spread"]["ok"])
         self.assertGreater(report["hot"]["errors"] + report["spread"]["errors"], 0)
 
     def test_measured_timeout_is_an_error_not_a_success(self):

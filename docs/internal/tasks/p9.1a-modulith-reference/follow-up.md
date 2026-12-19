@@ -32,6 +32,21 @@ Independent review of the harness raised measurement-validity, session, assignme
 | — | Unique per-run Compose project names / concurrent benches. | Defer. Two benches on one host invalidate comparison. |
 | — | Expected 201 during measurement; post-warmup revision baseline. | Measurement validity is curl failure, non-2xx, empty series, error ceiling, and post-window HTTP 200 with revision above setup. Create 201 vs 200 stays with smoke/E2E. |
 
+## Second review (after `e3371938`)
+
+| Finding | Decision |
+| --- | --- |
+| Volume inspect can still treat a listing error as absence | List volumes with a checked `volume ls` and an exact name match. |
+| EXIT trap `|| true` hides failed `rm`/`down` | Attempt every dispose step; a successful client with failed disposal exits nonzero. |
+| `timeout --preserve-status` is SIGTERM-only and can look like success | `timeout --kill-after=30s`; timeout's own status is failure. |
+| Watchdog budget ignores per-group setup waits and re-parses env | `launch.py` emits `client_timeout_seconds` from resolved parameters (`groups * setup timeout + warmup + duration + slack`). |
+| Labeled clients removed after `compose down`; bulk discovery ignores the bench label | Remove labeled clients first; include `com.sharewise.bench.project` in `cleanup.sh tests`. |
+| Collision guard and hostname `sed` miss quotes and exported Compose env | Resolve project name and host from `compose config`. Pin that host for issuer, client, and stack. |
+| `import-assets.sh` can pick a different Compose file | Pin `COMPOSE_FILE` and `SHAREWISE_ENV_FILE` for that subprocess. |
+| Error-ceiling failure leaves other series `ok: true` | Clear every series flag whenever the run is not ok. |
+| Warmup clock starts before the worker barrier | Arm the timed window in the barrier action. |
+| Every nonzero curl exit was classified as a timeout | `timed_out` only for curl 28 and `TimeoutExpired`; other transport failures are errors. |
+
 ## Product backlog
 
 **Paginated group (and entity) journal reads.** The current `GET /api/finance/v1/groups/{id}/history` returns every change from the bound down to the first. Write-heavy public ingress will keep enlarging that payload until a later Finance task pages it. P9.4e reruns this mix; pagination is the product fix, not a harness bound.

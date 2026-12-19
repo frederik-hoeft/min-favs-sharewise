@@ -82,6 +82,7 @@ class PlanCliTests(unittest.TestCase):
             self.assertEqual(document["project"], "sharewise-local-bench-ci")
             self.assertEqual(document["scenario"], "hot-spread")
             self.assertEqual(document["report_file"], "hot-spread.result.json")
+            self.assertGreater(int(document["client_timeout_seconds"]), 0)
             self.assertEqual(document["compose_dir"], str(sut.resolve() / "deploy"))
             self.assertEqual(document["report_dir"], str(harness.resolve() / "deploy" / ".local" / "bench"))
             self.assertEqual(document["teardown_project"], "sharewise-local-bench-ci")
@@ -112,6 +113,23 @@ class PlanCliTests(unittest.TestCase):
             self.assertEqual(status, 2)
             self.assertEqual(stdout.getvalue(), "")
             self.assertIn("not-a-scenario", stderr.getvalue())
+
+    def test_compose_identity_reads_project_and_host(self):
+        project, host = launch.compose_identity({
+            "name": "sharewise-local",
+            "services": {
+                "frontend": {"environment": {"SHAREWISE_PUBLIC_HOST": "localhost"}},
+            },
+        })
+        self.assertEqual(project, "sharewise-local")
+        self.assertEqual(host, "localhost")
+        quoted, from_list = launch.compose_identity({
+            "name": "sharewise-local",
+            "services": {
+                "frontend": {"environment": ["SHAREWISE_PUBLIC_HOST=bench.example"]},
+            },
+        })
+        self.assertEqual(from_list, "bench.example")
 
     def test_plan_resolves_a_catalog_scenario(self):
         with tempfile.TemporaryDirectory() as harness_name:

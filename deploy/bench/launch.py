@@ -12,7 +12,7 @@ import json
 import os
 import re
 import sys
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 _BENCH = Path(__file__).resolve().parent
@@ -108,7 +108,7 @@ def plan(
     admitted = resolve_project(name)
     admitted_scenario = resolve_scenario(scenario, env)
     try:
-        accounting.parse_parameters({**dict(env), "SHAREWISE_BENCH_SCENARIO": admitted_scenario})
+        parameters = accounting.parse_parameters({**dict(env), "SHAREWISE_BENCH_SCENARIO": admitted_scenario})
     except accounting.ParameterError as error:
         raise LaunchError(str(error)) from error
     paths = resolve_paths(harness, sut)
@@ -117,12 +117,42 @@ def plan(
         "project": admitted,
         "scenario": admitted_scenario,
         "report_file": report_file(admitted_scenario),
+        "client_timeout_seconds": int(parameters["client_timeout_seconds"]),
         "compose_dir": str(paths["compose_dir"]),
         "report_dir": str(paths["report_dir"]),
         "harness": str(paths["harness"]),
         "sut": str(paths["sut"]),
         **attachment,
     }
+
+
+def compose_identity(document: Mapping[str, object]) -> tuple[str, str]:
+    """Project name and public host from `docker compose config --format json`."""
+    name = document.get("name")
+    project = name if isinstance(name, str) else ""
+    services = document.get("services")
+    host = ""
+    if isinstance(services, Mapping):
+        for service in services.values():
+            if not isinstance(service, Mapping):
+                continue
+            environment = service.get("environment")
+            found = _environment_value(environment, "SHAREWISE_PUBLIC_HOST")
+            if found:
+                host = found
+    return project, host
+
+
+def _environment_value(environment: object, key: str) -> str:
+    if isinstance(environment, Mapping):
+        value = environment.get(key)
+        return value if isinstance(value, str) else ""
+    if isinstance(environment, Sequence) and not isinstance(environment, (str, bytes)):
+        prefix = f"{key}="
+        for item in environment:
+            if isinstance(item, str) and item.startswith(prefix):
+                return item[len(prefix):]
+    return ""
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -149,10 +179,19 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Print catalog names in declaration order and exit.",
     )
+    parser.add_argument(
+        "--compose-identity",
+        action="store_true",
+        help="Read compose config JSON on stdin and print project name and public host.",
+    )
     try:
         args = parser.parse_args(argv)
         if args.list_scenarios:
             sys.stdout.write("\n".join(catalog_names()) + "\n")
+            return 0
+        if args.compose_identity:
+            project_name, public_host = compose_identity(json.load(sys.stdin))
+            sys.stdout.write(f"{project_name}\n{public_host}\n")
             return 0
         document = plan(harness=args.harness, sut=args.sut, scenario=args.scenario)
     except LaunchError as error:
