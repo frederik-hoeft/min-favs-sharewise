@@ -6,6 +6,72 @@ P9.1c provides a local Kubernetes cluster on which later Phase 9 tasks can deplo
 
 The [Phase 9 foundation](../../integration/phase-9-foundation.md#deployment-platform-and-gitops) remains the production target: a single host K3s node, Flux pulling a separate infrastructure repository, and digest-pinned images from the GitLab registry. Local Compose, described in the [deployment guide](../../../../deploy/README.md), keeps running the modulith until the k3d deployment is stable. This task then retires that local stack. It does not replace the production host, and a green local run does not close host K3s, Flux, or the university VM.
 
+## Topology
+
+The local target is one k3d node on the developer machine. The devcontainer builds images in the host dockerd and applies manifests through the published API. Request traffic enters Traefik and is passed through, unchanged, to nginx. Probe traffic stays inside the cluster and does not use that ingress.
+
+```mermaid
+flowchart TB
+  dev["Devcontainer: k3d.sh, docker build, kubectl, curl"]
+  dockerd["Host dockerd"]
+  proxy["k3d-registry-dockerd, Docker socket, no host port"]
+  lb["k3d load balancer 127.0.0.1:18180 and :28443"]
+  subgraph node ["k3d, one K3s node"]
+    api["K3s API published at 127.0.0.1:16443"]
+    ctd["containerd"]
+    traefik["Traefik TCP passthrough"]
+    nginx["nginx ClusterIP, certificate, static files, API proxy"]
+    backend["backend ClusterIP"]
+    pg[("PostgreSQL PVC")]
+    keys[("IAM and Group key PVCs")]
+    pclient["probe client"]
+    pserver["probe server"]
+    pvol[("probe PVC")]
+  end
+  dev -->|"build and tag dev.sharewise.local/name:dev"| dockerd
+  proxy -->|"read local images"| dockerd
+  ctd -->|"pull only dev.sharewise.local"| proxy
+  dev -->|"https://host.docker.internal:16443"| api
+  dev -->|"HTTP :18180 and HTTPS :28443"| lb
+  lb --> traefik
+  traefik -->|"passthrough :80 and :443"| nginx
+  nginx -->|"/api"| backend
+  backend --> pg
+  backend --> keys
+  pclient -->|"http://probe-server.sharewise-probes.svc"| pserver
+  pserver --> pvol
+```
+
+The production target is a different track. It is one host K3s node, not k3d. Flux reconciles an infrastructure repository. The node pulls digest-pinned images from GitLab. There is no Docker socket and no registry proxy. The public request path has the same application shape: the university boundary, then Traefik TCP passthrough, then nginx. cert-manager provisions the certificate nginx serves. Probes are not part of this deployment. Later services are additional Deployments behind ClusterIP; this diagram is the modulith that local manifests must be able to become.
+
+```mermaid
+flowchart TB
+  browser["Browser"]
+  edge["University proxy or tunnel"]
+  infra["Infrastructure Git repository"]
+  flux["Flux"]
+  gitlab["GitLab registry, digest-pinned images"]
+  cm["cert-manager"]
+  subgraph host ["Host K3s, one node"]
+    k3s["K3s and containerd"]
+    traefik["Traefik TCP passthrough"]
+    nginx["nginx ClusterIP"]
+    backend["backend ClusterIP"]
+    pg[("PostgreSQL PVC")]
+    keys[("IAM and Group key PVCs")]
+  end
+  browser --> edge
+  edge --> traefik
+  traefik -->|"passthrough :80 and :443"| nginx
+  nginx -->|"/api"| backend
+  backend --> pg
+  backend --> keys
+  cm -->|"certificate Secret"| nginx
+  infra -->|"reviewed manifests"| flux
+  flux -->|"reconcile"| k3s
+  k3s -->|"digest pull"| gitlab
+```
+
 ## Starting point
 
 No Kubernetes manifests, cluster launcher, or in-cluster registry exist. Local and host installations both run the Compose stack. The devcontainer shares the Docker daemon and not its network namespace, so a process inside the devcontainer cannot treat the daemon host's loopback as its own. P9.1a uses that constraint for the benchmark client and explicitly leaves a cluster launcher to this task, describing P9.1c as the K3s feasibility gate.

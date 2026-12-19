@@ -1,6 +1,6 @@
 # P9.1c - Implementation plan
 
-**Status:** Proposed for review. Follows the approved [specification](specification.md) and the [AI development workflow](../../../development/ai-development-workflow.md). This is the default human-gated workflow, not the autonomous extension. Do not start Phase A until the maintainer checks H0. Do not start the next phase until the maintainer checks the current gate. One phase is one commit. Do not merge to `main` or open a pull request unless the maintainer asks.
+**Status:** Approved 2026-12-19. Follows the approved [specification](specification.md) and the [AI development workflow](../../../development/ai-development-workflow.md). This is the default human-gated workflow, not the autonomous extension. Do not start the next phase until the maintainer checks the current gate. One phase is one commit. Do not merge to `main` or open a pull request unless the maintainer asks.
 
 The implementing agent works on `task/grok/p9.1c-local-k3d-cluster`. Live cluster runs happen in the devcontainer, which shares the host Docker daemon and not its network namespace. Daemon-free unit tests are the agent's gate for Phases A and B. Live rows in the specification are real Docker runs. Never mark T01–T14 passed from a skipped command, a mocked cluster, or a run that did not happen.
 
@@ -68,7 +68,7 @@ Before deleting any other file, search the repository for its name. If `deploy.s
 
 ## H0 - Plan approval
 
-- [ ] Maintainer approves this plan against the specification. Implementation stays stopped until that approval is recorded here.
+- [x] Maintainer approves this plan against the specification. Approved 2026-12-19, including the Traefik passthrough to nginx and the per-phase review subagent. Phase A may start. Later phases stay stopped until their own gate is checked.
 
 ## Phase A - Decisions and daemon-free tests
 
