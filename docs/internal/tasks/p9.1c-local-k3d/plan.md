@@ -1,6 +1,6 @@
 # P9.1c - Implementation plan
 
-**Status:** Approved 2026-12-19. Follows the approved [specification](specification.md) and the [AI development workflow](../../../development/ai-development-workflow.md). This is the default human-gated workflow, not the autonomous extension. Do not start the next phase until the maintainer checks the current gate. One phase is one commit. Do not merge to `main` or open a pull request unless the maintainer asks.
+**Status:** Approved 2026-12-19. D7, the Kustomize layout, was added the same day and does not reopen H0. Phase A is unchanged. Follows the approved [specification](specification.md) and the [AI development workflow](../../../development/ai-development-workflow.md). This is the default human-gated workflow, not the autonomous extension. Do not start the next phase until the maintainer checks the current gate. One phase is one commit. Do not merge to `main` or open a pull request unless the maintainer asks.
 
 The implementing agent works on `task/grok/p9.1c-local-k3d-cluster`. Live cluster runs happen in the devcontainer, which shares the host Docker daemon and not its network namespace. Daemon-free unit tests are the agent's gate for Phases A and B. Live rows in the specification are real Docker runs. Never mark T01–T14 passed from a skipped command, a mocked cluster, or a run that did not happen.
 
@@ -150,13 +150,13 @@ Suggested commit: `P9.1c-C: Record probe cluster acceptance`
 
 ## Phase D - Modulith beside Compose
 
-**Covers:** D5, D6, P91C-T12.
+**Covers:** D5, D6, D7, P91C-T12, P91C-T15.
 
-**Create:** `deploy/k3d/manifests/modulith/`.
+**Create:** `deploy/cluster/base/`, `deploy/cluster/overlays/local/`, `deploy/cluster/overlays/prod/`, and `deploy/tests/test_k3d_overlay.py`.
 
 **Modify:** `deploy/k3d/images.txt`, `deploy/scripts/k3d.sh`.
 
-**Do not modify** application Java or TypeScript, `deploy/compose.yaml`, `test-compose.sh`, or `bench-compose.sh`. Compose must still start and `test-compose.sh` must still be the Compose smoke.
+**Do not create** the infrastructure repository, a submodule, a Flux custom resource, or `deploy/k3d/manifests/modulith/`. Do not modify application Java or TypeScript, `deploy/compose.yaml`, `test-compose.sh`, or `bench-compose.sh`. Compose must still start and `test-compose.sh` must still be the Compose smoke.
 
 Add image rows, reusing the Dockerfiles Compose already builds. Do not write new application Dockerfiles.
 
@@ -176,7 +176,9 @@ Namespace `sharewise` contains:
 - A backend Deployment. `SHAREWISE_IAM_AUTH_ISSUER` and the Group issuer and trusted primary issuer use `https://host.docker.internal:28443` and the Group path Compose appends. Audience and key ids stay the local Compose defaults. Readiness is the existing `http://127.0.0.1:8080/api/system/v1/health` check. The script applies the backend only after the key Jobs have completed successfully and Postgres is ready.
 - A frontend Deployment using the existing nginx image and TLS secret. The certificate's DNS SAN is `host.docker.internal`, generated the way [deploy/scripts/bootstrap.sh](../../../../deploy/scripts/bootstrap.sh) generates the Compose certificate, and stored as a Secret. `SHAREWISE_PUBLIC_HOST` is `host.docker.internal`. `SHAREWISE_HTTPS_PORT` is `28443`, the port the client uses, not nginx's container port. The Service is ClusterIP on ports 80 and 443. Two Traefik `IngressRouteTCP` resources forward entrypoints `web` and `websecure` to those ports. The `websecure` route sets TLS passthrough and does not configure a Traefik certificate. Do not create a Traefik HTTP `Ingress` or `IngressRoute` for this traffic, and do not give the frontend Service `type: LoadBalancer` or a `hostPort`. If passthrough cannot be expressed with the Traefik CRDs shipped in the pinned k3s, stop and record the CRDs that are present. Do not fall back to publishing nginx beside Traefik.
 
-`up` builds the new rows and applies this tree after the probes. Probes stay. A modulith failure does not delete the probe namespace.
+`up` builds the new rows, applies the probes, then runs `kubectl apply -k deploy/cluster/overlays/local` and waits for readiness. It applies the working tree, not a Git revision. It does not apply `overlays/prod` and it does not install Flux. Probes stay. A modulith failure does not delete the probe namespace.
+
+`overlays/prod` names the same base. Its image references are `image@sha256:` placeholders, its pull policy is `IfNotPresent`, its hostname ConfigMap is `prod.invalid`, and it adds a cert-manager Certificate whose Secret name is the one nginx mounts. It contains no real digest, hostname, or secret bytes. `test_k3d_overlay.py` checks those static rules without kubectl, so CI can run it. With the pinned kubectl installed, the same test renders both overlays and fails unless they match after images, pull policy, ConfigMap bodies, Secret material, and the Certificate are removed. The phase is not done until that render has actually run. This is T15.
 
 From the devcontainer, `curl --fail --insecure https://host.docker.internal:28443/api/system/v1/health` contains `"status":"UP"`, and `https://host.docker.internal:28443/` returns 200. Then run `deploy/scripts/test-compose.sh`. It must still pass. This is T12. Record both results. If the full Compose smoke cannot be run in this environment, say so and leave T12 open for the maintainer. Do not claim it.
 
@@ -192,7 +194,7 @@ Suggested commit: `P9.1c-D: Deploy the modulith on the local cluster`
 
 **Modify:** `deploy/k3d/plan.py` and its tests only if a new decision is required. Keep `test-compose.sh` and `bench-compose.sh` working and unchanged in behavior.
 
-Read [deploy/scripts/test-compose.sh](../../../../deploy/scripts/test-compose.sh) from start to end. `k3d-smoke.sh` performs every check that script performs, against the k3d modulith, including the health body, the static routes, the 308 redirect, the forged-host 421, `api-http-smoke.py`, the Flyway migrator role, the privilege marker, and the authorization-smoke fixture. Run the HTTP checks with `kubectl exec` into the backend pod and `curl --connect-to`, aimed at the frontend Service, so SNI and Host match `host.docker.internal`. Do not drop a check because it is inconvenient. The authorization fixture may use a separate namespace and the existing smoke image targets, applied only for the duration of the smoke and torn down afterwards without deleting the modulith Postgres or key volumes. If a check cannot be expressed without changing application code or the Compose file, stop and ask. Do not delete it.
+Read [deploy/scripts/test-compose.sh](../../../../deploy/scripts/test-compose.sh) from start to end. `k3d-smoke.sh` performs every check that script performs, against the k3d modulith, including the health body, the static routes, the 308 redirect, the forged-host 421, `api-http-smoke.py`, the Flyway migrator role, the privilege marker, and the authorization-smoke fixture. Run the HTTP checks with `kubectl exec` into the backend pod and `curl --connect-to`, aimed at the frontend Service, so SNI and Host match `host.docker.internal`. Do not drop a check because it is inconvenient. The authorization fixture may use a separate namespace and the existing smoke image targets, applied only for the duration of the smoke and torn down afterwards without deleting the modulith Postgres or key volumes. That overlay lives under `deploy/k3d/authorization-smoke/` and references the modulith base by a relative path. It is not inside `deploy/cluster/`, so it is not part of the tree that later moves and it is not part of the T15 comparison. If a check cannot be expressed without changing application code or the Compose file, stop and ask. Do not delete it.
 
 `k3d-bench.sh` reuses the client image and scenario catalog under `deploy/bench/`. It does not copy the workload driver. It runs one named scenario, default `hot-spread`, against `https://host.docker.internal:28443`, and writes the report under `deploy/.local/bench/` with a distinct file name so it does not overwrite a Compose report. The client container reaches that URL from the Docker host network path the devcontainer already uses. It does not join a Compose network.
 
@@ -229,4 +231,4 @@ Suggested commit: `P9.1c-F: Retire local Compose entry points`
 
 ## Explicitly not in this plan
 
-Host K3s, the university VM, Flux, a second Git repository, GitLab registry pulls, cert-manager, NetworkPolicy objects, RabbitMQ, a change to modulith application behavior, and deletion of the host Compose path.
+Host K3s, the university VM, Flux, creating the infrastructure repository, a Git submodule, GitLab registry pulls, cert-manager installation, NetworkPolicy objects, RabbitMQ, a change to modulith application behavior, and deletion of the host Compose path. `overlays/prod` is only the shape fixture in D7.

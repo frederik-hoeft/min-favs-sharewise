@@ -84,7 +84,7 @@ The approved foundation asks that gate to demonstrate host K3s, Flux, cert-manag
 
 Local development and test deployments live in this repository. Production and production-like deployments live in their own infrastructure repository and are reconciled by Flux. The local cluster is where deployment units and service communication are iterated quickly. Those manifests inform a later production deployment; they are not applied by Flux and they are not a second production implementation.
 
-Workload manifests are ordinary Kubernetes objects. They do not reference k3d, a Docker socket, or Flux types. Cluster creation and the local image proxy stay in the launcher, so the workload shape can move to the infrastructure repository without taking the lab runtime with it.
+Workload manifests are ordinary Kubernetes objects. They do not reference k3d, a Docker socket, or Flux types. Cluster creation and the local image proxy stay in the launcher. D7 is where that workload shape lives, including after it moves.
 
 ### D2 - One script owns the local cluster
 
@@ -136,6 +136,16 @@ Smoke and benchmark gain a k3d origin and no new scenarios. The checks `test-com
 
 `deploy/host`, `deploy/scripts/deploy.sh`, and the rehearsal of the university host are outside this cutover. They deploy the current VM. Replacing them belongs to the infrastructure repository and host K3s.
 
+### D7 - One Kustomize tree, applied two ways
+
+The modulith topology is one Kustomize base and two overlays. An overlay does not auto-merge. Its `kustomization.yaml` names the base and lists every change. Anything it does not mention comes from the base unchanged.
+
+Until the infrastructure repository exists, that tree is `deploy/cluster/` in this repository. `base/` holds the Namespace, the backend and nginx Deployments and ClusterIP Services, the Traefik TCP routes, the PostgreSQL StatefulSet, and the key Jobs and volumes. Those objects mount Secrets and key volumes by name. The base contains neither the bytes, nor a GitLab `imagePullSecret`, nor a Flux object, nor a ServiceMonitor. `overlays/local/` sets `dev.sharewise.local/<name>:dev`, `imagePullPolicy: Always`, and the `host.docker.internal` ConfigMap. `overlays/prod/` is a shape fixture: a placeholder digest, `IfNotPresent`, the hostname `prod.invalid`, and a cert-manager Certificate that writes the same TLS Secret name nginx already mounts. Nobody applies `overlays/prod`.
+
+`k3d.sh` applies whatever `overlays/local/` is on disk, including an uncommitted branch. It does not install Flux. Smoke and benchmark are clients of that result. They are not another copy of the topology. The authorization fixture is the exception: a dev-only overlay outside `deploy/cluster/`, applied for the smoke and then removed. Probes stay under `deploy/k3d/` and are not part of this tree.
+
+Rendering `overlays/local` and `overlays/prod` must match once images, pull policy, the ConfigMap bodies, Secret material, and the Certificate are ignored. That comparison is how the two environments are kept from drifting. This task does not create the infrastructure repository and does not add a submodule. When that repository is created, `deploy/cluster/` moves once to `apps/sharewise/` there and this repository does not keep a copy. `k3d.sh` then takes a sibling checkout and applies `apps/sharewise/overlays/local`. Flux, from `clusters/prod` in that other repository, applies `apps/sharewise/overlays/prod` from the `main` commit it has reconciled. It never reads the developer's working tree.
+
 ## Acceptance requirements
 
 The live rows are operator runs against a Docker daemon that allows privileged containers. They are not GitLab CI. Daemon-free rows join the existing deployment-contract tests under `deploy/tests` and do not require a daemon. Evidence identifies the revision and does not treat a unit test as a running cluster.
@@ -156,6 +166,7 @@ The live rows are operator runs against a Docker daemon that allows privileged c
 | P91C-T12 | Probe cluster from T01. Deploy the modulith on that cluster from local builds. | Frontend, backend, and PostgreSQL become ready. Health and the front page succeed through the cluster ingress from the devcontainer. `test-compose.sh` still passes. Live run. |
 | P91C-T13 | Modulith from T12. Run one named P9.1a scenario on the k3d origin, and run the same scenario through `bench-compose.sh`. | The k3d scenario completes with the harness success result. The Compose benchmark still completes that scenario. Live run. |
 | P91C-T14 | T12 and T13 have passed. Remove the local Compose stack. | `test-compose.sh` and `bench-compose.sh` no longer start Compose. The k3d smoke and the same benchmark scenario pass. `deploy/host` and `deploy/scripts/deploy.sh` are still present. Live run. |
+| P91C-T15 | Render `overlays/local` and `overlays/prod`. | After images, pull policy, ConfigMap bodies, Secret material, and the Certificate are removed, the remaining documents match. `overlays/prod` contains `prod.invalid` and is not applied. No document is a Flux custom resource. Daemon-free render with the pinned kubectl. |
 
 ## Documentation reconciliation
 
