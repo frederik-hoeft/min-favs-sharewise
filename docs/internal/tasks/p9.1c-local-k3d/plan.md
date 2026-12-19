@@ -1,6 +1,6 @@
 # P9.1c - Implementation plan
 
-**Status:** Approved 2026-12-19. D7, the Kustomize layout, was added the same day. Phase 0, the devcontainer k3d prerequisite, was inserted ahead of Phase A and does not reopen H0. Phase A is otherwise unchanged. Follows the approved [specification](specification.md) and the [AI development workflow](../../../development/ai-development-workflow.md). This is the default human-gated workflow, not the autonomous extension. Do not start the next phase until the maintainer checks the current gate. One phase is one commit. Do not merge to `main` or open a pull request unless the maintainer asks.
+**Status:** Approved 2026-12-19. Amended 2026-12-20 after the review on pull request 65. Traefik terminates HTTP, nginx serves static files only, and the findings recorded in this plan are in scope. Phase 0 still runs first. Follows the approved [specification](specification.md) and the [AI development workflow](../../../development/ai-development-workflow.md). This is the default human-gated workflow, not the autonomous extension. Do not start the next phase until the maintainer checks the current gate. One phase is one commit. Do not merge to `main` or open a pull request unless the maintainer asks.
 
 The implementing agent works on `task/grok/p9.1c-local-k3d-cluster`. Phase 0 runs first. Live cluster runs happen in the devcontainer, which shares the host Docker daemon and not its network namespace. Daemon-free unit tests are the agent's gate for Phases A and B. Live rows in the specification are real Docker runs. Never mark T01–T15 passed from a skipped command, a mocked cluster, or a run that did not happen.
 
@@ -32,12 +32,13 @@ Do not make these configurable and do not pick different values.
 | Servers / agents | 1 / 0 |
 | API publish | `127.0.0.1:16443` on the Docker host |
 | kubeconfig server | `https://host.docker.internal:16443` |
-| kubeconfig path | `deploy/.local/k3d/kubeconfig` |
+| kubeconfig path | `deploy/.k3d/kubeconfig` |
 | Client tools | `k3d` and `kubectl` on the devcontainer `PATH`, versions from `deploy/k3d/versions.env` |
 | Probe namespace | `sharewise-probes` |
 | Probe Service | `probe-server` |
 | Modulith namespace | `sharewise` |
 | Modulith publish | host `127.0.0.1:18180` to Traefik port `80`; host `127.0.0.1:28443` to Traefik port `443` |
+| Ephemeral publish | host `127.0.0.1:18181` to Traefik port `8081`; host `127.0.0.1:28445` to Traefik port `8443`. Smoke and benchmark only. Never the `sharewise` namespace. |
 | Public host and IAM issuer | `host.docker.internal` and `https://host.docker.internal:28443` |
 | Image reference | `dev.sharewise.local/<name>:dev` |
 | Image list | `deploy/k3d/images.txt` |
@@ -45,9 +46,9 @@ Do not make these configurable and do not pick different values.
 
 Reserved host ports, which the launcher must not publish: `3000`, `8080`, `15432`, `18080`, `8443`, `18443`, `18444`, `28080`, `28081`. Those belong to the dev servers, the devcontainer Postgres publish, the long-lived Compose stack, `test-compose.sh`, and `bench-compose.sh`.
 
-The devcontainer reaches a port bound on the daemon host's loopback at `host.docker.internal`, which is the same rule the Compose Postgres override already uses. Do not bind these ports on `0.0.0.0`. If `host.docker.internal` cannot connect, stop and record that fact. Do not switch the bind address without a maintainer exception.
+The supported host is Docker Desktop. The devcontainer reaches a port bound on the daemon host's loopback at `host.docker.internal`. Do not bind these ports on `0.0.0.0`. A native Linux Docker host is out of scope. If `host.docker.internal` cannot connect on Docker Desktop, stop and record that fact. Do not switch the bind address.
 
-Do not disable K3s Traefik, the NetworkPolicy controller, metrics-server, local-path, CoreDNS, or ServiceLB. Traefik is the cluster ingress. For the modulith it only forwards TCP: entrypoint `web` to the nginx Service port 80, and entrypoint `websecure` to the nginx Service port 443, with TLS passthrough. Traefik does not terminate that TLS and does not serve the static files or proxy the API. Nginx keeps the certificate, the 308 redirect, the 421 SNI and Host check, and the API proxy, which is what the smoke already asserts. Removing nginx in favor of Traefik HTTP routes is out of scope. Probe workloads have no Ingress and no published port; they talk only through ClusterIP DNS.
+Do not disable K3s Traefik, the NetworkPolicy controller, metrics-server, local-path, CoreDNS, or ServiceLB. Traefik terminates TLS for the modulith and routes HTTP. `/api` goes to the backend Service. Every other path goes to the nginx Service, which serves only static files and has no TLS listener and no API proxy. Configure extra Traefik entrypoints with the packaged chart's `HelmChartConfig`. That is not a new Helm chart. Unknown hosts and a forged `Host` are not served. A bad certificate name aborts the handshake. Do not add a workload whose only purpose is to return nginx's 421. Traefik middleware overwrites `X-Forwarded-Proto`, `X-Forwarded-Host`, and `X-Forwarded-Port` and does not keep client-supplied values. It also enforces the 1 MiB body limit and `Cache-Control: no-store` on `/api`. If the pinned Traefik cannot overwrite those three headers, stop and do not change the backend. Probe workloads have no Ingress and no published port; they talk only through ClusterIP DNS. The only NetworkPolicy denies ingress and egress for the key-init Pods.
 
 Do not push images, run `k3d image import`, publish the registry proxy on a host port, or mount the Docker socket into a workload pod. The proxy container is the only socket mount, and it is launcher machinery, not a manifest under `deploy/k3d/manifests/`.
 
@@ -68,7 +69,7 @@ Before deleting any other file, search the repository for its name. If `deploy.s
 
 ## H0 - Plan approval
 
-- [x] Maintainer approves this plan against the specification. Approved 2026-12-19, including the Traefik passthrough to nginx and the per-phase review subagent. Phase 0 runs before Phase A. Later phases stay stopped until their own gate is checked.
+- [x] Maintainer approves this plan against the specification. Approved 2026-12-19. Amended 2026-12-20: Traefik HTTP routes replace passthrough, and the pull-request 65 findings below are in scope. Phase 0 runs before Phase A. Later phases stay stopped until their own gate is checked.
 
 ## Phase 0 - Devcontainer can drive k3d
 
@@ -88,9 +89,9 @@ From a rebuilt devcontainer, the smoke is:
 
 1. `docker info` succeeds. `/var/run/docker.sock` is a socket, not a directory, and it is the socket the Docker client is using.
 2. `host.docker.internal` resolves.
-3. `k3d cluster create sharewise-k3d-doctest` with one server, zero agents, and an API port that is not in the reserved set and is not `16443`. No registry and no application port mapping.
-4. Rewrite that cluster's kubeconfig server to `https://host.docker.internal:<api-port>`. `kubectl get nodes` shows the node Ready. A connection to `127.0.0.1` inside the devcontainer does not count.
-5. `k3d cluster delete sharewise-k3d-doctest` removes it. `docker ps` shows no leftover k3d containers from this test.
+3. `k3d cluster create sharewise-k3d-doctest` with one server, zero agents, kubeconfig update and context switch disabled, and the API published on `127.0.0.1` at a port that is not in the reserved set and is not `16443`. No registry and no application port mapping.
+4. Rewrite that cluster's kubeconfig server to `https://host.docker.internal:<api-port>`. `kubectl get nodes` shows the node Ready. A connection to `127.0.0.1` from inside the devcontainer does not count. A pre-existing default kubeconfig is byte-for-byte unchanged.
+5. `k3d cluster delete sharewise-k3d-doctest` removes it. `docker ps` shows no leftover k3d containers from this test. The default kubeconfig is still unchanged.
 6. The Compose projects `sharewise-local`, `sharewise-local-smoke*`, and `sharewise-local-bench*` are unchanged.
 
 If the daemon refuses the privileged K3s container, stop. Record the error. Do not weaken k3s to make the smoke pass.
@@ -101,11 +102,11 @@ Suggested commit: `P9.1c-0: Prepare the devcontainer for k3d`
 
 ## Phase A - Decisions and daemon-free tests
 
-**Covers:** D2, D3, P91C-T09, P91C-T10.
+**Covers:** D2, D3, P91C-T10.
 
 **Create:** `deploy/k3d/plan.py`, `deploy/tests/test_k3d_plan.py`.
 
-**Do not create** the cluster, the manifests, the probe images, or `k3d.sh` in this phase.
+**Do not create** the cluster, the manifests, the probe images, or `k3d.sh` in this phase. P91C-T09 is Phase B, because it has to execute the script.
 
 `plan.py` exports the fixed values in the table above and these operations:
 
@@ -117,7 +118,7 @@ Suggested commit: `P9.1c-0: Prepare the devcontainer for k3d`
 - `kubeconfig_server()` returns `https://host.docker.internal:16443`.
 - `missing_socket_message(path)` includes that path and does not suggest creating a replacement daemon.
 
-The tests plant each rejection and the successful image reference. They do not open a socket, import Docker, or read the real Docker socket. Cover T09 by calling the message function with a fake path. Cover T10 with the name, destroy, image-list, and port cases in the specification.
+The tests plant each rejection and the successful image reference. They do not open a socket, import Docker, or read the real Docker socket. Cover T10 with the name, destroy, image-list, and port cases in the specification. Do not claim T09 from a test of the message helper alone.
 
 **Gate A:** `test_k3d_plan.py` passes, `git diff --check` is clean, and no other tree is modified. Stop for review.
 
@@ -125,13 +126,13 @@ Suggested commit: `P9.1c-A: Add k3d launch decisions`
 
 ## Phase B - Probe cluster launcher
 
-**Covers:** D2, D3, D4, the probe half of P91C-T07.
+**Covers:** D2, D3, D4, P91C-T09, the probe half of P91C-T07.
 
-**Create:** `deploy/k3d/cluster.yaml`, `deploy/k3d/images.txt`, `deploy/k3d/probes/marker.txt`, `deploy/k3d/probes/server/Dockerfile`, `deploy/k3d/probes/client/Dockerfile`, `deploy/k3d/manifests/probes/`, `deploy/scripts/k3d.sh`.
+**Create:** `deploy/k3d/cluster.yaml`, `deploy/k3d/images.txt`, `deploy/k3d/probes/build-id.txt`, `deploy/k3d/probes/server/Dockerfile`, `deploy/k3d/probes/client/Dockerfile`, `deploy/k3d/manifests/probes/`, `deploy/scripts/k3d.sh`, `deploy/tests/test_k3d_launcher.py`.
 
-**Modify:** `deploy/tests/test_k3d_plan.py` only to point the parser at the committed `images.txt`.
+**Modify:** `deploy/tests/test_k3d_plan.py` only to point the parser at the committed `images.txt`. Add `deploy/.k3d/` to `.gitignore`.
 
-Read [deploy/scripts/bench-compose.sh](../../../../deploy/scripts/bench-compose.sh) for how a shell script calls a Python plan and refuses a bad decision before the first Docker invocation. Match that order. `k3d.sh up` calls `plan.py` first. On a missing socket it prints `missing_socket_message` and exits non-zero without `k3d cluster create`.
+Read [deploy/scripts/bench-compose.sh](../../../../deploy/scripts/bench-compose.sh) for how a shell script calls a Python plan and refuses a bad decision before the first Docker invocation. Match that order. `k3d.sh up` calls `plan.py` first. On a missing socket it prints `missing_socket_message` and exits non-zero without invoking `docker`, `k3d`, or `kubectl`. `test_k3d_launcher.py` puts fake executables of those three names on `PATH`, points the socket check at a missing path, runs the script, and fails if any fake was executed or the exit status is zero. This is T09.
 
 ### Pins
 
@@ -139,19 +140,19 @@ Read [deploy/scripts/bench-compose.sh](../../../../deploy/scripts/bench-compose.
 
 ### Registry and cluster
 
-`cluster.yaml` is a k3d `Simple` config. It sets the cluster name, one server, zero agents, the API port, and host port maps `127.0.0.1:18180` to loadbalancer port `80` and `127.0.0.1:28443` to loadbalancer port `443`. Those loadbalancer ports are Traefik's `web` and `websecure` entrypoints. The modulith manifests in Phase D attach nginx behind them. Phase B does not create that route, and the probe ports are not published. The config does not pass `--disable` for any packaged component. It attaches a k3d-managed registry whose image is the pinned proxy, mounts only `/var/run/docker.sock` into that registry container, and sets no host port on it. If `/var/run/docker.sock` is not the socket the Docker client is using, stop. Do not mount a missing path; Docker would create a directory and hide the failure.
+`cluster.yaml` is a k3d `Simple` config. It sets the cluster name, one server, zero agents, the API port, and host port maps `127.0.0.1:18180` to loadbalancer port `80`, `127.0.0.1:28443` to loadbalancer port `443`, `127.0.0.1:18181` to loadbalancer port `8081`, and `127.0.0.1:28445` to loadbalancer port `8443`. The first pair is Traefik's `web` and `websecure` entrypoints, used only by the long-lived modulith. The second pair is the ephemeral entrypoints used by smoke and benchmark. Phase B does not create either route, and the probe ports are not published. The config sets `kubeconfigUpdateDefault` and `kubeconfigSwitchContext` to false and passes `--disable-default-registry-endpoint` to the K3s server. It does not pass `--disable` for any packaged component. It attaches a k3d-managed registry whose image is the pinned proxy, mounts only `/var/run/docker.sock` into that registry container, and sets no host port on it. If `/var/run/docker.sock` is not the socket the Docker client is using, stop. Do not mount a missing path; Docker would create a directory and hide the failure.
 
-The containerd mirror config inside the cluster has one entry. `dev.sharewise.local` uses the registry's in-cluster HTTP address. There is no other mirror. A pull of that host must not fall through to a public registry. Leave the default endpoint in place only because `https://dev.sharewise.local` does not exist; do not add a public endpoint for it.
+The containerd mirror config inside the cluster has one entry. `dev.sharewise.local` uses the registry's in-cluster HTTP address. There is no mirror for `docker.io` or `*`. With the default endpoint disabled, a pull of an image that was not built, tagged `dev.sharewise.local/missing:dev`, must fail. Do not add a public endpoint to make that pull succeed. `test_k3d_launcher.py` asserts the flag and the single mirror from the committed config, without a cluster. The live negative pull is Phase C.
 
 ### Probes
 
-`images.txt` has two rows: `probe-server` and `probe-client`, with the Dockerfiles and contexts under `deploy/k3d/probes/`. Both images `COPY` the same `deploy/k3d/probes/marker.txt`. The server image's default marker is that file at `/opt/default-marker`. On start the server serves `/data/marker`. If that file is missing or its contents differ from `/opt/default-marker`, the server replaces it with the default and then serves it. It increments `/data/boots` on every start. Both files live on one `ReadWriteOnce` persistent volume mounted at `/data`. The Service is ClusterIP port 80. Nothing in this namespace has a host port.
+`images.txt` has two rows: `probe-server` and `probe-client`, with the Dockerfiles and contexts under `deploy/k3d/probes/`. Both images `COPY` `deploy/k3d/probes/build-id.txt` to `/opt/build-id`. The server does not copy that file onto the volume. On start, if `/data/marker` is absent, the server writes a new random value there. If the file exists, the server leaves it unchanged. It increments `/data/boots` on every start and serves the marker and the build id. Both volume files live on one `ReadWriteOnce` persistent volume mounted at `/data`. The Service is ClusterIP port 80. Nothing in this namespace has a host port.
 
-The client Deployment has `imagePullPolicy: Always` and so does the server. The client readiness probe fetches `http://probe-server.sharewise-probes.svc.cluster.local/` and becomes ready only when the body equals its own copy of `marker.txt`. It logs that body. It does not use a pod IP, a host port, or an address outside the namespace.
+The client Deployment has `imagePullPolicy: Always` and so does the server. `up` sets annotation `sharewise.dev/image-id` on each pod template to the id from `docker image inspect` after that image is built, then waits until the running container's image id matches. The client readiness probe fetches `http://probe-server.sharewise-probes.svc.cluster.local/` and becomes ready on HTTP 200. It logs the body. It does not compare the body to a file in its image. It does not use a pod IP, a host port, or an address outside the namespace.
 
-Manifests for the probes are ordinary Deployments, a Service, a Namespace, and a PersistentVolumeClaim. They contain no Ingress, no Traefik type, no k3d type, and no Flux type, and no image name other than `dev.sharewise.local/...:dev`. `up` runs `docker build` for each `images.txt` row, tags `plan.image_ref`, applies `deploy/k3d/manifests/probes`, and waits until both pods are Ready. It does not return success on timeout. The cluster is left up for `status` and `logs`. `logs` prints both workloads through the launcher kubeconfig. `status` prints cluster and workload readiness. Neither command requires the operator to export `KUBECONFIG`. The script sets `KUBECONFIG` to `deploy/.local/k3d/kubeconfig` and calls `kubectl` from the devcontainer `PATH`.
+Manifests for the probes are ordinary Deployments, a Service, a Namespace, and a PersistentVolumeClaim. They contain no Ingress, no Traefik type, no k3d type, and no Flux type, and no image name other than `dev.sharewise.local/...:dev`. `up` runs `docker build` for each `images.txt` row, tags `plan.image_ref`, applies `deploy/k3d/manifests/probes`, and waits until both pods are Ready. It does not return success on timeout. The cluster is left up for `status` and `logs`. `logs` prints both workloads through the launcher kubeconfig. `status` prints cluster and workload readiness. Neither command requires the operator to export `KUBECONFIG`. The script sets `KUBECONFIG` to `deploy/.k3d/kubeconfig` and calls `kubectl` from the devcontainer `PATH`.
 
-After writing the kubeconfig, rewrite its server to `kubeconfig_server()` if k3d wrote `0.0.0.0` or `127.0.0.1`. `kubectl` from the devcontainer must use `host.docker.internal`.
+After writing the kubeconfig, rewrite its server to `kubeconfig_server()` if k3d wrote `0.0.0.0` or `127.0.0.1`. `kubectl` from the devcontainer must use `host.docker.internal`. A test plants a kubeconfig outside `deploy/.k3d` and asserts the script's create, down, and destroy arguments cannot update it. The live byte comparison is Phase C.
 
 **Gate B:** Daemon-free tests still pass, including a parse of the committed `images.txt`. `bash -n deploy/scripts/k3d.sh` and `check-script-modes.py` pass. Do not claim a live cluster. Stop for review.
 
@@ -163,17 +164,17 @@ Suggested commit: `P9.1c-B: Add the probe k3d launcher`
 
 Run these from the devcontainer against the Docker daemon. Record the commit, the command, and the observed marker and boot count in this plan. A failure stays a failure.
 
-1. `deploy/scripts/k3d.sh destroy --yes` so no cluster exists, then `up`. Confirm both images exist in `docker image ls` as `dev.sharewise.local/probe-server:dev` and `dev.sharewise.local/probe-client:dev`, and that no `docker push` or `k3d image import` ran. `logs` shows the client received `marker.txt` via the Service DNS name. This is T01.
-2. Change `marker.txt`, run `up`, and confirm the client log shows the new text. Restore the file in the working tree after the observation, without committing the temporary text. This is T02.
-3. Delete only the server pod. Confirm the PVC still exists, the new pod's log or an exec shows `/data/boots` increased, and the served body is still the T02 text. This is T03.
-4. `down`, then `up`. Confirm the served body is still the T02 text. This is T04. Restore `marker.txt` to the committed original before T05.
-5. `destroy` without `--yes` changes nothing. `destroy --yes` removes the cluster. The following `up` serves the committed marker, not the T02 text. This is T05.
+1. Plant a file at the default kubeconfig path and record its digest. `deploy/scripts/k3d.sh destroy --yes` so no cluster exists, then `up`. Confirm both images exist in `docker image ls` as `dev.sharewise.local/probe-server:dev` and `dev.sharewise.local/probe-client:dev`, and that no `docker push` or `k3d image import` ran. `logs` shows the client received the server's marker via the Service DNS name. Record that marker. The planted kubeconfig digest is unchanged. This is T01.
+2. Change `build-id.txt`, run `up`, and confirm the running server container's image id changed and the served marker did not. Restore the file in the working tree after the observation, without committing the temporary text. This is T02.
+3. Delete only the server pod. Confirm the PVC still exists, the new pod's log or an exec shows `/data/boots` increased, and the served marker is unchanged. This is T03.
+4. `down`, then `up`. Confirm the served marker is unchanged. This is T04.
+5. `destroy` without `--yes` changes nothing, including the planted kubeconfig. `destroy --yes` removes the cluster. The following `up` serves a different marker. A pull of `dev.sharewise.local/missing:dev` fails. This is T05, plus the negative registry check.
 6. On that healthy cluster, `up` again. Record the PVC uid before and after. It must be the same. This is T06.
-7. Inspect the applied YAML and `docker ps`. Pods use the `dev.sharewise.local` tags and `imagePullPolicy: Always`. Workload manifests have no k3d or Flux types. The registry container has no host port. The API and ingress ports are the fixed ones and are not in the reserved set. This is T07.
+7. Inspect the applied YAML and `docker ps`. Pods use the `dev.sharewise.local` tags, `imagePullPolicy: Always`, and a `sharewise.dev/image-id` annotation equal to the running image id. Workload manifests have no k3d or Flux types. The registry container has no host port. The API and ingress ports are the fixed ones and are not in the reserved set. This is T07.
 8. Run `status` and `logs` in a shell that has no `KUBECONFIG` variable set. Both work through the devcontainer's `kubectl`. This is T08.
-9. With the long-lived Compose project running, or with its containers noted if it is already up, run `up` again. `docker compose -p sharewise-local ps` and its volume list are unchanged. This is T11. If Compose is not already up, start it with the documented `deploy` commands, then run this check. Do not point Compose at the k3d ports.
+9. With the long-lived Compose project running, or with its containers noted if it is already up, run `up` again. `docker compose -p sharewise-local ps` and its volume list are unchanged. This is T11. If Compose is not already up, start it with the documented `deploy` commands, then run this check. Do not point Compose at the k3d ports. Confirm `cleanup.sh local` does not delete `deploy/.k3d`.
 
-**Gate C:** The nine observations are recorded, or the maintainer has run them and pasted the result. The temporary marker edit is not part of the commit. Stop for review.
+**Gate C:** The observations are recorded, or the maintainer has run them and pasted the result. The temporary build-id edit is not part of the commit. Stop for review.
 
 Suggested commit: `P9.1c-C: Record probe cluster acceptance`
 
@@ -181,11 +182,11 @@ Suggested commit: `P9.1c-C: Record probe cluster acceptance`
 
 **Covers:** D5, D6, D7, P91C-T12, P91C-T15.
 
-**Create:** `deploy/cluster/base/`, `deploy/cluster/overlays/local/`, `deploy/cluster/overlays/prod/`, and `deploy/tests/test_k3d_overlay.py`.
+**Create:** `deploy/cluster/base/`, `deploy/cluster/overlays/local/`, `deploy/cluster/overlays/prod/`, `deploy/k3d/traefik-entrypoints.yaml`, and `deploy/tests/test_k3d_overlay.py`.
 
 **Modify:** `deploy/k3d/images.txt`, `deploy/scripts/k3d.sh`.
 
-**Do not create** the infrastructure repository, a submodule, a Flux custom resource, or `deploy/k3d/manifests/modulith/`. Do not modify application Java or TypeScript, `deploy/compose.yaml`, `test-compose.sh`, or `bench-compose.sh`. Compose must still start and `test-compose.sh` must still be the Compose smoke.
+**Do not create** the infrastructure repository, a submodule, a Flux custom resource, or `deploy/k3d/manifests/modulith/`. Do not modify application Java or TypeScript, `src/frontend/nginx/production.conf.template`, `deploy/compose.yaml`, `test-compose.sh`, or `bench-compose.sh`. Compose must still start and `test-compose.sh` must still be the Compose smoke. `cleanup.sh` may be changed only so `local` still deletes `deploy/.local` and a regression test proves it does not delete `deploy/.k3d`.
 
 Add image rows, reusing the Dockerfiles Compose already builds. Do not write new application Dockerfiles.
 
@@ -196,18 +197,17 @@ Add image rows, reusing the Dockerfiles Compose already builds. Do not write new
 | `backend` | the backend Dockerfile Compose uses | `src/backend/sharewise` |
 | `frontend` | the frontend Dockerfile Compose uses | `src/frontend` |
 
-Read those Dockerfiles and [deploy/compose.yaml](../../../../deploy/compose.yaml) before writing manifests. Copy the environment, secret file names, health checks, and volume roles. Do not invent a shorter configuration.
+Read those Dockerfiles, [deploy/compose.yaml](../../../../deploy/compose.yaml), and [src/frontend/nginx/production.conf.template](../../../../src/frontend/nginx/production.conf.template) before writing manifests. Copy the environment, secret file names, health checks, and volume roles. Do not invent a shorter configuration. Do not edit the production nginx template. The cluster mounts a ConfigMap in its place.
 
-Namespace `sharewise` contains:
+`deploy/k3d/traefik-entrypoints.yaml` is a `HelmChartConfig` for the packaged Traefik chart. It adds entrypoints on container ports `8081` and `8443` for the ephemeral publish, with TLS enabled on `8443`. It does not change `web` or `websecure`. `k3d.sh` applies this file. It is not part of `deploy/cluster/` and it is not rendered by T15.
 
-- A PostgreSQL StatefulSet, one replica, a volumeClaimTemplate on the local-path class, no host port. The same `pg_isready` health check. The same secret files at `/run/secrets`, created with `kubectl create secret` from generated files. Generate those files with the existing `deploy/scripts` helpers if they can write into `deploy/.local` without starting Compose. If they cannot, stop and extend the helper rather than copying passwords into the manifest.
-- Two key Jobs, IAM and Groups, using `dev.sharewise.local/key-init:dev` and the Compose environment for each authority. Each private and public half has its own persistent volume. The Jobs are not the backend. `up` deletes and recreates the Job objects so the image's idempotent check runs again, and it never deletes those volumes. Backend mounts the private and public volumes read-only, the public volume only where Compose mounts it.
-- A backend Deployment. `SHAREWISE_IAM_AUTH_ISSUER` and the Group issuer and trusted primary issuer use `https://host.docker.internal:28443` and the Group path Compose appends. Audience and key ids stay the local Compose defaults. Readiness is the existing `http://127.0.0.1:8080/api/system/v1/health` check. The script applies the backend only after the key Jobs have completed successfully and Postgres is ready.
-- A frontend Deployment using the existing nginx image and TLS secret. The certificate's DNS SAN is `host.docker.internal`, generated the way [deploy/scripts/bootstrap.sh](../../../../deploy/scripts/bootstrap.sh) generates the Compose certificate, and stored as a Secret. `SHAREWISE_PUBLIC_HOST` is `host.docker.internal`. `SHAREWISE_HTTPS_PORT` is `28443`, the port the client uses, not nginx's container port. The Service is ClusterIP on ports 80 and 443. Two Traefik `IngressRouteTCP` resources forward entrypoints `web` and `websecure` to those ports. The `websecure` route sets TLS passthrough and does not configure a Traefik certificate. Do not create a Traefik HTTP `Ingress` or `IngressRoute` for this traffic, and do not give the frontend Service `type: LoadBalancer` or a `hostPort`. If passthrough cannot be expressed with the Traefik CRDs shipped in the pinned k3s, stop and record the CRDs that are present. Do not fall back to publishing nginx beside Traefik.
+1. Namespace, PostgreSQL StatefulSet, persistent volumes, and the static-only nginx ConfigMap. PostgreSQL has one replica, a volumeClaimTemplate on the local-path class, no host port, and the same `pg_isready` health check. The same secret files are mounted at `/run/secrets`. Generate those files under `deploy/.k3d/` with the existing `deploy/scripts` helpers when they can do that without starting Compose. If they cannot, stop and extend the helper rather than copying passwords into the manifest. Create a Secret only when the database volume does not already exist. If the Secret exists, do not change its data. If the Secret is missing and the database volume remains, exit non-zero and do not generate a new password.
+2. Two key Jobs, IAM and Groups, using `dev.sharewise.local/key-init:dev` and the Compose environment for each authority. Each private and public half has its own persistent volume. The Jobs are not the backend. On a new database volume with empty key volumes, the mode is `generate-if-absent`. Otherwise the mode is `require-existing`. If a key volume is missing while the database volume remains, exit non-zero and do not run a Job. Recreating a completed Job object is allowed only in `require-existing` mode. Each Pod sets `readOnlyRootFilesystem`, `automountServiceAccountToken: false`, drops all capabilities, adds only `CHOWN`, and sets `no-new-privileges`. A NetworkPolicy selects only these Pods and denies ingress and egress. The backend mounts the private and public volumes read-only, the public volume only where Compose mounts it. Wait until both Jobs succeed before the next component.
+3. The backend Deployment, the nginx Deployment, and the Traefik `IngressRoute` resources. `SHAREWISE_IAM_AUTH_ISSUER` and the Group issuer and trusted primary issuer use `https://host.docker.internal:28443` and the Group path Compose appends. Audience and key ids stay the local Compose defaults. Readiness is the existing `http://127.0.0.1:8080/api/system/v1/health` check. The certificate's DNS SAN is `host.docker.internal`, generated the way [deploy/scripts/bootstrap.sh](../../../../deploy/scripts/bootstrap.sh) generates the Compose certificate, and stored as a Secret with keys `tls.crt` and `tls.key`. Traefik uses that Secret. Nginx does not. The nginx Service is ClusterIP on port 80 only. A static-only config from the ConfigMap replaces the image's edge template: static files, the dotfile 404, and the static cache headers, with no `proxy_pass` and no TLS. Traefik entrypoints `web` and `websecure` belong to this namespace only. HTTP redirects to HTTPS with 308. `/api` goes to the backend Service and every other path goes to nginx. Middleware overwrites `X-Forwarded-Proto`, `X-Forwarded-Host`, and `X-Forwarded-Port`, limits the body to 1 MiB, and sets `Cache-Control: no-store` on `/api`. Do not create an `IngressRouteTCP`, and do not give either Service `type: LoadBalancer` or a `hostPort`. If those header middlewares cannot be expressed with the Traefik CRDs shipped in the pinned k3s, stop and record the CRDs that are present. Do not change the backend and do not fall back to nginx proxying.
 
-`up` builds the new rows, applies the probes, then runs `kubectl apply -k deploy/cluster/overlays/local` and waits for readiness. It applies the working tree, not a Git revision. It does not apply `overlays/prod` and it does not install Flux. Probes stay. A modulith failure does not delete the probe namespace.
+`up` builds the new rows, applies the probes, stamps `sharewise.dev/image-id` from `docker image inspect`, then applies the three components. It applies the working tree, not a Git revision. It does not apply `overlays/prod` and it does not install Flux. Probes stay. A modulith failure does not delete the probe namespace.
 
-`overlays/prod` names the same base. Its image references are `image@sha256:` placeholders, its pull policy is `IfNotPresent`, its hostname ConfigMap is `prod.invalid`, and it adds a cert-manager Certificate whose Secret name is the one nginx mounts. It contains no real digest, hostname, or secret bytes. `test_k3d_overlay.py` checks those static rules without kubectl, so CI can run it. With the pinned kubectl installed, the same test renders both overlays and fails unless they match after images, pull policy, ConfigMap bodies, Secret material, and the Certificate are removed. The phase is not done until that render has actually run. This is T15.
+`overlays/prod` names the same base. Its image references are `image@sha256:` placeholders, its pull policy is `IfNotPresent`, its hostname ConfigMap is `prod.invalid`, and it adds a cert-manager Certificate whose Secret name is the one Traefik uses. It contains no real digest, hostname, or secret bytes. `test_k3d_overlay.py` checks those static rules without kubectl, so CI can run it. It also checks that the rendered nginx has no TLS volume and no `proxy_pass`, and that the `/api` route targets the backend. With the pinned kubectl installed, the same test renders both overlays and fails unless they match after images, pull policy, ConfigMap bodies, Secret material, and the Certificate are removed. The phase is not done until that render has actually run. This is T15.
 
 From the devcontainer, `curl --fail --insecure https://host.docker.internal:28443/api/system/v1/health` contains `"status":"UP"`, and `https://host.docker.internal:28443/` returns 200. Then run `deploy/scripts/test-compose.sh`. It must still pass. This is T12. Record both results. If the full Compose smoke cannot be run in this environment, say so and leave T12 open for the maintainer. Do not claim it.
 
@@ -223,9 +223,9 @@ Suggested commit: `P9.1c-D: Deploy the modulith on the local cluster`
 
 **Modify:** `deploy/k3d/plan.py` and its tests only if a new decision is required. Keep `test-compose.sh` and `bench-compose.sh` working and unchanged in behavior.
 
-Read [deploy/scripts/test-compose.sh](../../../../deploy/scripts/test-compose.sh) from start to end. `k3d-smoke.sh` performs every check that script performs, against the k3d modulith, including the health body, the static routes, the 308 redirect, the forged-host 421, `api-http-smoke.py`, the Flyway migrator role, the privilege marker, and the authorization-smoke fixture. Run the HTTP checks with `kubectl exec` into the backend pod and `curl --connect-to`, aimed at the frontend Service, so SNI and Host match `host.docker.internal`. Do not drop a check because it is inconvenient. The authorization fixture may use a separate namespace and the existing smoke image targets, applied only for the duration of the smoke and torn down afterwards without deleting the modulith Postgres or key volumes. That overlay lives under `deploy/k3d/authorization-smoke/` and references the modulith base by a relative path. It is not inside `deploy/cluster/`, so it is not part of the tree that later moves and it is not part of the T15 comparison. If a check cannot be expressed without changing application code or the Compose file, stop and ask. Do not delete it.
+Read [deploy/scripts/test-compose.sh](../../../../deploy/scripts/test-compose.sh) and [deploy/bench/launch.py](../../../../deploy/bench/launch.py) from start to end. `k3d-smoke.sh` creates a namespace other than `sharewise`, with its own database volume, key volumes, and Secrets, and deletes that namespace and those volumes when it finishes, including on failure. It does not modify the long-lived namespace. It performs every check that `test-compose.sh` performs, through `https://host.docker.internal:28445`, including the health body, the static routes, the 308 redirect, a forged host that is not served, `api-http-smoke.py`, the Flyway migrator role, the privilege marker, and the authorization-smoke fixture. Verify TLS against the generated CA. Do not use `--insecure` for a check that is expected to succeed. Database and privilege checks may use `kubectl exec`. HTTP checks may not. The forged-host status may be 404. Do not require 421, and do not change `test-compose.sh`, which still requires 421. Do not drop a check because it is inconvenient. The authorization fixture is applied only in this namespace, has no Ingress and no published port, and is removed with the namespace. Its overlay lives under `deploy/k3d/smoke/` and references the modulith base by a relative path. It is not inside `deploy/cluster/`, so it is not part of the tree that later moves and it is not part of the T15 comparison. The smoke issuer is `https://host.docker.internal:28445`. If a check cannot be expressed without changing application code or the Compose file, stop and ask. Do not delete it.
 
-`k3d-bench.sh` reuses the client image and scenario catalog under `deploy/bench/`. It does not copy the workload driver. It runs one named scenario, default `hot-spread`, against `https://host.docker.internal:28443`, and writes the report under `deploy/.local/bench/` with a distinct file name so it does not overwrite a Compose report. The client container reaches that URL from the Docker host network path the devcontainer already uses. It does not join a Compose network.
+`k3d-bench.sh` reuses the scenario catalog and workload driver under `deploy/bench/`. It does not copy that driver. Extract the transport so Compose still connects to `frontend:443` and k3d connects to `host.docker.internal:28445`. Keep `--sut`, the source revision and dirty state in the report, and the fresh-stack behavior. The k3d run creates its own namespace and volumes, refuses to start while a smoke namespace exists, writes the report under `deploy/.local/bench/` with a distinct file name so it does not overwrite a Compose report, and deletes its namespace and volumes afterward. The client container reaches that URL from the Docker host network path the devcontainer already uses. It does not join a Compose network.
 
 Run `k3d-bench.sh --scenario hot-spread` and `bench-compose.sh --scenario hot-spread`. Both must report the harness success result. A shortened duration is allowed only when the scenario name and the success rule stay the ones P9.1a defined, and the phase note records the overrides. This is T13. Also run `k3d-smoke.sh` and `test-compose.sh`. Both must pass before Phase F.
 
@@ -260,4 +260,4 @@ Suggested commit: `P9.1c-F: Retire local Compose entry points`
 
 ## Explicitly not in this plan
 
-Host K3s, the university VM, Flux, creating the infrastructure repository, a Git submodule, GitLab registry pulls, cert-manager installation, NetworkPolicy objects, RabbitMQ, a change to modulith application behavior, and deletion of the host Compose path. `overlays/prod` is only the shape fixture in D7.
+Host K3s, the university VM, a native Linux Docker host, Flux, creating the infrastructure repository, a Git submodule, GitLab registry pulls, cert-manager installation, NetworkPolicies other than the key-init deny, RabbitMQ, a change to modulith application behavior, and deletion of the host Compose path. `overlays/prod` is only the shape fixture in D7.

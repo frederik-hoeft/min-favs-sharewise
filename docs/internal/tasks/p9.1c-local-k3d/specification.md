@@ -8,7 +8,7 @@ The [Phase 9 foundation](../../integration/phase-9-foundation.md#deployment-plat
 
 ## Topology
 
-The local target is one k3d node on the developer machine. The devcontainer builds images in the host dockerd and applies manifests through the published API. Request traffic enters Traefik and is passed through, unchanged, to nginx. Probe traffic stays inside the cluster and does not use that ingress.
+The local target is one k3d node on the developer machine. Docker Desktop is the only supported host: the devcontainer reaches a port published on the host loopback through `host.docker.internal`. A native Linux Docker daemon is out of scope. The devcontainer builds images in the host dockerd and applies manifests through the published API. Traefik terminates TLS and routes HTTP. `/api` goes to the backend. Every other request goes to nginx, which serves only static files. Probe traffic stays inside the cluster and does not use that ingress.
 
 ```mermaid
 flowchart TB
@@ -19,8 +19,8 @@ flowchart TB
   subgraph node ["k3d, one K3s node"]
     api["K3s API published at 127.0.0.1:16443"]
     ctd["containerd"]
-    traefik["Traefik TCP passthrough"]
-    nginx["nginx ClusterIP, certificate, static files, API proxy"]
+    traefik["Traefik, TLS and HTTP routes"]
+    nginx["nginx ClusterIP, static files only"]
     backend["backend ClusterIP"]
     pg[("PostgreSQL PVC")]
     keys[("IAM and Group key PVCs")]
@@ -34,15 +34,15 @@ flowchart TB
   dev -->|"https://host.docker.internal:16443"| api
   dev -->|"HTTP :18180 and HTTPS :28443"| lb
   lb --> traefik
-  traefik -->|"passthrough :80 and :443"| nginx
-  nginx -->|"/api"| backend
+  traefik -->|"/api"| backend
+  traefik -->|"other paths"| nginx
   backend --> pg
   backend --> keys
   pclient -->|"http://probe-server.sharewise-probes.svc"| pserver
   pserver --> pvol
 ```
 
-The production target is a different track. It is one host K3s node, not k3d. Flux reconciles an infrastructure repository. The node pulls digest-pinned images from GitLab. There is no Docker socket and no registry proxy. The public request path has the same application shape: the university boundary, then Traefik TCP passthrough, then nginx. cert-manager provisions the certificate nginx serves. Probes are not part of this deployment. Later services are additional Deployments behind ClusterIP; this diagram is the modulith that local manifests must be able to become.
+The production target is a different track. It is one host K3s node, not k3d. Flux reconciles an infrastructure repository. The node pulls digest-pinned images from GitLab. There is no Docker socket and no registry proxy. The public request path has the same application shape: the university boundary, then Traefik, which terminates TLS and routes HTTP. `/api` goes to the backend. Every other request goes to nginx for static files. cert-manager provisions the certificate Traefik serves. Probes are not part of this deployment. Later services are additional Deployments behind ClusterIP; this diagram is the modulith that local manifests must be able to become.
 
 ```mermaid
 flowchart TB
@@ -54,19 +54,19 @@ flowchart TB
   cm["cert-manager"]
   subgraph host ["Host K3s, one node"]
     k3s["K3s and containerd"]
-    traefik["Traefik TCP passthrough"]
-    nginx["nginx ClusterIP"]
+    traefik["Traefik, TLS and HTTP routes"]
+    nginx["nginx ClusterIP, static files only"]
     backend["backend ClusterIP"]
     pg[("PostgreSQL PVC")]
     keys[("IAM and Group key PVCs")]
   end
   browser --> edge
   edge --> traefik
-  traefik -->|"passthrough :80 and :443"| nginx
-  nginx -->|"/api"| backend
+  traefik -->|"/api"| backend
+  traefik -->|"other paths"| nginx
   backend --> pg
   backend --> keys
-  cm -->|"certificate Secret"| nginx
+  cm -->|"certificate Secret"| traefik
   infra -->|"reviewed manifests"| flux
   flux -->|"reconcile"| k3s
   k3s -->|"digest pull"| gitlab
@@ -74,7 +74,7 @@ flowchart TB
 
 ## Starting point
 
-No Kubernetes manifests, cluster launcher, or in-cluster registry exist. Local and host installations both run the Compose stack. The devcontainer shares the Docker daemon and not its network namespace, so a process inside the devcontainer cannot treat the daemon host's loopback as its own. P9.1a uses that constraint for the benchmark client and explicitly leaves a cluster launcher to this task, describing P9.1c as the K3s feasibility gate.
+No Kubernetes manifests, cluster launcher, or in-cluster registry exist. Local and host installations both run the Compose stack. The devcontainer shares the Docker daemon and not its network namespace, so its own `127.0.0.1` is not the host. On Docker Desktop, `host.docker.internal` reaches a port published on the host loopback. That is the only supported development host. P9.1a uses the separate network namespace for the benchmark client and explicitly leaves a cluster launcher to this task, describing P9.1c as the K3s feasibility gate.
 
 The approved foundation asks that gate to demonstrate host K3s, Flux, cert-manager, mounted certificates, and the university network before platform-specific infrastructure is committed. This specification narrows the gate. Approving it splits evidence into two tracks and amends only that sequencing. It does not change the production runtime, and a green local run does not close the host, registry-egress, ingress, or DNS-trust questions.
 
@@ -100,7 +100,7 @@ Workload manifests are ordinary Kubernetes objects. They do not reference k3d, a
 
 `up` is safe to repeat. A second run against a healthy cluster rebuilds images, reapplies manifests, and does not recreate an existing volume. Failure to become ready exits non-zero and leaves the cluster in place so `status` and `logs` still work. `down` corresponds to Compose `down` without `-v`. `destroy` is the explicit volume deletion.
 
-The script uses the Docker socket the devcontainer already has. It does not start a private dockerd. It writes its kubeconfig under ignored `deploy/.local/k3d/` and does not replace the default kubeconfig. From the devcontainer the API address is `host.docker.internal` and a dedicated host port, never the devcontainer's own loopback and never the Compose or dev-server ports (`18080`, `8443`, `3000`, `8080`) or the devcontainer Postgres port. The cluster name is `sharewise-local-k3d`, distinct from the Compose projects `sharewise-local`, `sharewise-local-smoke*`, and `sharewise-local-bench*`. The script never invokes Docker Compose.
+The script uses the Docker socket the devcontainer already has. It does not start a private dockerd. It writes its kubeconfig under ignored `deploy/.k3d/` and does not create or switch a context in the default kubeconfig. `deploy/scripts/cleanup.sh local` deletes `deploy/.local` and must not delete `deploy/.k3d`. From the devcontainer the API address is `host.docker.internal` and a dedicated host port, never the devcontainer's own loopback and never the Compose or dev-server ports (`18080`, `8443`, `3000`, `8080`) or the devcontainer Postgres port. The cluster name is `sharewise-local-k3d`, distinct from the Compose projects `sharewise-local`, `sharewise-local-smoke*`, and `sharewise-local-bench*`. The script never invokes Docker Compose.
 
 The cluster is one K3s server and no agents. Packaged defaults stay enabled: containerd, CoreDNS, local-path storage, the NetworkPolicy controller, metrics-server, and Traefik. The probes do not use Traefik. A default is turned off only when Docker prevents it, and that exception is recorded rather than hidden. k3d, K3s, kubectl, and the registry proxy are pinned. A missing socket, or a daemon that refuses the privileged K3s container, fails before any apply and says why. The launcher is for a developer's own Docker daemon, the same trust boundary as the existing socket-using Compose tooling.
 
@@ -108,31 +108,37 @@ Pinned `k3d` and `kubectl` client binaries are installed into the devcontainer i
 
 ### D3 - Local images are built, not pushed
 
-The cluster pulls images through [k3d-registry-dockerd](https://github.com/ligfx/k3d-registry-dockerd), pinned by digest. The proxy container mounts the host Docker socket and is not published on a host port. `up` builds each listed image with `docker build` and tags it `dev.sharewise.local/<name>:dev`. It does not push to a registry and it does not import images with `k3d image import`. Workloads reference that tag with `imagePullPolicy: Always`, so the next pod created after a rebuild runs the new build.
+The cluster pulls images through [k3d-registry-dockerd](https://github.com/ligfx/k3d-registry-dockerd), pinned by digest. The proxy container mounts the host Docker socket and is not published on a host port. `up` builds each listed image with `docker build` and tags it `dev.sharewise.local/<name>:dev`. It does not push to a registry and it does not import images with `k3d image import`. Workloads reference that tag with `imagePullPolicy: Always`. That policy does not by itself roll a Deployment whose pod template is unchanged. `up` records the built image id on the pod template and waits until the running container has that id.
 
-`dev.sharewise.local` is not a registry that exists on the network. A name under that host fails closed when the proxy does not have the image, instead of falling through to Docker Hub. The proxy and the socket mount are lab machinery. They are not represented in workload manifests and are not part of the production image contract. Production continues to mean a GitLab digest, pulled by the node's own containerd, configured in the infrastructure repository. This task does not prove digest pulls through the proxy; that path is a known weak point of the proxy and is outside the local track.
+`dev.sharewise.local` is not a registry that exists on the network. The cluster sets K3s `--disable-default-registry-endpoint` and mirrors only that host to the proxy. A missing image fails the pull. It does not fall through to `https://dev.sharewise.local` or to Docker Hub. The flag applies only to registries listed in the mirror config, so packaged K3s images are unaffected. The proxy and the socket mount are lab machinery. They are not represented in workload manifests and are not part of the production image contract. Production continues to mean a GitLab digest, pulled by the node's own containerd, configured in the infrastructure repository. This task does not prove digest pulls through the proxy; that path is a known weak point of the proxy and is outside the local track.
 
 The build list is data next to the manifests, not a pair of names hardcoded only inside the script. The probe phase registers two probe images. D6 adds the modulith images as further rows in that same list. A task after P9.1c adds an image by extending the list and adding a workload that uses the same tag convention. It does not add a second launcher.
 
 ### D4 - Two probes establish the communication and volume contract
 
-The applied tree is a dedicated namespace containing two Deployments. The server stores a marker on a persistent volume and serves it over plaintext HTTP. The client reads that marker through the server's cluster DNS name. It does not use a host port, a pod IP, or an address outside the cluster. That DNS name is the communication contract later services reuse.
+The applied tree is a dedicated namespace containing two Deployments. The server writes a random marker onto a persistent volume the first time that file is absent, and it never overwrites an existing marker from the image. It serves that marker over plaintext HTTP. A separate build id in the image is how a rebuild is observed. The client reads the marker through the server's cluster DNS name. It does not use a host port, a pod IP, or an address outside the cluster. That DNS name is the communication contract later services reuse.
 
-Replacing the server pod keeps the volume and the marker. Stopping the cluster and starting it again keeps the marker. Destroying the cluster removes it.
+Replacing the server pod keeps the volume and the marker. Stopping the cluster and starting it again keeps the marker. Destroying the cluster removes it, so the next `up` creates a different marker.
 
-Plaintext between the probe workloads is the foundation's explicit isolated local profile. A ready probe does not imply cert-manager or unattended renewal. The modulith ingress in D6 may still use a self-signed certificate. The NetworkPolicy controller remains installed and unused. This task does not claim network isolation.
+Plaintext between the probe workloads is the foundation's explicit isolated local profile. A ready probe does not imply cert-manager or unattended renewal. The modulith ingress in D6 may still use a self-signed certificate. The only NetworkPolicy in this task denies traffic for the key-init Jobs. This task does not claim general network isolation.
 
 ### D5 - What a later P9 task may assume
 
-A later task may add a locally built image and a workload to this cluster and call another workload at `http://<service>.<namespace>.svc.cluster.local`. It may rely on a local-path volume surviving pod replacement and `down`/`up`. It may not rely on Flux, a GitLab pull, a production hostname, cert-manager, NetworkPolicy, or more than one node. Until the D6 cutover, the modulith smoke and the P9.1a benchmark keep a working Compose origin. After that cutover they run only on this cluster.
+A later task may add a locally built image and a workload to this cluster and call another workload at `http://<service>.<namespace>.svc.cluster.local`. It may rely on a local-path volume surviving pod replacement and `down`/`up`. It may not rely on Flux, a GitLab pull, a production hostname, cert-manager, general NetworkPolicy, or more than one node. Until the D6 cutover, the modulith smoke and the P9.1a benchmark keep a working Compose origin. After that cutover they run only on this cluster, each against a disposable namespace rather than the long-lived developer stack.
 
 ### D6 - Run k3d beside Compose, then retire the local stack
 
 Local Compose is how the modulith is deployed, smoked, and benchmarked today. It is not a second platform this task keeps. The Compose files under `deploy/`, `deploy/scripts/test-compose.sh`, and `deploy/scripts/bench-compose.sh` stay in place and keep passing while the same modulith is brought up on the cluster. The k3d path never stops, recreates, or deletes those Compose projects or their volumes, and its published ports stay clear of them so both can be up together.
 
-The cluster then runs the modulith those scripts already know: the static frontend, the Spring Boot backend, and PostgreSQL on a local-path volume. The devcontainer reaches that stack through the packaged Traefik ingress. Traefik forwards the public HTTP and HTTPS streams to the existing nginx Service without terminating TLS. Nginx keeps the certificate, the redirect, the SNI and Host check, the static files, and the API proxy. Replacing nginx with Traefik HTTP routes is a later decision, not this task. Those images are local builds under the D3 tag convention. The certificate may be self-signed, as the Compose bootstrap does. That fixture is not cert-manager and does not close production TLS.
+The cluster then runs the modulith those scripts already know: the static frontend, the Spring Boot backend, and PostgreSQL on a local-path volume. The devcontainer reaches that stack through the packaged Traefik ingress. Traefik terminates TLS and routes HTTP. A request under `/api` goes to the backend Service. Every other request goes to nginx, which serves only the static files. Nginx has no TLS listener and no API proxy in this cluster. The same frontend image keeps today's edge configuration for Compose, because the cluster mounts a static-only config over it. Compose, including its 421 responses, stays unchanged.
 
-Smoke and benchmark gain a k3d origin and no new scenarios. The checks `test-compose.sh` already makes, and the named P9.1a scenarios, stay the assertions. Both origins pass before any local Compose file is removed. The cutover then removes that local stack and the scripts and docs that present it as the way to deploy, smoke, or benchmark on a developer machine. The k3d origin is the one that remains. The modulith's application behavior does not change.
+Traefik preserves the edge properties the backend already depends on. HTTP on the public host redirects to HTTPS. An unknown host or a forged `Host` is not served; the status code may differ from nginx's 421. A certificate name that does not match aborts the handshake. Traefik overwrites `X-Forwarded-Proto`, `X-Forwarded-Host`, and `X-Forwarded-Port` from the connection it terminated, so the production profile's origin check still sees the public URL. It does not append values supplied by the client. The request body limit and `Cache-Control: no-store` on `/api` stay in front of the backend. If the pinned Traefik cannot overwrite those three headers, stop. Do not change the backend's origin filter in this task.
+
+The certificate may be self-signed, as the Compose bootstrap is. Traefik reads it from a Secret with `tls.crt` and `tls.key`. That fixture is not cert-manager and does not close production TLS. Those images are local builds under the D3 tag convention.
+
+Database passwords and the TLS material are created only when the database volume does not already exist. A later `up` does not replace a Secret that already exists. If that Secret is missing while the database volume remains, `up` fails instead of rotating the password. Key Jobs use `generate-if-absent` only when the database volume and the key volumes are all new. Otherwise they use `require-existing`. A missing key volume beside a surviving database volume is a failure, not a new signer. `up` applies volumes and PostgreSQL, waits until the database is ready, runs the key Jobs, and only then applies the backend, nginx, and ingress. The key-init Pods have a read-only root filesystem, drop every capability except `CHOWN`, mount no ServiceAccount token, and are selected by a NetworkPolicy that denies ingress and egress.
+
+Smoke and benchmark gain a k3d origin and no new scenarios. Neither run uses the long-lived `sharewise` namespace or its volumes. Each run creates a namespace with its own database and key volumes, exercises it through its own published ingress, and deletes that namespace and those volumes afterward. The authorization fixture has no ingress. The checks `test-compose.sh` already makes, and the named P9.1a scenarios, stay the assertions, with the host-rejection status allowed to differ as above. Both origins pass before any local Compose file is removed. The cutover then removes that local stack and the scripts and docs that present it as the way to deploy, smoke, or benchmark on a developer machine. The k3d origin is the one that remains. The modulith's application behavior does not change.
 
 `deploy/host`, `deploy/scripts/deploy.sh`, and the rehearsal of the university host are outside this cutover. They deploy the current VM. Replacing them belongs to the infrastructure repository and host K3s.
 
@@ -140,9 +146,9 @@ Smoke and benchmark gain a k3d origin and no new scenarios. The checks `test-com
 
 The modulith topology is one Kustomize base and two overlays. An overlay does not auto-merge. Its `kustomization.yaml` names the base and lists every change. Anything it does not mention comes from the base unchanged.
 
-Until the infrastructure repository exists, that tree is `deploy/cluster/` in this repository. `base/` holds the Namespace, the backend and nginx Deployments and ClusterIP Services, the Traefik TCP routes, the PostgreSQL StatefulSet, and the key Jobs and volumes. Those objects mount Secrets and key volumes by name. The base contains neither the bytes, nor a GitLab `imagePullSecret`, nor a Flux object, nor a ServiceMonitor. `overlays/local/` sets `dev.sharewise.local/<name>:dev`, `imagePullPolicy: Always`, and the `host.docker.internal` ConfigMap. `overlays/prod/` is a shape fixture: a placeholder digest, `IfNotPresent`, the hostname `prod.invalid`, and a cert-manager Certificate that writes the same TLS Secret name nginx already mounts. Nobody applies `overlays/prod`.
+Until the infrastructure repository exists, that tree is `deploy/cluster/` in this repository. `base/` holds the Namespace, the backend and nginx Deployments and ClusterIP Services, the Traefik HTTP routes, the PostgreSQL StatefulSet, the key Jobs and volumes, and the key-init NetworkPolicy. Those objects mount Secrets and key volumes by name. The base contains neither the bytes, nor a GitLab `imagePullSecret`, nor a Flux object, nor a ServiceMonitor. `overlays/local/` sets `dev.sharewise.local/<name>:dev`, `imagePullPolicy: Always`, and the `host.docker.internal` ConfigMap. The image id that triggers a rollout is applied at `up` and is not committed. `overlays/prod/` is a shape fixture: a placeholder digest, `IfNotPresent`, the hostname `prod.invalid`, and a cert-manager Certificate that writes the TLS Secret Traefik uses. Nobody applies `overlays/prod`.
 
-`k3d.sh` applies whatever `overlays/local/` is on disk, including an uncommitted branch. It does not install Flux. Smoke and benchmark are clients of that result. They are not another copy of the topology. The authorization fixture is the exception: a dev-only overlay outside `deploy/cluster/`, applied for the smoke and then removed. Probes stay under `deploy/k3d/` and are not part of this tree.
+`k3d.sh` applies whatever `overlays/local/` is on disk, including an uncommitted branch. It does not install Flux. The long-lived `sharewise` namespace is the developer stack. Smoke and benchmark are not clients of it. Each uses a dev-only overlay outside `deploy/cluster/`, applied into its own namespace and then removed. The authorization fixture is part of the smoke overlay and has no ingress. Probes stay under `deploy/k3d/` and are not part of this tree.
 
 Rendering `overlays/local` and `overlays/prod` must match once images, pull policy, the ConfigMap bodies, Secret material, and the Certificate are ignored. That comparison is how the two environments are kept from drifting. This task does not create the infrastructure repository and does not add a submodule. When that repository is created, `deploy/cluster/` moves once to `apps/sharewise/` there and this repository does not keep a copy. `k3d.sh` then takes a sibling checkout and applies `apps/sharewise/overlays/local`. Flux, from `clusters/prod` in that other repository, applies `apps/sharewise/overlays/prod` from the `main` commit it has reconciled. It never reads the developer's working tree.
 
@@ -153,20 +159,20 @@ The live rows are operator runs against a Docker daemon that allows privileged c
 | ID | Scenario and setup | Expected outcome and evidence |
 | --- | --- | --- |
 | P91C-T01 | No `sharewise-local-k3d` cluster. Run `up`. | Both probe images are built locally and tagged `dev.sharewise.local/<name>:dev`. There is no registry push. Both workloads become ready. The client observes the server's marker via the Service DNS name. Live run. |
-| P91C-T02 | Cluster from T01. Change the marker source, run `up` again. | The client observes the new marker. No push and no image import. Live run. |
-| P91C-T03 | Cluster from T02. Delete only the server pod. | The volume remains. The replacement pod serves the marker from T02. Live run. |
-| P91C-T04 | Cluster from T03. `down`, then `up`. | The cluster is stopped rather than deleted, then started. The marker from T02 is still served. Live run. |
-| P91C-T05 | `destroy` without `--yes`, then `destroy --yes`, then `up`. | The first command changes nothing. The second removes the cluster and volume. The following `up` serves the image's original marker, not the T02 marker. Live run. |
+| P91C-T02 | Cluster from T01. Change the server image's build id, not the volume marker, and run `up` again. | The running container's image id is the new build. The volume marker is unchanged. No push and no image import. Live run. |
+| P91C-T03 | Cluster from T02. Delete only the server pod. | The volume remains. The replacement pod serves the same marker and its boot count increased. Live run. |
+| P91C-T04 | Cluster from T03. `down`, then `up`. | The cluster is stopped rather than deleted, then started. The same marker is still served. Live run. |
+| P91C-T05 | `destroy` without `--yes`, then `destroy --yes`, then `up`. | The first command changes nothing. The second removes the cluster and volume. The following `up` serves a different marker. Live run. |
 | P91C-T06 | Healthy cluster. Run `up` again without changing sources. | The command completes successfully and the existing volume is not replaced. Live run. |
 | P91C-T07 | Inspect the applied workloads, the launcher config, and the host's published ports. | Pods use `dev.sharewise.local` tags and `imagePullPolicy: Always`. Workload manifests contain no k3d or Flux types. The proxy is not published on a host port. The API port avoids the reserved ports in D2. Daemon-free inspection of fixtures plus a live port check. |
 | P91C-T08 | Run `status` and `logs` from the devcontainer. | Both use the launcher kubeconfig through `host.docker.internal` and work without the operator exporting a kubeconfig or calling `kubectl`. Live run. |
-| P91C-T09 | Invoke the script with no usable Docker socket. | Non-zero exit, a message that names the missing socket, and no cluster created. Daemon-free test with the socket path overridden. |
+| P91C-T09 | Invoke the script with no usable Docker socket, with fake `docker`, `k3d`, and `kubectl` on `PATH`. | Non-zero exit, a message that names the missing socket, and none of those fakes was executed. Daemon-free. |
 | P91C-T10 | Unit-test the cluster name, the destructive-command guard, the image-list parser, and the reserved-port check. | `sharewise-local`, smoke, and bench project names are rejected as the k3d cluster name. `destroy` without `--yes` is rejected. A list row becomes `dev.sharewise.local/<name>:dev`. The reserved ports are rejected. No daemon. |
 | P91C-T11 | The local Compose stack is running. Run k3d `up`. | Compose containers and volumes are unchanged. The k3d ports do not collide with the Compose ports. Live run. |
 | P91C-T12 | Probe cluster from T01. Deploy the modulith on that cluster from local builds. | Frontend, backend, and PostgreSQL become ready. Health and the front page succeed through the cluster ingress from the devcontainer. `test-compose.sh` still passes. Live run. |
-| P91C-T13 | Modulith from T12. Run one named P9.1a scenario on the k3d origin, and run the same scenario through `bench-compose.sh`. | The k3d scenario completes with the harness success result. The Compose benchmark still completes that scenario. Live run. |
+| P91C-T13 | A fresh k3d namespace, not the long-lived developer stack. Run one named P9.1a scenario on that origin, and run the same scenario through `bench-compose.sh`. | The k3d scenario completes with the harness success result against its own ingress, then its namespace and volumes are gone. The Compose benchmark still completes that scenario against its own project. Live run. |
 | P91C-T14 | T12 and T13 have passed. Remove the local Compose stack. | `test-compose.sh` and `bench-compose.sh` no longer start Compose. The k3d smoke and the same benchmark scenario pass. `deploy/host` and `deploy/scripts/deploy.sh` are still present. Live run. |
-| P91C-T15 | Render `overlays/local` and `overlays/prod`. | After images, pull policy, ConfigMap bodies, Secret material, and the Certificate are removed, the remaining documents match. `overlays/prod` contains `prod.invalid` and is not applied. No document is a Flux custom resource. Daemon-free render with the pinned kubectl. |
+| P91C-T15 | Render `overlays/local` and `overlays/prod`. | After images, pull policy, ConfigMap bodies, Secret material, and the Certificate are removed, the remaining documents match. `overlays/prod` contains `prod.invalid` and is not applied. Nginx has no TLS volume and no API proxy. Traefik routes `/api` to the backend and uses the Certificate's Secret. No document is a Flux custom resource. Daemon-free render with the pinned kubectl. |
 
 ## Documentation reconciliation
 
@@ -180,4 +186,4 @@ Approval of this specification is what authorizes the shared-contract edits. The
 
 ## Explicitly deferred
 
-Host K3s, the university VM, Flux, the infrastructure repository, GitLab registry pulls and credentials, cert-manager and any TLS beyond the local self-signed ingress fixture, NetworkPolicy rules, public ingress, the parent-domain cookie assessment, a resource budget for the full system, RabbitMQ, and any change to modulith application behavior. The production host path in `deploy/host` and `deploy/scripts/deploy.sh` stays. Retiring it is not part of the local Compose cutover.
+Host K3s, the university VM, a native Linux Docker host, Flux, the infrastructure repository, GitLab registry pulls and credentials, cert-manager and any TLS beyond the local self-signed ingress fixture, NetworkPolicies other than the key-init deny, public ingress, the parent-domain cookie assessment, a resource budget for the full system, RabbitMQ, and any change to modulith application behavior. The production host path in `deploy/host` and `deploy/scripts/deploy.sh` stays. Retiring it is not part of the local Compose cutover.
