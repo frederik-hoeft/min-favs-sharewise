@@ -10,9 +10,11 @@ Usage: deploy/scripts/cleanup.sh <tls|test|tests|local> [test-project] [--yes]
 
   tls            Stop the local stack and remove only its imported TLS volume
                  and generated local certificate files. Preserve DB + passwords.
-  test [name]    Destroy one disposable acceptance project and its volumes.
-                 Default: sharewise-p26ab-smoke.
-  tests          Destroy ALL discovered sharewise-p26ab-smoke* projects/volumes.
+  test [name]    Destroy one disposable acceptance or benchmark project and its volumes.
+                 Default: sharewise-local-smoke. Allowed prefixes: sharewise-local-smoke,
+                 sharewise-local-bench.
+  tests          Destroy ALL discovered sharewise-local-smoke* and sharewise-local-bench*
+                 projects/volumes.
   local          Destroy the local stack, all its volumes, and deploy/.env +
                  deploy/.local. Deletes local PostgreSQL data and credentials!
 
@@ -72,21 +74,35 @@ confirm() {
 }
 
 is_test_project() {
-    [[ "$1" =~ ^sharewise-p26ab-smoke[a-z0-9_-]*$ && "$1" != "$local_project" ]]
+    [[ "$1" != "$local_project" ]] || return 1
+    [[ "$1" =~ ^sharewise-local-smoke[a-z0-9_-]*$ || "$1" =~ ^sharewise-local-bench[a-z0-9_-]*$ ]]
 }
 
 cleanup_test() {
-    local project="$1"
+    local project="$1" volume client_ids
     is_test_project "$project" || { echo "Refusing non-test project: $project" >&2; exit 2; }
     printf 'Removing disposable Compose project: %s\n' "$project"
+    client_ids="$("$container_cli" ps -aq --filter "label=com.sharewise.bench.project=$project")" || {
+        echo "Cannot list labeled benchmark clients for $project" >&2
+        exit 1
+    }
+    if [[ -n "$client_ids" ]]; then
+        # Word-splitting the id list is intentional: docker rm accepts multiple ids.
+        # shellcheck disable=SC2086
+        "$container_cli" rm -f $client_ids
+    fi
     "${compose[@]}" -p "$project" down --volumes --remove-orphans
     # Some old projects may have orphaned volumes no longer declared in Compose.
     # Only remove volumes explicitly labeled as belonging to this exact test project.
-    local volume
+    local volumes
+    volumes="$("$container_cli" volume ls -q --filter "label=com.docker.compose.project=$project")" || {
+        echo "Cannot list volumes for $project" >&2
+        exit 1
+    }
     while IFS= read -r volume; do
         [[ -n "$volume" ]] || continue
         "$container_cli" volume rm "$volume"
-    done < <("$container_cli" volume ls -q --filter "label=com.docker.compose.project=$project")
+    done <<< "$volumes"
 }
 
 case "$mode" in
@@ -108,7 +124,7 @@ case "$mode" in
         echo 'Local deployment reset. Run ./scripts/bootstrap.sh to create a new empty stack.'
         ;;
     test)
-        project="${project_arg:-sharewise-p26ab-smoke}"
+        project="${project_arg:-sharewise-local-smoke}"
         is_test_project "$project" || { echo "Refusing non-test project: $project" >&2; exit 2; }
         confirm "test project $project: DELETE its containers, networks, and data/asset volumes"
         cleanup_test "$project"
@@ -117,19 +133,34 @@ case "$mode" in
         projects=()
         # Find orphaned test projects from every Docker-owned object class.
         # Filter to the reserved test prefix and never touch normal local state.
+        collect=""
+        ps_out="$("$container_cli" ps -a --format '{{.Label "com.docker.compose.project"}}')" || {
+            echo 'Cannot list containers while discovering disposable projects' >&2
+            exit 1
+        }
+        collect+="$ps_out"$'\n'
+        bench_out="$("$container_cli" ps -a --format '{{.Label "com.sharewise.bench.project"}}')" || {
+            echo 'Cannot list labeled benchmark clients while discovering disposable projects' >&2
+            exit 1
+        }
+        collect+="$bench_out"$'\n'
+        for type in volume network; do
+            objects="$("$container_cli" "$type" ls -q --filter label=com.docker.compose.project)" || {
+                echo "Cannot list ${type}s while discovering disposable projects" >&2
+                exit 1
+            }
+            while IFS= read -r object; do
+                [[ -n "$object" ]] || continue
+                label="$("$container_cli" "$type" inspect -f '{{ index .Labels "com.docker.compose.project" }}' "$object")" || {
+                    echo "Cannot inspect $type $object" >&2
+                    exit 1
+                }
+                collect+="$label"$'\n'
+            done <<< "$objects"
+        done
         while IFS= read -r candidate; do
             is_test_project "$candidate" && projects+=("$candidate")
-        done < <(
-            {
-                "$container_cli" ps -a --format '{{.Label "com.docker.compose.project"}}'
-                for type in volume network; do
-                    while IFS= read -r object; do
-                        [[ -n "$object" ]] || continue
-                        "$container_cli" "$type" inspect -f '{{ index .Labels "com.docker.compose.project" }}' "$object"
-                    done < <("$container_cli" "$type" ls -q --filter label=com.docker.compose.project)
-                done
-            } | sort -u
-        )
+        done < <(printf '%s' "$collect" | sort -u)
         if (( ${#projects[@]} == 0 )); then
             echo 'No disposable ShareWise test projects found.'
             exit 0

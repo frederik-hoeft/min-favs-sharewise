@@ -1,6 +1,6 @@
 # Phase 9 design handoff: Microservice transition and Finance sharding
 
-**Status:** Proposed shared P9 target contract for P9.0 review. The planning reference is the modulith presented on 2026-12-14 (snapshot `49dc8a9`); P9.1a records the exact accepted behavioral and performance baseline before runtime changes. This handoff specifies the transition, not implemented distributed infrastructure or acceptance of unfinished earlier tasks. The [backlog](../tasks/backlog.md#phase-9---microservice-transition-and-finance-sharding) owns task boundaries, critical sequencing and review gates; individual implementation tasks retain their own specifications, plans and human acceptance.
+**Status:** Proposed shared P9 target contract for P9.0 review. The behavioral reference is the modulith after the Maven reactor and before broker integration, service extraction or Finance sharding. [P9.1a](../tasks/p9.1a-modulith-reference/specification.md) owns the rerunnable black-box workload for that runtime. The 2026-12-14 presentation snapshot `49dc8a9` is design context, not a performance baseline. This handoff specifies the transition, not implemented distributed infrastructure or acceptance of unfinished earlier tasks. The [backlog](../tasks/backlog.md#phase-9---microservice-transition-and-finance-sharding) owns task boundaries, critical sequencing and review gates; individual implementation tasks retain their own specifications, plans and human acceptance.
 
 **Audience:** Service composition, persistence, messaging, security, gateway, deployment and acceptance owners. The goal is to preserve the existing application while changing its execution and integration topology, using established deployment infrastructure rather than building a general-purpose platform.
 
@@ -39,8 +39,8 @@ The transitional modulith composes the same business modules with local authorit
 
 | Stage | Running composition | Integration gate |
 | --- | --- | --- |
-| Reference | IAM + Groups + Finance modulith, shared PostgreSQL | Capture functional and performance reference before topology changes |
-| Reactor | Same runtime, extracted libraries and composition boundaries | Build, architecture and behavioral parity |
+| Reference | Post-reactor modulith: IAM, Groups and Finance on one PostgreSQL database | Rerunnable black-box workload through public ingress, before broker integration, extraction or sharding |
+| Reactor | Build and composition split of that same runtime | Behavioral parity accepted for P9.1b, with no separate performance baseline |
 | Broker-backed modulith | Same business host, RabbitMQ, Group consumer, Finance Messaging Gateway forwarding to Finance HTTP ingress | Real durable publication/processing, service admission and verified broker path before local listener retirement |
 | Finance extracted | IAM + Groups remaining host; standalone Finance with its own PostgreSQL | Route Finance namespace and event ingress to its new owner; remote Group authority |
 | Groups extracted | Standalone Groups; remaining IAM host; standalone Finance | Route Groups namespace to its new owner; remote IAM authority; independent IAM composition and retirement of transitional host |
@@ -237,18 +237,18 @@ Use readiness checks and dependency ordering for controllers, trust/configuratio
 
 Provide common technical resilience configuration and adapters while keeping policies dependency-specific. Remote authority reads have bounded deadlines, Circuit Breakers and typed unavailable outcomes; outbox publication and projection delivery recover durably; ordinary financial commands are not blindly retried. Select suitable failure isolation for Finance routing and delivery in P9.6a/b. Metrics expose operation results and communication failures, without leaking identity or credentials. Prefer Actuator/Micrometer and established exporters for HTTP/authority latency, timeouts, retry and applicable resilience state, outstanding publication count/age, RabbitMQ depth/redelivery/dead letters, per-shard requests/errors, PostgreSQL connection/lock contention and CPU/memory utilization. Labels are bounded (service, shard, operation/outcome), never individual group/user/event IDs. Restrict management and dashboard access. Centralized logging/tracing and generalized P8 hardening remain deferred.
 
-Capture a reproducible functional and performance reference against the original modulith before restructuring (P9.1a). Reuse the same authenticated workload and dataset definition for final E2E performance evaluation. Measure real financial writes, balance/history reads, and relevant cross-context operations through actual ingress. Keep correctness assertions separate from throughput goals.
+[P9.1a](../tasks/p9.1a-modulith-reference/specification.md) supplies rerunnable named workloads against the reference modulith. The same scenario definitions and seeds drive the final E2E performance evaluation, and each comparison reruns those scenarios on the host being measured. Stored timings from another machine are not a baseline. The workload measures real financial writes, balance and history reads, and the cross-context calls required to establish that finance state, through actual ingress. Setup performs those cross-context calls; the measured window is the finance mix. P9.1a records client-observable latency, throughput and errors. P9.4e adds CPU, memory, lock contention and resource-limit interpretation when comparing extracted, replicated and sharded topologies. Correctness checks stay separate from throughput goals.
 
 | Experiment | Question |
 | --- | --- |
-| Original modulith | What is the reference behavior and performance? |
+| Reference modulith | What is the reference behavior and performance? |
 | Extracted single-instance Finance | What overhead does distribution introduce? |
 | X-scaled Finance, multiple replicas with one database | Does application replication improve aggregate processing? |
 | Z-scaled Finance, at least two shards with separate databases | Does group-wise data partitioning improve independent-group throughput? |
 | Hot-group control | Does group-local serialization remain the limit? |
 | One shard unavailable and recovered | Do healthy shards continue, and does queued work recover? |
 
-Record topology/image revision, workload and seed, concurrency, duration/warmup, resource limits, error/timeout rate, throughput, latency percentiles, CPU/memory, lock contention and group distribution. Distinguish fixed-total-resource comparisons from adding resources; explain bottlenecks and confounding factors rather than require a predetermined speedup. Single-host experiments establish logical isolation and scaling behavior, not multi-host availability. Performance testing uses a repeatable harness, not a manually assembled demonstration; the tooling choice belongs to the task.
+Every run records the topology or image revision, launcher, workload and seed, concurrency, duration and warmup, error and timeout rate, throughput and latency percentiles. P9.4e also records resource limits, CPU and memory, lock contention and how the workload distributed requests across groups. Distinguish fixed-total-resource comparisons from adding resources; explain bottlenecks and confounding factors rather than require a predetermined speedup. Single-host experiments establish logical isolation and scaling behavior, not multi-host availability. Performance testing uses a repeatable harness, not a manually assembled demonstration. P9.1a specifies the ingress client and named scenarios. Resource sampling for scaled experiments remains a P9.4e choice and stays outside the application process.
 
 ## Cross-team handoffs and shared acceptance
 
@@ -265,7 +265,7 @@ The backlog schedules work against this contract. Agree interfaces and fixtures 
 | Persistence | P9.2a → P9.2c1/c2/c3, P9.6c | Fresh schema baselines, roles, producer-local registries, metadata and coherent reset |
 | Routing | P9.6a → P9.6b/c, P9.4a | Unified URI routing, private exposure and authoritative partition map |
 | Platform | P9.1c → P9.2b4/b5, P9.4a/b | Feasibility evidence, ingress and lifecycle constraints; deployment/CI and GitOps share one release contract |
-| Diagnostics/evidence | P9.4c + P9.1a → P9.4d/e | Metrics and reusable reference workload; real integrated acceptance and repeatable performance comparison |
+| Diagnostics/evidence | P9.4c + P9.1a → P9.4d/e | P9.1a workload definition and client-observable measurements; P9.4c metrics; P9.4e reruns the workload on the comparison host and records resource and lock evidence |
 
 ### Shared integration scenarios
 
@@ -284,7 +284,7 @@ These are required evidence, not executed tests. Use Unit for policy and codecs,
 | Sharding | Complete nonoverlapping suffix map and subdivision behavior, same shard for REST and events, canonical path interpretation, malformed/ambiguous/unassigned paths reject, no cross-shard fallback; fresh seed or approved transfer places whole groups exactly once. Concurrency, immutable history, revision ordering and balances remain local and exact; sustained mixed traffic demonstrates healthy-shard progress during a shard outage. |
 | Feature parity | Real browser journeys for implemented IAM/Group/Finance features, challenge-driven credentials, former-member repayment, lifecycle/archive and historical views; fresh reads after correlated commit see that commit or later state, with no resurrection of removed records; uncertain writes are not blindly replayed. |
 | GitOps / recovery | A reviewed infrastructure MR promotes the complete validated digest-pinned release set; Flux reconciles without per-release SSH, readiness/failure visible, application CI cannot modify infrastructure configuration, private material protected and volumes survive ordinary rollout/restart. Compatible rollback and explicit destructive reset are distinct operations. |
-| Performance | Repeatable reference and extracted/X/Z-scaled workloads with correctness checks, measured resource allocation and uncertainty; interpret throughput/latency/error/lock results and record limits, without claiming guaranteed speedup or multi-host HA. |
+| Performance | Named P9.1a scenarios, rerun on the comparison host, for the reference modulith and for extracted, X-scaled and Z-scaled topologies, including a hot-group control. Client-observable throughput, latency and errors, plus P9.4e's resource and lock measurements. No required speedup and no multi-host HA claim. |
 
 ## Explicit non-goals
 
