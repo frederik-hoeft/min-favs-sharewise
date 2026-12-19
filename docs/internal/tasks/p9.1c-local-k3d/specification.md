@@ -104,7 +104,7 @@ The script uses the Docker socket the devcontainer already has. It does not star
 
 The cluster is one K3s server and no agents. Packaged defaults stay enabled: containerd, CoreDNS, local-path storage, the NetworkPolicy controller, metrics-server, and Traefik. The probes do not use Traefik. A default is turned off only when Docker prevents it, and that exception is recorded rather than hidden. k3d, K3s, kubectl, and the registry proxy are pinned. A missing socket, or a daemon that refuses the privileged K3s container, fails before any apply and says why. The launcher is for a developer's own Docker daemon, the same trust boundary as the existing socket-using Compose tooling.
 
-Pinned `k3d` and `kubectl` client binaries are installed into the devcontainer image. They are not added to GitLab CI images or the production host image. `deploy/scripts/k3d.sh` still installs the same pinned versions into `deploy/.local/k3d/bin` when they are not already on `PATH`, so a checkout on the Docker host works without the devcontainer. GitLab does not run this cluster.
+Pinned `k3d` and `kubectl` client binaries are installed into the devcontainer image. They are not added to GitLab CI images or the production host image. `deploy/scripts/k3d.sh` uses the copies on `PATH` and refuses to run when they are missing or do not match `deploy/k3d/versions.env`. It does not download its own copies. The devcontainer is the only supported place to run it. GitLab does not run this cluster.
 
 ### D3 - Local images are built, not pushed
 

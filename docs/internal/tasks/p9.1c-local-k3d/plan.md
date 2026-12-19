@@ -33,7 +33,7 @@ Do not make these configurable and do not pick different values.
 | API publish | `127.0.0.1:16443` on the Docker host |
 | kubeconfig server | `https://host.docker.internal:16443` |
 | kubeconfig path | `deploy/.local/k3d/kubeconfig` |
-| Tool install directory | `deploy/.local/k3d/bin` |
+| Client tools | `k3d` and `kubectl` on the devcontainer `PATH`, versions from `deploy/k3d/versions.env` |
 | Probe namespace | `sharewise-probes` |
 | Probe Service | `probe-server` |
 | Modulith namespace | `sharewise` |
@@ -135,7 +135,7 @@ Read [deploy/scripts/bench-compose.sh](../../../../deploy/scripts/bench-compose.
 
 ### Pins
 
-`versions.env` already holds `K3D_VERSION`, `K3S_IMAGE`, and `KUBECTL_VERSION` from Phase 0. Add `REGISTRY_PROXY_IMAGE` only. Pin `ligfx/k3d-registry-dockerd` as `image@sha256:<digest>` from `docker buildx imagetools inspect`, not `:latest` and not a digest typed from memory. Record the inspect command and the digest in the phase note. When `k3d` and `kubectl` on `PATH` match `versions.env`, `k3d.sh` uses them. Otherwise it downloads those two binaries into `deploy/.local/k3d/bin`, checks the published checksum, and refuses a machine whose `uname -m` is not `x86_64`. It does not commit the binaries and it does not install them into a CI image.
+`versions.env` already holds `K3D_VERSION`, `K3S_IMAGE`, and `KUBECTL_VERSION` from Phase 0. Add `REGISTRY_PROXY_IMAGE` only. Pin `ligfx/k3d-registry-dockerd` as `image@sha256:<digest>` from `docker buildx imagetools inspect`, not `:latest` and not a digest typed from memory. Record the inspect command and the digest in the phase note. `k3d.sh` uses `k3d` and `kubectl` on `PATH`. If either is missing, or the version does not match `versions.env`, it exits non-zero and names the devcontainer rebuild. It does not download binaries and it does not write them under `deploy/.local`.
 
 ### Registry and cluster
 
@@ -149,7 +149,7 @@ The containerd mirror config inside the cluster has one entry. `dev.sharewise.lo
 
 The client Deployment has `imagePullPolicy: Always` and so does the server. The client readiness probe fetches `http://probe-server.sharewise-probes.svc.cluster.local/` and becomes ready only when the body equals its own copy of `marker.txt`. It logs that body. It does not use a pod IP, a host port, or an address outside the namespace.
 
-Manifests for the probes are ordinary Deployments, a Service, a Namespace, and a PersistentVolumeClaim. They contain no Ingress, no Traefik type, no k3d type, and no Flux type, and no image name other than `dev.sharewise.local/...:dev`. `up` runs `docker build` for each `images.txt` row, tags `plan.image_ref`, applies `deploy/k3d/manifests/probes`, and waits until both pods are Ready. It does not return success on timeout. The cluster is left up for `status` and `logs`. `logs` prints both workloads through the launcher kubeconfig. `status` prints cluster and workload readiness. Neither command requires the operator to export `KUBECONFIG` or to find `kubectl` on the normal `PATH`; the script prepends `deploy/.local/k3d/bin` and sets `KUBECONFIG` itself.
+Manifests for the probes are ordinary Deployments, a Service, a Namespace, and a PersistentVolumeClaim. They contain no Ingress, no Traefik type, no k3d type, and no Flux type, and no image name other than `dev.sharewise.local/...:dev`. `up` runs `docker build` for each `images.txt` row, tags `plan.image_ref`, applies `deploy/k3d/manifests/probes`, and waits until both pods are Ready. It does not return success on timeout. The cluster is left up for `status` and `logs`. `logs` prints both workloads through the launcher kubeconfig. `status` prints cluster and workload readiness. Neither command requires the operator to export `KUBECONFIG`. The script sets `KUBECONFIG` to `deploy/.local/k3d/kubeconfig` and calls `kubectl` from the devcontainer `PATH`.
 
 After writing the kubeconfig, rewrite its server to `kubeconfig_server()` if k3d wrote `0.0.0.0` or `127.0.0.1`. `kubectl` from the devcontainer must use `host.docker.internal`.
 
@@ -170,7 +170,7 @@ Run these from the devcontainer against the Docker daemon. Record the commit, th
 5. `destroy` without `--yes` changes nothing. `destroy --yes` removes the cluster. The following `up` serves the committed marker, not the T02 text. This is T05.
 6. On that healthy cluster, `up` again. Record the PVC uid before and after. It must be the same. This is T06.
 7. Inspect the applied YAML and `docker ps`. Pods use the `dev.sharewise.local` tags and `imagePullPolicy: Always`. Workload manifests have no k3d or Flux types. The registry container has no host port. The API and ingress ports are the fixed ones and are not in the reserved set. This is T07.
-8. Run `status` and `logs` in a shell that has no `KUBECONFIG` and no `kubectl` on `PATH`. Both work. This is T08.
+8. Run `status` and `logs` in a shell that has no `KUBECONFIG` variable set. Both work through the devcontainer's `kubectl`. This is T08.
 9. With the long-lived Compose project running, or with its containers noted if it is already up, run `up` again. `docker compose -p sharewise-local ps` and its volume list are unchanged. This is T11. If Compose is not already up, start it with the documented `deploy` commands, then run this check. Do not point Compose at the k3d ports.
 
 **Gate C:** The nine observations are recorded, or the maintainer has run them and pasted the result. The temporary marker edit is not part of the commit. Stop for review.
