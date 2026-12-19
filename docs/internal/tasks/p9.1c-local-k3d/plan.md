@@ -1,8 +1,8 @@
 # P9.1c - Implementation plan
 
-**Status:** Approved 2026-12-19. D7, the Kustomize layout, was added the same day and does not reopen H0. Phase A is unchanged. Follows the approved [specification](specification.md) and the [AI development workflow](../../../development/ai-development-workflow.md). This is the default human-gated workflow, not the autonomous extension. Do not start the next phase until the maintainer checks the current gate. One phase is one commit. Do not merge to `main` or open a pull request unless the maintainer asks.
+**Status:** Approved 2026-12-19. D7, the Kustomize layout, was added the same day. Phase 0, the devcontainer k3d prerequisite, was inserted ahead of Phase A and does not reopen H0. Phase A is otherwise unchanged. Follows the approved [specification](specification.md) and the [AI development workflow](../../../development/ai-development-workflow.md). This is the default human-gated workflow, not the autonomous extension. Do not start the next phase until the maintainer checks the current gate. One phase is one commit. Do not merge to `main` or open a pull request unless the maintainer asks.
 
-The implementing agent works on `task/grok/p9.1c-local-k3d-cluster`. Live cluster runs happen in the devcontainer, which shares the host Docker daemon and not its network namespace. Daemon-free unit tests are the agent's gate for Phases A and B. Live rows in the specification are real Docker runs. Never mark T01–T14 passed from a skipped command, a mocked cluster, or a run that did not happen.
+The implementing agent works on `task/grok/p9.1c-local-k3d-cluster`. Phase 0 runs first. Live cluster runs happen in the devcontainer, which shares the host Docker daemon and not its network namespace. Daemon-free unit tests are the agent's gate for Phases A and B. Live rows in the specification are real Docker runs. Never mark T01–T15 passed from a skipped command, a mocked cluster, or a run that did not happen.
 
 ## How to execute a phase
 
@@ -68,7 +68,36 @@ Before deleting any other file, search the repository for its name. If `deploy.s
 
 ## H0 - Plan approval
 
-- [x] Maintainer approves this plan against the specification. Approved 2026-12-19, including the Traefik passthrough to nginx and the per-phase review subagent. Phase A may start. Later phases stay stopped until their own gate is checked.
+- [x] Maintainer approves this plan against the specification. Approved 2026-12-19, including the Traefik passthrough to nginx and the per-phase review subagent. Phase 0 runs before Phase A. Later phases stay stopped until their own gate is checked.
+
+## Phase 0 - Devcontainer can drive k3d
+
+**Covers:** D2. No acceptance row. This phase only proves the devcontainer can run k3d against the host Docker daemon.
+
+**Modify:** `.devcontainer/Dockerfile`, and `docs/development.md` only to name the new client tools and the rebuild.
+
+**Create:** `deploy/k3d/versions.env`.
+
+**Do not create** `sharewise-local-k3d`, the probe manifests, `k3d.sh`, or any Flux object. Do not publish ports `16443`, `18180`, or `28443`. Do not change GitLab CI images or the production host image.
+
+The devcontainer already has the `docker-outside-of-docker` feature and `host.docker.internal` via `host-gateway`. Do not add a private dockerd, and do not mark the devcontainer service `privileged`. k3d needs the host daemon to start a privileged K3s container. The devcontainer only needs the Docker socket.
+
+Install pinned `k3d` and `kubectl` into the image on `PATH`. Write the same pins in `deploy/k3d/versions.env`: `K3D_VERSION`, `K3S_IMAGE`, and `KUBECTL_VERSION`. Use a current stable k3d release and the k3s image tag that release documents. Use a kubectl minor that matches that k3s. Verify the published checksums in the Dockerfile. Refuse a non-`x86_64` image build rather than downloading the wrong archive. `kubectl kustomize` is the renderer. Do not install a second kustomize binary. The registry proxy digest is chosen in Phase B, not here.
+
+From a rebuilt devcontainer, the smoke is:
+
+1. `docker info` succeeds. `/var/run/docker.sock` is a socket, not a directory, and it is the socket the Docker client is using.
+2. `host.docker.internal` resolves.
+3. `k3d cluster create sharewise-k3d-doctest` with one server, zero agents, and an API port that is not in the reserved set and is not `16443`. No registry and no application port mapping.
+4. Rewrite that cluster's kubeconfig server to `https://host.docker.internal:<api-port>`. `kubectl get nodes` shows the node Ready. A connection to `127.0.0.1` inside the devcontainer does not count.
+5. `k3d cluster delete sharewise-k3d-doctest` removes it. `docker ps` shows no leftover k3d containers from this test.
+6. The Compose projects `sharewise-local`, `sharewise-local-smoke*`, and `sharewise-local-bench*` are unchanged.
+
+If the daemon refuses the privileged K3s container, stop. Record the error. Do not weaken k3s to make the smoke pass.
+
+**Gate 0:** The rebuilt devcontainer passed the smoke, or the maintainer ran it and the result is recorded here. The disposable cluster is gone. Stop for review.
+
+Suggested commit: `P9.1c-0: Prepare the devcontainer for k3d`
 
 ## Phase A - Decisions and daemon-free tests
 
@@ -98,7 +127,7 @@ Suggested commit: `P9.1c-A: Add k3d launch decisions`
 
 **Covers:** D2, D3, D4, the probe half of P91C-T07.
 
-**Create:** `deploy/k3d/versions.env`, `deploy/k3d/cluster.yaml`, `deploy/k3d/images.txt`, `deploy/k3d/probes/marker.txt`, `deploy/k3d/probes/server/Dockerfile`, `deploy/k3d/probes/client/Dockerfile`, `deploy/k3d/manifests/probes/`, `deploy/scripts/k3d.sh`.
+**Create:** `deploy/k3d/cluster.yaml`, `deploy/k3d/images.txt`, `deploy/k3d/probes/marker.txt`, `deploy/k3d/probes/server/Dockerfile`, `deploy/k3d/probes/client/Dockerfile`, `deploy/k3d/manifests/probes/`, `deploy/scripts/k3d.sh`.
 
 **Modify:** `deploy/tests/test_k3d_plan.py` only to point the parser at the committed `images.txt`.
 
@@ -106,7 +135,7 @@ Read [deploy/scripts/bench-compose.sh](../../../../deploy/scripts/bench-compose.
 
 ### Pins
 
-`versions.env` holds `K3D_VERSION`, `K3S_IMAGE`, `KUBECTL_VERSION`, and `REGISTRY_PROXY_IMAGE`. Resolve them while implementing. Use a current stable k3d release and the k3s image tag that release documents. Use a kubectl version whose minor matches that k3s. For `ligfx/k3d-registry-dockerd`, pin `image@sha256:<digest>` from `docker buildx imagetools inspect`, not `:latest` and not a digest typed from memory. Record the inspect command and the digest in the phase note. The script downloads the k3d and kubectl binaries into `deploy/.local/k3d/bin` on first use, checks the published checksum, and refuses a machine whose `uname -m` is not `x86_64`. It does not install them into the devcontainer image and does not commit the binaries.
+`versions.env` already holds `K3D_VERSION`, `K3S_IMAGE`, and `KUBECTL_VERSION` from Phase 0. Add `REGISTRY_PROXY_IMAGE` only. Pin `ligfx/k3d-registry-dockerd` as `image@sha256:<digest>` from `docker buildx imagetools inspect`, not `:latest` and not a digest typed from memory. Record the inspect command and the digest in the phase note. When `k3d` and `kubectl` on `PATH` match `versions.env`, `k3d.sh` uses them. Otherwise it downloads those two binaries into `deploy/.local/k3d/bin`, checks the published checksum, and refuses a machine whose `uname -m` is not `x86_64`. It does not commit the binaries and it does not install them into a CI image.
 
 ### Registry and cluster
 
