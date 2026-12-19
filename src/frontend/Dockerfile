@@ -1,5 +1,5 @@
 # The build stage resolves exactly the checked-in npm lockfile.
-FROM node:24-alpine AS builder
+FROM node:24-trixie-slim AS builder
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 COPY package.json package-lock.json .npmrc ./
