@@ -12,7 +12,7 @@ frontend_image="sharewise-frontend:${version}"
 container_id=""
 tls_fixture="$(mktemp -d)"
 # Use a dedicated test hostname pinned to IPv4. `localhost` may resolve to
-# ::1 first inside Alpine, while the production HTTPS listener is IPv4-only.
+# ::1 first, while the production HTTPS listener is IPv4-only.
 # Preserve hostname-based TLS/SNI and Host checks without changing production
 # listeners or weakening the default TLS handshake rejection.
 smoke_host="sharewise-smoke.test"
@@ -52,6 +52,9 @@ done
     test -s /usr/share/nginx/html/index.html
     test -s /usr/share/nginx/html/app.html
     command -v nginx
+    command -v curl
+    . /etc/os-release
+    test "$ID" = debian
     ! command -v node
     ! command -v npm
     ! test -d /app/node_modules
@@ -89,7 +92,7 @@ fi
 # so check the running service first, then validate its rendered configuration.
 ready=0
 for attempt in $(seq 1 20); do
-    if "$container_cli" exec "$container_id" wget -q -O /dev/null http://127.0.0.1:8081/health >/dev/null 2>&1; then
+    if "$container_cli" exec "$container_id" curl -fsS -o /dev/null http://127.0.0.1:8081/health >/dev/null 2>&1; then
         ready=1
         break
     fi
@@ -112,7 +115,7 @@ if ! "$container_cli" exec "$container_id" nginx -t; then
 fi
 check_https_route() {
     local url="https://${smoke_host}$1"
-    if ! "$container_cli" exec "$container_id" wget -q --no-check-certificate -O /dev/null "$url"; then
+    if ! "$container_cli" exec "$container_id" curl -fsSk -o /dev/null "$url"; then
         printf 'Frontend HTTPS request failed: %s\n' "$url" >&2
         report_frontend_failure
         return 1
@@ -121,10 +124,11 @@ check_https_route() {
 for path in / /app /app/groups /app/groups/view /invite /app/dummy1 /app/dummy3/international-collaboration-project/shared-expenses-and-settlement-revision-history/overview; do
     check_https_route "$path"
 done
-# BusyBox wget returns nonzero for 404. Check the response status as well,
-# otherwise a connection or server error could masquerade as the expected 404.
-if not_found_response="$("$container_cli" exec "$container_id" wget -S -O /dev/null --no-check-certificate "https://${smoke_host}/no-such-route" 2>&1)"; then
-    echo 'Expected HTTP 404 for /no-such-route, but the request succeeded' >&2
+# curl without --fail exits 0 for 404. Capture headers and require HTTP 404 so a
+# connection or server error cannot masquerade as the missing route.
+if ! not_found_response="$("$container_cli" exec "$container_id" curl -sSk -D - -o /dev/null "https://${smoke_host}/no-such-route" 2>&1)"; then
+    echo "Frontend HTTPS request failed: https://${smoke_host}/no-such-route" >&2
+    report_frontend_failure
     exit 1
 fi
 if ! grep -Eq 'HTTP/[0-9.]+ 404([[:space:]]|$)' <<<"$not_found_response"; then

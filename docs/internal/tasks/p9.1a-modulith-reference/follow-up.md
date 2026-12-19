@@ -54,6 +54,14 @@ Independent review of the harness raised measurement-validity, session, assignme
 | `grep -q` in a `pipefail` pipeline can SIGPIPE and treat an existing volume as absent | Search the listing with a here-string and treat grep exit 2 as abort. |
 | `--sut` Compose can declare an explicit volume name outside `${project}_*` | Resolve volume names from `compose config` with `-p`, require the bench prefix, refuse names that already exist. Abort when the resolved volume list is empty. |
 
+## Fourth review (BusyBox CI image)
+
+CI's `test-deployment-contract` job ran on `nginx:1.30.7-alpine3.24`. BusyBox `timeout` has no `--kill-after`, and BusyBox `realpath` has no `-e`/`--`. A launcher workaround that avoided GNU `realpath` still failed on `timeout --kill-after`.
+
+| Finding | Decision |
+| --- | --- |
+| Alpine/BusyBox cannot run the GNU launcher watchdog | Revert the BusyBox path workaround. Run the deployment-contract job and the frontend Nginx runtime on `nginx:1.31.11-trixie`, which provides GNU `timeout` and `realpath`. Health and image-smoke probes use `curl`, which that image ships. One-shot `alpine:3.24` init containers, Python/Node Alpine CI jobs, and the Python bench client image stay Alpine. |
+
 ## Product backlog
 
 **Paginated group (and entity) journal reads.** The current `GET /api/finance/v1/groups/{id}/history` returns every change from the bound down to the first. Write-heavy public ingress will keep enlarging that payload until a later Finance task pages it. P9.4e reruns this mix; pagination is the product fix, not a harness bound.

@@ -30,6 +30,23 @@ class ProductionComposeContractTests(unittest.TestCase):
             (ROOT / "src/backend/sharewise/Dockerfile").read_text(),
         )
 
+    def test_frontend_and_ci_use_the_same_debian_nginx(self):
+        image = "nginx:1.31.11-trixie"
+        frontend = (ROOT / "src/frontend/Dockerfile").read_text()
+        e2e = (ROOT / "src/frontend/Dockerfile.e2e").read_text()
+        ci = (ROOT / ".gitlab-ci.yml").read_text()
+        contract = ci.split("test-deployment-contract:", 1)[1].split("\nconstruct-version:", 1)[0]
+        self.assertIn(f"FROM {image} AS runtime", frontend)
+        self.assertIn("curl -fsS -o /dev/null http://127.0.0.1:8081/health", frontend)
+        self.assertIn(f"FROM {image} AS authorization-browser", e2e)
+        self.assertIn(f"image: {image}", contract)
+        self.assertIn("apt-get install", contract)
+        self.assertNotIn("apk add", contract)
+        self.assertIn(
+            'test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:8081/health"]',
+            COMPOSE.read_text(),
+        )
+
     def test_compose_does_not_publish_backend_or_database_ports(self):
         # Structural checks are intentionally independent of a Python YAML
         # dependency. Docker Compose config -q provides the authoritative check.

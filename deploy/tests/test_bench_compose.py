@@ -208,6 +208,12 @@ class BenchComposeTests(unittest.TestCase):
         self.assertIn('grep -Fxq -- "$volume" <<< "$listed"', source)
         self.assertNotIn('"$listed" | grep', source)
 
+    def test_path_resolution_uses_gnu_realpath(self):
+        source = (self.deploy / "scripts/bench-compose.sh").read_text()
+        self.assertIn('realpath -e -- "${BASH_SOURCE[0]}"', source)
+        self.assertIn('realpath -e -- "$sut"', source)
+        self.assertIn("timeout --kill-after=30s", source)
+
     def test_volume_listing_failure_aborts_before_up(self):
         result = self.invoke(extra_env={"BENCH_VOLUME_LS_FAIL": "1"})
         self.assertNotEqual(result.returncode, 0)

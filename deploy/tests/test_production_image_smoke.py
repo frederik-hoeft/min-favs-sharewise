@@ -48,23 +48,23 @@ case "$1" in
         fi
         if [[ "$FAKE_SCENARIO" == transient-not-ready && "$*" == *'/health'* && ! -e "$FAKE_READY_MARKER" ]]; then
             touch "$FAKE_READY_MARKER"
-            printf 'wget: cannot connect to remote host\n' >&2
+            printf 'curl: (7) Failed to connect to 127.0.0.1\n' >&2
             exit 1
         fi
         if [[ "$*" == *'/no-such-route'* ]]; then
             if [[ "$FAKE_SCENARIO" == bad-404 ]]; then
-                printf '  HTTP/1.1 503 Service Unavailable\n' >&2
+                printf 'HTTP/1.1 503 Service Unavailable\n'
             else
-                printf '  HTTP/1.1 404 Not Found\n' >&2
+                printf 'HTTP/1.1 404 Not Found\n'
             fi
-            exit 1
+            exit 0
         fi
         if [[ "$FAKE_SCENARIO" == bad-https && "$*" == *'https://sharewise-smoke.test/app'* ]]; then
-            printf 'wget: cannot connect to remote host\n' >&2
+            printf 'curl: (7) Failed to connect to 127.0.0.1\n' >&2
             exit 1
         fi
         if [[ "$FAKE_SCENARIO" == not-ready && "$*" == *'http://127.0.0.1:8081/health' ]]; then
-            printf 'wget: cannot connect to remote host\n' >&2
+            printf 'curl: (7) Failed to connect to 127.0.0.1\n' >&2
             exit 1
         fi
         ;;
@@ -128,9 +128,9 @@ class ProductionImageSmokeTests(unittest.TestCase):
         )
         self.assertIn("start smoke-frontend", calls)
         self.assertIn("cp ", calls)
-        self.assertIn("exec smoke-frontend wget -q -O /dev/null http://127.0.0.1:8081/health", calls)
-        self.assertIn("exec smoke-frontend wget -S -O /dev/null --no-check-certificate https://sharewise-smoke.test/no-such-route", calls)
-        self.assertIn("exec smoke-frontend wget -q --no-check-certificate -O /dev/null https://sharewise-smoke.test/_next/static/chunk.js", calls)
+        self.assertIn("exec smoke-frontend curl -fsS -o /dev/null http://127.0.0.1:8081/health", calls)
+        self.assertIn("exec smoke-frontend curl -sSk -D - -o /dev/null https://sharewise-smoke.test/no-such-route", calls)
+        self.assertIn("exec smoke-frontend curl -fsSk -o /dev/null https://sharewise-smoke.test/_next/static/chunk.js", calls)
         for path in ("/app/groups", "/app/groups/view", "/invite"):
             self.assertIn(f"https://sharewise-smoke.test{path}", calls)
         self.assertNotIn(" -p ", calls)
@@ -141,7 +141,7 @@ class ProductionImageSmokeTests(unittest.TestCase):
     def test_transient_connection_refusal_is_retried_silently(self) -> None:
         result, calls = self.run_smoke("transient-not-ready")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn("wget: cannot connect", result.stderr)
+        self.assertNotIn("Failed to connect", result.stderr)
         self.assertEqual(calls.count("http://127.0.0.1:8081/health"), 2)
         self.assertIn("inspect --format {{.State.Running}} smoke-frontend", calls)
         self.assertIn("nginx -t", calls)

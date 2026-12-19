@@ -8,7 +8,7 @@ COPY . .
 RUN npm run build:static
 
 # Only exported HTML/assets are shipped; Node and node_modules remain in builder.
-FROM nginx:1.30.7-alpine3.24 AS runtime
+FROM nginx:1.31.11-trixie AS runtime
 ARG BUILD_VERSION=dev
 ARG VCS_REF=unknown
 LABEL org.opencontainers.image.title="ShareWise frontend" \
@@ -27,4 +27,4 @@ COPY --from=builder /app/.next-export /usr/share/nginx/html
 EXPOSE 80 443
 # The health endpoint binds to loopback only, independent of public DNS/TLS.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD wget -q -O /dev/null http://127.0.0.1:8081/health || exit 1
+    CMD curl -fsS -o /dev/null http://127.0.0.1:8081/health || exit 1
