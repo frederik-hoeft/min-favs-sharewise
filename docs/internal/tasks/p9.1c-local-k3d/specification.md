@@ -1,10 +1,10 @@
 # P9.1c - Local k3d development cluster
 
-**Status:** Proposed for review. **Scope:** [P9.1c](../backlog.md#p91---transition-foundation-and-behavioral-baseline). No implementation plan until this specification is approved.
+**Status:** Revised for review. **Scope:** [P9.1c](../backlog.md#p91---transition-foundation-and-behavioral-baseline). No implementation plan until this specification is approved.
 
 P9.1c provides a local Kubernetes cluster on which later Phase 9 tasks can deploy services and exercise their communication while the production GitOps track is still open. The cluster is created from the devcontainer with the host Docker daemon, local image builds, and one script. It is not a production platform and it is not evidence that host K3s, Flux, or the university VM work.
 
-The [Phase 9 foundation](../../integration/phase-9-foundation.md#deployment-platform-and-gitops) remains the production target: a single host K3s node, Flux pulling a separate infrastructure repository, and digest-pinned images from the GitLab registry. Compose remains the local modulith adapter described in the [deployment guide](../../../../deploy/README.md). This task does not replace either one.
+The [Phase 9 foundation](../../integration/phase-9-foundation.md#deployment-platform-and-gitops) remains the production target: a single host K3s node, Flux pulling a separate infrastructure repository, and digest-pinned images from the GitLab registry. Local Compose, described in the [deployment guide](../../../../deploy/README.md), keeps running the modulith until the k3d deployment is stable. This task then retires that local stack. It does not replace the production host, and a green local run does not close host K3s, Flux, or the university VM.
 
 ## Starting point
 
@@ -54,11 +54,21 @@ The applied tree is a dedicated namespace containing two Deployments. The server
 
 Replacing the server pod keeps the volume and the marker. Stopping the cluster and starting it again keeps the marker. Destroying the cluster removes it.
 
-Plaintext inside this cluster is the foundation's explicit isolated local profile. cert-manager, certificate mounts, and renewal are not part of this task and are not implied by a ready cluster. The NetworkPolicy controller remains installed and unused. This task does not claim network isolation.
+Plaintext between the probe workloads is the foundation's explicit isolated local profile. A ready probe does not imply cert-manager or unattended renewal. The modulith ingress in D6 may still use a self-signed certificate. The NetworkPolicy controller remains installed and unused. This task does not claim network isolation.
 
 ### D5 - What a later P9 task may assume
 
-A later task may add a locally built image and a workload to this cluster and call another workload at `http://<service>.<namespace>.svc.cluster.local`. It may rely on a local-path volume surviving pod replacement and `down`/`up`. It may not rely on Flux, a GitLab pull, a production hostname, cert-manager, NetworkPolicy, or more than one node. The modulith smoke and the P9.1a benchmark stay on Compose.
+A later task may add a locally built image and a workload to this cluster and call another workload at `http://<service>.<namespace>.svc.cluster.local`. It may rely on a local-path volume surviving pod replacement and `down`/`up`. It may not rely on Flux, a GitLab pull, a production hostname, cert-manager, NetworkPolicy, or more than one node. Until the D6 cutover, the modulith smoke and the P9.1a benchmark keep a working Compose origin. After that cutover they run only on this cluster.
+
+### D6 - Run k3d beside Compose, then retire the local stack
+
+Local Compose is how the modulith is deployed, smoked, and benchmarked today. It is not a second platform this task keeps. The Compose files under `deploy/`, `deploy/scripts/test-compose.sh`, and `deploy/scripts/bench-compose.sh` stay in place and keep passing while the same modulith is brought up on the cluster. The k3d path never stops, recreates, or deletes those Compose projects or their volumes, and its published ports stay clear of them so both can be up together.
+
+The cluster then runs the modulith those scripts already know: the static frontend, the Spring Boot backend, and PostgreSQL on a local-path volume, behind an ingress the devcontainer can reach. Those images are local builds under the D3 tag convention. The ingress may use a self-signed certificate, as the Compose bootstrap does. That fixture is not cert-manager and does not close production TLS.
+
+Smoke and benchmark gain a k3d origin and no new scenarios. The checks `test-compose.sh` already makes, and the named P9.1a scenarios, stay the assertions. Both origins pass before any local Compose file is removed. The cutover then removes that local stack and the scripts and docs that present it as the way to deploy, smoke, or benchmark on a developer machine. The k3d origin is the one that remains. The modulith's application behavior does not change.
+
+`deploy/host`, `deploy/scripts/deploy.sh`, and the rehearsal of the university host are outside this cutover. They deploy the current VM. Replacing them belongs to the infrastructure repository and host K3s.
 
 ## Acceptance requirements
 
@@ -76,17 +86,21 @@ The live rows are operator runs against a Docker daemon that allows privileged c
 | P91C-T08 | Run `status` and `logs` from the devcontainer. | Both use the launcher kubeconfig through `host.docker.internal` and work without the operator exporting a kubeconfig or calling `kubectl`. Live run. |
 | P91C-T09 | Invoke the script with no usable Docker socket. | Non-zero exit, a message that names the missing socket, and no cluster created. Daemon-free test with the socket path overridden. |
 | P91C-T10 | Unit-test the cluster name, the destructive-command guard, the image-list parser, and the reserved-port check. | `sharewise-local`, smoke, and bench project names are rejected as the k3d cluster name. `destroy` without `--yes` is rejected. A list row becomes `dev.sharewise.local/<name>:dev`. The reserved ports are rejected. No daemon. |
+| P91C-T11 | The local Compose stack is running. Run k3d `up`. | Compose containers and volumes are unchanged. The k3d ports do not collide with the Compose ports. Live run. |
+| P91C-T12 | Probe cluster from T01. Deploy the modulith on that cluster from local builds. | Frontend, backend, and PostgreSQL become ready. Health and the front page succeed through the cluster ingress from the devcontainer. `test-compose.sh` still passes. Live run. |
+| P91C-T13 | Modulith from T12. Run one named P9.1a scenario on the k3d origin, and run the same scenario through `bench-compose.sh`. | The k3d scenario completes with the harness success result. The Compose benchmark still completes that scenario. Live run. |
+| P91C-T14 | T12 and T13 have passed. Remove the local Compose stack. | `test-compose.sh` and `bench-compose.sh` no longer start Compose. The k3d smoke and the same benchmark scenario pass. `deploy/host` and `deploy/scripts/deploy.sh` are still present. Live run. |
 
 ## Documentation reconciliation
 
-Implementation updates the steady-state developer docs after the behavior exists. The [deployment guide](../../../../deploy/README.md) gains a short local-cluster section: what the script does, the Docker-outside-of-Docker address rule, and the plaintext local profile. It points here for the task contract and does not duplicate it.
+Implementation updates the steady-state developer docs after the behavior exists. While both origins work, the [deployment guide](../../../../deploy/README.md) documents both entry points and states that local Compose is transitional. At the D6 cutover it describes only the k3d script for local deploy, smoke, and benchmark. It points here for the task contract and does not duplicate it.
 
 Approval of this specification is what authorizes the shared-contract edits. They land with that documentation reconciliation, worded as the current split rather than as a changelog:
 
-- The P9.1c backlog entry describes the local cluster and names the deferred production checks.
-- The Phase 9 foundation's platform section keeps host K3s and Flux as the production target and states that P9.1c evidences only the local track.
-- The P9.1a statement that P9.1c is the K3s feasibility gate is restated so it does not claim host or Flux evidence this task does not produce.
+- The P9.1c backlog entry describes the local cluster, the side-by-side modulith period, and the local Compose cutover, and it names the deferred production checks.
+- The Phase 9 foundation's platform section keeps host K3s and Flux as the production target, states that P9.1c evidences the local track, and describes local Compose as transitional until the k3d smoke and benchmark replace it.
+- The P9.1a statement that P9.1c is the K3s feasibility gate is restated so it does not claim host or Flux evidence this task does not produce. The benchmark's later k3d origin is this task's D6 cutover.
 
 ## Explicitly deferred
 
-Host K3s, the university VM, Flux, the infrastructure repository, GitLab registry pulls and credentials, cert-manager and any TLS inside the cluster, NetworkPolicy rules, public ingress, the parent-domain cookie assessment, a resource budget for the full system, RabbitMQ, PostgreSQL, ShareWise application images, and any change to Compose, the benchmark, or application behavior.
+Host K3s, the university VM, Flux, the infrastructure repository, GitLab registry pulls and credentials, cert-manager and any TLS beyond the local self-signed ingress fixture, NetworkPolicy rules, public ingress, the parent-domain cookie assessment, a resource budget for the full system, RabbitMQ, and any change to modulith application behavior. The production host path in `deploy/host` and `deploy/scripts/deploy.sh` stays. Retiring it is not part of the local Compose cutover.
