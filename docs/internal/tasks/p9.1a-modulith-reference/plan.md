@@ -177,11 +177,11 @@ The agent stops here. The maintainer runs these on a Docker-capable host, from t
 
 **Agent live debug (2026-12-18):** Compose projects are `sharewise-local`, `sharewise-local-smoke*` and `sharewise-local-bench*`. A shortened edge run (`GROUPS=2`, `USERS=2`, `CONCURRENCY=2`, `WARMUP_SECONDS=5`, `DURATION_SECONDS=15`) completed with `ok: true`, zero errors, separate hot/spread series, and teardown of `sharewise-local-bench`. Default-duration T05 remains the maintainer row. The client copies `/out/result.json` with `docker cp` because a bind mount from the devcontainer is not a daemon-host path.
 
-- [ ] **P91A-T05.** `deploy/scripts/bench-compose.sh` with the defaults (scenario `hot-spread`) reaches a successful report. Hot and spread series are separate, setup and warmup are absent from them, and the sampled revisions are greater than the setup revisions. The project and client container are gone afterward.
-- [ ] **P91A-T06.** A forced measured failure, or an edge stopped before setup completes, fails the run and does not present a successful series. The stack is still removed.
-- [ ] **P91A-T07.** A second checkout is passed as `--sut`. Its Compose files are the ones built. That checkout does not contain the harness. The report records its revision.
-- [ ] Remaining catalog names (`independent`, `multi-hot`, `read-heavy`, `write-heavy`, `large-group`, `many-small`) each complete at least once at a short or intermediate duration.
-- [ ] `deploy/scripts/test-compose.sh` still passes against the same revision. The benchmark did not change the smoke.
+- [x] **P91A-T05.** `deploy/scripts/bench-compose.sh` with the defaults (scenario `hot-spread`) reaches a successful report. Hot and spread series are separate, setup and warmup are absent from them, and the sampled revisions are greater than the setup revisions. The project and client container are gone afterward.
+- [x] **P91A-T06.** A forced measured failure, or an edge stopped before setup completes, fails the run and does not present a successful series. The stack is still removed.
+- [x] **P91A-T07.** A second checkout is passed as `--sut`. Its Compose files are the ones built. That checkout does not contain the harness. The report records its revision.
+- [x] Remaining catalog names (`independent`, `multi-hot`, `read-heavy`, `write-heavy`, `large-group`, `many-small`) each complete at least once at a short or intermediate duration.
+- [x] `deploy/scripts/test-compose.sh` still passes against the same revision. The benchmark did not change the smoke.
 
 ## Phase E - Steady-state documentation
 
@@ -197,4 +197,4 @@ Suggested commit: `P9.1a-E: Document the modulith benchmark`
 
 ## H2 - Acceptance
 
-- [ ] Maintainer accepts the branch against the specification: daemon-free tests, H1 results, unchanged smoke, and the README. Independent review and merge to `main` are separate later decisions. The agent does not merge.
+- [x] Maintainer accepts the branch against the specification: daemon-free tests, H1 results, unchanged smoke, and the README. Independent review and merge to `main` are separate later decisions. The agent does not merge.
