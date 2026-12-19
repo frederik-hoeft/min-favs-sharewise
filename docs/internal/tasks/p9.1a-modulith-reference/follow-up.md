@@ -53,6 +53,7 @@ Independent review of the harness raised measurement-validity, session, assignme
 | --- | --- |
 | `grep -q` in a `pipefail` pipeline can SIGPIPE and treat an existing volume as absent | Search the listing with a here-string and treat grep exit 2 as abort. |
 | `--sut` Compose can declare an explicit volume name outside `${project}_*` | Resolve volume names from `compose config` with `-p`, require the bench prefix, refuse names that already exist. Abort when the resolved volume list is empty. |
+| BusyBox `realpath` in the nginx Alpine CI image has no `-e`/`--` | Resolve directories with `CDPATH=` + `cd`/`pwd -P`. |
 
 ## Product backlog
 
