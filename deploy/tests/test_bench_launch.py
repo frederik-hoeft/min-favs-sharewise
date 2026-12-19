@@ -131,6 +131,18 @@ class PlanCliTests(unittest.TestCase):
         })
         self.assertEqual(from_list, "bench.example")
 
+    def test_compose_volume_names_use_the_resolved_name(self):
+        names = launch.compose_volume_names({
+            "volumes": {
+                "postgres_data": {"name": "sharewise-local-bench_postgres_data"},
+                "tls_certs": {"name": "sharewise-local-bench_tls_certs"},
+            },
+        })
+        self.assertEqual(
+            names,
+            ["sharewise-local-bench_postgres_data", "sharewise-local-bench_tls_certs"],
+        )
+
     def test_plan_resolves_a_catalog_scenario(self):
         with tempfile.TemporaryDirectory() as harness_name:
             document = launch.plan(

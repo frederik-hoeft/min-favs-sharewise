@@ -126,6 +126,23 @@ def plan(
     }
 
 
+def compose_volume_names(document: Mapping[str, object]) -> list[str]:
+    """Resolved volume names from `docker compose config --format json`."""
+    volumes = document.get("volumes")
+    names: list[str] = []
+    if not isinstance(volumes, Mapping):
+        return names
+    for key, spec in volumes.items():
+        if isinstance(spec, Mapping):
+            name = spec.get("name")
+            if isinstance(name, str) and name:
+                names.append(name)
+                continue
+        if isinstance(key, str) and key:
+            names.append(key)
+    return names
+
+
 def compose_identity(document: Mapping[str, object]) -> tuple[str, str]:
     """Project name and public host from `docker compose config --format json`."""
     name = document.get("name")
@@ -184,6 +201,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Read compose config JSON on stdin and print project name and public host.",
     )
+    parser.add_argument(
+        "--compose-volumes",
+        action="store_true",
+        help="Read compose config JSON on stdin and print resolved volume names.",
+    )
     try:
         args = parser.parse_args(argv)
         if args.list_scenarios:
@@ -192,6 +214,11 @@ def main(argv: list[str] | None = None) -> int:
         if args.compose_identity:
             project_name, public_host = compose_identity(json.load(sys.stdin))
             sys.stdout.write(f"{project_name}\n{public_host}\n")
+            return 0
+        if args.compose_volumes:
+            names = compose_volume_names(json.load(sys.stdin))
+            if names:
+                sys.stdout.write("\n".join(names) + "\n")
             return 0
         document = plan(harness=args.harness, sut=args.sut, scenario=args.scenario)
     except LaunchError as error:

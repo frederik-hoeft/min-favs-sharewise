@@ -136,12 +136,32 @@ export COMPOSE_FILE="$compose_dir/compose.yaml"
 export COMPOSE_PROJECT_NAME="$project"
 
 "$cli" info >/dev/null || { echo "Container daemon is not reachable" >&2; exit 1; }
-volume="${project}_postgres_data"
-listed="$("$cli" volume ls -q)" || { echo "Cannot list Docker volumes" >&2; exit 1; }
-if printf '%s\n' "$listed" | grep -Fxq -- "$volume"; then
-    printf 'Refusing to reuse populated benchmark volume %s.\n' "$volume" >&2
+bench_config="$("${compose[@]}" config --format json)" || {
+    echo "Cannot resolve Compose volumes for project $project" >&2
     exit 1
-fi
+}
+volumes="$(printf '%s\n' "$bench_config" | python3 "$harness_deploy/bench/launch.py" --compose-volumes)" || exit $?
+listed="$("$cli" volume ls -q)" || { echo "Cannot list Docker volumes" >&2; exit 1; }
+while IFS= read -r volume; do
+    [[ -n "$volume" ]] || continue
+    case "$volume" in
+        "${project}"_*) ;;
+        *)
+            printf 'Refusing Compose volume %s; disposable volumes must start with %s_\n' "$volume" "$project" >&2
+            exit 1
+            ;;
+    esac
+    if grep -Fxq -- "$volume" <<< "$listed"; then
+        printf 'Refusing to reuse populated benchmark volume %s.\n' "$volume" >&2
+        exit 1
+    else
+        match_status=$?
+        if (( match_status != 1 )); then
+            echo "Cannot search the Docker volume list" >&2
+            exit 1
+        fi
+    fi
+done <<< "$volumes"
 
 revision="$(git -C "$sut" rev-parse HEAD)" || {
     echo "Cannot read the system-under-test revision from $sut" >&2

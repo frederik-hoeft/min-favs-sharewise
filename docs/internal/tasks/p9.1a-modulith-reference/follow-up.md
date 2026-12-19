@@ -47,6 +47,13 @@ Independent review of the harness raised measurement-validity, session, assignme
 | Warmup clock starts before the worker barrier | Arm the timed window in the barrier action. |
 | Every nonzero curl exit was classified as a timeout | `timed_out` only for curl 28 and `TimeoutExpired`; other transport failures are errors. |
 
+## Third review (after `8b5c1113`)
+
+| Finding | Decision |
+| --- | --- |
+| `grep -q` in a `pipefail` pipeline can SIGPIPE and treat an existing volume as absent | Search the listing with a here-string and treat grep exit 2 as abort. |
+| `--sut` Compose can declare an explicit volume name outside `${project}_*` | Resolve volume names from `compose config` with `-p`, require the bench prefix, refuse names that already exist. |
+
 ## Product backlog
 
 **Paginated group (and entity) journal reads.** The current `GET /api/finance/v1/groups/{id}/history` returns every change from the bound down to the first. Write-heavy public ingress will keep enlarging that payload until a later Finance task pages it. P9.4e reruns this mix; pagination is the product fix, not a harness bound.

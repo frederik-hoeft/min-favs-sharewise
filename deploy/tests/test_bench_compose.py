@@ -29,9 +29,12 @@ if "config" in args:
                 name = line.split("=", 1)[1].strip().strip('"').strip("'")
             if line.startswith("SHAREWISE_PUBLIC_HOST="):
                 host = line.split("=", 1)[1].strip().strip('"').strip("'")
+    project_name = args[args.index("-p") + 1] if "-p" in args else name
+    volume_name = os.environ.get("BENCH_EXPLICIT_VOLUME") or f"{project_name}_postgres_data"
     print(json.dumps({
-        "name": name,
+        "name": name if "-p" not in args else project_name,
         "services": {"frontend": {"environment": {"SHAREWISE_PUBLIC_HOST": host}}},
+        "volumes": {"postgres_data": {"name": volume_name}},
     }))
     sys.exit(0)
 if args[:1] == ["info"]:
@@ -185,6 +188,12 @@ class BenchComposeTests(unittest.TestCase):
         self.assertNotIn("volume inspect", log)
         self.assertNotIn("up --build", log)
         self.assertIn("populated benchmark volume", result.stderr)
+
+    def test_refuses_an_explicit_volume_outside_the_bench_prefix(self):
+        result = self.invoke(extra_env={"BENCH_EXPLICIT_VOLUME": "sharewise-local_postgres_data"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("disposable volumes must start with", result.stderr)
+        self.assertNotIn("up --build", self.calls.read_text())
 
     def test_volume_listing_failure_aborts_before_up(self):
         result = self.invoke(extra_env={"BENCH_VOLUME_LS_FAIL": "1"})
