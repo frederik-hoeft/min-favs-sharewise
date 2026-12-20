@@ -90,13 +90,14 @@ class AssetImportTests(unittest.TestCase):
             self.assertIn("refusing implicit rotation", rejected.stderr)
             self.assertEqual((volumes / "backend" / secret_names[0]).read_bytes(), previous)
 
-    def test_bootstrap_is_repeatable_and_builds_without_starting_services(self):
+    def test_bootstrap_refuses_the_retired_local_compose_path(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             deploy = root / "deploy"
             (deploy / "scripts").mkdir(parents=True)
             shutil.copy2(DEPLOY / ".env.example", deploy / ".env.example")
-            for name in ("lib-compose.sh", "prepare-local.sh", "import-assets.sh", "bootstrap.sh", "iam-keys.sh", "jwt-keys.sh",
+            for name in ("lib-compose.sh", "prepare-local.sh", "import-assets.sh", "bootstrap.sh",
+                         "lib-local-compose-retired.sh", "iam-keys.sh", "jwt-keys.sh",
                          "generate-assets.sh", "lib-hostname.sh"):
                 shutil.copy2(DEPLOY / "scripts" / name, deploy / "scripts" / name)
             docker = root / "mock-docker"
@@ -110,15 +111,11 @@ class AssetImportTests(unittest.TestCase):
                 "MOCK_DOCKER_CALLS": str(calls),
             }
             script = deploy / "scripts/bootstrap.sh"
-            for i in range(2):
-                result = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertTrue((deploy / ".env").exists())
-                self.assertTrue((deploy / ".local/tls/fullchain.pem").exists())
-            self.assertEqual(calls.read_text().count("compose build\n"), 2)
-            self.assertEqual(calls.read_text().count("compose run --rm --no-deps -T iam-key-init\n"), 2)
-            self.assertEqual(calls.read_text().count("compose run --rm --no-deps -T groups-key-init\n"), 2)
-            self.assertNotIn(" up ", calls.read_text())
+            result = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn("k3d.sh up", result.stderr)
+            self.assertEqual(calls.read_text(), "")
+            self.assertFalse((deploy / ".env").exists())
 
     def test_local_deployment_does_not_require_daemon_host_paths(self):
         compose = (DEPLOY / "compose.yaml").read_text()

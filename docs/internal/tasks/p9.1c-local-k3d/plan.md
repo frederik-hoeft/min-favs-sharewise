@@ -190,3 +190,11 @@ Retire the local Compose stack without implicitly deleting retained data. Replac
 **Gate:** T14 passes, including fresh k3d smoke and `hot-spread`, and the deployment-contract suite passes. Verify that the old entry points do not start Compose and that the host and rehearsal paths still reference their supported deployment resources. Submit the full change and recorded evidence for maintainer acceptance.
 
 Suggested commit: `P9.1c-F: Retire local Compose entry points`
+
+**Agent-verified F (2026-12-20):** Local Compose entry points `test-compose.sh`, `bench-compose.sh` and `bootstrap.sh` source `lib-local-compose-retired.sh` and exit 2, pointing at `test-k3d.sh`, `bench-k3d.sh` and `k3d.sh up`. University host/rehearsal still consume `compose.yaml`. Live T14 on `sharewise-local-k3d`: retired scripts printed the refusal and did not start Compose; `./deploy/scripts/test-k3d.sh` passed (IAM/Groups/Finance HTTPS, persistence, private fixture, developer isolation, namespaces removed); short `hot-spread` (`SHAREWISE_BENCH_GROUPS=2`, `USERS=2`, warmup 10s, duration 20s) wrote `launcher=k3d`, `ok=true`. Daemon-free retired-entry and host/rehearsal tests passed. Full `python3 -m unittest discover -s deploy/tests -p 'test_*.py' -v` was 227 tests with 2 pre-existing `test_iam_keys` PermissionError flakes when Docker-created PEMs are not writable by the test user, and 7 skipped Nginx-runtime tests (no local `nginx`). `check-script-modes.py` and `git diff --check` passed.
+
+Steady-state docs treat k3d as the local path and Compose as the university host. Architecture and stack prose use **ingress** for the public edge; operator runbooks name Traefik (local) and Nginx (university). `--browser` is documented as unsupported on k3d.
+
+Self-review: Low — leftover Compose named volumes are cleaned only by `cleanup.sh`, not `k3d.sh destroy`, matching T14's no-implicit-delete rule. Low — `test_iam_keys` write-after-init PermissionError is unrelated to cutover and remains a local Docker flake.
+
+Independent review: pending.
