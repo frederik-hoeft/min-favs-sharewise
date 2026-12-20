@@ -173,7 +173,9 @@ Self-review: Bug — kustomize refuses files outside the overlay directory; appl
 
 Independent review (b7e6f4e1): Bug — `--sut` retagged the daemon's `:dev` images and recorded the SUT revision; disposable deploys now `docker build` from the SUT list and never tag `:dev`. Bug — kubeconfig was `$sut/deploy/.k3d`; `origin_plan` keeps the harness kubeconfig and state directory. Bug — bench client was built from the SUT; `run_bench_job` builds `harness/deploy/bench`. Suggestion — occupancy used get-then-apply; namespace create fails closed on AlreadyExists. Suggestion — fixture wait for backend delete is now polled. Suggestion — e2e/bench job isolation is grepped in daemon-free tests. Nit — missing `/out/exit-code` is no longer treated as success.
 
-Daemon-free after the follow-up: `python3 -m unittest discover -s deploy/tests -p 'test_k3d_*.py'` (36 tests).
+Daemon-free after the follow-up: `python3 -m unittest discover -s deploy/tests -p 'test_k3d_*.py'` (37 tests).
+
+Follow-up `1439337e`: default bench leftover check imported `execute` again; `_wait_file_in_pod` waits for `/out/exit-code`; `deploy()` fail-fast occupies before builds. Live default `./deploy/scripts/bench-k3d.sh --scenario hot-spread` on that commit: `launcher=k3d`, `ok=true`, revision `1439337e`, dirty false, namespaces removed, developer `28443` health 200. Same short seed/timing overrides as T13.
 
 ## Phase F - Retire local Compose and reconcile docs
 
