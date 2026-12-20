@@ -36,6 +36,33 @@ class CurlTransportTests(unittest.TestCase):
         self.assertFalse(response.timed_out)
         self.assertEqual(response.status, 0)
 
+    def test_default_connect_to_is_the_compose_frontend(self):
+        transport = client.CurlTransport("localhost", "18444", Path("/tmp"))
+        completed = unittest.mock.Mock()
+        completed.returncode = 0
+        completed.stdout = '{"ok":true}\n200'
+        with patch("client.subprocess.run", return_value=completed) as run:
+            transport.request("GET", "/api/system/v1/health")
+        argv = run.call_args.args[0]
+        self.assertIn("localhost:18444:frontend:443", argv)
+
+    def test_k3d_connect_to_uses_traefik_service(self):
+        transport = client.CurlTransport(
+            "host.docker.internal", "28445", Path("/tmp"),
+            connect_host="traefik.kube-system.svc.cluster.local",
+            connect_port="9443",
+        )
+        completed = unittest.mock.Mock()
+        completed.returncode = 0
+        completed.stdout = '{"ok":true}\n200'
+        with patch("client.subprocess.run", return_value=completed) as run:
+            transport.request("GET", "/api/system/v1/health")
+        argv = run.call_args.args[0]
+        self.assertIn(
+            "host.docker.internal:28445:traefik.kube-system.svc.cluster.local:9443",
+            argv,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

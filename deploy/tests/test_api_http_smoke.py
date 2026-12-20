@@ -138,7 +138,7 @@ class IamHttpSmokeTests(unittest.TestCase):
                                       ("sharewise-rehearsal-2", "compose.yaml"), ("", "compose.yaml"),
                                       ("sharewise-rehearsal", "compose.override.yaml")):
             with (self.subTest(project=project, compose_file=compose_file),
-                  patch.dict(os.environ, {"COMPOSE_PROJECT_NAME": project, "COMPOSE_FILE": compose_file}),
+                  patch.dict(os.environ, {"COMPOSE_PROJECT_NAME": project, "COMPOSE_FILE": compose_file}, clear=False),
                   patch.object(sys, "argv", ["api-http-smoke.py", "--host", "localhost", "--port", "18443",
                                              "--issuer", "https://localhost:18443", "--audience", "sw-api-v1"]),
                   patch.object(smoke, "compose_exec") as compose):
@@ -146,9 +146,26 @@ class IamHttpSmokeTests(unittest.TestCase):
                     smoke.main()
                 compose.assert_not_called()
 
+    def test_k3d_host_transport_requires_the_disposable_namespace(self):
+        with (patch.dict(os.environ, {"SHAREWISE_SMOKE_TRANSPORT": "host", "SHAREWISE_K3D_SMOKE_NAMESPACE": "sharewise"}, clear=False),
+              patch.object(sys, "argv", ["api-http-smoke.py", "--host", "host.docker.internal", "--port", "28445",
+                                         "--issuer", "https://host.docker.internal:28445", "--audience", "sw-api-v1"]),
+              patch.object(smoke, "compose_exec") as compose):
+            with self.assertRaisesRegex(RuntimeError, "disposable namespace"):
+                smoke.main()
+            compose.assert_not_called()
+
     def test_rehearsal_project_is_admitted(self):
         output = self.run_smoke(FakeIam(), project="sharewise-rehearsal")
         self.assertIn("ES256 verification passed", output)
+
+    def test_host_transport_edge_uses_the_public_ca(self):
+        with patch.dict(os.environ, {"SHAREWISE_SMOKE_TRANSPORT": "host", "SHAREWISE_SMOKE_CA": "/tmp/ca.pem"}):
+            options = smoke.edge_options("host.docker.internal", "28445")
+        self.assertIn("--cacert", options)
+        self.assertIn("/tmp/ca.pem", options)
+        self.assertNotIn("--insecure", options)
+        self.assertFalse(any("frontend:443" in item for item in options))
 
     def test_empty_204_response_is_supported(self):
         with patch.object(smoke, "compose_exec", return_value="\n204") as invoke:

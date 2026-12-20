@@ -161,6 +161,18 @@ Read [test-compose.sh](../../../../deploy/scripts/test-compose.sh), its HTTP smo
 
 Suggested commit: `P9.1c-E: Run smoke and benchmark on k3d and Compose`
 
+**Agent-verified E (2026-12-20):** Disposable k3d origin is `deploy/scripts/test-k3d.sh` and `deploy/scripts/bench-k3d.sh`. Workloads live in `deploy/k3d/origin/` (outside the D7 tree). Traefik extra entrypoints `smokeweb`/`smokewebsecure`/`fixturewebsecure` are applied on `k3d.sh up`; host ports `127.0.0.1:18181`→9101 and `127.0.0.1:28445`→9443. Occupancy is the `sharewise-smoke` and `sharewise-smoke-client` namespaces.
+
+Live T16: `./deploy/scripts/test-k3d.sh --keep` on cluster `sharewise-local-k3d` — API HTTPS smoke, persistence across a PostgreSQL restart, and in-cluster frontend e2e via Traefik `fixturewebsecure:9444` passed. A second `./deploy/scripts/test-k3d.sh` refused (`namespace sharewise-smoke, sharewise-smoke-client already occupies`). Published `https://host.docker.internal:28445/api/smoke/v1/effects` was 503 after the production backend was scaled down; developer `https://host.docker.internal:28443/api/system/v1/health` stayed 200. Scoped teardown removed both namespaces.
+
+Live T13: `hot-spread` with `SHAREWISE_BENCH_GROUPS=2`, `SHAREWISE_BENCH_USERS=2`, `SHAREWISE_BENCH_WARMUP_SECONDS=10`, `SHAREWISE_BENCH_DURATION_SECONDS=20`. k3d report `launcher=k3d`, `ok=true`; Compose report `launcher=compose`, `ok=true`. Both record revision, dirty flag and parameters. `./deploy/scripts/test-compose.sh` passed and removed `sharewise-local-smoke`. Local Compose `sharewise-local` stayed healthy.
+
+Daemon-free: `python3 -m unittest discover -s deploy/tests -p 'test_k3d_*.py'` (33 tests) and `test_api_http_smoke` / `test_bench_client` / `test_bench_launch` passed.
+
+Self-review: Bug — kustomize refuses files outside the overlay directory; apply copies `deploy/cluster/base` into the rendered origin. Bug — e2e `readOnlyRootFilesystem` blocked Vite temp dirs; emptyDir mounts for `.vite` and `.vite-temp`. Bug — `kubectl cp` cannot exec a Succeeded pod; the bench client sleeps after writing `/out/result.json` so the harness can copy it.
+
+Independent review: pending after the phase commit.
+
 ## Phase F - Retire local Compose and reconcile docs
 
 **Covers:** D6 cutover, T14 and documentation reconciliation.

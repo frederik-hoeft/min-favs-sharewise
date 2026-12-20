@@ -1,0 +1,80 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: frontend-e2e
+  namespace: sharewise-smoke-client
+  labels:
+    app.kubernetes.io/name: frontend-e2e
+    app.kubernetes.io/part-of: sharewise
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: frontend-e2e
+        app.kubernetes.io/part-of: sharewise
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+      containers:
+        - name: e2e
+          image: dev.sharewise.local/frontend-e2e:dev
+          imagePullPolicy: Always
+          env:
+            - name: SHAREWISE_E2E_ORIGIN
+              value: https://host.docker.internal:28445
+            - name: SHAREWISE_E2E_CONNECT_HOST
+              value: traefik.kube-system.svc.cluster.local
+            - name: SHAREWISE_E2E_CONNECT_PORT
+              value: "9444"
+            - name: SHAREWISE_E2E_CA
+              value: /tmp/sharewise-smoke-ca.pem
+            - name: npm_config_cache
+              value: /tmp/npm-cache
+            - name: npm_config_update_notifier
+              value: "false"
+            - name: XDG_DATA_HOME
+              value: /tmp/sharewise-e2e-data
+          command:
+            - sh
+            - -ec
+            - |
+              test -s /tmp/sharewise-smoke-ca.pem
+              npm run test:e2e -- --reporter=default --reporter=json --outputFile.json=/tmp/sharewise-e2e.json
+              node -e 'const r = require("/tmp/sharewise-e2e.json"); if (!r.success || r.numPassedTests < 1) process.exit(1)'
+          volumeMounts:
+            - name: ca
+              mountPath: /tmp/sharewise-smoke-ca.pem
+              subPath: ca.pem
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+            - name: vite
+              mountPath: /app/node_modules/.vite
+            - name: vite-temp
+              mountPath: /app/node_modules/.vite-temp
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+      volumes:
+        - name: ca
+          secret:
+            secretName: sharewise-e2e-ca
+            items:
+              - key: ca.pem
+                path: ca.pem
+        - name: tmp
+          emptyDir: {}
+        - name: vite
+          emptyDir: {}
+        - name: vite-temp
+          emptyDir: {}

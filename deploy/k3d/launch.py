@@ -28,11 +28,17 @@ PROBE_SERVICE = "probe-server"
 DEVELOPER_NAMESPACE = "sharewise"
 DEVELOPER_HTTP_PORT = 18180
 DEVELOPER_HTTPS_PORT = 28443
+DISPOSABLE_NAMESPACE = "sharewise-smoke"
+DISPOSABLE_CLIENT_NAMESPACE = "sharewise-smoke-client"
 DISPOSABLE_HTTP_PORT = 18181
 DISPOSABLE_HTTPS_PORT = 28445
+SMOKE_ENTRYPOINT_HTTP = 9101
+SMOKE_ENTRYPOINT_HTTPS = 9443
+FIXTURE_ENTRYPOINT_HTTPS = 9444
 REGISTRY_PORT = 15000
 API_URL = f"https://{TLS_SAN}:{API_PORT}"
 DEVELOPER_IAM_ISSUER = f"https://{APPLICATION_HOST}:{DEVELOPER_HTTPS_PORT}"
+DISPOSABLE_IAM_ISSUER = f"https://{APPLICATION_HOST}:{DISPOSABLE_HTTPS_PORT}"
 IMAGE_REGISTRY = "dev.sharewise.local"
 DEVELOPER_IMAGE_TAG = "dev"
 REGISTRY_NAME = "sharewise-local-registry"
@@ -245,6 +251,12 @@ def plan(
         "probe_namespace": PROBE_NAMESPACE,
         "probe_service": PROBE_SERVICE,
         "developer_namespace": DEVELOPER_NAMESPACE,
+        "disposable_namespace": DISPOSABLE_NAMESPACE,
+        "disposable_client_namespace": DISPOSABLE_CLIENT_NAMESPACE,
+        "disposable_iam_issuer": DISPOSABLE_IAM_ISSUER,
+        "smoke_entrypoint_http": SMOKE_ENTRYPOINT_HTTP,
+        "smoke_entrypoint_https": SMOKE_ENTRYPOINT_HTTPS,
+        "fixture_entrypoint_https": FIXTURE_ENTRYPOINT_HTTPS,
         "developer_image_tag": DEVELOPER_IMAGE_TAG,
         "image_registry": IMAGE_REGISTRY,
         "kubeconfig": str(kubeconfig_path(root)),

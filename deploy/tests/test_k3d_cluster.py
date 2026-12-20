@@ -92,6 +92,15 @@ class OverlayContractTests(unittest.TestCase):
         self.assertIn("registry.example.invalid/sharewise-backend", production)
         self.assertNotIn("prod.invalid", local_ingress)
         self.assertNotIn("host.docker.internal", production_ingress)
+        origin = (ROOT / "deploy/k3d/origin/kustomization.yaml").read_text(encoding="utf-8")
+        origin_ingress = (ROOT / "deploy/k3d/origin/ingress.yaml").read_text(encoding="utf-8")
+        self.assertIn("namespace: sharewise-smoke", origin)
+        self.assertIn("smokewebsecure", origin_ingress)
+        self.assertIn("https://host.docker.internal:28445", origin)
+        self.assertNotIn("smokeweb", local_ingress)
+        self.assertNotIn("sharewise-smoke", local)
+        self.assertNotIn("sharewise-smoke", production)
+        self.assertNotIn("fixturewebsecure", local_ingress)
 
 
 class ProbeManifestTests(unittest.TestCase):
@@ -104,7 +113,7 @@ class ProbeManifestTests(unittest.TestCase):
 
 
 class RegistryConfigTests(unittest.TestCase):
-    def test_generated_config_mirrors_only_the_dev_registry_and_omits_a_host_port(self) -> None:
+    def test_generated_config_mirrors_only_the_dev_registry_and_binds_loopback_ports(self) -> None:
         document = launch.plan("up", checkout=ROOT)
         text = cluster.k3d_config_text(document)
         self.assertIn("dev.sharewise.local", text)
@@ -114,6 +123,8 @@ class RegistryConfigTests(unittest.TestCase):
         self.assertIn("@sha256:", str(document["registry_image"]))
         self.assertEqual(text.count("hostPort"), 1)
         self.assertIn('hostPort: "16443"', text)
+        self.assertIn("127.0.0.1:18181:9101", text)
+        self.assertIn("127.0.0.1:28445:9443", text)
         self.assertNotIn("remoteURL: \"*\"", text)
 
 

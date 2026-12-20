@@ -1,0 +1,149 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend-fixture
+  namespace: sharewise-smoke
+  labels:
+    app.kubernetes.io/name: backend-fixture
+    app.kubernetes.io/part-of: sharewise
+    sharewise.io/fixture: "true"
+spec:
+  selector:
+    app.kubernetes.io/name: backend-fixture
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend-fixture
+  namespace: sharewise-smoke
+  labels:
+    app.kubernetes.io/name: backend-fixture
+    app.kubernetes.io/part-of: sharewise
+    sharewise.io/fixture: "true"
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: backend-fixture
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: backend-fixture
+        app.kubernetes.io/part-of: sharewise
+        sharewise.io/fixture: "true"
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+      initContainers:
+        - name: wait-keys
+          image: dev.sharewise.local/iam-key-init:dev
+          imagePullPolicy: Always
+          command:
+            - /bin/sh
+            - -c
+            - |
+              for path in /run/iam/private/active.pem /run/iam/public/active.pem /run/groups/private/active.pem /run/groups/public/active.pem; do
+                until [ -s "$path" ]; do sleep 2; done
+              done
+          volumeMounts:
+            - name: iam-private
+              mountPath: /run/iam/private
+              readOnly: true
+            - name: iam-public
+              mountPath: /run/iam/public
+              readOnly: true
+            - name: groups-private
+              mountPath: /run/groups/private
+              readOnly: true
+            - name: groups-public
+              mountPath: /run/groups/public
+              readOnly: true
+      containers:
+        - name: backend
+          image: dev.sharewise.local/backend:dev
+          imagePullPolicy: Always
+          env:
+            - name: SPRING_PROFILES_ACTIVE
+              value: production
+            - name: SPRING_DATASOURCE_URL
+              value: jdbc:postgresql://postgres:5432/sharewise
+            - name: SHAREWISE_SMOKE_PROJECT
+              value: sharewise-local-smoke
+            - name: SHAREWISE_IAM_AUTH_ENABLED
+              value: "true"
+            - name: SHAREWISE_IAM_AUTH_AUDIENCE
+              value: sw-api-v1
+            - name: SHAREWISE_IAM_AUTH_ACTIVE_KEY_ID
+              value: iam-local-1
+            - name: SHAREWISE_IAM_AUTH_KEYS_0_ID
+              value: iam-local-1
+            - name: SHAREWISE_IAM_AUTH_KEYS_0_PUBLIC_KEY_FILE
+              value: /run/iam/public/active.pem
+            - name: SHAREWISE_IAM_AUTH_KEYS_0_PRIVATE_KEY_FILE
+              value: /run/iam/private/active.pem
+            - name: SHAREWISE_GROUPS_ATTESTATION_ENABLED
+              value: "true"
+            - name: SHAREWISE_GROUPS_ATTESTATION_AUDIENCE
+              value: sw-api-v1
+            - name: SHAREWISE_GROUPS_ATTESTATION_ACTIVE_KEY_ID
+              value: groups-local-1
+            - name: SHAREWISE_GROUPS_ATTESTATION_KEYS_0_ID
+              value: groups-local-1
+            - name: SHAREWISE_GROUPS_ATTESTATION_KEYS_0_PUBLIC_KEY_FILE
+              value: /run/groups/public/active.pem
+            - name: SHAREWISE_GROUPS_ATTESTATION_KEYS_0_PRIVATE_KEY_FILE
+              value: /run/groups/private/active.pem
+          envFrom:
+            - configMapRef:
+                name: sharewise-origin
+          ports:
+            - containerPort: 8080
+          volumeMounts:
+            - name: db-secrets
+              mountPath: /run/secrets
+              readOnly: true
+            - name: iam-private
+              mountPath: /run/iam/private
+              readOnly: true
+            - name: iam-public
+              mountPath: /run/iam/public
+              readOnly: true
+            - name: groups-private
+              mountPath: /run/groups/private
+              readOnly: true
+            - name: groups-public
+              mountPath: /run/groups/public
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /api/system/v1/health
+              port: 8080
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 12
+            initialDelaySeconds: 20
+      volumes:
+        - name: db-secrets
+          secret:
+            secretName: sharewise-db-backend
+        - name: iam-private
+          persistentVolumeClaim:
+            claimName: iam-signing-private
+        - name: iam-public
+          persistentVolumeClaim:
+            claimName: iam-verification-public
+        - name: groups-private
+          persistentVolumeClaim:
+            claimName: groups-signing-private
+        - name: groups-public
+          persistentVolumeClaim:
+            claimName: groups-verification-public

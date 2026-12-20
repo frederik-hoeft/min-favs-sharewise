@@ -21,10 +21,19 @@ import workload
 
 
 class CurlTransport:
-    def __init__(self, host: str, port: str, cookie_dir: Path):
+    def __init__(
+        self,
+        host: str,
+        port: str,
+        cookie_dir: Path,
+        connect_host: str = "frontend",
+        connect_port: str = "443",
+    ):
         self.host = host
         self.port = port
         self.cookie_dir = cookie_dir
+        self.connect_host = connect_host
+        self.connect_port = connect_port
         self.origin_host = host if port in {"443", "https"} else f"{host}:{port}"
 
     def request(
@@ -54,7 +63,7 @@ class CurlTransport:
         argv = [
             "curl", "-q", "--silent", "--show-error", "--insecure",
             "--max-time", "20",
-            "--connect-to", f"{self.host}:{self.port}:frontend:443",
+            "--connect-to", f"{self.host}:{self.port}:{self.connect_host}:{self.connect_port}",
             "--write-out", "\\n%{http_code}",
             "--request", method,
             "--config", "-",
@@ -108,15 +117,21 @@ def main() -> int:
     dirty = os.environ.get("SHAREWISE_BENCH_DIRTY", "false").lower() == "true"
     parameters = accounting.parse_parameters()
     report_path.parent.mkdir(parents=True, exist_ok=True)
+    launcher = os.environ.get("SHAREWISE_BENCH_LAUNCHER", "compose")
+    connect_host = os.environ.get("SHAREWISE_BENCH_CONNECT_HOST", "frontend")
+    connect_port = os.environ.get("SHAREWISE_BENCH_CONNECT_PORT", "443")
     with tempfile.TemporaryDirectory(prefix="sharewise-bench-cookies-") as cookie_home:
         try:
             report = workload.run(
                 parameters=parameters,
-                transport=CurlTransport(host, port, Path(cookie_home)),
+                transport=CurlTransport(
+                    host, port, Path(cookie_home),
+                    connect_host=connect_host, connect_port=connect_port,
+                ),
                 clock=workload.Clock(),
                 identities=identities(parameters["users"]),
                 origin=origin,
-                launcher="compose",
+                launcher=launcher,
                 revision=revision,
                 dirty=dirty,
             )

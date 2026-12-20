@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: sharewise-smoke-client
+  labels:
+    app.kubernetes.io/part-of: sharewise
+    sharewise.io/disposable: "true"
+    sharewise.io/client: "true"

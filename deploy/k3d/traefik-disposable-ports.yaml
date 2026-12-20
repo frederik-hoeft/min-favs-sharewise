@@ -1,0 +1,30 @@
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: traefik
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    ports:
+      smokeweb:
+        port: 9101
+        expose:
+          default: true
+        exposedPort: 9101
+        protocol: TCP
+      smokewebsecure:
+        port: 9443
+        expose:
+          default: true
+        exposedPort: 9443
+        protocol: TCP
+        tls:
+          enabled: true
+      fixturewebsecure:
+        port: 9444
+        expose:
+          default: true
+        exposedPort: 9444
+        protocol: TCP
+        tls:
+          enabled: true

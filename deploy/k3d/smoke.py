@@ -1,0 +1,352 @@
+#!/usr/bin/env python3
+"""Disposable k3d smoke: published origin plus a private in-cluster fixture."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+_K3D = Path(__file__).resolve().parent
+if str(_K3D) not in sys.path:
+    sys.path.insert(0, str(_K3D))
+
+from cluster import ClusterError, execute  # noqa: E402
+from disposable import (  # noqa: E402
+    DISPOSABLE_NAMESPACE,
+    apply_fixture,
+    deploy,
+    developer_fingerprint,
+    export_iam_public_key,
+    occupied_namespaces,
+    refuse_if_occupied,
+    run_e2e_job,
+    teardown,
+    tools_for,
+    up_plan,
+)
+from launch import (  # noqa: E402
+    APPLICATION_HOST,
+    DISPOSABLE_HTTP_PORT,
+    DISPOSABLE_HTTPS_PORT,
+    DISPOSABLE_IAM_ISSUER,
+    LaunchError,
+)
+
+
+MARKER = "identity.p91c_k3d_smoke_marker"
+APP_SECRET = "sharewise.database.app-password"
+MIGRATOR_SECRET = "sharewise.database.migrator-password"
+
+
+def usage() -> str:
+    return """Usage: deploy/scripts/test-k3d.sh [--keep]
+
+  (default)  Remove the disposable k3d namespaces and volumes on success.
+  --keep     Preserve the disposable stack on success for inspection.
+
+A failed test always preserves its resources for troubleshooting.
+The developer namespace is never modified. --browser is not supported;
+the private fixture is in-cluster only.
+"""
+
+
+def curl_https(
+    url: str,
+    *,
+    ca: Path,
+    extra: list[str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    argv = [
+        "curl", "-q", "--silent", "--show-error", "--max-time", "20",
+        "--cacert", str(ca),
+        *(extra or []),
+        url,
+    ]
+    return subprocess.run(argv, text=True, capture_output=True, check=False)
+
+
+def origin_checks(ca: Path) -> None:
+    host = APPLICATION_HOST
+    https = DISPOSABLE_HTTPS_PORT
+    http = DISPOSABLE_HTTP_PORT
+    origin = f"https://{host}:{https}"
+    health = curl_https(f"{origin}/api/system/v1/health", ca=ca)
+    if health.returncode != 0 or '"status":"UP"' not in health.stdout:
+        raise ClusterError(
+            f"Unexpected HTTPS API readiness response: {health.stdout or health.stderr}"
+        )
+    for path in ("/", "/app/groups", "/app/groups/view", "/invite"):
+        result = curl_https(
+            f"{origin}{path}",
+            ca=ca,
+            extra=["--output", "/dev/null", "--write-out", "%{http_code}"],
+        )
+        if result.stdout.strip() != "200":
+            raise ClusterError(f"Expected HTTP 200 for static route {path}; got {result.stdout}")
+    redirect = subprocess.run(
+        [
+            "curl", "-q", "--silent", "--output", "/dev/null",
+            "--write-out", "%{http_code} %{redirect_url}", "--max-time", "10",
+            f"http://{host}:{http}/example",
+        ],
+        text=True, capture_output=True, check=False,
+    )
+    text = redirect.stdout.strip()
+    if not text.startswith(("301 ", "308 ")) or f"{origin}/example" not in text:
+        raise ClusterError(f"Unexpected HTTP redirect: {text}")
+    forged = curl_https(
+        f"{origin}/",
+        ca=ca,
+        extra=["--output", "/dev/null", "--write-out", "%{http_code}", "-H", "Host: forged.invalid"],
+    )
+    if forged.stdout.strip() in {"200", "301", "302", "308"}:
+        raise ClusterError(f"Unrecognized host reached the application: {forged.stdout}")
+
+
+def postgres_sql(
+    plan: dict[str, object],
+    tools: dict[str, str],
+    role: str,
+    secret: str,
+    sql: str,
+) -> str:
+    script = (
+        'PGPASSWORD="$(cat "/run/secrets/$1")"; export PGPASSWORD; '
+        'exec psql -X -h 127.0.0.1 -U "$2" -d sharewise -v ON_ERROR_STOP=1 -Atc "$3"'
+    )
+    completed = subprocess.run(
+        [
+            tools["kubectl"],
+            "--kubeconfig",
+            str(plan["kubeconfig"]),
+            "exec",
+            "deploy/postgres",
+            "-n",
+            DISPOSABLE_NAMESPACE,
+            "--",
+            "sh",
+            "-ec",
+            script,
+            "sh",
+            secret,
+            role,
+            sql,
+        ],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if completed.returncode != 0:
+        raise ClusterError(completed.stderr.strip() or "postgres query failed")
+    return completed.stdout.strip()
+
+
+def postgres_sql_unchecked(
+    plan: dict[str, object],
+    tools: dict[str, str],
+    role: str,
+    secret: str,
+    sql: str,
+) -> int:
+    script = (
+        'PGPASSWORD="$(cat "/run/secrets/$1")"; export PGPASSWORD; '
+        'exec psql -X -h 127.0.0.1 -U "$2" -d sharewise -v ON_ERROR_STOP=1 -Atc "$3"'
+    )
+    completed = subprocess.run(
+        [
+            tools["kubectl"],
+            "--kubeconfig",
+            str(plan["kubeconfig"]),
+            "exec",
+            "deploy/postgres",
+            "-n",
+            DISPOSABLE_NAMESPACE,
+            "--",
+            "sh",
+            "-ec",
+            script,
+            "sh",
+            secret,
+            role,
+            sql,
+        ],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    return completed.returncode
+
+
+def persistence_checks(plan: dict[str, object], tools: dict[str, str], ca: Path) -> None:
+    from cluster import _kubectl as kubectl
+
+    installed_by = subprocess.run(
+        [
+            tools["kubectl"],
+            "--kubeconfig",
+            str(plan["kubeconfig"]),
+            "exec",
+            "deploy/postgres",
+            "-n",
+            DISPOSABLE_NAMESPACE,
+            "--",
+            "psql", "-X", "-U", "postgres", "-d", "sharewise", "-Atc",
+            "SELECT installed_by FROM flyway.flyway_schema_history WHERE success AND version IS NOT NULL LIMIT 1",
+        ],
+        text=True, capture_output=True, check=False,
+    )
+    if installed_by.stdout.strip() != "sharewise_migrator":
+        raise ClusterError(
+            f"Flyway did not run with the migration role (observed: {installed_by.stdout.strip()})"
+        )
+    postgres_sql(
+        plan, tools, "sharewise_migrator", MIGRATOR_SECRET,
+        f"CREATE TABLE IF NOT EXISTS {MARKER} (id INTEGER PRIMARY KEY, value TEXT NOT NULL)",
+    )
+    postgres_sql(
+        plan, tools, "sharewise_app", APP_SECRET,
+        f"INSERT INTO {MARKER} (id, value) VALUES (1, 'persisted') ON CONFLICT (id) DO UPDATE SET value=EXCLUDED.value",
+    )
+    if postgres_sql_unchecked(
+        plan, tools, "sharewise_app", APP_SECRET,
+        "CREATE TABLE identity.p91c_forbidden (id INTEGER)",
+    ) == 0:
+        raise ClusterError("The application role unexpectedly has schema DDL permission")
+    if postgres_sql_unchecked(
+        plan, tools, "sharewise_app", APP_SECRET,
+        "SELECT * FROM flyway.flyway_schema_history",
+    ) == 0:
+        raise ClusterError("The application role unexpectedly has Flyway-history access")
+    kubectl(plan, tools, execute, ["rollout", "restart", "deployment/postgres", "-n", DISPOSABLE_NAMESPACE])
+    kubectl(
+        plan, tools, execute,
+        ["rollout", "status", "deployment/postgres", "-n", DISPOSABLE_NAMESPACE, "--timeout=180s"],
+    )
+    kubectl(
+        plan, tools, execute,
+        ["rollout", "status", "deployment/backend", "-n", DISPOSABLE_NAMESPACE, "--timeout=180s"],
+    )
+    value = ""
+    for _ in range(30):
+        try:
+            value = postgres_sql(
+                plan, tools, "sharewise_app", APP_SECRET,
+                f"SELECT value FROM {MARKER} WHERE id=1",
+            )
+        except ClusterError:
+            value = ""
+        if value == "persisted":
+            break
+        time.sleep(2)
+    else:
+        raise ClusterError("Data did not survive the PostgreSQL restart")
+    origin = DISPOSABLE_IAM_ISSUER
+    for _ in range(30):
+        health = curl_https(f"{origin}/api/system/v1/health", ca=ca)
+        if health.returncode == 0 and '"status":"UP"' in health.stdout:
+            break
+        time.sleep(2)
+    else:
+        raise ClusterError("Backend did not become ready after the PostgreSQL restart")
+    postgres_sql(plan, tools, "sharewise_migrator", MIGRATOR_SECRET, f"DROP TABLE IF EXISTS {MARKER}")
+
+
+def run_api_smoke(plan: dict[str, object], ca: Path, public_pem: Path) -> None:
+    checkout = Path(str(plan["checkout"]))
+    script = checkout / "deploy" / "scripts" / "api-http-smoke.py"
+    env = {
+        **os.environ,
+        "SHAREWISE_SMOKE_TRANSPORT": "host",
+        "SHAREWISE_K3D_SMOKE_NAMESPACE": DISPOSABLE_NAMESPACE,
+        "SHAREWISE_SMOKE_CA": str(ca),
+        "SHAREWISE_SMOKE_IAM_PUBLIC_KEY": str(public_pem),
+        "KUBECONFIG": str(plan["kubeconfig"]),
+    }
+    completed = subprocess.run(
+        [
+            sys.executable,
+            str(script),
+            "--host", APPLICATION_HOST,
+            "--port", str(DISPOSABLE_HTTPS_PORT),
+            "--issuer", DISPOSABLE_IAM_ISSUER,
+            "--audience", "sw-api-v1",
+        ],
+        env=env,
+        check=False,
+    )
+    if completed.returncode != 0:
+        raise ClusterError("API HTTPS smoke failed on the k3d disposable origin")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(usage=usage(), add_help=False)
+    parser.add_argument("--keep", action="store_true")
+    parser.add_argument("--browser", action="store_true")
+    parser.add_argument("-h", "--help", action="store_true")
+    args = parser.parse_args(argv)
+    if args.help:
+        print(usage())
+        return 0
+    if args.browser:
+        print("test-k3d.sh does not publish a browser fixture; use --keep or Compose --browser.", file=sys.stderr)
+        return 2
+    checkout = Path(__file__).resolve().parents[2]
+    document = up_plan(checkout)
+    environ = os.environ
+    keep = args.keep
+    created = False
+    try:
+        tools = tools_for(document, environ)
+        refuse_if_occupied(document, tools, execute)
+        before = developer_fingerprint(document, tools, execute)
+        tag = deploy(document, environ=environ)
+        created = True
+        ca = Path(str(document["state_dir"])) / "assets" / "tls" / "fullchain.pem"
+        origin_checks(ca)
+        pem = export_iam_public_key(document, tools, execute)
+        public_file = Path(str(document["state_dir"])) / "smoke-iam-public.pem"
+        public_file.write_text(pem, encoding="utf-8")
+        run_api_smoke(document, ca, public_file)
+        persistence_checks(document, tools, ca)
+        apply_fixture(document, environ=environ, tag=tag)
+        fixture = curl_https(
+            f"{DISPOSABLE_IAM_ISSUER}/api/smoke/v1/effects",
+            ca=ca,
+            extra=["--output", "/dev/null", "--write-out", "%{http_code}"],
+        )
+        if fixture.stdout.strip() == "200":
+            raise ClusterError(
+                "Disposable fixture route is reachable through the published application ingress"
+            )
+        run_e2e_job(document, environ=environ, tag=tag, ca_file=ca)
+        after = developer_fingerprint(document, tools, execute)
+        if before != after:
+            raise ClusterError("Disposable smoke mutated the developer namespace")
+        print("k3d disposable smoke, private fixture, and developer-stack isolation checks passed.")
+        if keep:
+            print(
+                f"Disposable namespaces {DISPOSABLE_NAMESPACE} and sharewise-smoke-client retained (--keep)."
+            )
+            return 0
+        teardown(document, environ=environ)
+        leftover = occupied_namespaces(document, tools, execute)
+        if leftover:
+            raise ClusterError(f"Acceptance passed but cleanup left namespaces: {', '.join(leftover)}")
+        print("Disposable k3d namespaces and their volumes were removed.")
+        return 0
+    except (LaunchError, ClusterError) as error:
+        print(error, file=sys.stderr)
+        if created:
+            print(
+                "Acceptance did not complete; disposable namespaces are preserved for diagnosis.",
+                file=sys.stderr,
+            )
+        return 1 if isinstance(error, ClusterError) else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

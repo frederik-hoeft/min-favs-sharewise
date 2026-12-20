@@ -20,7 +20,13 @@ _K3D = Path(__file__).resolve().parent
 if str(_K3D) not in sys.path:
     sys.path.insert(0, str(_K3D))
 
-from launch import LaunchError, build_parser, plan_from_args  # noqa: E402
+from launch import (  # noqa: E402
+    LaunchError,
+    SMOKE_ENTRYPOINT_HTTP,
+    SMOKE_ENTRYPOINT_HTTPS,
+    build_parser,
+    plan_from_args,
+)
 
 DEFAULT_SOCKET = "unix:///var/run/docker.sock"
 
@@ -129,6 +135,12 @@ def k3d_config_text(plan: Mapping[str, object]) -> str:
         f"  - port: {bindings['developer_https']}:443\n"
         "    nodeFilters:\n"
         "      - loadbalancer\n"
+        f"  - port: {bindings['disposable_http']}:{SMOKE_ENTRYPOINT_HTTP}\n"
+        "    nodeFilters:\n"
+        "      - loadbalancer\n"
+        f"  - port: {bindings['disposable_https']}:{SMOKE_ENTRYPOINT_HTTPS}\n"
+        "    nodeFilters:\n"
+        "      - loadbalancer\n"
         "registries:\n"
         "  use:\n"
         f"    - {registry}:5000\n"
@@ -229,6 +241,7 @@ def _up(plan: Mapping[str, object], tools: Mapping[str, str], run: Execute, sock
     )
     _require_running_build(plan, tools, run, build_id)
     _ensure_ingress_ports(plan, tools, run)
+    _ensure_traefik_disposable_ports(plan, tools, run)
     _ensure_local_secrets(plan, tools, run)
     _apply_modulith(plan, tools, run, build_id)
 
@@ -383,32 +396,43 @@ def _ensure_ingress_ports(
     lb = f"k3d-{plan['cluster']}-serverlb"
     published = run([tools["docker"], "port", lb])
     ports_text = published.stdout + published.stderr
-    http = str(bindings["developer_http"]).rsplit(":", 1)[-1]
-    https = str(bindings["developer_https"]).rsplit(":", 1)[-1]
-    if http not in ports_text:
+    wanted = (
+        (str(bindings["developer_http"]).rsplit(":", 1)[-1], f"{bindings['developer_http']}:80"),
+        (str(bindings["developer_https"]).rsplit(":", 1)[-1], f"{bindings['developer_https']}:443"),
+        (
+            str(bindings["disposable_http"]).rsplit(":", 1)[-1],
+            f"{bindings['disposable_http']}:{SMOKE_ENTRYPOINT_HTTP}",
+        ),
+        (
+            str(bindings["disposable_https"]).rsplit(":", 1)[-1],
+            f"{bindings['disposable_https']}:{SMOKE_ENTRYPOINT_HTTPS}",
+        ),
+    )
+    for host_port, mapping in wanted:
+        if host_port in ports_text:
+            continue
         _require_ok(
-            run([
-                tools["k3d"],
-                "node",
-                "edit",
-                lb,
-                "--port-add",
-                f"{bindings['developer_http']}:80",
-            ]),
-            "k3d node edit http",
+            run([tools["k3d"], "node", "edit", lb, "--port-add", mapping]),
+            f"k3d node edit {mapping}",
         )
-    if https not in ports_text:
-        _require_ok(
-            run([
-                tools["k3d"],
-                "node",
-                "edit",
-                lb,
-                "--port-add",
-                f"{bindings['developer_https']}:443",
-            ]),
-            "k3d node edit https",
-        )
+
+
+def _ensure_traefik_disposable_ports(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+) -> None:
+    checkout = Path(str(plan["checkout"]))
+    config = checkout / "deploy" / "k3d" / "traefik-disposable-ports.yaml"
+    if not config.is_file():
+        raise ClusterError(f"Traefik disposable port config not found: {config}")
+    _kubectl(plan, tools, run, ["apply", "-f", str(config)])
+    _kubectl(
+        plan,
+        tools,
+        run,
+        ["-n", "kube-system", "rollout", "status", "deployment/traefik", "--timeout=180s"],
+    )
 
 
 def _ensure_local_secrets(
