@@ -31,8 +31,10 @@ from runtime import (  # noqa: E402
     inspect_namespaced,
     invoke,
     progress,
+    remove_image_tags,
     require_docker_socket,
     require_tool_versions,
+    unique_image_refs,
 )
 from launch import (  # noqa: E402
     DISPOSABLE_CLIENT_NAMESPACE,
@@ -340,6 +342,7 @@ def deploy(
         )
         if isinstance(plan, dict):
             plan["disposable_overlay"] = str(overlay)
+            plan["image_tag"] = applied_tag
         _kubectl(plan, tools, run, ["apply", "-f", str(overlay / "client-networkpolicy.yaml")])
         _ensure_disposable_secrets(plan, tools, run, DISPOSABLE_NAMESPACE)
         progress("Applying disposable workloads")
@@ -448,6 +451,15 @@ def teardown(
                 f"Failed to remove disposable namespace {namespace}: "
                 f"{(result.stderr or result.stdout).strip()}"
             )
+    tag = str(plan.get("image_tag") or "")
+    if tag:
+        registry = IMAGE_REGISTRY
+        extra = (
+            f"{registry}/backend:{tag}-fixture",
+            f"{registry}/frontend-e2e:{tag}",
+            f"{registry}/bench-client:{tag}",
+        )
+        remove_image_tags(tools, run, unique_image_refs(plan, tag, extra=extra))
 
 
 def kubectl_exec(

@@ -104,6 +104,57 @@ def require_tool_versions(
     return {"docker": docker, "k3d": k3d, "kubectl": kubectl}
 
 
+LAUNCHER_IMAGE_NAMES = (
+    "probe-server",
+    "probe-client",
+    "postgres",
+    "iam-key-init",
+    "backend",
+    "frontend",
+)
+
+
+def unique_image_refs(
+    plan: Mapping[str, object],
+    tag: str,
+    extra: Sequence[str] = (),
+) -> list[str]:
+    """Launcher-owned unique tags, including per-run -staged names."""
+    if not tag or tag == "dev":
+        return []
+    registry = str(plan.get("image_registry", "dev.sharewise.local"))
+    names: list[str] = []
+    images = plan.get("images")
+    if isinstance(images, list) and images:
+        for image in images:
+            if isinstance(image, Mapping) and image.get("name"):
+                names.append(str(image["name"]))
+    if not names:
+        names = list(LAUNCHER_IMAGE_NAMES)
+    refs: list[str] = [f"{registry}/{name}:{tag}" for name in names]
+    for item in extra:
+        if item and not str(item).endswith(":dev"):
+            refs.append(str(item))
+    expanded: list[str] = []
+    for ref in refs:
+        expanded.append(ref)
+        if not ref.endswith("-staged"):
+            expanded.append(f"{ref}-staged")
+    return expanded
+
+
+def remove_image_tags(
+    tools: Mapping[str, str],
+    run: Execute,
+    refs: Sequence[str],
+) -> None:
+    """Best-effort removal of unique local tags. Does not prune unused layers globally."""
+    for ref in refs:
+        if not ref or str(ref).endswith(":dev"):
+            continue
+        run([tools["docker"], "rmi", str(ref)])
+
+
 def _require_ok(result: subprocess.CompletedProcess[str], label: str) -> str:
     if result.returncode != 0:
         detail = (result.stderr or result.stdout).strip() or f"exit {result.returncode}"

@@ -482,6 +482,35 @@ class CredentialFileTests(unittest.TestCase):
             self.assertFalse(secrets.exists())
             self.assertTrue((tls / "fullchain.pem").is_file())
 
+    def test_destroy_removes_recorded_unique_image_tags(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            state = Path(temp) / "state"
+            state.mkdir()
+            (state / "last-build-id").write_text("oldbuild\n", encoding="utf-8")
+            (state / "runs" / "smoke-abc").mkdir(parents=True)
+            document = launch.plan("destroy", checkout=ROOT, confirm=True)
+            document["state_dir"] = str(state)
+            document["kubeconfig"] = str(state / "kubeconfig")
+            calls: list[list[str]] = []
+
+            def run(argv):
+                calls.append(list(argv))
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            with patch.object(cluster, "require_docker_socket", return_value=Path("/dev/null")):
+                with patch.object(
+                    cluster,
+                    "require_tool_versions",
+                    return_value={"k3d": "k3d", "kubectl": "kubectl", "docker": "docker"},
+                ):
+                    cluster.run_plan(document, environ=os.environ, run=run)
+            joined = [" ".join(call) for call in calls]
+            self.assertTrue(any("docker rmi" in item and "dev.sharewise.local/backend:oldbuild" in item for item in joined))
+            self.assertTrue(any("docker rmi" in item and "dev.sharewise.local/postgres:oldbuild-staged" in item for item in joined))
+            self.assertTrue(any("docker rmi" in item and "dev.sharewise.local/backend:smoke-abc" in item for item in joined))
+            self.assertFalse(any(item.endswith(":dev") or item.endswith(":dev-staged") for item in joined if "docker rmi" in item))
+            self.assertFalse((state / "last-build-id").exists())
+
 
 class BuildIdentityTests(unittest.TestCase):
     def test_explicit_build_id_env_is_not_the_rollout_tag(self) -> None:
@@ -506,6 +535,26 @@ class BuildIdentityTests(unittest.TestCase):
         self.assertEqual(build_id, "generatedid")
         self.assertTrue(any(":generatedid" in " ".join(call) for call in calls if "tag" in call))
         self.assertFalse(any(":repeated" in " ".join(call) for call in calls))
+
+
+class UniqueTagGcTests(unittest.TestCase):
+    def test_unique_refs_never_include_dev_tag(self) -> None:
+        document = launch.plan("up", checkout=ROOT)
+        refs = cluster.unique_image_refs(document, "abc123")
+        self.assertTrue(refs)
+        self.assertIn("dev.sharewise.local/backend:abc123", refs)
+        self.assertIn("dev.sharewise.local/backend:abc123-staged", refs)
+        self.assertFalse(any(ref.endswith(":dev") or ref.endswith(":dev-staged") for ref in refs))
+        self.assertEqual(cluster.unique_image_refs(document, "dev"), [])
+        self.assertEqual(cluster.unique_image_refs(document, ""), [])
+
+    def test_destroy_plan_without_images_still_names_workload_tags(self) -> None:
+        document = launch.plan("destroy", checkout=ROOT, confirm=True)
+        self.assertEqual(document["images"], [])
+        refs = cluster.unique_image_refs(document, "oldbuild")
+        self.assertIn("dev.sharewise.local/backend:oldbuild", refs)
+        self.assertIn("dev.sharewise.local/postgres:oldbuild", refs)
+        self.assertIn("dev.sharewise.local/backend:oldbuild-staged", refs)
 
 
 class ModuleSplitTests(unittest.TestCase):

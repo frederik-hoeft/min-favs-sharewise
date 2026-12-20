@@ -41,8 +41,10 @@ from runtime import (  # noqa: E402
     inspect_namespaced,
     invoke,
     progress,
+    remove_image_tags,
     require_docker_socket,
     require_tool_versions,
+    unique_image_refs,
 )
 
 
@@ -135,6 +137,7 @@ def run_plan(
         secrets = Path(str(plan["state_dir"])) / "assets" / "secrets"
         if secrets.exists():
             shutil.rmtree(secrets)
+        _gc_recorded_image_tags(plan, tools, run)
     elif command == "status":
         _status(plan, tools, run)
     elif command == "logs":
@@ -287,7 +290,52 @@ def _up(plan: Mapping[str, object], tools: Mapping[str, str], run: Execute, sock
     _ensure_traefik_disposable_ports(plan, tools, run)
     _ensure_local_secrets(plan, tools, run)
     _apply_modulith(plan, tools, run, build_id)
+    previous = _read_last_build_id(state)
+    if previous and previous != build_id:
+        remove_image_tags(tools, run, unique_image_refs(plan, previous))
+    _write_last_build_id(state, build_id)
     progress(f"Cluster ready at {plan['developer_iam_issuer']}")
+
+
+def _last_build_id_path(state: Path) -> Path:
+    return state / "last-build-id"
+
+
+def _read_last_build_id(state: Path) -> str:
+    path = _last_build_id_path(state)
+    if not path.is_file():
+        return ""
+    return path.read_text(encoding="utf-8").strip()
+
+
+def _write_last_build_id(state: Path, build_id: str) -> None:
+    _write_private_text(_last_build_id_path(state), build_id + "\n")
+
+
+def _gc_recorded_image_tags(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+) -> None:
+    state = Path(str(plan["state_dir"]))
+    tags: list[str] = []
+    previous = _read_last_build_id(state)
+    if previous:
+        tags.append(previous)
+    runs = state / "runs"
+    if runs.is_dir():
+        tags.extend(path.name for path in runs.iterdir() if path.is_dir())
+    registry = str(plan.get("image_registry", "dev.sharewise.local"))
+    for tag in tags:
+        extra = (
+            f"{registry}/backend:{tag}-fixture",
+            f"{registry}/frontend-e2e:{tag}",
+            f"{registry}/bench-client:{tag}",
+        )
+        remove_image_tags(tools, run, unique_image_refs(plan, tag, extra=extra))
+    last = _last_build_id_path(state)
+    if last.exists():
+        last.unlink()
 
 
 def _ensure_registry(
