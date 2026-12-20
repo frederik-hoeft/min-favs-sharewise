@@ -91,6 +91,20 @@ class ImageListTests(unittest.TestCase):
             path = write_images(Path(temp), VALID_IMAGES)
             images = launch.parse_images(path)
         self.assertEqual(
+            [image.name for image in launch.parse_images(ROOT / "deploy/k3d/images.txt")[:2]],
+            ["probe-server", "probe-client"],
+        )
+        listed = launch.parse_images(ROOT / "deploy/k3d/images.txt")
+        self.assertEqual(
+            [image.name for image in listed],
+            ["probe-server", "probe-client", "postgres", "iam-key-init", "backend", "frontend"],
+        )
+        backend = [image for image in listed if image.name == "backend"][0]
+        self.assertEqual(backend.target, "production")
+        self.assertEqual(backend.context, "src/backend/sharewise")
+        postgres = [image for image in listed if image.name == "postgres"][0]
+        self.assertEqual(postgres.context, ".")
+        self.assertEqual(
             [image.name for image in images],
             ["probe-server", "probe-client"],
         )
@@ -202,7 +216,10 @@ class PlanTests(unittest.TestCase):
             },
         )
         names = [image["name"] for image in document["images"]]
-        self.assertEqual(names, ["probe-server", "probe-client"])
+        self.assertEqual(
+            names,
+            ["probe-server", "probe-client", "postgres", "iam-key-init", "backend", "frontend"],
+        )
         self.assertEqual(
             document["images"][0]["reference"],
             "dev.sharewise.local/probe-server:dev",

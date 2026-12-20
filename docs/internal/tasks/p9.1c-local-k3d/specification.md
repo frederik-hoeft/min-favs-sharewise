@@ -14,7 +14,7 @@ The proposed local topology is a single k3d node driven from the devcontainer th
 flowchart TB
   dev["Devcontainer: k3d.sh, docker build, kubectl, curl"]
   dockerd["Host dockerd"]
-  proxy["k3d-registry-dockerd, Docker socket, no host port"]
+  proxy["k3d-registry-dockerd, Docker socket, 127.0.0.1:15000"]
   lb["k3d load balancer 127.0.0.1:18180 and :28443"]
   subgraph node ["k3d, one K3s node"]
     api["K3s API published at 127.0.0.1:16443"]
@@ -116,6 +116,7 @@ The following identifiers and host bindings define the initial local profile. Ku
 | Disposable HTTP and HTTPS bindings | `127.0.0.1:18181`, `127.0.0.1:28445` |
 | Application host; developer IAM issuer | `host.docker.internal`; `https://host.docker.internal:28443` |
 | Local image build list | `deploy/k3d/images.txt` |
+| Registry proxy binding | `127.0.0.1:15000` |
 
 The application bindings are loopback-only on the Docker host. The API and application ports must not conflict with the devcontainer or Compose ports (`3000`, `8080`, `15432`, `18080`, `8443`, `18443`, `18444`, `28080`, `28081`). Compose cleanup leaves `deploy/.k3d/` intact. The cluster and its credentials belong to the local developer's trusted environment; no cluster deployment runs in GitLab CI.
 
@@ -123,7 +124,7 @@ The application bindings are loopback-only on the Docker host. The API and appli
 
 The launcher builds a declared set of application images from the selected checkout and makes them available to the cluster. `up` succeeds only if the intended build is running; a failed build or a stale image must not be reported as a successful deployment. The exact rollout and image identity mechanism is left to implementation. The probes provide separate observable build and persistent-data identities for testing this contract.
 
-The preferred implementation is [k3d-registry-dockerd](https://github.com/ligfx/k3d-registry-dockerd), pinned by digest, with the host Docker socket mounted only in the proxy and no host port published for it. Application images use `dev.sharewise.local/<name>:dev` for the developer stack, with separate tags for disposable deployments. Configure the mirror for `dev.sharewise.local` only. Packaged K3s images and build dependencies retain their normal registry access. The proxy may attempt an upstream pull for a missing image; preventing arbitrary external image pulls is outside the local MVP. The launcher therefore requires successful local builds before deploying their references and verifies the expected image identity. A failed build must never fall back to a previously tagged image.
+The preferred implementation is [k3d-registry-dockerd](https://github.com/ligfx/k3d-registry-dockerd), pinned by digest, with the host Docker socket mounted only in the proxy. k3d's registry-use parser requires exactly one published container port, so that proxy is bound on loopback as `127.0.0.1:15000` and is not published on all interfaces. Application images use `dev.sharewise.local/<name>:dev` for the developer stack, with separate tags for disposable deployments. Configure the mirror for `dev.sharewise.local` only. Packaged K3s images and build dependencies retain their normal registry access. The proxy may attempt an upstream pull for a missing image; preventing arbitrary external image pulls is outside the local MVP. The launcher therefore requires successful local builds before deploying their references and verifies the expected image identity. A failed build must never fall back to a previously tagged image.
 
 The expected workflow requires neither pushing application images to an external registry nor manually importing them. Phase C verifies image delivery on Docker Desktop, including rebuilds. If the proposed proxy cannot reliably deliver the intended builds, revisit that choice before deploying the modulith. A later P9 task extends the image list and workload manifests without introducing another cluster launcher. The production image contract remains a digest-pinned release from GitLab.
 

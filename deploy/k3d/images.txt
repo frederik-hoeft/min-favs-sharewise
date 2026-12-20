@@ -1,5 +1,9 @@
-# Local k3d image builds. One entry per line: name dockerfile context
+# Local k3d image builds. One entry per line: name dockerfile context [target]
 # Paths are relative to the repository root. The launcher tags
 # dev.sharewise.local/<name>:dev for the developer stack.
 probe-server  deploy/k3d/probes/server/Dockerfile  deploy/k3d/probes/server
 probe-client  deploy/k3d/probes/client/Dockerfile  deploy/k3d/probes/client
+postgres  deploy/postgres/Dockerfile  .
+iam-key-init  deploy/iam-key-init/Dockerfile  deploy/iam-key-init
+backend  src/backend/sharewise/Dockerfile  src/backend/sharewise  production
+frontend  src/frontend/Dockerfile  src/frontend  static

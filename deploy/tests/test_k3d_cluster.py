@@ -62,6 +62,32 @@ sys.exit(0)
 '''
 
 
+class OverlayContractTests(unittest.TestCase):
+    def test_shared_overlays_keep_topology_and_explicit_environment_differences(self) -> None:
+        base = (ROOT / "deploy/cluster/base/kustomization.yaml").read_text(encoding="utf-8")
+        local = (ROOT / "deploy/cluster/overlays/local/kustomization.yaml").read_text(encoding="utf-8")
+        production = (ROOT / "deploy/cluster/overlays/production/kustomization.yaml").read_text(encoding="utf-8")
+        local_ingress = (ROOT / "deploy/cluster/overlays/local/ingress.yaml").read_text(encoding="utf-8")
+        production_ingress = (ROOT / "deploy/cluster/overlays/production/ingress.yaml").read_text(encoding="utf-8")
+        certificate = (ROOT / "deploy/cluster/overlays/production/certificate.yaml").read_text(encoding="utf-8")
+        for required in ("postgres.yaml", "backend.yaml", "frontend.yaml", "iam-key-init.yaml", "groups-key-init.yaml"):
+            self.assertIn(required, base)
+        self.assertIn("../../base", local)
+        self.assertIn("../../base", production)
+        self.assertIn("host.docker.internal", local_ingress)
+        self.assertIn("PathPrefix(`/api`)", local_ingress)
+        self.assertIn("secretName: sharewise-tls", local_ingress)
+        self.assertIn("prod.invalid", production_ingress)
+        self.assertIn("PathPrefix(`/api`)", production_ingress)
+        self.assertIn("secretName: sharewise-tls", production_ingress)
+        self.assertIn("prod.invalid", certificate)
+        self.assertIn("secretName: sharewise-tls", certificate)
+        self.assertIn("kind: Certificate", certificate)
+        self.assertIn("registry.example.invalid/sharewise-backend", production)
+        self.assertNotIn("prod.invalid", local_ingress)
+        self.assertNotIn("host.docker.internal", production_ingress)
+
+
 class ProbeManifestTests(unittest.TestCase):
     def test_probe_workloads_do_not_mount_the_docker_socket(self) -> None:
         manifest = (ROOT / "deploy/k3d/probes/manifests.yaml").read_text(encoding="utf-8")

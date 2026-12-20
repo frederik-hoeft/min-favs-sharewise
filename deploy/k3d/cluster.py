@@ -122,6 +122,13 @@ def k3d_config_text(plan: Mapping[str, object]) -> str:
         f"  hostIP: {host_ip}\n"
         f"  hostPort: \"{host_port}\"\n"
         f"image: {plan['k3s_image']}\n"
+        "ports:\n"
+        f"  - port: {bindings['developer_http']}:80\n"
+        "    nodeFilters:\n"
+        "      - loadbalancer\n"
+        f"  - port: {bindings['developer_https']}:443\n"
+        "    nodeFilters:\n"
+        "      - loadbalancer\n"
         "registries:\n"
         "  use:\n"
         f"    - {registry}:5000\n"
@@ -176,12 +183,19 @@ def run_plan(
     elif command == "status":
         sys.stdout.write(_kubectl(plan, tools, run, ["get", "nodes", "-o", "wide"]))
         sys.stdout.write(_kubectl(plan, tools, run, ["get", "pods", "-n", str(plan["probe_namespace"]), "-o", "wide"]))
+        sys.stdout.write(_kubectl(plan, tools, run, ["get", "pods", "-n", str(plan["developer_namespace"]), "-o", "wide"]))
     elif command == "logs":
         sys.stdout.write(_kubectl(
             plan,
             tools,
             run,
             ["logs", "-n", str(plan["probe_namespace"]), "-l", "app.kubernetes.io/part-of=sharewise-probes", "--all-containers=true"],
+        ))
+        sys.stdout.write(_kubectl(
+            plan,
+            tools,
+            run,
+            ["logs", "-n", str(plan["developer_namespace"]), "-l", "app.kubernetes.io/part-of=sharewise", "--all-containers=true", "--tail=50"],
         ))
     else:
         raise ClusterError(f"Unsupported command: {command}")
@@ -214,6 +228,9 @@ def _up(plan: Mapping[str, object], tools: Mapping[str, str], run: Execute, sock
         ["wait", "--for=condition=Ready", "pod", "-n", namespace, "--all", "--timeout=120s"],
     )
     _require_running_build(plan, tools, run, build_id)
+    _ensure_ingress_ports(plan, tools, run)
+    _ensure_local_secrets(plan, tools, run)
+    _apply_modulith(plan, tools, run, build_id)
 
 
 def _ensure_registry(
@@ -279,7 +296,7 @@ def _build_images(plan: Mapping[str, object], tools: Mapping[str, str], run: Exe
             raise ClusterError("Launch plan image entry is invalid")
         reference = str(image["reference"])
         staged = f"{reference}-staged"
-        result = run([
+        build_cmd = [
             tools["docker"],
             "build",
             "--pull=false",
@@ -287,10 +304,12 @@ def _build_images(plan: Mapping[str, object], tools: Mapping[str, str], run: Exe
             str(image["dockerfile_path"]),
             "-t",
             staged,
-            "--build-arg",
-            f"BUILD_ID={build_id}",
-            str(image["context_path"]),
-        ])
+        ]
+        target = image.get("target")
+        if target:
+            build_cmd.extend(["--target", str(target)])
+        build_cmd.extend(["--build-arg", f"BUILD_ID={build_id}", str(image["context_path"])])
+        result = run(build_cmd)
         if result.returncode != 0:
             detail = (result.stderr or result.stdout).strip() or "docker build failed"
             raise ClusterError(
@@ -351,6 +370,211 @@ def _apply_probes(
     rendered_path = Path(str(plan["state_dir"])) / "probes.yaml"
     rendered_path.write_text(rendered, encoding="utf-8")
     _kubectl(plan, tools, run, ["apply", "-f", str(rendered_path)])
+
+
+def _ensure_ingress_ports(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+) -> None:
+    bindings = plan["host_bindings"]
+    if not isinstance(bindings, Mapping):
+        raise ClusterError("Launch plan is missing host bindings")
+    lb = f"k3d-{plan['cluster']}-serverlb"
+    published = run([tools["docker"], "port", lb])
+    ports_text = published.stdout + published.stderr
+    http = str(bindings["developer_http"]).rsplit(":", 1)[-1]
+    https = str(bindings["developer_https"]).rsplit(":", 1)[-1]
+    if http not in ports_text:
+        _require_ok(
+            run([
+                tools["k3d"],
+                "node",
+                "edit",
+                lb,
+                "--port-add",
+                f"{bindings['developer_http']}:80",
+            ]),
+            "k3d node edit http",
+        )
+    if https not in ports_text:
+        _require_ok(
+            run([
+                tools["k3d"],
+                "node",
+                "edit",
+                lb,
+                "--port-add",
+                f"{bindings['developer_https']}:443",
+            ]),
+            "k3d node edit https",
+        )
+
+
+def _ensure_local_secrets(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+) -> None:
+    ns = str(plan["developer_namespace"])
+    checkout = Path(str(plan["checkout"]))
+    state = Path(str(plan["state_dir"]))
+    namespace_file = checkout / "deploy" / "cluster" / "base" / "namespace.yaml"
+    _kubectl(plan, tools, run, ["apply", "-f", str(namespace_file)])
+    assets = state / "assets"
+    generate = checkout / "deploy" / "scripts" / "generate-assets.sh"
+    _require_ok(
+        run(["bash", str(generate), str(assets), str(plan["application_host"])]),
+        "generate-assets",
+    )
+    db_get = run([
+        tools["kubectl"],
+        "--kubeconfig",
+        str(plan["kubeconfig"]),
+        "get",
+        "secret",
+        "sharewise-db",
+        "-n",
+        ns,
+    ])
+    pvc_get = run([
+        tools["kubectl"],
+        "--kubeconfig",
+        str(plan["kubeconfig"]),
+        "get",
+        "pvc",
+        "postgres-data",
+        "-n",
+        ns,
+    ])
+    if db_get.returncode != 0:
+        if pvc_get.returncode == 0:
+            raise ClusterError(
+                "PostgreSQL data exists without sharewise-db credentials; refusing to generate replacements"
+            )
+        _require_ok(
+            run([
+                tools["kubectl"],
+                "--kubeconfig",
+                str(plan["kubeconfig"]),
+                "create",
+                "secret",
+                "generic",
+                "sharewise-db",
+                "-n",
+                ns,
+                "--from-file",
+                str(assets / "secrets" / "postgres_admin_password"),
+                "--from-file",
+                str(assets / "secrets" / "sharewise.database.app-password"),
+                "--from-file",
+                str(assets / "secrets" / "sharewise.database.migrator-password"),
+            ]),
+            "create sharewise-db secret",
+        )
+    tls_get = run([
+        tools["kubectl"],
+        "--kubeconfig",
+        str(plan["kubeconfig"]),
+        "get",
+        "secret",
+        "sharewise-tls",
+        "-n",
+        ns,
+    ])
+    if tls_get.returncode != 0:
+        _require_ok(
+            run([
+                tools["kubectl"],
+                "--kubeconfig",
+                str(plan["kubeconfig"]),
+                "create",
+                "secret",
+                "tls",
+                "sharewise-tls",
+                "-n",
+                ns,
+                "--cert",
+                str(assets / "tls" / "fullchain.pem"),
+                "--key",
+                str(assets / "tls" / "privkey.pem"),
+            ]),
+            "create sharewise-tls secret",
+        )
+
+
+def _apply_modulith(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+    build_id: str,
+) -> None:
+    ns = str(plan["developer_namespace"])
+    checkout = Path(str(plan["checkout"]))
+    dest = Path(str(plan["state_dir"])) / "cluster"
+    if dest.exists():
+        shutil.rmtree(dest)
+    shutil.copytree(checkout / "deploy" / "cluster", dest)
+    kustomization = dest / "overlays" / "local" / "kustomization.yaml"
+    text = kustomization.read_text(encoding="utf-8")
+    text = text.replace("newTag: dev", f"newTag: {build_id}")
+    ready = run([
+        tools["kubectl"],
+        "--kubeconfig",
+        str(plan["kubeconfig"]),
+        "get",
+        "configmap",
+        "sharewise-ready",
+        "-n",
+        ns,
+    ])
+    if ready.returncode == 0:
+        text = text.replace("key-mode=generate-if-absent", "key-mode=require-existing")
+    kustomization.write_text(text, encoding="utf-8")
+    for job in ("iam-key-init", "groups-key-init"):
+        run([
+            tools["kubectl"],
+            "--kubeconfig",
+            str(plan["kubeconfig"]),
+            "delete",
+            "job",
+            job,
+            "-n",
+            ns,
+            "--ignore-not-found=true",
+            "--wait=true",
+        ])
+    _kubectl(plan, tools, run, ["apply", "-k", str(dest / "overlays" / "local")])
+    for job in ("iam-key-init", "groups-key-init"):
+        _kubectl(
+            plan,
+            tools,
+            run,
+            ["wait", "--for=condition=complete", f"job/{job}", "-n", ns, "--timeout=180s"],
+        )
+    for name in ("postgres", "backend", "frontend"):
+        _kubectl(
+            plan,
+            tools,
+            run,
+            ["rollout", "status", f"deployment/{name}", "-n", ns, "--timeout=300s"],
+        )
+    created = run([
+        tools["kubectl"],
+        "--kubeconfig",
+        str(plan["kubeconfig"]),
+        "create",
+        "configmap",
+        "sharewise-ready",
+        "-n",
+        ns,
+        "--from-literal=initialized=true",
+    ])
+    combined = (created.stdout + created.stderr).lower()
+    if created.returncode != 0 and "already exists" not in combined:
+        raise ClusterError(
+            f"create sharewise-ready failed: {(created.stderr or created.stdout).strip()}"
+        )
 
 
 def _kubectl(

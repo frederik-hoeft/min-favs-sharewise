@@ -143,6 +143,10 @@ Start from [deploy/compose.yaml](../../../../deploy/compose.yaml), the image Doc
 
 Suggested commit: `P9.1c-D: Deploy the modulith on the local cluster`
 
+**Agent-verified D (2026-12-20):** Shared Kustomize tree `deploy/cluster/` with local and render-only production overlays. `k3d.sh up` builds postgres/backend/frontend/iam-key-init, generates loopback TLS and DB secrets once, applies the local overlay, and waits for Ready. Live: HTTPS `https://host.docker.internal:28443/` returns 200 HTML `no-store`; `/api/system/v1/health` returns 200 JSON; HTTP `:18180` 308-redirects to `https://host.docker.internal:28443/`; unknown Host is 404 at Traefik. Repeat `up` preserved data and keys (`Recreate` strategy for RWO PVCs). Compose `sharewise-local` stayed healthy. T15 `kubectl kustomize` both overlays: same workload kinds; local `host.docker.internal`; production `prod.invalid` plus Certificate `secretName: sharewise-tls`. Daemon-free `test_k3d_*.py` 24 tests passed.
+
+Self-review: Bug — overlay ConfigMaps were created in `default` until overlays set `namespace: sharewise`. Bug — RollingUpdate could not share RWO key PVCs; backend/postgres use Recreate. Spec D3 loopback registry port documented.
+
 ## Phase E - Disposable smoke and benchmark on both origins
 
 **Covers:** D6, T13, T16.

@@ -63,6 +63,7 @@ class ImageBuild:
     name: str
     dockerfile: str
     context: str
+    target: str | None = None
 
     def reference(self, tag: str) -> str:
         return f"{IMAGE_REGISTRY}/{self.name}:{tag}"
@@ -133,19 +134,23 @@ def parse_images(path: Path) -> list[ImageBuild]:
         if not stripped or stripped.startswith("#"):
             continue
         parts = stripped.split()
-        if len(parts) != 3:
+        if len(parts) not in (3, 4):
             raise LaunchError(
-                "Each image list entry must be: name dockerfile context"
+                "Each image list entry must be: name dockerfile context [target]"
             )
-        name, dockerfile, context = parts
+        name, dockerfile, context = parts[0], parts[1], parts[2]
+        target = parts[3] if len(parts) == 4 else None
         if not IMAGE_NAME_PATTERN.fullmatch(name):
             raise LaunchError(f"Invalid image name: {name}")
         if name in seen:
             raise LaunchError(f"Duplicate image name: {name}")
         _require_relative_path(dockerfile, "dockerfile")
-        _require_relative_path(context, "context")
+        if context != ".":
+            _require_relative_path(context, "context")
+        if target is not None and not IMAGE_NAME_PATTERN.fullmatch(target):
+            raise LaunchError(f"Invalid image target: {target}")
         seen.add(name)
-        images.append(ImageBuild(name=name, dockerfile=dockerfile, context=context))
+        images.append(ImageBuild(name=name, dockerfile=dockerfile, context=context, target=target))
     if not images:
         raise LaunchError("Image list did not declare any images")
     return images
