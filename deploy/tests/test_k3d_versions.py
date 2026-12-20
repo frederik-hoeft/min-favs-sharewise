@@ -67,3 +67,13 @@ class K3dVersionFileTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("root", result.stderr.lower())
         self.assertNotIn("curl:", result.stderr.lower())
+
+    def test_installer_usage_documents_kubectl_only(self) -> None:
+        result = subprocess.run(
+            [str(INSTALLER)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--kubectl-only", result.stderr)

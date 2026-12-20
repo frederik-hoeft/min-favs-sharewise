@@ -9,6 +9,7 @@ from pathlib import Path
 import shutil
 import socket
 import stat
+import subprocess
 import sys
 import tempfile
 from unittest.mock import patch
@@ -94,6 +95,24 @@ class OverlayContractTests(unittest.TestCase):
         self.assertNotIn("prod.invalid", local_ingress)
         self.assertNotIn("host.docker.internal", production_ingress)
         self.assertNotIn("host.docker.internal", local_ingress)
+        kubectl = shutil.which("kubectl")
+        if kubectl is None:
+            return
+        local_render = subprocess.run(
+            [kubectl, "kustomize", str(ROOT / "deploy/cluster/overlays/local")],
+            check=True, capture_output=True, text=True,
+        ).stdout
+        production_render = subprocess.run(
+            [kubectl, "kustomize", str(ROOT / "deploy/cluster/overlays/production")],
+            check=True, capture_output=True, text=True,
+        ).stdout
+        self.assertIn("kind: Deployment", local_render)
+        self.assertIn("namespace: sharewise", local_render)
+        self.assertIn("Host(`localhost`)", local_render)
+        self.assertNotIn("kind: Certificate", local_render)
+        self.assertIn("kind: Certificate", production_render)
+        self.assertIn("prod.invalid", production_render)
+        self.assertIn("secretName: sharewise-tls", production_render)
         origin = (ROOT / "deploy/k3d/origin/kustomization.yaml").read_text(encoding="utf-8")
         origin_ingress = (ROOT / "deploy/k3d/origin/ingress.yaml").read_text(encoding="utf-8")
         self.assertIn("namespace: sharewise-smoke", origin)

@@ -303,15 +303,18 @@ test-image-registry-contract:
 # before any image is built. No Docker daemon or PostgreSQL is needed: the
 # Compose/image smoke scripts are exercised with isolated Docker CLI fixtures.
 # Use the SAME Nginx release as the frontend runtime, not the host's nginx.
+# Pinned kubectl is for `kubectl kustomize` overlay renders only; this job
+# does not start a cluster.
 test-deployment-contract:
   image: nginx:1.31.11-trixie
   stage: pre-build
   interruptible: true
   dependencies: []
   before_script:
-    - apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 openssl git
+    - apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 openssl git curl ca-certificates
+    - bash deploy/k3d/install-clients.sh deploy/k3d/versions.env /usr/local --kubectl-only
     - |
-      for tool in python3 nginx openssl envsubst tar bash git; do
+      for tool in python3 nginx openssl envsubst tar bash git kubectl; do
         command -v "$tool" >/dev/null || { echo "Missing deployment test prerequisite: $tool" >&2; exit 1; }
       done
   script:

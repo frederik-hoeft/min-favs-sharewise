@@ -3,17 +3,27 @@
 set -euo pipefail
 
 usage() {
-    echo "Usage: $0 VERSIONS_FILE [PREFIX]" >&2
+    echo "Usage: $0 VERSIONS_FILE [PREFIX] [--kubectl-only]" >&2
     echo "Install k3d and kubectl into PREFIX/bin (default PREFIX=/usr/local)." >&2
+    echo "--kubectl-only installs the pinned kubectl for kustomize renders without k3d." >&2
     exit 2
 }
 
-if [[ $# -lt 1 || $# -gt 2 ]]; then
+if [[ $# -lt 1 || $# -gt 3 ]]; then
     usage
 fi
 
 VERSIONS_FILE=$1
-PREFIX=${2:-/usr/local}
+PREFIX=/usr/local
+kubectl_only=false
+shift
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --kubectl-only) kubectl_only=true ;;
+        *) PREFIX=$1 ;;
+    esac
+    shift
+done
 
 if [[ ! -f "$VERSIONS_FILE" ]]; then
     echo "Version file not found: $VERSIONS_FILE" >&2
@@ -88,28 +98,30 @@ KUBECTL_VERSION=${VERSIONS[KUBECTL_VERSION]}
 WORKDIR=$(mktemp -d)
 trap 'rm -rf "$WORKDIR"' EXIT
 
-k3d_url="https://github.com/k3d-io/k3d/releases/download/${K3D_VERSION}/k3d-linux-${ARCH}"
 kubectl_url="https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${ARCH}/kubectl"
-
-curl -fsSL "$k3d_url" -o "$WORKDIR/k3d"
 curl -fsSL "$kubectl_url" -o "$WORKDIR/kubectl"
-
-printf '%s  %s\n' "$K3D_SHA" "$WORKDIR/k3d" | sha256sum -c -
 printf '%s  %s\n' "$KUBECTL_SHA" "$WORKDIR/kubectl" | sha256sum -c -
-
 install -d "$PREFIX/bin"
-install -m 0755 "$WORKDIR/k3d" "$PREFIX/bin/k3d"
 install -m 0755 "$WORKDIR/kubectl" "$PREFIX/bin/kubectl"
-
-actual_k3d=$("$PREFIX/bin/k3d" version | awk '/^k3d version/{print $3; exit}')
-if [[ "$actual_k3d" != "$K3D_VERSION" ]]; then
-    echo "Installed k3d reports ${actual_k3d:-unknown}, expected ${K3D_VERSION}." >&2
-    exit 1
-fi
 actual_kubectl=$("$PREFIX/bin/kubectl" version --client=true --output=json \
     | python3 -c 'import json,sys; print(json.load(sys.stdin)["clientVersion"]["gitVersion"])')
 if [[ "$actual_kubectl" != "$KUBECTL_VERSION" ]]; then
     echo "Installed kubectl reports ${actual_kubectl:-unknown}, expected ${KUBECTL_VERSION}." >&2
+    exit 1
+fi
+
+if [[ "$kubectl_only" == true ]]; then
+    echo "Installed kubectl ${KUBECTL_VERSION} (${ARCH}) into ${PREFIX}/bin."
+    exit 0
+fi
+
+k3d_url="https://github.com/k3d-io/k3d/releases/download/${K3D_VERSION}/k3d-linux-${ARCH}"
+curl -fsSL "$k3d_url" -o "$WORKDIR/k3d"
+printf '%s  %s\n' "$K3D_SHA" "$WORKDIR/k3d" | sha256sum -c -
+install -m 0755 "$WORKDIR/k3d" "$PREFIX/bin/k3d"
+actual_k3d=$("$PREFIX/bin/k3d" version | awk '/^k3d version/{print $3; exit}')
+if [[ "$actual_k3d" != "$K3D_VERSION" ]]; then
+    echo "Installed k3d reports ${actual_k3d:-unknown}, expected ${K3D_VERSION}." >&2
     exit 1
 fi
 
