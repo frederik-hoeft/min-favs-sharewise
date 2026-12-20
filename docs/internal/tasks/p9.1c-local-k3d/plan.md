@@ -44,6 +44,31 @@ Install pinned client tools and record their versions. Use a disposable cluster 
 
 Suggested commit: `P9.1c-0: Prepare the devcontainer for k3d`
 
+**Agent-verified 0 (2026-12-20):** Pinned `k3d v5.9.0`, `kubectl v1.35.5` and `docker.io/rancher/k3s:v1.35.5-k3s1` in `deploy/k3d/versions.env`, with a checksummed installer used by the devcontainer image. Live probe on Docker Desktop 29.10.2 (revision `4a694e6b`, cluster `sharewise-p91c0`) used:
+
+```bash
+k3d cluster create sharewise-p91c0 --servers 1 --agents 0 \
+  --api-port 127.0.0.1:26443 --image docker.io/rancher/k3s:v1.35.5-k3s1 \
+  --kubeconfig-update-default=false --kubeconfig-switch-context=false \
+  --k3s-arg '--tls-san=host.docker.internal@server:0' --timeout 8m --wait
+k3d kubeconfig get sharewise-p91c0 > "$KUBECONFIG"
+kubectl --kubeconfig "$KUBECONFIG" config set-cluster k3d-sharewise-p91c0 \
+  --server=https://host.docker.internal:26443
+kubectl --kubeconfig "$KUBECONFIG" cluster-info
+kubectl --kubeconfig "$KUBECONFIG" get nodes -o wide
+kubectl --kubeconfig "$KUBECONFIG" get --raw=/readyz
+openssl s_client -connect host.docker.internal:26443 -servername host.docker.internal
+k3d cluster delete sharewise-p91c0
+```
+
+The API leaf included `DNS:host.docker.internal`; the node was Ready at `v1.35.5+k3s1`. Default kubeconfig stayed absent; `sharewise_devcontainer` Compose was unchanged. The live clients were installed with that same script via sudo in this container; a Dev Container rebuild still installs them from the image. Daemon-free `test_k3d_versions.py`, `check-script-modes.py` and `git diff --check` recorded with the phase.
+
+Self-review: Low — installer originally omitted `K3S_IMAGE` from required keys; it now validates the full pin file at image build. Low — `docs/development.md` mixed the client-pin sentence into the volume paragraph; those are separate paragraphs.
+
+Independent review: Bug — `test_installer_refuses_non_root` invoked the real installer and would download or fail as root in `test-deployment-contract`; the test now drops to `nobody` when EUID is 0 and asserts no `curl` invocation. Suggestion — record the exact create/kubectl/delete flags above. Nit — installer now checks `k3d version` and `kubectl version --client` against the pin file after install.
+
+Maintainer checkbox stays unchecked until this gate is accepted.
+
 ## Phase A - Launch decisions and validation
 
 **Covers:** D2, D3, T10 (launch validation).

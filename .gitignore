@@ -86,6 +86,9 @@ next-env.d.ts
 # Developer-local agent settings (test parallelism and similar).
 .agents/local.toml
 
+# Local k3d cluster state, including kubeconfig.
+deploy/.k3d/
+
 # Downloaded toolchain archives for the offline handoff generator.
 /.offline-handoff-cache/
 
