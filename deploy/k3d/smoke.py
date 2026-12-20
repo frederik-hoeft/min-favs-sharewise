@@ -22,11 +22,11 @@ from disposable import (  # noqa: E402
     developer_fingerprint,
     export_iam_public_key,
     occupied_namespaces,
+    origin_plan,
     refuse_if_occupied,
     run_e2e_job,
     teardown,
     tools_for,
-    up_plan,
 )
 from launch import (  # noqa: E402
     APPLICATION_HOST,
@@ -295,7 +295,7 @@ def main(argv: list[str] | None = None) -> int:
         print("test-k3d.sh does not publish a browser fixture; use --keep or Compose --browser.", file=sys.stderr)
         return 2
     checkout = Path(__file__).resolve().parents[2]
-    document = up_plan(checkout)
+    document = origin_plan(harness=checkout, sut=checkout)
     environ = os.environ
     keep = args.keep
     created = False

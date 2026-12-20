@@ -15,17 +15,16 @@ if str(_K3D) not in sys.path:
 
 import importlib.util
 
-from cluster import ClusterError, execute  # noqa: E402
+from cluster import ClusterError  # noqa: E402
 from disposable import (  # noqa: E402
     DISPOSABLE_NAMESPACE,
     compatible_sut,
     deploy,
     occupied_namespaces,
-    refuse_if_occupied,
+    origin_plan,
     run_bench_job,
     teardown,
     tools_for,
-    up_plan,
 )
 from launch import LaunchError  # noqa: E402
 
@@ -85,12 +84,15 @@ def main(argv: list[str] | None = None) -> int:
     except (LaunchError, ClusterError, bench_launch.LaunchError) as error:
         print(error, file=sys.stderr)
         return 2
-    document = up_plan(sut)
+    try:
+        document = origin_plan(harness=harness, sut=sut)
+    except (LaunchError, ClusterError) as error:
+        print(error, file=sys.stderr)
+        return 2
     environ = os.environ
     created = False
     try:
         tools = tools_for(document, environ)
-        refuse_if_occupied(document, tools, execute)
         tag = deploy(document, environ=environ)
         created = True
         revision, dirty = git_identity(sut)
@@ -125,6 +127,7 @@ def main(argv: list[str] | None = None) -> int:
             extra_env=extra_env,
             report_file=report_file,
             timeout_seconds=int(bench_plan["client_timeout_seconds"]),
+            client_dir=harness / "deploy" / "bench",
         )
         print(f"Wrote {report_file}")
         if args.keep:

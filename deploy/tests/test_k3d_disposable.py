@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import io
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -49,9 +50,65 @@ class OriginOverlayTests(unittest.TestCase):
         self.assertIn("port: 9443", policy)
         self.assertIn("port: 9444", policy)
         self.assertNotIn("port: 5432", policy)
+        e2e = (K3D / "origin" / "e2e-job.yaml").read_text(encoding="utf-8")
+        bench = (K3D / "origin" / "bench-job.yaml").read_text(encoding="utf-8")
+        for text in (e2e, bench):
+            self.assertIn("automountServiceAccountToken: false", text)
+            self.assertNotIn("docker.sock", text)
+            self.assertIn("readOnlyRootFilesystem: true", text)
+        self.assertIn("sharewise-e2e-ca", e2e)
+        self.assertIn("/out/result.json", bench)
+        self.assertIn("# extra-env", bench)
         traefik = (K3D / "traefik-disposable-ports.yaml").read_text(encoding="utf-8")
         self.assertIn("fixturewebsecure", traefik)
         self.assertIn("port: 9444", traefik)
+
+
+class SutPlanTests(unittest.TestCase):
+    def test_origin_plan_keeps_harness_kubeconfig_and_sut_images(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            harness = Path(temp) / "harness"
+            sut = Path(temp) / "sut"
+            shutil.copytree(ROOT / "deploy", harness / "deploy")
+            shutil.copytree(ROOT / "deploy", sut / "deploy")
+            (harness / "deploy" / ".k3d").mkdir(parents=True, exist_ok=True)
+            (harness / "deploy" / ".k3d" / "kubeconfig").write_text("harness-kube\n", encoding="utf-8")
+            document = disposable.origin_plan(harness=harness, sut=sut)
+        self.assertEqual(document["checkout"], str(sut.resolve()))
+        self.assertEqual(document["kubeconfig"], str(harness.resolve() / "deploy" / ".k3d" / "kubeconfig"))
+        self.assertEqual(document["state_dir"], str(harness.resolve() / "deploy" / ".k3d"))
+        self.assertTrue(any(image["name"] == "backend" for image in document["images"]))
+        self.assertTrue(
+            str(document["images"][0]["dockerfile_path"]).startswith(str(sut.resolve())),
+        )
+
+    def test_disposable_image_build_uses_sut_dockerfiles_and_does_not_tag_dev(self) -> None:
+        document = launch.plan("up", checkout=ROOT)
+        calls: list[list[str]] = []
+
+        def run(argv):
+            calls.append(list(argv))
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        tools = {"docker": "docker", "kubectl": "kubectl", "k3d": "k3d"}
+        disposable.build_disposable_images(document, tools, run, "smoke-abc")
+        joined = [" ".join(call) for call in calls]
+        self.assertTrue(any("docker build" in item and "src/backend/sharewise/Dockerfile" in item for item in joined))
+        self.assertTrue(any("docker tag" in item and "smoke-abc" in item for item in joined))
+        self.assertFalse(any(item.endswith(":dev") or ":dev " in item for item in joined if "docker tag" in item))
+
+    def test_create_namespace_already_exists_is_overlapping_refusal(self) -> None:
+        document = launch.plan("status", checkout=ROOT)
+
+        def run(argv):
+            return SimpleNamespace(returncode=1, stdout="", stderr="namespaces \"sharewise-smoke\" already exists")
+
+        with tempfile.TemporaryDirectory() as temp:
+            manifest = Path(temp) / "namespace.yaml"
+            manifest.write_text("kind: Namespace\n", encoding="utf-8")
+            with self.assertRaises(disposable.ClusterError) as raised:
+                disposable._create_namespace(document, {"kubectl": "kubectl"}, run, manifest)
+        self.assertIn("overlapping", str(raised.exception).lower())
 
 
 class OccupancyTests(unittest.TestCase):

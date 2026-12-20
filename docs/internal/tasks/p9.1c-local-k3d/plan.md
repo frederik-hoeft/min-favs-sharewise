@@ -171,7 +171,9 @@ Daemon-free: `python3 -m unittest discover -s deploy/tests -p 'test_k3d_*.py'` (
 
 Self-review: Bug — kustomize refuses files outside the overlay directory; apply copies `deploy/cluster/base` into the rendered origin. Bug — e2e `readOnlyRootFilesystem` blocked Vite temp dirs; emptyDir mounts for `.vite` and `.vite-temp`. Bug — `kubectl cp` cannot exec a Succeeded pod; the bench client sleeps after writing `/out/result.json` so the harness can copy it.
 
-Independent review: pending after the phase commit.
+Independent review (b7e6f4e1): Bug — `--sut` retagged the daemon's `:dev` images and recorded the SUT revision; disposable deploys now `docker build` from the SUT list and never tag `:dev`. Bug — kubeconfig was `$sut/deploy/.k3d`; `origin_plan` keeps the harness kubeconfig and state directory. Bug — bench client was built from the SUT; `run_bench_job` builds `harness/deploy/bench`. Suggestion — occupancy used get-then-apply; namespace create fails closed on AlreadyExists. Suggestion — fixture wait for backend delete is now polled. Suggestion — e2e/bench job isolation is grepped in daemon-free tests. Nit — missing `/out/exit-code` is no longer treated as success.
+
+Daemon-free after the follow-up: `python3 -m unittest discover -s deploy/tests -p 'test_k3d_*.py'` (36 tests).
 
 ## Phase F - Retire local Compose and reconcile docs
 

@@ -44,6 +44,7 @@ spec:
               value: traefik.kube-system.svc.cluster.local
             - name: SHAREWISE_BENCH_CONNECT_PORT
               value: "9443"
+            # extra-env
             - name: PYTHONDONTWRITEBYTECODE
               value: "1"
             - name: TMPDIR

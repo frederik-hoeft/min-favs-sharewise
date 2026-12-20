@@ -75,6 +75,60 @@ def occupied_namespaces(
     return found
 
 
+def _create_namespace(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+    manifest: Path,
+) -> None:
+    result = run([
+        tools["kubectl"],
+        "--kubeconfig",
+        str(plan["kubeconfig"]),
+        "create",
+        "-f",
+        str(manifest),
+    ])
+    if result.returncode == 0:
+        return
+    detail = (result.stderr or result.stdout).strip()
+    if "already exists" in detail.lower():
+        raise ClusterError(
+            "Refusing overlapping disposable deployment: namespace already occupies "
+            "the k3d smoke origin. Tear it down or wait for the owning run to finish."
+        )
+    raise ClusterError(f"create namespace failed: {detail}")
+
+
+def _wait_pods_gone(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+    namespace: str,
+    label: str,
+    timeout_seconds: int,
+) -> None:
+    deadline = time.monotonic() + timeout_seconds
+    while time.monotonic() < deadline:
+        listed = run([
+            tools["kubectl"],
+            "--kubeconfig",
+            str(plan["kubeconfig"]),
+            "get",
+            "pods",
+            "-n",
+            namespace,
+            "-l",
+            label,
+            "-o",
+            "name",
+        ])
+        if listed.returncode == 0 and not (listed.stdout or "").strip():
+            return
+        time.sleep(2)
+    raise ClusterError(f"Timed out waiting for {label} pods to leave {namespace}")
+
+
 def refuse_if_occupied(
     plan: Mapping[str, object],
     tools: Mapping[str, str],
@@ -106,7 +160,18 @@ def developer_fingerprint(
     return names + "\n" + image
 
 
-def tag_disposable_images(
+def origin_plan(*, harness: Path, sut: Path) -> dict[str, object]:
+    """Workload and images come from the SUT; kubeconfig stays on the running cluster."""
+    compatible_sut(sut)
+    document = launch_plan("up", checkout=sut)
+    harness_state = launch_plan("status", checkout=harness)
+    document["kubeconfig"] = harness_state["kubeconfig"]
+    document["state_dir"] = harness_state["state_dir"]
+    document["cluster"] = harness_state["cluster"]
+    return document
+
+
+def build_disposable_images(
     plan: Mapping[str, object],
     tools: Mapping[str, str],
     run: Execute,
@@ -121,15 +186,26 @@ def tag_disposable_images(
         name = str(image["name"])
         if name.startswith("probe-"):
             continue
-        source = str(image["reference"])
         unique = f"{IMAGE_REGISTRY}/{name}:{tag}"
-        inspect = run([tools["docker"], "inspect", source])
-        if inspect.returncode != 0:
-            raise ClusterError(
-                f"Refusing disposable deploy: developer image {source} is missing. "
-                "Run deploy/scripts/k3d.sh up first."
-            )
-        _require_ok(run([tools["docker"], "tag", source, unique]), f"docker tag {unique}")
+        staged = f"{unique}-staged"
+        build_cmd = [
+            tools["docker"],
+            "build",
+            "--pull=false",
+            "-f",
+            str(image["dockerfile_path"]),
+            "-t",
+            staged,
+        ]
+        target = image.get("target")
+        if target:
+            build_cmd.extend(["--target", str(target)])
+        build_cmd.append(str(image["context_path"]))
+        result = run(build_cmd)
+        if result.returncode != 0:
+            detail = (result.stderr or result.stdout).strip() or "docker build failed"
+            raise ClusterError(f"Refusing to deploy {name}: build failed ({detail})")
+        _require_ok(run([tools["docker"], "tag", staged, unique]), f"docker tag {unique}")
 
 
 def _render_overlay(checkout: Path, dest: Path, tag: str) -> Path:
@@ -212,21 +288,20 @@ def deploy(
     compatible_sut(Path(str(plan["checkout"])))
     require_docker_socket(environ)
     tools = require_tool_versions(plan, environ, run)
-    refuse_if_occupied(plan, tools, run)
     kubeconfig = Path(str(plan["kubeconfig"]))
     if not kubeconfig.is_file():
         raise ClusterError(
             f"Missing kubeconfig {kubeconfig}. Create the development cluster with k3d.sh up first."
         )
     applied_tag = tag or f"smoke-{uuid.uuid4().hex[:12]}"
-    tag_disposable_images(plan, tools, run, applied_tag)
+    build_disposable_images(plan, tools, run, applied_tag)
     overlay = _render_overlay(
         Path(str(plan["checkout"])),
         Path(str(plan["state_dir"])) / "disposable",
         applied_tag,
     )
-    _kubectl(plan, tools, run, ["apply", "-f", str(overlay / "namespace.yaml")])
-    _kubectl(plan, tools, run, ["apply", "-f", str(overlay / "client-namespace.yaml")])
+    _create_namespace(plan, tools, run, overlay / "namespace.yaml")
+    _create_namespace(plan, tools, run, overlay / "client-namespace.yaml")
     _kubectl(plan, tools, run, ["apply", "-f", str(overlay / "client-networkpolicy.yaml")])
     _ensure_disposable_secrets(plan, tools, run, DISPOSABLE_NAMESPACE)
     _kubectl(plan, tools, run, ["apply", "-k", str(overlay)])
@@ -371,19 +446,9 @@ def apply_fixture(
         run,
         ["scale", "deployment/backend", "-n", DISPOSABLE_NAMESPACE, "--replicas=0"],
     )
-    run([
-        tools["kubectl"],
-        "--kubeconfig",
-        str(plan["kubeconfig"]),
-        "wait",
-        "--for=delete",
-        "pod",
-        "-l",
-        "app.kubernetes.io/name=backend",
-        "-n",
-        DISPOSABLE_NAMESPACE,
-        "--timeout=120s",
-    ])
+    _wait_pods_gone(
+        plan, tools, run, DISPOSABLE_NAMESPACE, "app.kubernetes.io/name=backend", 120,
+    )
     backend_dockerfile = checkout / "src" / "backend" / "sharewise" / "Dockerfile"
     fixture_image = f"{IMAGE_REGISTRY}/backend:{tag}-fixture"
     build = run([
@@ -479,9 +544,9 @@ def run_bench_job(
     extra_env: Mapping[str, str],
     report_file: Path,
     timeout_seconds: int,
+    client_dir: Path,
     run: Execute = execute,
 ) -> None:
-    checkout = Path(str(plan["checkout"]))
     tools = require_tool_versions(plan, environ, run)
     image = f"{IMAGE_REGISTRY}/bench-client:{tag}"
     build = run([
@@ -489,10 +554,10 @@ def run_bench_job(
         "build",
         "--pull=false",
         "-f",
-        str(checkout / "deploy" / "bench" / "Dockerfile"),
+        str(client_dir / "Dockerfile"),
         "-t",
         image,
-        str(checkout / "deploy" / "bench"),
+        str(client_dir),
     ])
     if build.returncode != 0:
         detail = (build.stderr or build.stdout).strip() or "docker build failed"
@@ -501,12 +566,12 @@ def run_bench_job(
     job_text = (overlay / "bench-job.yaml").read_text(encoding="utf-8")
     job_text = job_text.replace("dev.sharewise.local/bench-client:dev", image)
     job_text = job_text.replace("activeDeadlineSeconds: 3600", f"activeDeadlineSeconds: {timeout_seconds}")
-    env_lines = []
+    env_lines = ["            # extra-env"]
     for key, value in extra_env.items():
         env_lines.append(f"            - name: {key}\n              value: {json_escape(value)}")
-    if env_lines:
-        marker = "            - name: SHAREWISE_BENCH_CONNECT_PORT\n              value: \"9443\"\n"
-        job_text = job_text.replace(marker, marker + "\n".join(env_lines) + "\n")
+    if "# extra-env" not in job_text:
+        raise ClusterError("Benchmark job template is missing the extra-env marker")
+    job_text = job_text.replace("            # extra-env", "\n".join(env_lines), 1)
     rendered = overlay / "bench-job.rendered.yaml"
     rendered.write_text(job_text, encoding="utf-8")
     kube = ["--kubeconfig", str(plan["kubeconfig"])]
@@ -537,9 +602,9 @@ def run_bench_job(
         tools["kubectl"], *kube, "exec", pod, "-n", DISPOSABLE_CLIENT_NAMESPACE,
         "--", "cat", "/out/exit-code",
     ])
-    if (exit_code.stdout or "").strip() not in {"0", ""}:
+    if (exit_code.stdout or "").strip() != "0":
         raise ClusterError(
-            f"Benchmark client exited {(exit_code.stdout or exit_code.stderr).strip() or 'nonzero'}"
+            f"Benchmark client exited {(exit_code.stdout or exit_code.stderr).strip() or 'without a status'}"
         )
 
 
