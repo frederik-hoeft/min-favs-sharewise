@@ -45,6 +45,8 @@ class OriginOverlayTests(unittest.TestCase):
         self.assertIn("smokeweb", ingress)
         self.assertIn("smokewebsecure", ingress)
         self.assertIn('port: "28445"', ingress)
+        self.assertIn("Host(`localhost`)", ingress)
+        self.assertIn("https://localhost:28445", origin)
         self.assertIn("fixturewebsecure", fixture)
         self.assertIn("backend-fixture", fixture)
         self.assertIn("port: 9443", policy)

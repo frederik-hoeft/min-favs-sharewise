@@ -521,6 +521,51 @@ def _ensure_traefik_disposable_ports(
     )
 
 
+def _tls_covers_host(cert: Path, host: str) -> bool:
+    if not cert.is_file():
+        return False
+    check = subprocess.run(
+        ["openssl", "x509", "-in", str(cert), "-noout", "-checkhost", host],
+        check=False, capture_output=True, text=True,
+    )
+    return check.returncode == 0
+
+
+def _prepare_application_tls(assets: Path, host: str, generate: Path, run: Execute) -> None:
+    cert = assets / "tls" / "fullchain.pem"
+    key = assets / "tls" / "privkey.pem"
+    if cert.is_file() and not _tls_covers_host(cert, host):
+        cert.unlink()
+        if key.is_file():
+            key.unlink()
+    _require_ok(run(["bash", str(generate), str(assets), host]), "generate-assets")
+    if not _tls_covers_host(assets / "tls" / "fullchain.pem", host):
+        raise ClusterError(f"TLS certificate does not cover {host}")
+
+
+def _apply_tls_secret(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+    namespace: str,
+    assets: Path,
+) -> None:
+    kube = ["--kubeconfig", str(plan["kubeconfig"])]
+    rendered = _require_ok(
+        run([
+            tools["kubectl"], *kube, "create", "secret", "tls", "sharewise-tls",
+            "-n", namespace,
+            "--cert", str(assets / "tls" / "fullchain.pem"),
+            "--key", str(assets / "tls" / "privkey.pem"),
+            "--dry-run=client", "-o", "yaml",
+        ]),
+        "render sharewise-tls",
+    )
+    path = Path(str(plan["state_dir"])) / f"{namespace}-sharewise-tls.yaml"
+    path.write_text(rendered, encoding="utf-8")
+    _kubectl(plan, tools, run, ["apply", "-f", str(path)])
+
+
 def _ensure_local_secrets(
     plan: Mapping[str, object],
     tools: Mapping[str, str],
@@ -533,10 +578,7 @@ def _ensure_local_secrets(
     _kubectl(plan, tools, run, ["apply", "-f", str(namespace_file)])
     assets = state / "assets"
     generate = checkout / "deploy" / "scripts" / "generate-assets.sh"
-    _require_ok(
-        run(["bash", str(generate), str(assets), str(plan["application_host"])]),
-        "generate-assets",
-    )
+    _prepare_application_tls(assets, str(plan["application_host"]), generate, run)
     kube = ["--kubeconfig", str(plan["kubeconfig"])]
     postgres_secret = run([
         tools["kubectl"], *kube, "get", "secret", "sharewise-db-postgres", "-n", ns,
@@ -572,35 +614,7 @@ def _ensure_local_secrets(
             ]),
             "create sharewise-db-backend secret",
         )
-    tls_get = run([
-        tools["kubectl"],
-        "--kubeconfig",
-        str(plan["kubeconfig"]),
-        "get",
-        "secret",
-        "sharewise-tls",
-        "-n",
-        ns,
-    ])
-    if tls_get.returncode != 0:
-        _require_ok(
-            run([
-                tools["kubectl"],
-                "--kubeconfig",
-                str(plan["kubeconfig"]),
-                "create",
-                "secret",
-                "tls",
-                "sharewise-tls",
-                "-n",
-                ns,
-                "--cert",
-                str(assets / "tls" / "fullchain.pem"),
-                "--key",
-                str(assets / "tls" / "privkey.pem"),
-            ]),
-            "create sharewise-tls secret",
-        )
+    _apply_tls_secret(plan, tools, run, ns, assets)
 
 
 def _apply_modulith(

@@ -148,8 +148,8 @@ class IamHttpSmokeTests(unittest.TestCase):
 
     def test_k3d_host_transport_requires_the_disposable_namespace(self):
         with (patch.dict(os.environ, {"SHAREWISE_SMOKE_TRANSPORT": "host", "SHAREWISE_K3D_SMOKE_NAMESPACE": "sharewise"}, clear=False),
-              patch.object(sys, "argv", ["api-http-smoke.py", "--host", "host.docker.internal", "--port", "28445",
-                                         "--issuer", "https://host.docker.internal:28445", "--audience", "sw-api-v1"]),
+              patch.object(sys, "argv", ["api-http-smoke.py", "--host", "localhost", "--port", "28445",
+                                         "--issuer", "https://localhost:28445", "--audience", "sw-api-v1"]),
               patch.object(smoke, "compose_exec") as compose):
             with self.assertRaisesRegex(RuntimeError, "disposable namespace"):
                 smoke.main()
@@ -161,7 +161,7 @@ class IamHttpSmokeTests(unittest.TestCase):
 
     def test_host_transport_edge_uses_the_public_ca(self):
         with patch.dict(os.environ, {"SHAREWISE_SMOKE_TRANSPORT": "host", "SHAREWISE_SMOKE_CA": "/tmp/ca.pem"}):
-            options = smoke.edge_options("host.docker.internal", "28445")
+            options = smoke.edge_options("localhost", "28445")
         self.assertIn("--cacert", options)
         self.assertIn("/tmp/ca.pem", options)
         self.assertNotIn("--insecure", options)

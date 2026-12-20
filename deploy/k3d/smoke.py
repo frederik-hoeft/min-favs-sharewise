@@ -34,6 +34,7 @@ from launch import (  # noqa: E402
     DISPOSABLE_HTTPS_PORT,
     DISPOSABLE_IAM_ISSUER,
     LaunchError,
+    connect_to,
 )
 
 
@@ -59,10 +60,12 @@ def curl_https(
     *,
     ca: Path,
     extra: list[str] | None = None,
+    port: int | None = None,
 ) -> subprocess.CompletedProcess[str]:
     argv = [
         "curl", "-q", "--silent", "--show-error", "--max-time", "20",
         "--cacert", str(ca),
+        "--connect-to", connect_to(port or DISPOSABLE_HTTPS_PORT),
         *(extra or []),
         url,
     ]
@@ -91,6 +94,7 @@ def origin_checks(ca: Path) -> None:
         [
             "curl", "-q", "--silent", "--output", "/dev/null",
             "--write-out", "%{http_code} %{redirect_url}", "--max-time", "10",
+            "--connect-to", connect_to(http),
             f"http://{host}:{http}/example",
         ],
         text=True, capture_output=True, check=False,
@@ -263,6 +267,7 @@ def run_api_smoke(plan: dict[str, object], ca: Path, public_pem: Path) -> None:
         "SHAREWISE_SMOKE_TRANSPORT": "host",
         "SHAREWISE_K3D_SMOKE_NAMESPACE": DISPOSABLE_NAMESPACE,
         "SHAREWISE_SMOKE_CA": str(ca),
+        "SHAREWISE_SMOKE_CONNECT": connect_to(DISPOSABLE_HTTPS_PORT),
         "SHAREWISE_SMOKE_IAM_PUBLIC_KEY": str(public_pem),
         "KUBECONFIG": str(plan["kubeconfig"]),
     }

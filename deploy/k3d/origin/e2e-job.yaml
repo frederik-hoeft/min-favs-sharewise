@@ -28,7 +28,7 @@ spec:
           imagePullPolicy: Always
           env:
             - name: SHAREWISE_E2E_ORIGIN
-              value: https://host.docker.internal:28445
+              value: https://localhost:28445
             - name: SHAREWISE_E2E_CONNECT_HOST
               value: traefik.kube-system.svc.cluster.local
             - name: SHAREWISE_E2E_CONNECT_PORT

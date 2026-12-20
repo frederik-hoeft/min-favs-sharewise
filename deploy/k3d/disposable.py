@@ -31,6 +31,7 @@ from cluster import (  # noqa: E402
     progress,
     require_docker_socket,
     require_tool_versions,
+    _prepare_application_tls,
 )
 from launch import (  # noqa: E402
     DISPOSABLE_CLIENT_NAMESPACE,
@@ -234,12 +235,8 @@ def _ensure_disposable_secrets(
     state = Path(str(plan["state_dir"]))
     developer_assets = state / "assets"
     generate = checkout / "deploy" / "scripts" / "generate-assets.sh"
-    if not (developer_assets / "tls" / "fullchain.pem").is_file():
-        developer_assets.mkdir(parents=True, exist_ok=True)
-        _require_ok(
-            run(["bash", str(generate), str(developer_assets), str(plan["application_host"])]),
-            "generate-assets developer tls",
-        )
+    developer_assets.mkdir(parents=True, exist_ok=True)
+    _prepare_application_tls(developer_assets, str(plan["application_host"]), generate, run)
     smoke_assets = state / "smoke-assets"
     if smoke_assets.exists():
         shutil.rmtree(smoke_assets)

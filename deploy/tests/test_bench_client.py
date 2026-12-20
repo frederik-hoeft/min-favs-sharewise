@@ -48,7 +48,7 @@ class CurlTransportTests(unittest.TestCase):
 
     def test_k3d_connect_to_uses_traefik_service(self):
         transport = client.CurlTransport(
-            "host.docker.internal", "28445", Path("/tmp"),
+            "localhost", "28445", Path("/tmp"),
             connect_host="traefik.kube-system.svc.cluster.local",
             connect_port="9443",
         )
@@ -59,7 +59,7 @@ class CurlTransportTests(unittest.TestCase):
             transport.request("GET", "/api/system/v1/health")
         argv = run.call_args.args[0]
         self.assertIn(
-            "host.docker.internal:28445:traefik.kube-system.svc.cluster.local:9443",
+            "localhost:28445:traefik.kube-system.svc.cluster.local:9443",
             argv,
         )
 

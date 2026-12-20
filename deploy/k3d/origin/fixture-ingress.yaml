@@ -10,7 +10,7 @@ spec:
   entryPoints:
     - fixturewebsecure
   routes:
-    - match: Host(`host.docker.internal`) && PathPrefix(`/api`)
+    - match: Host(`localhost`) && PathPrefix(`/api`)
       kind: Rule
       middlewares:
         - name: backend-forwarded
@@ -18,7 +18,7 @@ spec:
       services:
         - name: backend-fixture
           port: 8080
-    - match: Host(`host.docker.internal`)
+    - match: Host(`localhost`)
       kind: Rule
       services:
         - name: frontend

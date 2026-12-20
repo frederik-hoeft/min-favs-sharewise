@@ -22,7 +22,8 @@ AGENTS = 0
 API_BIND = "127.0.0.1"
 API_PORT = 16443
 TLS_SAN = "host.docker.internal"
-APPLICATION_HOST = "host.docker.internal"
+APPLICATION_HOST = "localhost"
+APPLICATION_CONNECT_HOST = "host.docker.internal"
 PROBE_NAMESPACE = "sharewise-probes"
 PROBE_SERVICE = "probe-server"
 DEVELOPER_NAMESPACE = "sharewise"
@@ -189,6 +190,11 @@ def resolve_command(command: str, *, confirm: bool) -> str:
     return command
 
 
+def connect_to(port: int) -> str:
+    """Reach a localhost origin from the Dev Container via the Docker host."""
+    return f"{APPLICATION_HOST}:{port}:{APPLICATION_CONNECT_HOST}:{port}"
+
+
 def host_bindings() -> dict[str, HostBinding]:
     return {
         "api": HostBinding(API_BIND, API_PORT),
@@ -247,6 +253,7 @@ def plan(
         "api_url": API_URL,
         "tls_san": TLS_SAN,
         "application_host": APPLICATION_HOST,
+        "application_connect_host": APPLICATION_CONNECT_HOST,
         "developer_iam_issuer": DEVELOPER_IAM_ISSUER,
         "probe_namespace": PROBE_NAMESPACE,
         "probe_service": PROBE_SERVICE,

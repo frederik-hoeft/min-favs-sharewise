@@ -33,7 +33,7 @@ spec:
             - python3 /bench/client.py; echo $? > /out/exit-code; sleep 1800
           env:
             - name: SHAREWISE_PUBLIC_HOST
-              value: host.docker.internal
+              value: localhost
             - name: SHAREWISE_HTTPS_PORT
               value: "28445"
             - name: SHAREWISE_BENCH_REPORT

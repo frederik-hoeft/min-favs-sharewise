@@ -13,10 +13,10 @@ resources:
 configMapGenerator:
   - name: sharewise-origin
     literals:
-      - SHAREWISE_IAM_AUTH_ISSUER=https://host.docker.internal:28445
+      - SHAREWISE_IAM_AUTH_ISSUER=https://localhost:28445
       - SHAREWISE_IAM_AUTH_KEYS_0_ID=iam-local-1
-      - SHAREWISE_GROUPS_ATTESTATION_ISSUER=https://host.docker.internal:28445/api/groups/v1/domain-principal
-      - SHAREWISE_GROUPS_ATTESTATION_TRUSTED_PRIMARY_ISSUER=https://host.docker.internal:28445
+      - SHAREWISE_GROUPS_ATTESTATION_ISSUER=https://localhost:28445/api/groups/v1/domain-principal
+      - SHAREWISE_GROUPS_ATTESTATION_TRUSTED_PRIMARY_ISSUER=https://localhost:28445
   - name: sharewise-init
     literals:
       - key-mode=generate-if-absent

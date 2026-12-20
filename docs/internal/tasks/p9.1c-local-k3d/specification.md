@@ -114,9 +114,11 @@ The following identifiers and host bindings define the initial local profile. Ku
 | Developer namespace | `sharewise` |
 | Developer HTTP and HTTPS bindings | `127.0.0.1:18180`, `127.0.0.1:28443` |
 | Disposable HTTP and HTTPS bindings | `127.0.0.1:18181`, `127.0.0.1:28445` |
-| Application host; developer IAM issuer | `host.docker.internal`; `https://host.docker.internal:28443` |
+| Application host; developer IAM issuer | `localhost`; `https://localhost:28443` |
 | Local image build list | `deploy/k3d/images.txt` |
 | Registry proxy binding | `127.0.0.1:15000` |
+
+The application hostname is `localhost`, matching Compose, so a browser on the Docker host opens `https://localhost:28443`. The Dev Container is on a different network namespace: it reaches those loopback-published ports at `host.docker.internal` while Host, SNI and the IAM issuer stay `localhost`. The cluster API remains `https://host.docker.internal:16443`. Cookies are hostname-scoped, not port-scoped; use a separate browser profile while Compose `https://localhost:8443` and k3d `https://localhost:28443` both run.
 
 The application bindings are loopback-only on the Docker host. The API and application ports must not conflict with the devcontainer or Compose ports (`3000`, `8080`, `15432`, `18080`, `8443`, `18443`, `18444`, `28080`, `28081`). Compose cleanup leaves `deploy/.k3d/` intact. The cluster and its credentials belong to the local developer's trusted environment; no cluster deployment runs in GitLab CI.
 

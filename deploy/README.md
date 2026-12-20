@@ -285,7 +285,17 @@ The local Kubernetes origin is a single-node k3d cluster started from the Dev Co
 
 `up` creates or starts `sharewise-local-k3d`, builds the working-tree images, and waits until the probes and modulith are Ready. `down` stops the cluster and keeps its volumes. `destroy --yes` deletes the cluster. The dedicated kubeconfig is `deploy/.k3d/kubeconfig`; the launcher does not change `~/.kube/config`.
 
-Open **https://host.docker.internal:28443/** from the Dev Container (or from a browser on the Docker host). HTTP on `127.0.0.1:18180` redirects to that HTTPS origin. The API is `https://host.docker.internal:28443/api/system/v1/health`. Trust the generated certificate in `deploy/.k3d/assets/tls/fullchain.pem`, or pass `--cacert` to curl.
+Open **https://localhost:28443/** in a browser on the **Docker daemon host**, the same pattern as Compose `https://localhost:8443/`. HTTP on `127.0.0.1:18180` redirects to that HTTPS origin. IAM cookies are scoped by hostname, not port: use a separate browser profile while the Compose stack on `localhost:8443` is also running.
+
+The Dev Container cannot use `localhost` for those published ports. From there, connect to the Docker host and keep Host/SNI as `localhost`:
+
+```sh
+curl -fsS --cacert .k3d/assets/tls/fullchain.pem \
+  --connect-to localhost:28443:host.docker.internal:28443 \
+  https://localhost:28443/api/system/v1/health
+```
+
+Trust the generated certificate in `deploy/.k3d/assets/tls/fullchain.pem`. Traefik rejects an unrecognized Host, including a raw `host.docker.internal` SNI/Host from the Dev Container.
 
 `status` prints nodes, workloads, Services, PVCs, IngressRoutes, recent namespace events, and the load-balancer host port bindings (`18180`→80, `28443`→443, disposable `18181`/`28445`, API `16443`). That is the closest equivalent of `docker compose ps`. `logs` prints a snapshot of probe and application container logs. To watch a running stack the way `docker compose up` (without `-d`) streams service output:
 
