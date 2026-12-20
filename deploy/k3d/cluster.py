@@ -204,8 +204,8 @@ def _up(plan: Mapping[str, object], tools: Mapping[str, str], run: Execute, sock
             "k3d cluster create",
         )
     _write_kubeconfig(plan, tools, run)
-    _build_images(plan, tools, run)
-    _apply_probes(plan, tools, run)
+    build_id = _build_images(plan, tools, run)
+    _apply_probes(plan, tools, run, build_id)
     namespace = str(plan["probe_namespace"])
     _kubectl(
         plan,
@@ -213,6 +213,7 @@ def _up(plan: Mapping[str, object], tools: Mapping[str, str], run: Execute, sock
         run,
         ["wait", "--for=condition=Ready", "pod", "-n", namespace, "--all", "--timeout=120s"],
     )
+    _require_running_build(plan, tools, run, build_id)
 
 
 def _ensure_registry(
@@ -268,12 +269,14 @@ def _write_kubeconfig(plan: Mapping[str, object], tools: Mapping[str, str], run:
     )
 
 
-def _build_images(plan: Mapping[str, object], tools: Mapping[str, str], run: Execute) -> None:
+def _build_images(plan: Mapping[str, object], tools: Mapping[str, str], run: Execute) -> str:
     images = plan["images"]
-    assert isinstance(images, list)
+    if not isinstance(images, list):
+        raise ClusterError("Launch plan is missing images")
+    build_id = os.environ.get("SHAREWISE_K3D_BUILD_ID") or uuid.uuid4().hex
     for image in images:
-        assert isinstance(image, Mapping)
-        build_id = os.environ.get("SHAREWISE_K3D_BUILD_ID") or uuid.uuid4().hex
+        if not isinstance(image, Mapping):
+            raise ClusterError("Launch plan image entry is invalid")
         reference = str(image["reference"])
         staged = f"{reference}-staged"
         result = run([
@@ -293,14 +296,61 @@ def _build_images(plan: Mapping[str, object], tools: Mapping[str, str], run: Exe
             raise ClusterError(
                 f"Refusing to deploy {image['name']}: build failed ({detail})"
             )
+        unique = f"{reference.rsplit(':', 1)[0]}:{build_id}"
         _require_ok(run([tools["docker"], "tag", staged, reference]), "docker tag")
+        _require_ok(run([tools["docker"], "tag", staged, unique]), "docker tag")
+    return build_id
 
 
-def _apply_probes(plan: Mapping[str, object], tools: Mapping[str, str], run: Execute) -> None:
+def _require_running_build(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+    build_id: str,
+) -> None:
+    observed = _kubectl(
+        plan,
+        tools,
+        run,
+        [
+            "exec",
+            "deploy/probe-server",
+            "-n",
+            str(plan["probe_namespace"]),
+            "--",
+            "python3",
+            "-c",
+            "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8080/build').read().decode())",
+        ],
+    ).strip()
+    if observed != build_id:
+        raise ClusterError(
+            f"Running probe-server build is {observed!r}, expected {build_id!r}"
+        )
+
+
+def _apply_probes(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+    build_id: str,
+) -> None:
     manifest = Path(str(plan["probes_manifest"]))
     if not manifest.is_file():
         raise ClusterError(f"Probe manifests not found: {manifest}")
-    _kubectl(plan, tools, run, ["apply", "-f", str(manifest)])
+    rendered = manifest.read_text(encoding="utf-8")
+    images = plan["images"]
+    if not isinstance(images, list):
+        raise ClusterError("Launch plan is missing images")
+    for image in images:
+        if not isinstance(image, Mapping):
+            raise ClusterError("Launch plan image entry is invalid")
+        reference = str(image["reference"])
+        unique = f"{reference.rsplit(':', 1)[0]}:{build_id}"
+        rendered = rendered.replace(reference, unique)
+    rendered_path = Path(str(plan["state_dir"])) / "probes.yaml"
+    rendered_path.write_text(rendered, encoding="utf-8")
+    _kubectl(plan, tools, run, ["apply", "-f", str(rendered_path)])
 
 
 def _kubectl(

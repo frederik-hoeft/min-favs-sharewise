@@ -127,9 +127,9 @@ Suggested commit: `P9.1c-C: Record probe cluster acceptance`
 - T10: `cleanup.sh local` without `--yes` refused and left `deploy/.k3d/kubeconfig`.
 - T11: `sharewise_devcontainer` stayed running throughout.
 
-D3 alternative: k3d's registry-use parser requires exactly one published port, so the proxy is `k3d registry create --port 127.0.0.1:15000` (loopback only). It is not published on `0.0.0.0`. The cluster remains up for Phase D.
+D3 alternative: k3d's registry-use parser requires exactly one published port, so the proxy is `k3d registry create --port 127.0.0.1:15000` (loopback only). It is not published on `0.0.0.0`. The cluster remains up for Phase D. Local Compose (`sharewise-local` frontend `127.0.0.1:8443` / `18080`) was started beside it; ports do not overlap and Compose volumes remain.
 
-Self-review: no remaining findings on the live probe contract. The loopback registry port is the accepted local substitute for “no host port” after k3d rejected a portless `docker run` registry (`0 or multiple ports defined, where one is expected`).
+Independent review (C): Bug — `up` applied a stable `:dev` tag without rolling a new ReplicaSet, so T02 used a manual `kubectl rollout restart`. The launcher now tags `:{build_id}`, applies that reference, waits, and checks `/build`. Re-run T02: `SHAREWISE_K3D_BUILD_ID=t02-unique ./deploy/scripts/k3d.sh up` yielded `/build=t02-unique` and the same PVC marker, with no extra kubectl. Bug — T11 had been checked against the Dev Container; local Compose was then started. Live ports: Compose `127.0.0.1:18080` and `8443`, k3d API `16443`, registry `15000`. Volumes `sharewise-local_postgres_data` and signing-key volumes remain.
 
 ## Phase D - Modulith beside Compose
 
