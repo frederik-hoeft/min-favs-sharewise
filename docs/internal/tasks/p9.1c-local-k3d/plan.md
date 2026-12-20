@@ -1,18 +1,18 @@
 # P9.1c - Implementation plan
 
-**Status:** Approved 2026-12-19. Rewritten 2026-12-20 so this plan states intent and settled invariants. The specification is the contract. Phase 0 still runs first. Follows the approved [specification](specification.md) and the [AI development workflow](../../../development/ai-development-workflow.md). This is the default human-gated workflow, not the autonomous extension. Do not start the next phase until the maintainer checks the current gate. One phase is one commit. Do not merge to `main` or open a pull request unless the maintainer asks.
+**Status:** Proposed revision for approval. **Contract:** [Specification](specification.md). **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md), with human gates between phases.
 
-The implementing agent works on `task/grok/p9.1c-local-k3d-cluster`. Live cluster runs happen in the devcontainer. Daemon-free unit tests are the agent's gate for Phases A and B. Live rows in the specification are real Docker runs. Never mark T01–T15 passed from a skipped command, a mocked cluster, or a run that did not happen.
+Implement on `task/grok/p9.1c-local-k3d-cluster`. Each phase produces a focused commit and evidence for the maintainer's review. Phase 0 establishes feasibility before launcher implementation; later phases build on the accepted evidence. Only Phase F retires local Compose. Merge requires separate maintainer authorization.
 
 ## How to execute a phase
 
-Before editing, read [AGENTS.md](../../../../AGENTS.md), the [engineering-quality skill](../../../../.agents/skills/engineering-quality/SKILL.md), and the specification sections named by the phase. Read the [documentation skill](../../../../.agents/skills/documentation/SKILL.md) before Phase F. Read every file the phase names. Do not invent a second launcher, a new Helm chart, a second ingress controller, a Flux install, an operator, or a Compose replacement for the university host.
+Before editing, read [AGENTS.md](../../../../AGENTS.md), the [engineering quality](../../../../.agents/skills/engineering-quality/SKILL.md) and [documentation](../../../../.agents/skills/documentation/SKILL.md) guidance, and the relevant specification and source files. Keep the specification as the authoritative contract. The local profile values in D2 are fixed for the proposed implementation; other implementation choices belong to their phases.
 
-Meet the intent in the specification. A settled value in the table below is fixed. Anything else is a means, not a requirement. Do not copy a Compose mechanism into the cluster when the property can be met another way, and do not enumerate proxy headers, status codes, or image-digest fields that the specification does not name.
+Refine the design and requirements together when implementation exposes an unsupported assumption. At the relevant gate, present the observed limitation, a minimal alternative and any effect on the contract or acceptance criteria. The maintainer approves material revisions before dependent work proceeds. Do not silently relax a requirement or treat a failed or skipped acceptance check as a pass. In particular, the host connectivity, local image delivery, ingress configuration and private test-client path are feasibility questions, not established capabilities.
 
-A phase is not complete until a separate review subagent has examined it. The implementing agent starts that subagent after its own checks and before the phase commit. The subagent implements nothing. It reads [engineering quality](../../../../.agents/skills/engineering-quality/SKILL.md), the [engineering review checklist](../../../../.agents/skills/engineering-quality/references/review-checklist.md), and [autonomous review](../../../../.agents/skills/autonomous-review/SKILL.md), then reviews the phase diff against the specification. It checks that the intent and the settled invariants are actually met, not that a particular mechanism was used. A different mechanism that meets the intent is not a finding. A mechanism that misses the intent, or a property that is only claimed and not tested, is a finding. The implementing agent fixes every substantive finding and runs the subagent again. Repeat until the subagent reports no remaining substantive finding. Record each finding and its disposition in the phase note. Skipping the subagent, or committing over an open finding, means the phase is not done.
+After the implementing agent's checks, a separate review subagent reviews each phase diff against the specification and the [engineering review checklist](../../../../.agents/skills/engineering-quality/references/review-checklist.md) using the [review workflow](../../../../.agents/skills/autonomous-review/SKILL.md). The reviewer implements nothing. Resolve substantive findings and repeat review; record findings, dispositions and verification evidence in the phase note. Review the implemented behavior and its evidence, not compliance with an unrequired mechanism. Stop at each phase gate for maintainer approval before starting the next phase.
 
-From the repository root, the usual daemon-free checks are:
+Use the existing deployment-contract test discovery under `deploy/tests`. During launcher work, the usual daemon-free checks from the repository root are:
 
 ```bash
 python3 -m unittest discover -s deploy/tests -p 'test_k3d_*.py' -v
@@ -20,142 +20,94 @@ python3 scripts/ci/check-script-modes.py
 git diff --check
 ```
 
-Load new Python modules from their file path with `importlib`, as [deploy/tests/test_bench_launch.py](../../../../deploy/tests/test_bench_launch.py) does. Add no dependency to a requirements file or the frontend. A new shell script needs a shebang and Git mode `100755` (`git update-index --chmod=+x`). When Python, Bash and Git are available, also run `python3 -m unittest discover -s deploy/tests -p 'test_*.py' -v`. If a prerequisite is missing, record which command did not run. Do not weaken a test to avoid it. Do not add a GitLab CI job that starts Kubernetes. The new unit module is picked up by the existing deployment-contract discovery of `deploy/tests`.
+Run relevant existing deployment-contract tests as the implementation changes, and the full deployment-contract suite before cutover. New executable scripts have a shebang and Git mode `100755`. Keep dependencies minimal and reuse existing deployment helpers and test conventions. GitLab CI does not start the cluster. Live acceptance uses Docker Desktop; record the actual revision, commands and results. Name any missing prerequisites and leave those live checks outstanding for the maintainer.
 
-`deploy/k3d/plan.py` owns every settled value the shell would otherwise reimplement. `deploy/scripts/k3d.sh` calls that module and then runs Docker, k3d, and kubectl. A settled value that exists only in the shell is a defect.
+## Scope and compatibility
 
-## Settled invariants
+The development launcher owns the cluster lifecycle and local image delivery. The workload tree owns application deployment. Reuse shared launch validation and deployment helpers where appropriate; keep launch decisions in one authoritative place rather than reproducing them in shell and Python. Preserve the existing application behavior and avoid a second ingress controller or a parallel deployment framework.
 
-Do not make these configurable and do not pick different values. Host ports, Service ports, and container ports are three different numbers. Do not reuse a port the packaged Traefik chart already listens on.
+The local k3d path must coexist with Compose until cutover. Retain the university deployment's [Compose definition](../../../../deploy/compose.yaml), host overrides, [host tooling](../../../../deploy/host/README.md), [deploy.sh](../../../../deploy/scripts/deploy.sh), [rehearsal](../../../../deploy/rehearsal/), [release descriptor](../../../../deploy/scripts/release-descriptor.py), application image builds and their tests. Before retiring a local helper, check its callers and keep any capability still required by the host. A local-only entry point can become an actionable refusal after the k3d replacement is accepted.
 
-| Decision | Value |
-| --- | --- |
-| Cluster name | `sharewise-local-k3d` |
-| Servers / agents | 1 / 0 |
-| API publish | `127.0.0.1:16443` on the Docker host |
-| kubeconfig server | `https://host.docker.internal:16443` |
-| kubeconfig path | `deploy/.k3d/kubeconfig` |
-| Client tools | `k3d` and `kubectl` on the devcontainer `PATH`, versions from `deploy/k3d/versions.env` |
-| Probe namespace | `sharewise-probes` |
-| Probe Service | `probe-server` |
-| Modulith namespace | `sharewise` |
-| Long-lived host publish | `127.0.0.1:18180` and `127.0.0.1:28443` |
-| Ephemeral host publish | `127.0.0.1:18181` and `127.0.0.1:28445`, for smoke and benchmark only |
-| Public host | `host.docker.internal` |
-| Long-lived issuer | `https://host.docker.internal:28443` |
-| Image reference | `dev.sharewise.local/<name>:dev` for the long-lived stack |
-| Image list | `deploy/k3d/images.txt` |
-| Registry mirror host | `dev.sharewise.local` only. Do not mirror `*` or `docker.io`. |
+## H0 - Specification and plan approval
 
-Reserved host ports, which the launcher must not publish: `3000`, `8080`, `15432`, `18080`, `8443`, `18443`, `18444`, `28080`, `28081`. Those belong to the dev servers, the devcontainer Postgres publish, the long-lived Compose stack, `test-compose.sh`, and `bench-compose.sh`.
+- [ ] Maintainer approves the revised specification, plan and scope of the deferred production gate. This authorizes Phase 0 only; later phases retain their own gates.
 
-The supported host is Docker Desktop. The devcontainer reaches a port bound on the daemon host's loopback at `host.docker.internal`. Do not bind these ports on `0.0.0.0`. A native Linux Docker host is out of scope. If `host.docker.internal` cannot connect on Docker Desktop, stop and record that fact. Do not switch the bind address.
+## Phase 0 - Devcontainer feasibility
 
-Do not disable K3s Traefik, the NetworkPolicy controller, metrics-server, local-path, CoreDNS, or ServiceLB. Do not push images, run `k3d image import`, publish the registry proxy on a host port, or mount the Docker socket into a workload pod. Do not bind-mount `deploy/.local` or any devcontainer path into a pod. A path inside the devcontainer is not a path on the Docker host. `down` keeps volumes. `destroy` without `--yes` does not call k3d. `up` never deletes a persistent volume. The script never invokes `docker compose`.
+**Covers:** D2.
 
-## What must survive the cutover
+**Intent:** Establish that a rebuilt devcontainer can drive a disposable k3d cluster using the existing host Docker socket, and securely reach its API through the proposed loopback binding and `host.docker.internal`.
 
-Phase F removes the local developer entry points for Compose. It does not remove the university host path. Do not delete or stop maintaining these, and do not stop `deploy.sh` from running the Compose file it already uses:
+Install pinned client tools and record their versions. Use a disposable cluster name, a separate loopback port and an isolated kubeconfig. Leave the existing Compose projects alone and delete the probe cluster afterward. Do not weaken the bind address or disable API certificate verification to make connectivity work.
 
-- [deploy/compose.yaml](../../../../deploy/compose.yaml) and the Compose overrides the host or `deploy.sh` still reference
-- [deploy/host/](../../../../deploy/host/README.md), [deploy/scripts/deploy.sh](../../../../deploy/scripts/deploy.sh), and [deploy/rehearsal/](../../../../deploy/rehearsal/)
-- [deploy/scripts/release-descriptor.py](../../../../deploy/scripts/release-descriptor.py) and the image Dockerfiles
-- Tests of the host bootstrap, `deploy.sh`, the release descriptor, and image contents
-
-Before deleting any other file, search the repository for its name. If `deploy.sh`, the host runbook, the rehearsal, or a host test still executes it, keep it. A local script that only the developer smoke or benchmark used may be replaced by a refusal in Phase F, not before.
-
-## H0 - Plan approval
-
-- [x] Maintainer approves this plan against the specification. Approved 2026-12-19. Rewritten 2026-12-20 to follow the specification's intent. Phase 0 runs before Phase A. Later phases stay stopped until their own gate is checked.
-
-## Phase 0 - Devcontainer can drive k3d
-
-**Covers:** D2. No acceptance row.
-
-**Intent:** A rebuilt devcontainer can create a disposable k3d cluster through the host Docker socket and reach its API at `host.docker.internal`.
-
-**Constraints:** Install pinned `k3d` and `kubectl` on the image `PATH` and record them in `deploy/k3d/versions.env`. Do not add a private dockerd, and do not make the devcontainer privileged. The disposable cluster is not `sharewise-local-k3d` and does not publish the settled modulith ports. It does not modify the default kubeconfig or any Compose project. Delete it before the phase ends. If the daemon refuses a privileged K3s container, stop.
-
-**Done when:** The smoke passed on Docker Desktop, or the maintainer ran it and the result is recorded here.
+**Gate:** Record successful cluster creation, verified API access and cleanup on Docker Desktop. If the environment cannot support this connection or the daemon rejects the K3s node, return to the maintainer with the observed limitation and proposed next step.
 
 Suggested commit: `P9.1c-0: Prepare the devcontainer for k3d`
 
-## Phase A - Decisions and daemon-free tests
+## Phase A - Launch decisions and validation
 
-**Covers:** D2, D3, P91C-T10.
+**Covers:** D2, D3, T10 (launch validation).
 
-**Intent:** The settled values live in `deploy/k3d/plan.py` and are rejected by tests when misused.
+**Intent:** Establish the local profile, image build list and launch validation as a small, testable interface independently of the daemon. Reuse the repository's existing approach to rejecting invalid deployment decisions before mutation.
 
-**Constraints:** Do not create the cluster, the manifests, the probe images, or `k3d.sh`. P91C-T09 is Phase B, because it has to execute the script. Tests do not open a socket or import Docker.
-
-**Done when:** `test_k3d_plan.py` passes and `git diff --check` is clean. Stop for review.
+**Gate:** Daemon-free checks demonstrate the profile validation, image-list parsing, foreign-cluster refusal, destructive-command guard and reserved-port handling. No live cluster result is required in this phase.
 
 Suggested commit: `P9.1c-A: Add k3d launch decisions`
 
 ## Phase B - Probe cluster launcher
 
-**Covers:** D2, D3, D4, P91C-T09, the probe half of P91C-T07.
+**Covers:** D2-D4, T07 (daemon-free cases), T09.
 
-**Intent:** `k3d.sh` builds the two probe images, starts the cluster, and shows that one pod can read the other's volume marker through cluster DNS.
+**Intent:** Implement cluster lifecycle, local image delivery and two probe workloads. Keep the kubeconfig and cluster assets separate from Compose. Build the image delivery path using the preferred mechanism in D3, pinning the actual proxy digest if that mechanism is selected. Keep persistent data and build identity independent.
 
-**Constraints:** Read [deploy/scripts/bench-compose.sh](../../../../deploy/scripts/bench-compose.sh) for how a shell script refuses a bad decision before the first Docker invocation. Match that order. T09 runs the script with fake `docker`, `k3d`, and `kubectl` and a missing socket, and fails if any fake was executed. The registry proxy is pinned by a digest from `docker buildx imagetools inspect`, not from memory. Ignore `deploy/.k3d/`. Do not claim a live cluster in this phase.
-
-**Done when:** The daemon-free tests pass, including T09 and a parse of the committed image list. `bash -n deploy/scripts/k3d.sh` and `check-script-modes.py` pass. Stop for review.
+**Gate:** Daemon-free launch tests, Bash syntax and script-mode checks pass. The missing-socket and failed-build paths are exercised at the launcher boundary. Record any image delivery assumptions to verify in Phase C; do not claim a live result from these checks.
 
 Suggested commit: `P9.1c-B: Add the probe k3d launcher`
 
 ## Phase C - Live probe acceptance
 
-**Covers:** P91C-T01 through T08 and T11.
+**Covers:** D2-D5, T01-T08, T10 (cleanup compatibility), T11.
 
-**Intent:** The probe contract holds on a real cluster: local builds, a rebuild reported by the container, a marker that survives pod replacement and `down`, a marker that changes after `destroy`, and no interference with Compose or the default kubeconfig.
+**Intent:** Establish that the proposed local image delivery, Service discovery, persistent volume lifecycle and host bindings work on the intended runtime while leaving Compose and the default kubeconfig intact.
 
-**Constraints:** Record the commit, the command, and the observed marker. A failure stays a failure. Restore any temporary build-id edit before the commit. Also show that a `dev.sharewise.local` name this checkout did not build fails while upstream registries are unreachable, and that `cleanup.sh local` does not delete `deploy/.k3d`.
-
-**Done when:** The observations are recorded, or the maintainer has run them and pasted the result. Stop for review.
+**Gate:** Record live results for the probes, rebuild, pod replacement, stop/start and confirmed destroy. Verify that the running build matches the intended local image and that failed builds do not deploy stale images. Demonstrate Compose coexistence and cleanup compatibility. If the proxy or rollout mechanism cannot satisfy D3, evaluate a simpler alternative and revise the proposed design at this gate before Phase D. An offline registry pull failure is not proof of registry isolation.
 
 Suggested commit: `P9.1c-C: Record probe cluster acceptance`
 
 ## Phase D - Modulith beside Compose
 
-**Covers:** D5, D6, D7, P91C-T12, P91C-T15.
+**Covers:** D5-D7, T12, T15.
 
-**Intent:** The long-lived namespace runs the modulith behind Traefik, from local builds, while Compose still passes its own smoke. The rendered local and prod overlays differ only where D7 allows.
+**Intent:** Deploy the current modulith and static frontend on the accepted cluster and establish the application ingress, persistent state and shared workload topology. Keep local Compose working throughout.
 
-**Constraints:** Reuse the Dockerfiles Compose already builds. Read [deploy/compose.yaml](../../../../deploy/compose.yaml) for the environment, secret file names, health checks, and volume roles. Do not modify application Java or TypeScript, the production nginx template, `deploy/compose.yaml`, `test-compose.sh`, or `bench-compose.sh`. `cleanup.sh` may change only to keep `deploy/.k3d` out of `local`, with a test that proves it. Do not create the infrastructure repository, a submodule, or a Flux object. Do not apply `overlays/prod`.
+Start from [deploy/compose.yaml](../../../../deploy/compose.yaml), the image Dockerfiles, current key provisioning contracts and existing ingress behavior. Settle the Kubernetes-specific startup and recovery approach against D6; do not copy Compose orchestration merely to reproduce its implementation. Use the shared Kustomize tree with a local overlay and render-only production fixture. Do not install production controllers or apply the production overlay. Keep the application Java and TypeScript unchanged.
 
-**Done when:** T12 and T15 are recorded, or T12 is explicitly left to the maintainer because this environment cannot run it. Compose files are unchanged. Stop for review.
+**Gate:** T12 and T15 pass. Exercise the actual developer ingress and a representative persistent-state recovery/failure case, not only readiness and a manifest render. Compose smoke still passes. If the chosen ingress or initialization mechanism requires a contract change, review it here before building smoke and benchmark adapters around it.
 
 Suggested commit: `P9.1c-D: Deploy the modulith on the local cluster`
 
-## Phase E - Smoke and benchmark on both origins
+## Phase E - Disposable smoke and benchmark on both origins
 
-**Covers:** D6, P91C-T13, and the k3d half of the smoke that T14 will keep.
+**Covers:** D6, T13, T16.
 
-**Intent:** The k3d smoke and one P9.1a scenario meet the same assertions as Compose, each on its own disposable stack, and Compose still passes.
+**Intent:** The full smoke and the existing P9.1a workload use fresh disposable k3d deployments. Preserve the existing Compose origin for comparison until cutover.
 
-**Constraints:** Read [deploy/scripts/test-compose.sh](../../../../deploy/scripts/test-compose.sh) and [deploy/bench/launch.py](../../../../deploy/bench/launch.py) from start to end. Give the HTTP smoke and the benchmark a transport adapter. Do not point the Compose clients at a new URL and call that done. Keep `test-compose.sh` and `bench-compose.sh` working. A shortened benchmark is allowed only when the scenario name and the success rule stay the ones P9.1a defined, and the phase note records the overrides. While both origins work, [deploy/README.md](../../../../deploy/README.md) says `k3d.sh` is the local cluster and Compose is the transitional local modulith path. Do not rewrite the host runbook.
+Read [test-compose.sh](../../../../deploy/scripts/test-compose.sh), its HTTP smoke and fixture runners, [bench-compose.sh](../../../../deploy/scripts/bench-compose.sh) and the [benchmark specification](../p9.1a-modulith-reference/specification.md). Adapt the deployment lifecycle and HTTPS transport while retaining the shared assertions, scenarios and report semantics. Establish the private fixture/client access arrangement and verify that it satisfies D6 without exposing application internals. Preserve compatible alternate-checkout selection and scoped cleanup. Record any benchmark duration or seed overrides; the named scenario and its success rule remain the same.
 
-**Done when:** Both smokes and both `hot-spread` runs are recorded as actually executed, or the missing ones are named for the maintainer. Neither Compose entry point was removed. Stop for review.
+**Gate:** The full smoke and `hot-spread` pass on both origins. T13 and T16 establish report provenance, disposable deployment isolation, private fixture access and cleanup, including overlapping-run refusal. Keep both Compose entry points working until these checks pass. If a necessary client isolation or compatibility tradeoff emerges, resolve it with the maintainer before cutover.
 
 Suggested commit: `P9.1c-E: Run smoke and benchmark on k3d and Compose`
 
-## Phase F - Retire the local Compose entry points and reconcile docs
+## Phase F - Retire local Compose and reconcile docs
 
-**Covers:** D6 cutover, P91C-T14, the documentation reconciliation in the specification.
+**Covers:** D6 cutover, T14 and documentation reconciliation.
 
-Do not start this phase unless Gate E recorded passing k3d smoke, passing `test-compose.sh`, passing k3d `hot-spread`, and passing `bench-compose.sh`.
+**Prerequisite:** Gates D and E are accepted, with passing live smoke and `hot-spread` evidence on both origins.
 
-**Intent:** A developer deploy, smoke, and benchmark use the k3d scripts. The university host still uses Compose.
+**Intent:** k3d becomes the supported local deploy, smoke and benchmark path; the university host remains on Compose.
 
-Replace the bodies of `test-compose.sh` and `bench-compose.sh` with a refusal that names the k3d scripts and exits non-zero. Update tests that execute those scripts so they expect the refusal, and keep tests that cover `deploy.sh`, the host bootstrap, the rehearsal, and the release descriptor. Point local deploy, smoke, and benchmark docs at the k3d scripts, including [docs/development/benchmark.md](../../../development/benchmark.md), [docs/development/production-compose.md](../../../development/production-compose.md), and [docs/development/ai-development-workflow.md](../../../development/ai-development-workflow.md). Leave every instruction that is about the university host, `deploy.sh`, or the rehearsal on Compose. Apply the documentation reconciliation list in the specification. Rename the production-compose page only if the old name would claim Compose is still the local path.
+Retire the local Compose stack without implicitly deleting retained data. Replace the old local smoke and benchmark entry points with clear instructions to the k3d replacements and a non-zero exit. Preserve the university host path and its tests. Reconcile the backlog, foundation, P9.1a contract, deployment guide and developer workflow as described in the specification. Document the accepted local prerequisites, normal browser access, diagnosis, reset and the SUT compatibility boundary.
 
-Then run the k3d smoke and `hot-spread` again. Confirm the Compose scripts exit non-zero without starting a Compose project, and that `deploy.sh` still references the Compose file. This is T14.
-
-**Done when:** The doc diffs match the specification, T14 is recorded, and no host file was deleted. Stop for the maintainer's acceptance. Do not merge without it.
+**Gate:** T14 passes, including fresh k3d smoke and `hot-spread`, and the deployment-contract suite passes. Verify that the old entry points do not start Compose and that the host and rehearsal paths still reference their supported deployment resources. Submit the full change and recorded evidence for maintainer acceptance.
 
 Suggested commit: `P9.1c-F: Retire local Compose entry points`
-
-## Explicitly not in this plan
-
-Host K3s, the university VM, a native Linux Docker host, Flux, creating the infrastructure repository, a Git submodule, GitLab registry pulls, cert-manager installation, NetworkPolicies other than the key-init deny, RabbitMQ, a change to modulith application behavior, and deletion of the host Compose path. `overlays/prod` is only the shape fixture in D7.
