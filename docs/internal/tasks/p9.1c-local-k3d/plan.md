@@ -96,6 +96,14 @@ Independent review: no blocking findings. Folded suggestions: complete JSON hand
 
 Suggested commit: `P9.1c-B: Add the probe k3d launcher`
 
+**Agent-verified B (2026-12-20):** `deploy/scripts/k3d.sh` runs `deploy/k3d/cluster.py`, which consumes the Phase A JSON plan. Image delivery config uses digest-pinned `ligfx/k3d-registry-dockerd:v0.12@sha256:a2b5bf157e7fe7a42f35c1ff55b2d2c82066f5ff015e30d12c1d4b98c886710a`, mirrors only `dev.sharewise.local`, and mounts the Docker socket only on that registry with no `hostPort`. Probe Deployments persist a marker on a PVC and expose a build-arg identity; they do not mount the Docker socket. `python3 -m unittest discover -s deploy/tests -p 'test_k3d_*.py' -v` (22 tests) passed, including T09 (missing socket, fakes not executed) and T07 daemon-free (failed `docker build` does not `kubectl apply` or `docker tag`). `bash -n deploy/scripts/k3d.sh` passed. No live cluster in this phase.
+
+Assumptions for Phase C: k3d's registry-use parser requires exactly one published container port, so the dockerd proxy is created with `--port 127.0.0.1:15000` (loopback only, not in D2's reserved set) rather than with no host port; `k3d cluster list --no-headers` uses the unprefixed cluster name; the proxy serves `dev.sharewise.local/<name>:dev` after a successful local build; `--tls-san=host.docker.internal` plus kubeconfig rewrite still verifies as in Phase 0.
+
+Self-review: Medium — `up` always created a cluster; it now lists/start-or-create so repeated `up` can preserve volumes. Low — probe client now uses the cluster-local Service FQDN.
+
+Independent review: Bug — `status`/`logs` captured kubectl output and printed nothing; they now write it to stdout. Bug — T07 wrote `deploy/.k3d/` in the real checkout; the test uses a copied tree. Bug — `registries.create` with omitted `hostPort` publishes `0.0.0.0:random` in k3d v5.9.0; the proxy is now `docker run` without `-p` and `registries.use`. Suggestions folded: k3d config extraArgs/kubeconfig flags come from the plan; BUILD_ID defaults to a per-`up` id; probe server sets `fsGroup`.
+
 ## Phase C - Live probe acceptance
 
 **Covers:** D2-D5, T01-T08, T10 (cleanup compatibility), T11.

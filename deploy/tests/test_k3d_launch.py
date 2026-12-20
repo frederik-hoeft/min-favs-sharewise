@@ -25,7 +25,9 @@ def write_versions(directory: Path) -> Path:
     path.write_text(
         "K3D_VERSION=v5.9.0\n"
         "K3S_IMAGE=docker.io/rancher/k3s:v1.35.5-k3s1\n"
-        "KUBECTL_VERSION=v1.35.5\n",
+        "KUBECTL_VERSION=v1.35.5\n"
+        "K3D_REGISTRY_DOCKERD_IMAGE=docker.io/ligfx/k3d-registry-dockerd:v0.12@sha256:"
+        "a2b5bf157e7fe7a42f35c1ff55b2d2c82066f5ff015e30d12c1d4b98c886710a\n",
         encoding="utf-8",
     )
     return path
@@ -144,6 +146,7 @@ class HostPortTests(unittest.TestCase):
                 "developer_https": "127.0.0.1:28443",
                 "disposable_http": "127.0.0.1:18181",
                 "disposable_https": "127.0.0.1:28445",
+                "registry": "127.0.0.1:15000",
             },
         )
 
@@ -195,6 +198,7 @@ class PlanTests(unittest.TestCase):
                 "developer_https": "127.0.0.1:28443",
                 "disposable_http": "127.0.0.1:18181",
                 "disposable_https": "127.0.0.1:28445",
+                "registry": "127.0.0.1:15000",
             },
         )
         names = [image["name"] for image in document["images"]]

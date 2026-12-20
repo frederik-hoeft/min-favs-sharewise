@@ -30,10 +30,12 @@ DEVELOPER_HTTP_PORT = 18180
 DEVELOPER_HTTPS_PORT = 28443
 DISPOSABLE_HTTP_PORT = 18181
 DISPOSABLE_HTTPS_PORT = 28445
+REGISTRY_PORT = 15000
 API_URL = f"https://{TLS_SAN}:{API_PORT}"
 DEVELOPER_IAM_ISSUER = f"https://{APPLICATION_HOST}:{DEVELOPER_HTTPS_PORT}"
 IMAGE_REGISTRY = "dev.sharewise.local"
 DEVELOPER_IMAGE_TAG = "dev"
+REGISTRY_NAME = "sharewise-local-registry"
 COMMANDS = ("up", "down", "destroy", "status", "logs")
 DESTRUCTIVE_COMMANDS = frozenset({"destroy"})
 COMMANDS_REQUIRING_IMAGES = frozenset({"up"})
@@ -113,9 +115,11 @@ def load_versions(path: Path) -> dict[str, str]:
         if key in values:
             raise LaunchError(f"Duplicate version file key: {key}")
         values[key] = value
-    for key in ("K3D_VERSION", "K3S_IMAGE", "KUBECTL_VERSION"):
+    for key in ("K3D_VERSION", "K3S_IMAGE", "KUBECTL_VERSION", "K3D_REGISTRY_DOCKERD_IMAGE"):
         if key not in values or not values[key]:
             raise LaunchError(f"Missing required version key: {key}")
+    if "@sha256:" not in values["K3D_REGISTRY_DOCKERD_IMAGE"]:
+        raise LaunchError("Registry proxy image must be pinned by digest")
     return values
 
 
@@ -181,6 +185,7 @@ def host_bindings() -> dict[str, HostBinding]:
         "developer_https": HostBinding(API_BIND, DEVELOPER_HTTPS_PORT),
         "disposable_http": HostBinding(API_BIND, DISPOSABLE_HTTP_PORT),
         "disposable_https": HostBinding(API_BIND, DISPOSABLE_HTTPS_PORT),
+        "registry": HostBinding(API_BIND, REGISTRY_PORT),
     }
 
 
@@ -242,6 +247,9 @@ def plan(
         "k3d_version": versions["K3D_VERSION"],
         "kubectl_version": versions["KUBECTL_VERSION"],
         "k3s_image": versions["K3S_IMAGE"],
+        "registry_name": REGISTRY_NAME,
+        "registry_image": versions["K3D_REGISTRY_DOCKERD_IMAGE"],
+        "probes_manifest": str(root / "deploy" / "k3d" / "probes" / "manifests.yaml"),
         "kubeconfig_update_default": False,
         "kubeconfig_switch_context": False,
         "k3s_args": [f"--tls-san={TLS_SAN}@server:0"],
@@ -261,7 +269,7 @@ def plan(
     }
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Resolve ShareWise local k3d launch decisions")
     parser.add_argument("command", help="up, down, destroy, status or logs")
     parser.add_argument(
@@ -292,16 +300,25 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=None,
         help="Client version file. Defaults to deploy/k3d/versions.env in the checkout.",
     )
+    return parser
+
+
+def plan_from_args(args: argparse.Namespace) -> dict[str, object]:
+    return plan(
+        args.command,
+        checkout=args.checkout,
+        cluster=args.cluster,
+        confirm=args.yes,
+        images_file=args.images,
+        versions_file=args.versions,
+    )
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = build_parser()
     try:
         args = parser.parse_args(argv)
-        document = plan(
-            args.command,
-            checkout=args.checkout,
-            cluster=args.cluster,
-            confirm=args.yes,
-            images_file=args.images,
-            versions_file=args.versions,
-        )
+        document = plan_from_args(args)
     except LaunchError as error:
         print(error, file=sys.stderr)
         return 2
