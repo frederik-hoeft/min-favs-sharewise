@@ -61,13 +61,23 @@ class CurlTransport:
             config += 'header = "Content-Type: application/json"\n'
             config += f"data-binary = {json.dumps(json.dumps(json_body))}\n"
         argv = [
-            "curl", "-q", "--silent", "--show-error", "--insecure",
+            "curl", "-q", "--silent", "--show-error",
             "--max-time", "20",
             "--connect-to", f"{self.host}:{self.port}:{self.connect_host}:{self.connect_port}",
             "--write-out", "\\n%{http_code}",
             "--request", method,
             "--config", "-",
         ]
+        launcher = os.environ.get("SHAREWISE_BENCH_LAUNCHER", "")
+        ca = os.environ.get("SHAREWISE_BENCH_CA", "")
+        if ca:
+            if not Path(ca).is_file():
+                raise RuntimeError("SHAREWISE_BENCH_CA does not exist")
+            argv.extend(["--cacert", ca])
+        elif launcher == "k3d":
+            raise RuntimeError("k3d benchmark client requires SHAREWISE_BENCH_CA")
+        else:
+            argv.append("--insecure")
         if cookie is not None:
             jar_path = self.cookie_dir / f"{cookie}.jar"
             jar_path.touch(exist_ok=True)

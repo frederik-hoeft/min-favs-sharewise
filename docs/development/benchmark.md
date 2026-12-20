@@ -34,7 +34,7 @@ Daemon-free tests under `deploy/tests/test_bench_*.py` cover accounting, assignm
 
 Setup is untimed. The client registers the scenario's users, creates its groups, joins members through the public invitation flow, waits until Finance reports those members active, and writes the committed expense and settlement history. Login and password hashing belong to this phase.
 
-The measured window starts after the edge is healthy, setup has committed and warmup has been discarded. Workers repeat the scenario's operation list until the window ends. Amounts use the existing equal-split expense and settlement commands between admitted members. The client reuses sessions and reacquires access tokens and group attestations through the public 401 recovery contract; those recovery calls are untimed and are not Finance samples.
+The measured window starts after the edge is healthy, setup has committed and warmup has been discarded. Workers repeat the scenario's operation list until the window ends. Amounts use the existing equal-split expense and settlement commands between admitted members. The k3d client verifies Traefik TLS with the cluster CA. The client reuses sessions and reacquires access tokens and group attestations through the public 401 recovery contract; those recovery calls are untimed and are not Finance samples.
 
 After the window, the client reads balances and the journal for one group in each series. Each read must return HTTP 200 with a revision strictly greater than setup. That check shows the group is still readable and that at least one measured write committed. It does not require an exact balance under concurrent writers; conservation remains the responsibility of the existing Finance tests.
 
@@ -72,7 +72,7 @@ The Dev Container shares the Docker daemon, not its network namespace. Host `loc
 
 Setup failure, an edge that does not become healthy, or a membership projection that does not become ready fails the run before any measured series is presented as a result. Exceeding the error ceiling during the window also fails the run. A diagnostic report may still be written. Default teardown deletes the disposable namespaces.
 
-If a run fails, inspect `./deploy/scripts/k3d.sh status` and `kubectl logs` in `sharewise-smoke` / `sharewise-smoke-client` before removing the namespaces. The developer namespace is unaffected.
+If a run fails, the client Job is removed and the disposable namespaces are deleted unless `--keep` was passed. Use `--keep` to inspect `kubectl logs` in `sharewise-smoke` / `sharewise-smoke-client`. The developer namespace is unaffected.
 
 From the repository root:
 

@@ -19,6 +19,7 @@ from cluster import ClusterError, execute, progress  # noqa: E402
 from disposable import (  # noqa: E402
     DISPOSABLE_NAMESPACE,
     compatible_sut,
+    delete_bench_job,
     deploy,
     occupied_namespaces,
     origin_plan,
@@ -78,12 +79,13 @@ def run_one(*, sut: Path, scenario: str | None, keep: bool) -> int:
         print(error, file=sys.stderr)
         return 2
     environ = os.environ
-    created = False
+    owned = False
+    status = 0
     try:
         tools = tools_for(document, environ)
         progress(f"Benchmarking {bench_plan['scenario']} on k3d")
         tag = deploy(document, environ=environ)
-        created = True
+        owned = True
         revision, dirty = git_identity(sut)
         extra_env = {
             "SHAREWISE_BENCH_REVISION": revision,
@@ -119,20 +121,34 @@ def run_one(*, sut: Path, scenario: str | None, keep: bool) -> int:
             client_dir=harness / "deploy" / "bench",
         )
         print(f"Wrote {report_file}")
-        if keep:
-            print(f"Disposable namespace {DISPOSABLE_NAMESPACE} retained (--keep).")
-            return 0
-        progress("Removing disposable namespaces")
-        teardown(document, environ=environ)
-        leftover = occupied_namespaces(document, tools, execute)
-        if leftover:
-            raise ClusterError(f"Benchmark passed but cleanup left namespaces: {', '.join(leftover)}")
-        return 0
     except (LaunchError, ClusterError) as error:
         print(error, file=sys.stderr)
-        if created:
-            print("Benchmark did not complete; disposable namespaces are preserved.", file=sys.stderr)
-        return 1 if isinstance(error, ClusterError) else 2
+        owned = owned or (isinstance(error, ClusterError) and error.claimed)
+        status = 1 if isinstance(error, ClusterError) else 2
+    finally:
+        if owned:
+            try:
+                delete_bench_job(document, environ=environ)
+            except ClusterError as error:
+                print(error, file=sys.stderr)
+                if status == 0:
+                    status = 1
+            if keep:
+                print(f"Disposable namespace {DISPOSABLE_NAMESPACE} retained (--keep).")
+            else:
+                progress("Removing disposable namespaces")
+                try:
+                    teardown(document, environ=environ)
+                    leftover = occupied_namespaces(document, tools, execute)
+                    if leftover:
+                        raise ClusterError(
+                            f"Cleanup left namespaces: {', '.join(leftover)}"
+                        )
+                except ClusterError as error:
+                    print(error, file=sys.stderr)
+                    if status == 0:
+                        status = 1
+    return status
 
 
 def run_all(*, sut: Path, keep: bool) -> int:

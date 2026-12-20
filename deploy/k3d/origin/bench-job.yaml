@@ -29,8 +29,13 @@ spec:
           imagePullPolicy: Always
           command:
             - sh
-            - -ec
-            - python3 /bench/client.py; echo $? > /out/exit-code; sleep 1800
+            - -c
+            - |
+              python3 /bench/client.py
+              status=$?
+              echo "$status" > /out/exit-code
+              sleep 1800
+              exit "$status"
           env:
             - name: SHAREWISE_PUBLIC_HOST
               value: localhost
@@ -44,6 +49,8 @@ spec:
               value: traefik.kube-system.svc.cluster.local
             - name: SHAREWISE_BENCH_CONNECT_PORT
               value: "9443"
+            - name: SHAREWISE_BENCH_CA
+              value: /tmp/sharewise-bench-ca.pem
             # extra-env
             - name: PYTHONDONTWRITEBYTECODE
               value: "1"
@@ -54,6 +61,10 @@ spec:
               mountPath: /out
             - name: tmp
               mountPath: /tmp
+            - name: ca
+              mountPath: /tmp/sharewise-bench-ca.pem
+              subPath: ca.pem
+              readOnly: true
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -65,3 +76,9 @@ spec:
           emptyDir: {}
         - name: tmp
           emptyDir: {}
+        - name: ca
+          secret:
+            secretName: sharewise-bench-ca
+            items:
+              - key: ca.pem
+                path: ca.pem

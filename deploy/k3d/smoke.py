@@ -107,7 +107,12 @@ def origin_checks(ca: Path) -> None:
         ca=ca,
         extra=["--output", "/dev/null", "--write-out", "%{http_code}", "-H", "Host: forged.invalid"],
     )
-    if forged.stdout.strip() in {"200", "301", "302", "308"}:
+    forged_code = forged.stdout.strip()
+    if forged.returncode != 0 or not forged_code.isdigit() or forged_code == "000":
+        raise ClusterError(
+            f"Forged-host probe failed: {forged.stdout or forged.stderr or f'exit {forged.returncode}'}"
+        )
+    if forged_code in {"200", "301", "302", "308"}:
         raise ClusterError(f"Unrecognized host reached the application: {forged.stdout}")
 
 
@@ -326,9 +331,20 @@ def main(argv: list[str] | None = None) -> int:
             ca=ca,
             extra=["--output", "/dev/null", "--write-out", "%{http_code}"],
         )
-        if fixture.stdout.strip() == "200":
+        fixture_code = fixture.stdout.strip()
+        if fixture.returncode != 0 or not fixture_code.isdigit() or fixture_code == "000":
             raise ClusterError(
-                "Disposable fixture route is reachable through the published application ingress"
+                "Fixture isolation probe failed: "
+                f"{fixture.stdout or fixture.stderr or f'exit {fixture.returncode}'}"
+            )
+        if fixture_code in {"200", "401", "403"}:
+            raise ClusterError(
+                "Disposable fixture route is reachable through the published application ingress "
+                f"(HTTP {fixture_code})"
+            )
+        if fixture_code != "404":
+            raise ClusterError(
+                f"Expected HTTP 404 for the unpublished fixture route; got {fixture_code}"
             )
         run_e2e_job(document, environ=environ, tag=tag, ca_file=ca)
         after = developer_fingerprint(document, tools, execute)

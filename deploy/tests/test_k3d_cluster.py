@@ -12,6 +12,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 from unittest.mock import patch
 import unittest
 
@@ -300,3 +301,212 @@ class FailedBuildTests(unittest.TestCase):
             else:
                 self.assertEqual(real_kubeconfig.read_text(encoding="utf-8"), real_before)
             self.assertTrue((checkout / "deploy" / ".k3d" / "kubeconfig").exists())
+
+
+def _lookup_run(present: set[tuple[str, str]], errors: dict[tuple[str, str], str] | None = None):
+    errors = errors or {}
+
+    def run(argv):
+        if "get" not in argv:
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        kind = argv[argv.index("get") + 1]
+        name = argv[argv.index("get") + 2]
+        key = (kind, name)
+        if key in errors:
+            return SimpleNamespace(returncode=1, stdout="", stderr=errors[key])
+        if key in present:
+            return SimpleNamespace(returncode=0, stdout=name, stderr="")
+        return SimpleNamespace(returncode=1, stdout="", stderr=f'{kind} "{name}" not found')
+
+    return run
+
+
+class PersistenceGuardTests(unittest.TestCase):
+    def test_not_found_is_missing_and_api_errors_refuse(self) -> None:
+        document = launch.plan("up", checkout=ROOT)
+        tools = {"kubectl": "kubectl"}
+        self.assertFalse(
+            cluster.inspect_namespaced(document, tools, _lookup_run(set()), "pvc", "postgres-data", "sharewise")
+        )
+        with self.assertRaises(cluster.ClusterError) as raised:
+            cluster.inspect_namespaced(
+                document, tools, _lookup_run(set(), {("pvc", "postgres-data"): "connection refused"}),
+                "pvc", "postgres-data", "sharewise",
+            )
+        self.assertIn("Cannot inspect", str(raised.exception))
+
+    def test_ready_without_pvc_is_established_and_incomplete(self) -> None:
+        document = launch.plan("up", checkout=ROOT)
+        tools = {"kubectl": "kubectl"}
+        state = cluster.persistence_state(
+            document, tools, _lookup_run({("configmap", "sharewise-ready")}), "sharewise",
+        )
+        self.assertTrue(state.established)
+        self.assertTrue(state.ready)
+        self.assertFalse(state.pvc)
+
+    def test_secrets_alone_are_not_an_established_deployment(self) -> None:
+        document = launch.plan("up", checkout=ROOT)
+        tools = {"kubectl": "kubectl"}
+        state = cluster.persistence_state(
+            document,
+            tools,
+            _lookup_run({("secret", "sharewise-db-postgres"), ("secret", "sharewise-db-backend")}),
+            "sharewise",
+        )
+        self.assertFalse(state.established)
+        self.assertTrue(state.postgres_secret)
+
+    def test_ensure_secrets_refuses_lost_postgres_volume(self) -> None:
+        document = launch.plan("up", checkout=ROOT)
+        tools = {"kubectl": "kubectl"}
+        run = _lookup_run({("configmap", "sharewise-ready"), ("secret", "sharewise-db-postgres")})
+        with patch.object(cluster, "_prepare_application_tls"):
+            with patch.object(cluster, "_apply_tls_secret"):
+                with self.assertRaises(cluster.ClusterError) as raised:
+                    cluster._ensure_local_secrets(document, tools, run)
+        self.assertIn("postgres-data", str(raised.exception))
+
+    def test_backend_secret_is_rebuilt_from_postgres_secret(self) -> None:
+        import base64
+        import json
+        document = launch.plan("up", checkout=ROOT)
+        payload = json.dumps({
+            "data": {
+                "sharewise.database.app-password": base64.b64encode(b"app-secret").decode("ascii"),
+                "sharewise.database.migrator-password": base64.b64encode(b"mig-secret").decode("ascii"),
+            }
+        })
+        calls: list[list[str]] = []
+
+        def run(argv):
+            calls.append(list(argv))
+            joined = " ".join(argv)
+            if "get" in argv and "sharewise-db-postgres" in argv and "-o" in argv:
+                return SimpleNamespace(returncode=0, stdout=payload, stderr="")
+            if "create" in argv and "sharewise-db-backend" in argv:
+                self.assertTrue(any("sharewise.database.app-password" in part for part in argv))
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        cluster._recreate_backend_secret_from_postgres(
+            document, {"kubectl": "kubectl"}, run, "sharewise",
+        )
+        self.assertTrue(any("sharewise-db-backend" in " ".join(call) for call in calls))
+        self.assertFalse(any("generate-assets" in " ".join(call) for call in calls))
+
+
+class PortBindingTests(unittest.TestCase):
+    def test_parse_published_ports_keeps_host_ip(self) -> None:
+        rows = cluster.parse_published_ports(
+            "80/tcp -> 127.0.0.1:18180\n443/tcp -> 0.0.0.0:28443\n"
+        )
+        self.assertIn(("127.0.0.1", "18180", "80"), rows)
+        self.assertIn(("0.0.0.0", "28443", "443"), rows)
+
+    def test_wildcard_https_binding_is_refused(self) -> None:
+        document = launch.plan("up", checkout=ROOT)
+        calls: list[list[str]] = []
+
+        def run(argv):
+            calls.append(list(argv))
+            if argv[:2] == ["docker", "port"] or argv[0].endswith("docker") and "port" in argv:
+                return SimpleNamespace(
+                    returncode=0,
+                    stdout=(
+                        "80/tcp -> 127.0.0.1:18180\n"
+                        "443/tcp -> 0.0.0.0:28443\n"
+                        "9101/tcp -> 127.0.0.1:18181\n"
+                        "9443/tcp -> 127.0.0.1:28445\n"
+                    ),
+                    stderr="",
+                )
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        with self.assertRaises(cluster.ClusterError) as raised:
+            cluster._ensure_ingress_ports(document, {"docker": "docker", "k3d": "k3d"}, run)
+        self.assertIn("0.0.0.0:28443", str(raised.exception))
+
+    def test_extra_wildcard_publish_beside_loopback_is_refused(self) -> None:
+        document = launch.plan("up", checkout=ROOT)
+
+        def run(argv):
+            if "port" in argv:
+                return SimpleNamespace(
+                    returncode=0,
+                    stdout=(
+                        "80/tcp -> 127.0.0.1:18180\n"
+                        "443/tcp -> 127.0.0.1:28443\n"
+                        "443/tcp -> 0.0.0.0:28443\n"
+                        "9101/tcp -> 127.0.0.1:18181\n"
+                        "9443/tcp -> 127.0.0.1:28445\n"
+                    ),
+                    stderr="",
+                )
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        with self.assertRaises(cluster.ClusterError) as raised:
+            cluster._ensure_ingress_ports(document, {"docker": "docker", "k3d": "k3d"}, run)
+        self.assertIn("also publishes", str(raised.exception))
+
+
+class CredentialFileTests(unittest.TestCase):
+    def test_private_files_are_mode_600(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "kubeconfig"
+            path.write_text("stale", encoding="utf-8")
+            os.chmod(path, 0o644)
+            cluster._write_private_text(path, "apiVersion: v1\n")
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+
+    def test_destroy_removes_database_credential_assets(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            state = Path(temp) / "state"
+            secrets = state / "assets" / "secrets"
+            tls = state / "assets" / "tls"
+            secrets.mkdir(parents=True)
+            tls.mkdir(parents=True)
+            (secrets / "sharewise.database.app-password").write_text("x", encoding="utf-8")
+            (tls / "fullchain.pem").write_text("cert", encoding="utf-8")
+            document = launch.plan("destroy", checkout=ROOT, confirm=True)
+            document["state_dir"] = str(state)
+            document["kubeconfig"] = str(state / "kubeconfig")
+            (state / "kubeconfig").write_text("cfg", encoding="utf-8")
+
+            def run(argv):
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            with patch.object(cluster, "require_docker_socket", return_value=Path("/dev/null")):
+                with patch.object(cluster, "require_tool_versions", return_value={"k3d": "k3d", "kubectl": "kubectl", "docker": "docker"}):
+                    cluster.run_plan(document, environ=os.environ, run=run)
+            self.assertFalse(secrets.exists())
+            self.assertTrue((tls / "fullchain.pem").is_file())
+
+
+class BuildIdentityTests(unittest.TestCase):
+    def test_explicit_build_id_env_is_not_the_rollout_tag(self) -> None:
+        source = CLUSTER_MODULE.read_text(encoding="utf-8")
+        self.assertIn("rollout tag", source)
+        self.assertNotIn(
+            'build_id = os.environ.get("SHAREWISE_K3D_BUILD_ID") or uuid.uuid4().hex',
+            source,
+        )
+        document = launch.plan("up", checkout=ROOT)
+        calls: list[list[str]] = []
+
+        def run(argv):
+            calls.append(list(argv))
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        fake_uuid = SimpleNamespace(hex="generatedid")
+        with patch.dict(os.environ, {"SHAREWISE_K3D_BUILD_ID": "repeated"}):
+            with patch.object(cluster.uuid, "uuid4", return_value=fake_uuid):
+                with patch.object(cluster, "invoke", side_effect=lambda run, argv, stream=False: run(argv)):
+                    build_id = cluster._build_images(document, {"docker": "docker"}, run)
+        self.assertEqual(build_id, "generatedid")
+        self.assertTrue(any(":generatedid" in " ".join(call) for call in calls if "tag" in call))
+        self.assertFalse(any(":repeated" in " ".join(call) for call in calls))
+
+
+if __name__ == "__main__":
+    unittest.main()

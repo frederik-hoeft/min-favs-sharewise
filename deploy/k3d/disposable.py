@@ -27,6 +27,7 @@ from cluster import (  # noqa: E402
     _kubectl,
     _require_ok,
     execute,
+    inspect_namespaced,
     invoke,
     progress,
     require_docker_socket,
@@ -65,17 +66,47 @@ def occupied_namespaces(
 ) -> list[str]:
     found: list[str] = []
     for namespace in (DISPOSABLE_NAMESPACE, DISPOSABLE_CLIENT_NAMESPACE):
-        result = run([
-            tools["kubectl"],
-            "--kubeconfig",
-            str(plan["kubeconfig"]),
-            "get",
-            "namespace",
-            namespace,
-        ])
-        if result.returncode == 0:
+        if inspect_namespaced(plan, tools, run, "namespace", namespace, None):
             found.append(namespace)
     return found
+
+
+def _claim_disposable_namespaces(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+) -> None:
+    """Create disposable namespaces before touching shared run files."""
+    harness = Path(str(plan.get("harness") or plan["checkout"]))
+    origin = harness / "deploy" / "k3d" / "origin"
+    created: list[str] = []
+    try:
+        for name, manifest in (
+            (DISPOSABLE_NAMESPACE, origin / "namespace.yaml"),
+            (DISPOSABLE_CLIENT_NAMESPACE, origin / "client-namespace.yaml"),
+        ):
+            _create_namespace(plan, tools, run, manifest)
+            created.append(name)
+    except Exception:
+        for name in created:
+            run([
+                tools["kubectl"],
+                "--kubeconfig",
+                str(plan["kubeconfig"]),
+                "delete",
+                "namespace",
+                name,
+                "--ignore-not-found=true",
+                "--wait=true",
+            ])
+        raise
+
+
+def overlay_dir(plan: Mapping[str, object], tag: str) -> Path:
+    stored = plan.get("disposable_overlay")
+    if stored:
+        return Path(str(stored))
+    return Path(str(plan["state_dir"])) / "runs" / tag
 
 
 def _create_namespace(
@@ -171,6 +202,7 @@ def origin_plan(*, harness: Path, sut: Path) -> dict[str, object]:
     document["kubeconfig"] = harness_state["kubeconfig"]
     document["state_dir"] = harness_state["state_dir"]
     document["cluster"] = harness_state["cluster"]
+    document["harness"] = str(harness.resolve())
     return document
 
 
@@ -296,62 +328,100 @@ def deploy(
     refuse_if_occupied(plan, tools, run)
     applied_tag = tag or f"smoke-{uuid.uuid4().hex[:12]}"
     progress(f"Deploying disposable namespace {DISPOSABLE_NAMESPACE} ({applied_tag})")
-    build_disposable_images(plan, tools, run, applied_tag)
-    overlay = _render_overlay(
-        Path(str(plan["checkout"])),
-        Path(str(plan["state_dir"])) / "disposable",
-        applied_tag,
-    )
-    _create_namespace(plan, tools, run, overlay / "namespace.yaml")
-    _create_namespace(plan, tools, run, overlay / "client-namespace.yaml")
-    _kubectl(plan, tools, run, ["apply", "-f", str(overlay / "client-networkpolicy.yaml")])
-    _ensure_disposable_secrets(plan, tools, run, DISPOSABLE_NAMESPACE)
-    progress("Applying disposable workloads")
-    _kubectl(plan, tools, run, ["apply", "-k", str(overlay)])
-    for job in ("iam-key-init", "groups-key-init"):
-        _kubectl(
-            plan,
-            tools,
-            run,
-            ["wait", "--for=condition=complete", f"job/{job}", "-n", DISPOSABLE_NAMESPACE, "--timeout=180s"],
+    claimed = False
+    try:
+        _claim_disposable_namespaces(plan, tools, run)
+        claimed = True
+        build_disposable_images(plan, tools, run, applied_tag)
+        overlay = _render_overlay(
+            Path(str(plan["checkout"])),
+            Path(str(plan["state_dir"])) / "runs" / applied_tag,
+            applied_tag,
         )
-    for name in ("postgres", "backend", "frontend"):
-        _kubectl(
-            plan,
-            tools,
-            run,
-            ["rollout", "status", f"deployment/{name}", "-n", DISPOSABLE_NAMESPACE, "--timeout=300s"],
+        if isinstance(plan, dict):
+            plan["disposable_overlay"] = str(overlay)
+        _kubectl(plan, tools, run, ["apply", "-f", str(overlay / "client-networkpolicy.yaml")])
+        _ensure_disposable_secrets(plan, tools, run, DISPOSABLE_NAMESPACE)
+        progress("Applying disposable workloads")
+        _kubectl(plan, tools, run, ["apply", "-k", str(overlay)])
+        for job in ("iam-key-init", "groups-key-init"):
+            _kubectl(
+                plan,
+                tools,
+                run,
+                ["wait", "--for=condition=complete", f"job/{job}", "-n", DISPOSABLE_NAMESPACE, "--timeout=180s"],
+            )
+        for name in ("postgres", "backend", "frontend"):
+            _kubectl(
+                plan,
+                tools,
+                run,
+                ["rollout", "status", f"deployment/{name}", "-n", DISPOSABLE_NAMESPACE, "--timeout=300s"],
+            )
+        _require_ok(
+            run([
+                tools["kubectl"],
+                "--kubeconfig",
+                str(plan["kubeconfig"]),
+                "create",
+                "configmap",
+                "sharewise-ready",
+                "-n",
+                DISPOSABLE_NAMESPACE,
+                "--from-literal=initialized=true",
+            ]),
+            "create disposable sharewise-ready",
         )
-    _require_ok(
-        run([
-            tools["kubectl"],
-            "--kubeconfig",
-            str(plan["kubeconfig"]),
-            "create",
-            "configmap",
-            "sharewise-ready",
-            "-n",
-            DISPOSABLE_NAMESPACE,
-            "--from-literal=initialized=true",
-        ]),
-        "create disposable sharewise-ready",
-    )
-    _require_ok(
-        run([
-            tools["kubectl"],
-            "--kubeconfig",
-            str(plan["kubeconfig"]),
-            "patch",
-            "configmap",
-            "sharewise-init",
-            "-n",
-            DISPOSABLE_NAMESPACE,
-            "-p",
-            '{"data":{"key-mode":"require-existing"}}',
-        ]),
-        "patch disposable sharewise-init",
-    )
-    return applied_tag
+        _require_ok(
+            run([
+                tools["kubectl"],
+                "--kubeconfig",
+                str(plan["kubeconfig"]),
+                "patch",
+                "configmap",
+                "sharewise-init",
+                "-n",
+                DISPOSABLE_NAMESPACE,
+                "-p",
+                '{"data":{"key-mode":"require-existing"}}',
+            ]),
+            "patch disposable sharewise-init",
+        )
+        return applied_tag
+    except ClusterError as error:
+        if claimed and not error.claimed:
+            raise ClusterError(str(error), claimed=True) from error
+        raise
+    except Exception as error:
+        if claimed:
+            raise ClusterError(str(error), claimed=True) from error
+        raise
+
+
+def delete_bench_job(
+    plan: Mapping[str, object],
+    *,
+    environ: Mapping[str, str],
+    run: Execute = execute,
+) -> None:
+    tools = require_tool_versions(plan, environ, run)
+    result = run([
+        tools["kubectl"],
+        "--kubeconfig",
+        str(plan["kubeconfig"]),
+        "delete",
+        "job",
+        "bench-client",
+        "-n",
+        DISPOSABLE_CLIENT_NAMESPACE,
+        "--ignore-not-found=true",
+        "--wait=true",
+    ])
+    if result.returncode != 0:
+        raise ClusterError(
+            "Failed to remove the benchmark client Job: "
+            f"{(result.stderr or result.stdout).strip()}"
+        )
 
 
 def teardown(
@@ -470,7 +540,7 @@ def apply_fixture(
     if build.returncode != 0:
         detail = (build.stderr or build.stdout).strip() or "docker build failed"
         raise ClusterError(f"Refusing fixture deploy: authorization-smoke build failed ({detail})")
-    overlay = Path(str(plan["state_dir"])) / "disposable"
+    overlay = overlay_dir(plan, tag)
     fixture = (overlay / "fixture-backend.yaml").read_text(encoding="utf-8")
     fixture = fixture.replace("dev.sharewise.local/backend:dev", fixture_image)
     fixture = fixture.replace("dev.sharewise.local/iam-key-init:dev", f"{IMAGE_REGISTRY}/iam-key-init:{tag}")
@@ -528,7 +598,7 @@ def run_e2e_job(
         ]),
         "create e2e CA secret",
     )
-    overlay = Path(str(plan["state_dir"])) / "disposable"
+    overlay = overlay_dir(plan, tag)
     job_text = (overlay / "e2e-job.yaml").read_text(encoding="utf-8")
     job_text = job_text.replace("dev.sharewise.local/frontend-e2e:dev", e2e_image)
     rendered = overlay / "e2e-job.rendered.yaml"
@@ -568,8 +638,11 @@ def run_bench_job(
     if build.returncode != 0:
         detail = (build.stderr or build.stdout).strip() or "docker build failed"
         raise ClusterError(f"Refusing benchmark client build: {detail}")
-    overlay = Path(str(plan["state_dir"])) / "disposable"
-    job_text = (overlay / "bench-job.yaml").read_text(encoding="utf-8")
+    harness = Path(str(plan.get("harness") or plan["checkout"]))
+    template = harness / "deploy" / "k3d" / "origin" / "bench-job.yaml"
+    if not template.is_file():
+        raise ClusterError(f"Harness benchmark job template is missing: {template}")
+    job_text = template.read_text(encoding="utf-8")
     job_text = job_text.replace("dev.sharewise.local/bench-client:dev", image)
     job_text = job_text.replace("activeDeadlineSeconds: 3600", f"activeDeadlineSeconds: {timeout_seconds}")
     env_lines = ["            # extra-env"]
@@ -578,9 +651,29 @@ def run_bench_job(
     if "# extra-env" not in job_text:
         raise ClusterError("Benchmark job template is missing the extra-env marker")
     job_text = job_text.replace("            # extra-env", "\n".join(env_lines), 1)
+    overlay = overlay_dir(plan, tag)
+    overlay.mkdir(parents=True, exist_ok=True)
     rendered = overlay / "bench-job.rendered.yaml"
     rendered.write_text(job_text, encoding="utf-8")
     kube = ["--kubeconfig", str(plan["kubeconfig"])]
+    ca_file = Path(str(plan["state_dir"])) / "assets" / "tls" / "fullchain.pem"
+    if not ca_file.is_file():
+        raise ClusterError(f"Missing TLS certificate for the benchmark client: {ca_file}")
+    if re.search(r"-----BEGIN .*PRIVATE KEY-----", ca_file.read_text(encoding="utf-8")):
+        raise ClusterError("Refusing to send private key material to the benchmark client")
+    run([
+        tools["kubectl"], *kube, "delete", "secret", "sharewise-bench-ca",
+        "-n", DISPOSABLE_CLIENT_NAMESPACE, "--ignore-not-found=true",
+    ])
+    _require_ok(
+        run([
+            tools["kubectl"], *kube, "create", "secret", "generic", "sharewise-bench-ca",
+            "-n", DISPOSABLE_CLIENT_NAMESPACE,
+            "--from-file", f"ca.pem={ca_file}",
+        ]),
+        "create benchmark CA secret",
+    )
+    retire_existing_report(report_file)
     run([
         tools["kubectl"], *kube, "delete", "job", "bench-client",
         "-n", DISPOSABLE_CLIENT_NAMESPACE, "--ignore-not-found=true", "--wait=true",
@@ -597,22 +690,32 @@ def run_bench_job(
         timeout_seconds=timeout_seconds,
     )
     report_file.parent.mkdir(parents=True, exist_ok=True)
-    _require_ok(
-        run([
-            tools["kubectl"], *kube, "cp",
-            f"{DISPOSABLE_CLIENT_NAMESPACE}/{pod}:/out/result.json",
-            str(report_file),
-        ]),
-        "copy benchmark report",
-    )
+    copied = run([
+        tools["kubectl"], *kube, "cp",
+        f"{DISPOSABLE_CLIENT_NAMESPACE}/{pod}:/out/result.json",
+        str(report_file),
+    ])
     exit_code = run([
         tools["kubectl"], *kube, "exec", pod, "-n", DISPOSABLE_CLIENT_NAMESPACE,
         "--", "cat", "/out/exit-code",
     ])
-    if (exit_code.stdout or "").strip() != "0":
+    status = (exit_code.stdout or "").strip()
+    if status != "0":
+        if copied.returncode != 0:
+            raise ClusterError(
+                f"Benchmark client exited {status or 'without a status'} "
+                f"and the diagnostic report could not be copied"
+            )
         raise ClusterError(
-            f"Benchmark client exited {(exit_code.stdout or exit_code.stderr).strip() or 'without a status'}"
+            f"Benchmark client exited {status or 'without a status'}"
         )
+    _require_ok(copied, "copy benchmark report")
+
+
+def retire_existing_report(report_file: Path) -> None:
+    """Move a previous result aside so a failed run cannot keep a green report."""
+    if report_file.exists():
+        report_file.replace(report_file.with_name(report_file.name + ".stale"))
 
 
 def json_escape(value: str) -> str:
@@ -714,6 +817,21 @@ def _wait_file_in_pod(
                 "jsonpath={.status.phase}",
             ])
             if (phase.stdout or "").strip() == "Failed":
+                present = run([
+                    tools["kubectl"],
+                    "--kubeconfig",
+                    str(plan["kubeconfig"]),
+                    "exec",
+                    pod,
+                    "-n",
+                    namespace,
+                    "--",
+                    "test",
+                    "-s",
+                    path,
+                ])
+                if present.returncode == 0:
+                    return pod
                 logs = run([
                     tools["kubectl"],
                     "--kubeconfig",

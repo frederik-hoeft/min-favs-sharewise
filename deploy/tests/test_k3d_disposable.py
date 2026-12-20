@@ -191,6 +191,9 @@ class BenchModuleTests(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertIn("--sut", stdout.getvalue())
         self.assertIn("--run-all", stdout.getvalue())
+        source = (K3D / "bench.py").read_text(encoding="utf-8")
+        self.assertIn("delete_bench_job", source)
+        self.assertIn("error.claimed", source)
 
 
 class BenchRunAllTests(unittest.TestCase):
@@ -302,6 +305,75 @@ class BenchRunAllTests(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertEqual(len(seen), len(names))
         self.assertTrue(all(path == sut.resolve() for path in seen))
+
+
+class DisposableOwnershipTests(unittest.TestCase):
+    def test_claim_before_overlay_and_unique_run_directory(self) -> None:
+        source = (K3D / "disposable.py").read_text(encoding="utf-8")
+        self.assertLess(
+            source.index("_claim_disposable_namespaces"),
+            source.index("build_disposable_images"),
+        )
+        self.assertLess(
+            source.index("_claim_disposable_namespaces"),
+            source.index("_render_overlay"),
+        )
+        self.assertIn('/ "runs" /', source)
+
+    def test_second_claim_does_not_delete_a_foreign_namespace(self) -> None:
+        document = launch.plan("status", checkout=ROOT)
+        document["harness"] = str(ROOT)
+        deletes: list[list[str]] = []
+
+        def run(argv):
+            if "create" in argv:
+                return SimpleNamespace(
+                    returncode=1, stdout="", stderr='namespaces "sharewise-smoke" already exists',
+                )
+            if "delete" in argv:
+                deletes.append(list(argv))
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+            return SimpleNamespace(returncode=1, stdout="", stderr="NotFound")
+
+        with self.assertRaises(disposable.ClusterError) as raised:
+            disposable._claim_disposable_namespaces(document, {"kubectl": "kubectl"}, run)
+        self.assertIn("overlapping", str(raised.exception).lower())
+        self.assertEqual(deletes, [])
+
+    def test_harness_owns_the_benchmark_job_template(self) -> None:
+        source = (K3D / "disposable.py").read_text(encoding="utf-8")
+        self.assertIn('harness / "deploy" / "k3d" / "origin" / "bench-job.yaml"', source)
+        job = (K3D / "origin" / "bench-job.yaml").read_text(encoding="utf-8")
+        self.assertIn("status=$?", job)
+        self.assertNotIn("python3 /bench/client.py; echo $?", job)
+        self.assertIn("SHAREWISE_BENCH_CA", job)
+        self.assertIn("sharewise-bench-ca", job)
+
+    def test_previous_green_report_is_retired_before_a_new_run(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            report = Path(temp) / "hot-spread.result.json"
+            report.write_text('{"ok": true}', encoding="utf-8")
+            disposable.retire_existing_report(report)
+            self.assertFalse(report.exists())
+            stale = Path(temp) / "hot-spread.result.json.stale"
+            self.assertEqual(stale.read_text(encoding="utf-8"), '{"ok": true}')
+
+    def test_origin_plan_records_the_harness_checkout(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            harness = Path(temp) / "harness"
+            sut = Path(temp) / "sut"
+            shutil.copytree(ROOT / "deploy", harness / "deploy")
+            shutil.copytree(ROOT / "deploy", sut / "deploy")
+            document = disposable.origin_plan(harness=harness, sut=sut)
+        self.assertEqual(document["harness"], str(harness.resolve()))
+
+
+class FixtureIsolationTests(unittest.TestCase):
+    def test_smoke_requires_edge_404_not_an_auth_error(self) -> None:
+        source = (K3D / "smoke.py").read_text(encoding="utf-8")
+        self.assertIn('{"200", "401", "403"}', source)
+        self.assertIn('fixture_code != "404"', source)
+        self.assertIn("forged.returncode != 0", source)
 
 
 class SmokeCliTests(unittest.TestCase):
