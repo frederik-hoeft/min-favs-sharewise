@@ -1,8 +1,8 @@
 # P9.1c - Implementation plan
 
-**Status:** Proposed revision for approval. **Contract:** [Specification](specification.md). **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md), with human gates between phases.
+**Status:** approved. **Contract:** [Specification](specification.md). **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md), with human gates between phases.
 
-Implement on `task/grok/p9.1c-local-k3d-cluster`. Each phase produces a focused commit and evidence for the maintainer's review. Phase 0 establishes feasibility before launcher implementation; later phases build on the accepted evidence. Only Phase F retires local Compose. Merge requires separate maintainer authorization.
+Implement on `task/p9.1c-local-k3d-cluster`. Each phase produces a focused commit and evidence for the maintainer's review. Phase 0 establishes feasibility before launcher implementation; later phases build on the accepted evidence. Only Phase F retires local Compose. Merge requires separate maintainer authorization.
 
 ## How to execute a phase
 

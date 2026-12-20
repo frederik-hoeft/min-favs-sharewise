@@ -1,6 +1,6 @@
 # P9.1c - Local k3d development cluster
 
-**Status:** Proposed revision for approval. **Plan:** [Implementation plan](plan.md). **Scope:** [P9.1c](../backlog.md#p91---transition-foundation-and-behavioral-baseline).
+**Status:** approved. **Plan:** [Implementation plan](plan.md). **Scope:** [P9.1c](../backlog.md#p91---transition-foundation-and-behavioral-baseline).
 
 P9.1c establishes a Kubernetes development environment for the transition from the modulith to independently deployed services. Developers build application images from their working tree, deploy them on a local k3d cluster and exercise communication between workloads. The existing modulith is the first application deployment on that cluster. Once its smoke and benchmark run successfully on k3d, local Compose is retired as a supported development environment.
 
