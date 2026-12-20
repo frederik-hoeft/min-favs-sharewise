@@ -361,8 +361,8 @@ class PersistenceGuardTests(unittest.TestCase):
         document = launch.plan("up", checkout=ROOT)
         tools = {"kubectl": "kubectl"}
         run = _lookup_run({("configmap", "sharewise-ready"), ("secret", "sharewise-db-postgres")})
-        with patch.object(cluster, "_prepare_application_tls"):
-            with patch.object(cluster, "_apply_tls_secret"):
+        with patch("appstate._prepare_application_tls"):
+            with patch("appstate._apply_tls_secret"):
                 with self.assertRaises(cluster.ClusterError) as raised:
                     cluster._ensure_local_secrets(document, tools, run)
         self.assertIn("postgres-data", str(raised.exception))
@@ -506,6 +506,20 @@ class BuildIdentityTests(unittest.TestCase):
         self.assertEqual(build_id, "generatedid")
         self.assertTrue(any(":generatedid" in " ".join(call) for call in calls if "tag" in call))
         self.assertFalse(any(":repeated" in " ".join(call) for call in calls))
+
+
+class ModuleSplitTests(unittest.TestCase):
+    def test_lifecycle_runtime_and_appstate_are_separate_modules(self) -> None:
+        k3d = ROOT / "deploy" / "k3d"
+        runtime_src = (k3d / "runtime.py").read_text(encoding="utf-8")
+        appstate_src = (k3d / "appstate.py").read_text(encoding="utf-8")
+        disposable_src = (k3d / "disposable.py").read_text(encoding="utf-8")
+        self.assertNotIn("from cluster import", runtime_src)
+        self.assertNotIn("from appstate import", runtime_src)
+        self.assertNotIn("from cluster import", appstate_src)
+        self.assertIn("from runtime import", appstate_src)
+        self.assertIn("from runtime import", disposable_src)
+        self.assertNotIn("from cluster import", disposable_src)
 
 
 if __name__ == "__main__":

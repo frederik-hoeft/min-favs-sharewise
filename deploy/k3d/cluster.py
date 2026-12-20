@@ -1,27 +1,29 @@
 #!/usr/bin/env python3
 """Run local k3d cluster commands from a launch plan.
 
-Launch decisions stay in launch.py. This module talks to the Docker socket,
-k3d and kubectl, and refuses to do so when the socket is missing.
+Launch decisions stay in launch.py. Cluster lifecycle lives here; process
+adapters are in runtime.py and application state in appstate.py.
 """
 
 from __future__ import annotations
 
-import base64
-import json
 import os
 import shutil
-import stat
-import subprocess
 import sys
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 _K3D = Path(__file__).resolve().parent
 if str(_K3D) not in sys.path:
     sys.path.insert(0, str(_K3D))
 
+from appstate import (  # noqa: E402
+    _apply_modulith,
+    _ensure_local_secrets,
+    _recreate_backend_secret_from_postgres,
+    persistence_state,
+)
 from launch import (  # noqa: E402
     LaunchError,
     SMOKE_ENTRYPOINT_HTTP,
@@ -29,106 +31,19 @@ from launch import (  # noqa: E402
     build_parser,
     plan_from_args,
 )
-
-DEFAULT_SOCKET = "unix:///var/run/docker.sock"
-
-
-class ClusterError(RuntimeError):
-    """A cluster command cannot proceed."""
-
-    def __init__(self, message: str, *, claimed: bool = False) -> None:
-        super().__init__(message)
-        self.claimed = claimed
-
-
-Execute = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
-
-
-def docker_socket_path(environ: Mapping[str, str]) -> Path:
-    host = environ.get("DOCKER_HOST", DEFAULT_SOCKET)
-    if host.startswith("unix://"):
-        return Path(host[len("unix://"):])
-    raise ClusterError(
-        "The local k3d launcher requires a Unix Docker socket; "
-        f"DOCKER_HOST is {host}"
-    )
-
-
-def require_docker_socket(environ: Mapping[str, str]) -> Path:
-    path = docker_socket_path(environ)
-    if not path.exists():
-        raise ClusterError(
-            f"Docker socket not found at {path}. Start Docker Desktop and "
-            "open this repository in the Dev Container."
-        )
-    mode = path.stat().st_mode
-    if not stat.S_ISSOCK(mode):
-        raise ClusterError(f"Docker socket path is not a socket: {path}")
-    return path
-
-
-def tool_path(name: str, environ: Mapping[str, str]) -> str:
-    env_key = {"docker": "CONTAINER_CLI", "k3d": "K3D_BIN", "kubectl": "KUBECTL_BIN"}[name]
-    override = environ.get(env_key)
-    if override:
-        return override
-    found = shutil.which(name)
-    if not found:
-        raise ClusterError(f"Missing {name} on PATH")
-    return found
-
-
-def execute(argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(list(argv), check=False, capture_output=True, text=True)
-
-
-def progress(message: str) -> None:
-    print(message, file=sys.stderr, flush=True)
-
-
-def invoke(
-    run: Execute,
-    argv: Sequence[str],
-    *,
-    stream: bool = False,
-) -> subprocess.CompletedProcess[str]:
-    """Run a command. Long-lived live steps inherit the terminal instead of capturing."""
-    if stream and run is execute:
-        progress("+ " + " ".join(str(part) for part in argv))
-        completed = subprocess.run(list(argv), check=False)
-        return subprocess.CompletedProcess(list(argv), completed.returncode, "", "")
-    return run(argv)
-
-
-def require_tool_versions(
-    plan: Mapping[str, object],
-    environ: Mapping[str, str],
-    run: Execute,
-) -> dict[str, str]:
-    docker = tool_path("docker", environ)
-    k3d = tool_path("k3d", environ)
-    kubectl = tool_path("kubectl", environ)
-    k3d_out = _require_ok(run([k3d, "version"]), "k3d version")
-    if str(plan["k3d_version"]) not in k3d_out:
-        raise ClusterError(
-            f"k3d on PATH is not {plan['k3d_version']}: {k3d_out.strip()}"
-        )
-    kubectl_out = _require_ok(
-        run([kubectl, "version", "--client=true", "--output=json"]),
-        "kubectl version",
-    )
-    if str(plan["kubectl_version"]) not in kubectl_out:
-        raise ClusterError(
-            f"kubectl on PATH is not {plan['kubectl_version']}"
-        )
-    return {"docker": docker, "k3d": k3d, "kubectl": kubectl}
-
-
-def _require_ok(result: subprocess.CompletedProcess[str], label: str) -> str:
-    if result.returncode != 0:
-        detail = (result.stderr or result.stdout).strip() or f"exit {result.returncode}"
-        raise ClusterError(f"{label} failed: {detail}")
-    return result.stdout + result.stderr
+from runtime import (  # noqa: E402
+    ClusterError,
+    Execute,
+    _kubectl,
+    _require_ok,
+    _write_private_text,
+    execute,
+    inspect_namespaced,
+    invoke,
+    progress,
+    require_docker_socket,
+    require_tool_versions,
+)
 
 
 def k3d_config_text(plan: Mapping[str, object]) -> str:
@@ -407,44 +322,6 @@ def _ensure_registry(
     )
 
 
-def _write_private_text(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    os.chmod(path.parent, 0o700)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        handle.write(text)
-    os.chmod(path, 0o600)
-
-
-def inspect_namespaced(
-    plan: Mapping[str, object],
-    tools: Mapping[str, str],
-    run: Execute,
-    kind: str,
-    name: str,
-    namespace: str | None,
-) -> bool:
-    """True if the object exists, False if it is NotFound. Other errors refuse."""
-    argv = [
-        tools["kubectl"],
-        "--kubeconfig",
-        str(plan["kubeconfig"]),
-        "get",
-        kind,
-        name,
-    ]
-    if namespace is not None:
-        argv.extend(["-n", namespace])
-    result = run(argv)
-    if result.returncode == 0:
-        return True
-    detail = (result.stderr or result.stdout).strip()
-    lowered = detail.lower()
-    if "notfound" in lowered or "not found" in lowered:
-        return False
-    raise ClusterError(f"Cannot inspect {kind}/{name} in {namespace}: {detail or f'exit {result.returncode}'}")
-
-
 def parse_published_ports(published: str) -> list[tuple[str, str, str]]:
     """Parse `docker port` lines into (host_ip, host_port, container_port) tuples."""
     rows: list[tuple[str, str, str]] = []
@@ -663,331 +540,6 @@ def _ensure_traefik_disposable_ports(
         run,
         ["-n", "kube-system", "rollout", "status", "deployment/traefik", "--timeout=180s"],
     )
-
-
-def _tls_covers_host(cert: Path, host: str) -> bool:
-    if not cert.is_file():
-        return False
-    check = subprocess.run(
-        ["openssl", "x509", "-in", str(cert), "-noout", "-checkhost", host],
-        check=False, capture_output=True, text=True,
-    )
-    return check.returncode == 0
-
-
-def _prepare_application_tls(assets: Path, host: str, generate: Path, run: Execute) -> None:
-    cert = assets / "tls" / "fullchain.pem"
-    key = assets / "tls" / "privkey.pem"
-    if cert.is_file() and not _tls_covers_host(cert, host):
-        cert.unlink()
-        if key.is_file():
-            key.unlink()
-    _require_ok(run(["bash", str(generate), str(assets), host]), "generate-assets")
-    if not _tls_covers_host(assets / "tls" / "fullchain.pem", host):
-        raise ClusterError(f"TLS certificate does not cover {host}")
-
-
-def _apply_tls_secret(
-    plan: Mapping[str, object],
-    tools: Mapping[str, str],
-    run: Execute,
-    namespace: str,
-    assets: Path,
-) -> None:
-    kube = ["--kubeconfig", str(plan["kubeconfig"])]
-    rendered = _require_ok(
-        run([
-            tools["kubectl"], *kube, "create", "secret", "tls", "sharewise-tls",
-            "-n", namespace,
-            "--cert", str(assets / "tls" / "fullchain.pem"),
-            "--key", str(assets / "tls" / "privkey.pem"),
-            "--dry-run=client", "-o", "yaml",
-        ]),
-        "render sharewise-tls",
-    )
-    _kubectl_apply_text(plan, tools, run, rendered, "apply sharewise-tls")
-
-
-KEY_CLAIMS = (
-    "iam-signing-private",
-    "iam-verification-public",
-    "groups-signing-private",
-    "groups-verification-public",
-)
-
-
-class PersistenceState:
-    def __init__(
-        self,
-        *,
-        ready: bool,
-        pvc: bool,
-        postgres_secret: bool,
-        backend_secret: bool,
-        keys: bool,
-    ) -> None:
-        self.ready = ready
-        self.pvc = pvc
-        self.postgres_secret = postgres_secret
-        self.backend_secret = backend_secret
-        self.keys = keys
-        self.established = ready or pvc or keys
-
-
-def persistence_state(
-    plan: Mapping[str, object],
-    tools: Mapping[str, str],
-    run: Execute,
-    namespace: str,
-) -> PersistenceState:
-    key_present = [
-        inspect_namespaced(plan, tools, run, "pvc", name, namespace)
-        for name in KEY_CLAIMS
-    ]
-    state = PersistenceState(
-        ready=inspect_namespaced(plan, tools, run, "configmap", "sharewise-ready", namespace),
-        pvc=inspect_namespaced(plan, tools, run, "pvc", "postgres-data", namespace),
-        postgres_secret=inspect_namespaced(plan, tools, run, "secret", "sharewise-db-postgres", namespace),
-        backend_secret=inspect_namespaced(plan, tools, run, "secret", "sharewise-db-backend", namespace),
-        keys=all(key_present),
-    )
-    if any(key_present):
-        state.established = True
-        state.keys = all(key_present)
-    return state
-
-
-def _recreate_backend_secret_from_postgres(
-    plan: Mapping[str, object],
-    tools: Mapping[str, str],
-    run: Execute,
-    namespace: str,
-) -> None:
-    raw = _kubectl(
-        plan, tools, run,
-        ["get", "secret", "sharewise-db-postgres", "-n", namespace, "-o", "json"],
-    )
-    try:
-        data = json.loads(raw)["data"]
-        app = base64.b64decode(data["sharewise.database.app-password"])
-        migrator = base64.b64decode(data["sharewise.database.migrator-password"])
-    except (KeyError, ValueError, json.JSONDecodeError) as error:
-        raise ClusterError(
-            "sharewise-db-postgres does not contain application and migrator passwords; "
-            "refusing to invent sharewise-db-backend"
-        ) from error
-    state = Path(str(plan["state_dir"])) / "secret-scratch"
-    state.mkdir(parents=True, exist_ok=True)
-    os.chmod(state, 0o700)
-    app_file = state / "sharewise.database.app-password"
-    migrator_file = state / "sharewise.database.migrator-password"
-    try:
-        fd = os.open(app_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(app)
-        fd = os.open(migrator_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(migrator)
-        _require_ok(
-            run([
-                tools["kubectl"],
-                "--kubeconfig",
-                str(plan["kubeconfig"]),
-                "create",
-                "secret",
-                "generic",
-                "sharewise-db-backend",
-                "-n",
-                namespace,
-                "--from-file",
-                str(app_file),
-                "--from-file",
-                str(migrator_file),
-            ]),
-            "create sharewise-db-backend from surviving PostgreSQL credentials",
-        )
-    finally:
-        shutil.rmtree(state, ignore_errors=True)
-
-
-def _ensure_local_secrets(
-    plan: Mapping[str, object],
-    tools: Mapping[str, str],
-    run: Execute,
-) -> None:
-    ns = str(plan["developer_namespace"])
-    checkout = Path(str(plan["checkout"]))
-    state = Path(str(plan["state_dir"]))
-    namespace_file = checkout / "deploy" / "cluster" / "base" / "namespace.yaml"
-    _kubectl(plan, tools, run, ["apply", "-f", str(namespace_file)])
-    assets = state / "assets"
-    generate = checkout / "deploy" / "scripts" / "generate-assets.sh"
-    _prepare_application_tls(assets, str(plan["application_host"]), generate, run)
-    kube = ["--kubeconfig", str(plan["kubeconfig"])]
-    state = persistence_state(plan, tools, run, ns)
-    if state.established and not state.pvc:
-        raise ClusterError(
-            "Established deployment is missing postgres-data; refusing to initialize an empty database. "
-            "Restore the volume or run k3d.sh destroy --yes to reset database data, credentials and signing keys."
-        )
-    if state.pvc and not state.postgres_secret:
-        raise ClusterError(
-            "PostgreSQL data exists without sharewise-db-postgres credentials; refusing to generate replacements"
-        )
-    if not state.postgres_secret:
-        if state.established:
-            raise ClusterError(
-                "Established deployment is missing sharewise-db-postgres; refusing to generate replacements. "
-                "Restore the secret or run k3d.sh destroy --yes."
-            )
-        _require_ok(
-            run([
-                tools["kubectl"], *kube, "create", "secret", "generic", "sharewise-db-postgres",
-                "-n", ns,
-                "--from-file", str(assets / "secrets" / "postgres_admin_password"),
-                "--from-file", str(assets / "secrets" / "sharewise.database.app-password"),
-                "--from-file", str(assets / "secrets" / "sharewise.database.migrator-password"),
-            ]),
-            "create sharewise-db-postgres secret",
-        )
-    if not state.backend_secret:
-        if state.postgres_secret:
-            _recreate_backend_secret_from_postgres(plan, tools, run, ns)
-        elif state.established:
-            raise ClusterError(
-                "Established deployment is missing sharewise-db-backend and sharewise-db-postgres; "
-                "restore credentials or run k3d.sh destroy --yes."
-            )
-        else:
-            _require_ok(
-                run([
-                    tools["kubectl"], *kube, "create", "secret", "generic", "sharewise-db-backend",
-                    "-n", ns,
-                    "--from-file", str(assets / "secrets" / "sharewise.database.app-password"),
-                    "--from-file", str(assets / "secrets" / "sharewise.database.migrator-password"),
-                ]),
-                "create sharewise-db-backend secret",
-            )
-    _apply_tls_secret(plan, tools, run, ns, assets)
-
-
-def _apply_modulith(
-    plan: Mapping[str, object],
-    tools: Mapping[str, str],
-    run: Execute,
-    build_id: str,
-) -> None:
-    ns = str(plan["developer_namespace"])
-    checkout = Path(str(plan["checkout"]))
-    dest = Path(str(plan["state_dir"])) / "cluster"
-    if dest.exists():
-        shutil.rmtree(dest)
-    shutil.copytree(checkout / "deploy" / "cluster", dest)
-    kustomization = dest / "overlays" / "local" / "kustomization.yaml"
-    text = kustomization.read_text(encoding="utf-8")
-    text = text.replace("newTag: dev", f"newTag: {build_id}")
-    state = persistence_state(plan, tools, run, ns)
-    if state.established:
-        text = text.replace("key-mode=generate-if-absent", "key-mode=require-existing")
-        if not state.keys:
-            raise ClusterError(
-                "Established deployment is missing signing-key volumes; refusing to generate replacement keys. "
-                "Restore the volumes or run k3d.sh destroy --yes."
-            )
-    kustomization.write_text(text, encoding="utf-8")
-    for job in ("iam-key-init", "groups-key-init"):
-        run([
-            tools["kubectl"],
-            "--kubeconfig",
-            str(plan["kubeconfig"]),
-            "delete",
-            "job",
-            job,
-            "-n",
-            ns,
-            "--ignore-not-found=true",
-            "--wait=true",
-        ])
-    progress("Deploying the modulith")
-    _kubectl(plan, tools, run, ["apply", "-k", str(dest / "overlays" / "local")])
-    for job in ("iam-key-init", "groups-key-init"):
-        _kubectl(
-            plan,
-            tools,
-            run,
-            ["wait", "--for=condition=complete", f"job/{job}", "-n", ns, "--timeout=180s"],
-        )
-    for name in ("postgres", "backend", "frontend"):
-        _kubectl(
-            plan,
-            tools,
-            run,
-            ["rollout", "status", f"deployment/{name}", "-n", ns, "--timeout=300s"],
-        )
-    created = run([
-        tools["kubectl"],
-        "--kubeconfig",
-        str(plan["kubeconfig"]),
-        "create",
-        "configmap",
-        "sharewise-ready",
-        "-n",
-        ns,
-        "--from-literal=initialized=true",
-    ])
-    combined = (created.stdout + created.stderr).lower()
-    if created.returncode != 0 and "already exists" not in combined:
-        raise ClusterError(
-            f"create sharewise-ready failed: {(created.stderr or created.stdout).strip()}"
-        )
-    _require_ok(
-        run([
-            tools["kubectl"],
-            "--kubeconfig",
-            str(plan["kubeconfig"]),
-            "patch",
-            "configmap",
-            "sharewise-init",
-            "-n",
-            ns,
-            "-p",
-            '{"data":{"key-mode":"require-existing"}}',
-        ]),
-        "patch sharewise-init to require-existing",
-    )
-
-
-def _kubectl(
-    plan: Mapping[str, object],
-    tools: Mapping[str, str],
-    run: Execute,
-    args: Sequence[str],
-) -> str:
-    return _require_ok(
-        run([tools["kubectl"], "--kubeconfig", str(plan["kubeconfig"]), *args]),
-        "kubectl",
-    )
-
-
-def _kubectl_apply_text(
-    plan: Mapping[str, object],
-    tools: Mapping[str, str],
-    run: Execute,
-    yaml_text: str,
-    label: str,
-) -> str:
-    argv = [tools["kubectl"], "--kubeconfig", str(plan["kubeconfig"]), "apply", "-f", "-"]
-    if run is execute:
-        completed = subprocess.run(
-            argv, input=yaml_text, text=True, capture_output=True, check=False,
-        )
-        return _require_ok(completed, label)
-    path = Path(str(plan["state_dir"])) / ".apply-stdin.yaml"
-    _write_private_text(path, yaml_text)
-    try:
-        return _kubectl(plan, tools, run, ["apply", "-f", str(path)])
-    finally:
-        path.unlink(missing_ok=True)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

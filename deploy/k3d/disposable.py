@@ -21,7 +21,8 @@ _K3D = Path(__file__).resolve().parent
 if str(_K3D) not in sys.path:
     sys.path.insert(0, str(_K3D))
 
-from cluster import (  # noqa: E402
+from appstate import _prepare_application_tls  # noqa: E402
+from runtime import (  # noqa: E402
     ClusterError,
     Execute,
     _kubectl,
@@ -32,7 +33,6 @@ from cluster import (  # noqa: E402
     progress,
     require_docker_socket,
     require_tool_versions,
-    _prepare_application_tls,
 )
 from launch import (  # noqa: E402
     DISPOSABLE_CLIENT_NAMESPACE,
