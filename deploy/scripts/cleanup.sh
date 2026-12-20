@@ -121,6 +121,7 @@ case "$mode" in
         "${compose[@]}" -p "$local_project" down --volumes --remove-orphans
         rm -rf -- "$deploy_dir/.local"
         rm -f -- "$deploy_dir/.env"
+        # Cluster state in deploy/.k3d/ is independent of Compose and is left intact.
         echo 'Local deployment reset. Run ./scripts/bootstrap.sh to create a new empty stack.'
         ;;
     test)

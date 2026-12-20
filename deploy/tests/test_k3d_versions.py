@@ -1,15 +1,23 @@
 """Pinned k3d client versions are complete literals."""
 
 from pathlib import Path
+import importlib.util
 import os
 import pwd
 import re
 import subprocess
+import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 VERSIONS = ROOT / "deploy/k3d/versions.env"
 INSTALLER = ROOT / "deploy/k3d/install-clients.sh"
+LAUNCH_MODULE = ROOT / "deploy/k3d/launch.py"
+LAUNCH_SPEC = importlib.util.spec_from_file_location("k3d_launch_versions", LAUNCH_MODULE)
+launch = importlib.util.module_from_spec(LAUNCH_SPEC)
+assert LAUNCH_SPEC.loader is not None
+sys.modules["k3d_launch_versions"] = launch
+LAUNCH_SPEC.loader.exec_module(launch)
 REQUIRED_KEYS = (
     "K3D_VERSION",
     "K3S_IMAGE",
@@ -22,20 +30,9 @@ REQUIRED_KEYS = (
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
 
-def load_versions(path: Path) -> dict[str, str]:
-    values: dict[str, str] = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        key, value = stripped.split("=", 1)
-        values[key] = value
-    return values
-
-
 class K3dVersionFileTests(unittest.TestCase):
     def test_required_keys_are_literal_pins(self) -> None:
-        values = load_versions(VERSIONS)
+        values = launch.load_versions(VERSIONS)
         for key in REQUIRED_KEYS:
             self.assertIn(key, values)
             self.assertRegex(key, r"^[A-Z][A-Z0-9_]*$")

@@ -103,6 +103,17 @@ class CleanupTests(unittest.TestCase):
         self.assertFalse((self.deploy / ".env").exists())
         self.assertFalse(self.local.exists())
 
+    def test_local_reset_preserves_k3d_cluster_state(self):
+        k3d = self.deploy / ".k3d"
+        k3d.mkdir()
+        kubeconfig = k3d / "kubeconfig"
+        kubeconfig.write_text("cluster-credentials")
+        result = self.invoke("local", "--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(kubeconfig.exists())
+        self.assertEqual(kubeconfig.read_text(), "cluster-credentials")
+        self.assertFalse((self.deploy / ".env").exists())
+
     def test_test_cleanup_rejects_normal_and_unrelated_project_names(self):
         for name in (
             "sharewise-local",

@@ -1,8 +1,8 @@
 # P9.1c - Implementation plan
 
-**Status:** approved. **Contract:** [Specification](specification.md). **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md), with human gates between phases.
+**Status:** approved. **Contract:** [Specification](specification.md). **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md) [autonomous implementation extension](../../../development/ai-development-workflow.md#autonomous-implementation-extension).
 
-Implement on `task/p9.1c-local-k3d-cluster`. Each phase produces a focused commit and evidence for the maintainer's review. Phase 0 establishes feasibility before launcher implementation; later phases build on the accepted evidence. Only Phase F retires local Compose. Merge requires separate maintainer authorization.
+Implement on `task/p9.1c-local-k3d-cluster`. Each phase produces a focused commit. On 2026-12-20 the maintainer accepted Phase 0 and authorized autonomous execution of Phases A–E, with agent self-review, an adversarial review subagent after each phase, and a local commit after each phase. **Baseline:** `247c91ac`. **Delegated scope:** Phases A–E as specified below. **Human gates:** Phase F (Compose cutover), aggregate implementation acceptance, and merge. Do not start Phase F until the maintainer accepts A–E. Merge requires separate maintainer authorization.
 
 ## How to execute a phase
 
@@ -10,7 +10,7 @@ Before editing, read [AGENTS.md](../../../../AGENTS.md), the [engineering qualit
 
 Refine the design and requirements together when implementation exposes an unsupported assumption. At the relevant gate, present the observed limitation, a minimal alternative and any effect on the contract or acceptance criteria. The maintainer approves material revisions before dependent work proceeds. Do not silently relax a requirement or treat a failed or skipped acceptance check as a pass. In particular, the host connectivity, local image delivery, ingress configuration and private test-client path are feasibility questions, not established capabilities.
 
-After the implementing agent's checks, a separate review subagent reviews each phase diff against the specification and the [engineering review checklist](../../../../.agents/skills/engineering-quality/references/review-checklist.md) using the [review workflow](../../../../.agents/skills/autonomous-review/SKILL.md). The reviewer implements nothing. Resolve substantive findings and repeat review; record findings, dispositions and verification evidence in the phase note. Review the implemented behavior and its evidence, not compliance with an unrequired mechanism. Stop at each phase gate for maintainer approval before starting the next phase.
+After the implementing agent's checks, a separate review subagent reviews each phase diff against the specification and the [engineering review checklist](../../../../.agents/skills/engineering-quality/references/review-checklist.md). The reviewer implements nothing. Resolve substantive findings and repeat review; record findings, dispositions and verification evidence in the phase note. Review the implemented behavior and its evidence, not compliance with an unrequired mechanism. For Phases A–E a successful agent checkpoint permits continuation in the same turn; stop for the maintainer at Phase F and at any blocking defect or material contract change.
 
 Use the existing deployment-contract test discovery under `deploy/tests`. During launcher work, the usual daemon-free checks from the repository root are:
 
@@ -30,7 +30,8 @@ The local k3d path must coexist with Compose until cutover. Retain the universit
 
 ## H0 - Specification and plan approval
 
-- [x] Maintainer approves the revised specification, plan and scope of the deferred production gate. This authorizes Phase 0 only; later phases retain their own gates.
+- [x] Maintainer approves the revised specification, plan and scope of the deferred production gate. This originally authorized Phase 0 only.
+- [x] Maintainer accepts Phase 0 (2026-12-20): LGTM on the new scripts, successful Dev Container rebuild, k3d and kubectl on PATH. Authorizes autonomous Phases A–E; Phase F remains a human gate.
 
 ## Phase 0 - Devcontainer feasibility
 
@@ -67,7 +68,7 @@ Self-review: Low — installer originally omitted `K3S_IMAGE` from required keys
 
 Independent review: Bug — `test_installer_refuses_non_root` invoked the real installer and would download or fail as root in `test-deployment-contract`; the test now drops to `nobody` when EUID is 0 and asserts no `curl` invocation. Suggestion — record the exact create/kubectl/delete flags above. Nit — installer now checks `k3d version` and `kubectl version --client` against the pin file after install.
 
-Maintainer checkbox stays unchecked until this gate is accepted.
+- [x] Maintainer accepts Phase 0 evidence (2026-12-20).
 
 ## Phase A - Launch decisions and validation
 
@@ -78,6 +79,12 @@ Maintainer checkbox stays unchecked until this gate is accepted.
 **Gate:** Daemon-free checks demonstrate the profile validation, image-list parsing, foreign-cluster refusal, destructive-command guard and reserved-port handling. No live cluster result is required in this phase.
 
 Suggested commit: `P9.1c-A: Add k3d launch decisions`
+
+**Agent-verified A (2026-12-20):** `deploy/k3d/launch.py` is the decision module (same pattern as `deploy/bench/launch.py`). It admits only `sharewise-local-k3d`, requires `--yes` for `destroy`, parses `deploy/k3d/images.txt` for `up`, and refuses reserved/duplicate/non-loopback host ports before any daemon call. The JSON plan includes `checkout`, absolute image paths, `host_bindings` and `k3s_args` so Phase B maps fields to CLI flags. Compose `cleanup.sh local` leaves `deploy/.k3d/` intact. `python3 -m unittest discover -s deploy/tests -p 'test_k3d_*.py' -v` (18 tests) and `test_cleanup.py` (8 tests) passed. `check-script-modes.py` and `git diff --check` recorded with the phase. No live cluster in this phase.
+
+Self-review: Low — `importlib` tests must register the module in `sys.modules` before `dataclass` processing; matched the bench client-loader pattern.
+
+Independent review: no blocking findings. Folded suggestions: complete JSON handoff (`checkout`, absolute image paths, validate the same bindings dict); pin D2 host bindings/reserved ports/issuer in tests; parse images only for `up`; derive API URL and IAM issuer from host+port; reject `.` path segments; assert the image-list CLI error; versions tests use `launch.load_versions`.
 
 ## Phase B - Probe cluster launcher
 
