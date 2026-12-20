@@ -114,6 +114,23 @@ Independent review: Bug — `status`/`logs` captured kubectl output and printed 
 
 Suggested commit: `P9.1c-C: Record probe cluster acceptance`
 
+**Agent-verified C (2026-12-20):** Live Docker Desktop run of `deploy/scripts/k3d.sh` on the Phase B launcher. Cluster `sharewise-local-k3d`, API `127.0.0.1:16443`, registry `127.0.0.1:15000->5000/tcp`.
+
+- T01: probes Ready; client logs matched server marker `0dc95e0d-a5f4-4373-aca7-dfaf684331e2` via Service DNS.
+- T02: `SHAREWISE_K3D_BUILD_ID=build-t02` then rollout; `/build` became `build-t02`, marker unchanged.
+- T03: deleted server pod; new pod served the same marker.
+- T04: `down` then `up`; marker survived.
+- T05: `destroy` without `--yes` exited 2 and left the cluster; `destroy --yes` then `up` produced marker `277fea92-e6c5-42fc-91c5-ef17ae23ad95`.
+- T06: repeat `up` kept the marker.
+- T07: Docker socket mounted only on `k3d-sharewise-local-registry`; server node had none. A broken Dockerfile made `up` fail (`dockerfile parse error`) and left `/build` unchanged.
+- T08: `status` and `logs` used `deploy/.k3d/kubeconfig`; `~/.kube/config` stayed absent.
+- T10: `cleanup.sh local` without `--yes` refused and left `deploy/.k3d/kubeconfig`.
+- T11: `sharewise_devcontainer` stayed running throughout.
+
+D3 alternative: k3d's registry-use parser requires exactly one published port, so the proxy is `k3d registry create --port 127.0.0.1:15000` (loopback only). It is not published on `0.0.0.0`. The cluster remains up for Phase D.
+
+Self-review: no remaining findings on the live probe contract. The loopback registry port is the accepted local substitute for “no host port” after k3d rejected a portless `docker run` registry (`0 or multiple ports defined, where one is expected`).
+
 ## Phase D - Modulith beside Compose
 
 **Covers:** D5-D7, T12, T15.
