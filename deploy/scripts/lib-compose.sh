@@ -10,7 +10,7 @@ if [[ -n "$env_file" ]]; then
     }
 else
     [[ -f "$deploy_dir/.env" ]] || {
-        printf 'Missing %s/.env; run ./deploy/scripts/bootstrap.sh first.\n' "$deploy_dir" >&2
+        printf 'Missing %s/.env; university Compose needs the host-generated environment file. Local development uses ./deploy/scripts/k3d.sh.\n' "$deploy_dir" >&2
         exit 1
     }
 fi

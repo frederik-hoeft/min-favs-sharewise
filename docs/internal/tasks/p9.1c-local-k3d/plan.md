@@ -197,4 +197,4 @@ Steady-state docs treat k3d as the local path and Compose as the university host
 
 Self-review: Low — leftover Compose named volumes are cleaned only by `cleanup.sh`, not `k3d.sh destroy`, matching T14's no-implicit-delete rule. Low — `test_iam_keys` write-after-init PermissionError is unrelated to cutover and remains a local Docker flake.
 
-Independent review: pending.
+Independent review: no blocking findings. Folded operator-message suggestions: `--browser` no longer points at Compose; leftover `cleanup.sh` / missing-`.env` diagnostics name k3d instead of `bootstrap.sh`. Remaining optional: P9.1a T01/T03/T04 still describe the leftover Compose launch unit tests; open P4.4c still names Compose smoke.

@@ -19,7 +19,8 @@ Usage: deploy/scripts/cleanup.sh <tls|test|tests|local> [test-project] [--yes]
                  deploy/.local. Deletes local PostgreSQL data and credentials!
 
 All operations require interactive confirmation or --yes.
-Ordinary shutdown: cd deploy && docker compose down (preserves volumes).
+Ordinary local shutdown is ./deploy/scripts/k3d.sh down (preserves cluster volumes).
+This script only removes leftover Compose projects and volumes.
 USAGE
 }
 [[ $# -ge 1 ]] || { usage >&2; exit 2; }
@@ -41,7 +42,7 @@ if [[ "$mode" != test && -n "$project_arg" ]]; then
 fi
 command -v "$container_cli" >/dev/null || { echo "Missing container CLI: $container_cli" >&2; exit 1; }
 [[ -f "$deploy_dir/.env" && ! -L "$deploy_dir/.env" ]] || {
-    echo 'Missing deploy/.env; use bootstrap.sh to restore it before cleanup.' >&2; exit 1;
+    echo 'Missing deploy/.env; leftover Compose cleanup needs that file. Local development uses k3d.sh, not Compose.' >&2; exit 1;
 }
 local_project="$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$deploy_dir/.env")"
 [[ "$local_project" =~ ^sharewise-[a-z0-9_-]+$ ]] || {
@@ -114,7 +115,7 @@ case "$mode" in
             "$container_cli" volume rm "$volume"
         fi
         rm -f -- "$deploy_dir/.local/tls/fullchain.pem" "$deploy_dir/.local/tls/privkey.pem"
-        echo 'TLS reset. Set SHAREWISE_PUBLIC_HOST in deploy/.env, then run ./scripts/bootstrap.sh and docker compose up -d.'
+        echo 'Leftover Compose TLS reset. Local development uses ./deploy/scripts/k3d.sh up.'
         ;;
     local)
         confirm "local project $local_project: DELETE ALL database and asset volumes, credentials, certificate and local configuration"
@@ -122,7 +123,7 @@ case "$mode" in
         rm -rf -- "$deploy_dir/.local"
         rm -f -- "$deploy_dir/.env"
         # Cluster state in deploy/.k3d/ is independent of Compose and is left intact.
-        echo 'Local deployment reset. Run ./scripts/bootstrap.sh to create a new empty stack.'
+        echo 'Leftover Compose state removed. Local development uses ./deploy/scripts/k3d.sh up.'
         ;;
     test)
         project="${project_arg:-sharewise-local-smoke}"
