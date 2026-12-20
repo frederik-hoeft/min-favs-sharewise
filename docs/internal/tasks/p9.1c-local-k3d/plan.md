@@ -30,7 +30,7 @@ The local k3d path must coexist with Compose until cutover. Retain the universit
 
 ## H0 - Specification and plan approval
 
-- [ ] Maintainer approves the revised specification, plan and scope of the deferred production gate. This authorizes Phase 0 only; later phases retain their own gates.
+- [x] Maintainer approves the revised specification, plan and scope of the deferred production gate. This authorizes Phase 0 only; later phases retain their own gates.
 
 ## Phase 0 - Devcontainer feasibility
 
