@@ -297,7 +297,7 @@ curl -fsS --cacert .k3d/assets/tls/fullchain.pem \
 
 Trust the generated certificate in `deploy/.k3d/assets/tls/fullchain.pem`. Traefik rejects an unrecognized Host, including a raw `host.docker.internal` SNI/Host from the Dev Container.
 
-`status` prints nodes, workloads, Services, PVCs, IngressRoutes, recent namespace events, and the load-balancer host port bindings (`18180`→80, `28443`→443, disposable `18181`/`28445`, API `16443`). That is the closest equivalent of `docker compose ps`. `logs` prints a snapshot of probe and application container logs. To watch a running stack the way `docker compose up` (without `-d`) streams service output:
+`status` is the `docker compose ps` analog: node health, labeled host ports, and **current** pods. Kubernetes Events (`Killing`, `Unhealthy`, `LAST SEEN 5h`) are a history log of past rollouts, not live process state; they are omitted from `status`. Inspect them with `kubectl get events` when diagnosing a failed start. `logs` prints a snapshot of probe and application container logs. To watch a running stack the way `docker compose up` (without `-d`) streams service output:
 
 ```sh
 export KUBECONFIG="$PWD/.k3d/kubeconfig"
@@ -306,7 +306,7 @@ kubectl logs -f -n sharewise -l app.kubernetes.io/part-of=sharewise --all-contai
 
 Use `-n sharewise-probes` and `-l app.kubernetes.io/part-of=sharewise-probes` for the probe workloads. `kubectl describe pod -n sharewise <name>` and `kubectl get events -n sharewise --sort-by=.lastTimestamp` show why a container is waiting or crash-looping. `kubectl get ingressroute.traefik.io -n sharewise -o yaml` shows which Traefik entrypoints and Services serve `/api` and the static frontend.
 
-Disposable smoke and benchmark use a separate namespace and the `18181`/`28445` host ports:
+Smoke and bench do not start a second k3d cluster. Compose isolated them as a second **project** on the same Docker daemon; k3d isolates them as a second **namespace** (`sharewise-smoke`) on the same cluster, with their own database, keys and the `18181`/`28445` host pair. Traefik on that pair has no routes until a run is in progress. A second cluster would duplicate the K3s node, Traefik and image registry. Those ports are reserved on `up` so the developer origin and Compose cannot occupy them.
 
 ```sh
 ./scripts/test-k3d.sh

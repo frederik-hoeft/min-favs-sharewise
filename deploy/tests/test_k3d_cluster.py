@@ -116,6 +116,26 @@ class ProbeManifestTests(unittest.TestCase):
         self.assertIn("dev.sharewise.local/probe-client:dev", manifest)
 
 
+class StatusPortLabelTests(unittest.TestCase):
+    def test_published_ports_are_labeled_for_operators(self) -> None:
+        document = launch.plan("status", checkout=ROOT)
+        lines = cluster.describe_published_ports(
+            document,
+            "80/tcp -> 127.0.0.1:18180\n"
+            "443/tcp -> 127.0.0.1:28443\n"
+            "6443/tcp -> 127.0.0.1:16443\n"
+            "9101/tcp -> 127.0.0.1:18181\n"
+            "9443/tcp -> 127.0.0.1:28445\n",
+        )
+        text = "\n".join(lines)
+        self.assertIn("developer HTTP", text)
+        self.assertIn("developer HTTPS", text)
+        self.assertIn("Kubernetes API", text)
+        self.assertIn("disposable HTTPS", text)
+        self.assertIn("127.0.0.1:28443", text)
+        self.assertIn("127.0.0.1:28445", text)
+
+
 class ProbeRolloutTests(unittest.TestCase):
     def test_up_waits_for_probe_deployment_rollout(self) -> None:
         source = CLUSTER_MODULE.read_text(encoding="utf-8")
@@ -177,7 +197,9 @@ class StatusLogsTests(unittest.TestCase):
             self.assertEqual(logs, 0)
             self.assertIn("Ready", stdout.getvalue())
             self.assertIn("probe log line", stdout.getvalue())
-            self.assertIn("host bindings", stdout.getvalue())
+            self.assertIn("App origin", stdout.getvalue())
+            self.assertNotIn("LAST SEEN", stdout.getvalue())
+            self.assertNotIn("Killing", stdout.getvalue())
 
 
 class MissingSocketTests(unittest.TestCase):

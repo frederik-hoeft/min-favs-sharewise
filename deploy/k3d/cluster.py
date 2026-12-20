@@ -230,43 +230,98 @@ def run_plan(
         raise ClusterError(f"Unsupported command: {command}")
 
 
+def describe_published_ports(
+    plan: Mapping[str, object],
+    published: str,
+) -> list[str]:
+    """Label load-balancer bindings for the operator snapshot."""
+    roles = {
+        "80": f"developer HTTP redirect to {plan['developer_iam_issuer']}",
+        "443": f"developer HTTPS {plan['developer_iam_issuer']}",
+        "6443": f"Kubernetes API {plan['api_url']}",
+        str(plan["smoke_entrypoint_http"]): (
+            f"disposable HTTP redirect to {plan['disposable_iam_issuer']} "
+            "(smoke/bench; empty unless a run is retained)"
+        ),
+        str(plan["smoke_entrypoint_https"]): (
+            f"disposable HTTPS {plan['disposable_iam_issuer']} "
+            "(smoke/bench; empty unless a run is retained)"
+        ),
+    }
+    lines: list[str] = []
+    for raw in published.splitlines():
+        text = raw.strip()
+        if not text or "->" not in text:
+            continue
+        left, right = text.split("->", 1)
+        container_port = left.split("/", 1)[0].strip()
+        host = right.strip()
+        role = roles.get(container_port, "other")
+        lines.append(f"  {host:22}  container {container_port:<5}  {role}")
+    return lines
+
+
+def _namespace_present(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+    namespace: str,
+) -> bool:
+    result = run([
+        tools["kubectl"],
+        "--kubeconfig",
+        str(plan["kubeconfig"]),
+        "get",
+        "namespace",
+        namespace,
+    ])
+    return result.returncode == 0
+
+
 def _status(plan: Mapping[str, object], tools: Mapping[str, str], run: Execute) -> None:
+    sys.stdout.write(f"Cluster {plan['cluster']}\n")
     sys.stdout.write(_kubectl(plan, tools, run, ["get", "nodes", "-o", "wide"]))
-    sys.stdout.write("\n")
-    for namespace in (str(plan["probe_namespace"]), str(plan["developer_namespace"])):
-        sys.stdout.write(f"# {namespace}\n")
-        sys.stdout.write(_kubectl(
-            plan, tools, run,
-            ["get", "deploy,pod,svc,pvc", "-n", namespace, "-o", "wide"],
-        ))
-        sys.stdout.write(_kubectl(
-            plan, tools, run,
-            ["get", "ingressroute.traefik.io", "-n", namespace],
-        ))
-        events = _kubectl(
-            plan, tools, run,
-            ["get", "events", "-n", namespace, "--sort-by=.lastTimestamp"],
-        )
-        lines = [line for line in events.splitlines() if line.strip()]
-        if lines:
-            header = lines[0] if lines[0].upper().startswith("LAST SEEN") else None
-            body = lines[1:] if header else lines
-            if header:
-                sys.stdout.write(header + "\n")
-            sys.stdout.write("\n".join(body[-12:]) + "\n")
-        sys.stdout.write("\n")
+    sys.stdout.write(f"\nApp origin   {plan['developer_iam_issuer']}\n")
+    sys.stdout.write(f"Kubeconfig   {plan['kubeconfig']}\n")
     lb = f"k3d-{plan['cluster']}-serverlb"
     published = run([tools["docker"], "port", lb])
-    sys.stdout.write(f"# host bindings ({lb})\n")
+    sys.stdout.write("\nHost ports\n")
     if published.returncode == 0 and published.stdout.strip():
-        sys.stdout.write(published.stdout)
-        if not published.stdout.endswith("\n"):
-            sys.stdout.write("\n")
+        annotated = describe_published_ports(plan, published.stdout)
+        sys.stdout.write("\n".join(annotated) + ("\n" if annotated else published.stdout))
     else:
-        sys.stdout.write((published.stderr or "no published ports\n").strip() + "\n")
+        sys.stdout.write("  (none)\n")
+    namespaces = [
+        str(plan["probe_namespace"]),
+        str(plan["developer_namespace"]),
+        str(plan["disposable_namespace"]),
+        str(plan["disposable_client_namespace"]),
+    ]
+    sys.stdout.write("\nWorkloads (current pods)\n")
+    for namespace in namespaces:
+        if not _namespace_present(plan, tools, run, namespace):
+            if namespace in {
+                str(plan["disposable_namespace"]),
+                str(plan["disposable_client_namespace"]),
+            }:
+                sys.stdout.write(f"  {namespace}: none (no retained smoke/bench run)\n")
+            continue
+        pods = _kubectl(
+            plan, tools, run,
+            ["get", "pods", "-n", namespace, "--no-headers"],
+        )
+        sys.stdout.write(f"  {namespace}\n")
+        body = [line for line in pods.splitlines() if line.strip()]
+        if not body:
+            sys.stdout.write("    (no pods)\n")
+            continue
+        for line in body:
+            sys.stdout.write(f"    {line}\n")
     sys.stdout.write(
-        f"# app origin {plan['developer_iam_issuer']}\n"
-        f"# kubeconfig {plan['kubeconfig']}\n"
+        "\nEvents are a Kubernetes history log, not live process state. "
+        "Inspect them with:\n"
+        f"  kubectl --kubeconfig {plan['kubeconfig']} get events -n "
+        f"{plan['developer_namespace']} --sort-by=.lastTimestamp\n"
     )
 
 
