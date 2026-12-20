@@ -158,12 +158,19 @@ class CompatibilityTests(unittest.TestCase):
             dest = Path(temp) / "origin"
             disposable._render_overlay(ROOT, dest, "smoke-test")
             text = (dest / "kustomization.yaml").read_text(encoding="utf-8")
+            ingress = (dest / "ingress.yaml").read_text(encoding="utf-8")
             self.assertIn("base/postgres.yaml", text)
             self.assertNotIn("../../cluster/base/", text)
             self.assertIn("newTag: smoke-test", text)
             self.assertTrue((dest / "base" / "postgres.yaml").is_file())
+            self.assertIn("namespace: sharewise-smoke", text)
+            self.assertIn("smokewebsecure", ingress)
+            self.assertFalse(list(dest.rglob("certificate.yaml")))
+            kubectl = shutil.which("kubectl")
+            if kubectl is None:
+                return
             rendered = subprocess.run(
-                ["kubectl", "kustomize", str(dest)],
+                [kubectl, "kustomize", str(dest)],
                 check=True, capture_output=True, text=True,
             )
         self.assertIn("namespace: sharewise-smoke", rendered.stdout)
