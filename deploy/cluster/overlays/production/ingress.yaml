@@ -19,6 +19,14 @@ spec:
       Forwarded: ""
 ---
 apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: api-body-limit
+spec:
+  buffering:
+    maxRequestBodyBytes: 1048576
+---
+apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
 metadata:
   name: sharewise-http
@@ -50,6 +58,7 @@ spec:
       kind: Rule
       middlewares:
         - name: backend-forwarded
+        - name: api-body-limit
       services:
         - name: backend
           port: 8080

@@ -86,4 +86,4 @@ spec:
             claimName: postgres-data
         - name: secrets
           secret:
-            secretName: sharewise-db
+            secretName: sharewise-db-postgres

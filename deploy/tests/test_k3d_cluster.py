@@ -73,7 +73,13 @@ class OverlayContractTests(unittest.TestCase):
         for required in ("postgres.yaml", "backend.yaml", "frontend.yaml", "iam-key-init.yaml", "groups-key-init.yaml"):
             self.assertIn(required, base)
         self.assertIn("../../base", local)
+        self.assertIn("namespace: sharewise", local)
         self.assertIn("../../base", production)
+        self.assertIn("namespace: sharewise", production)
+        self.assertIn("api-body-limit", local_ingress)
+        self.assertIn("maxRequestBodyBytes: 1048576", local_ingress)
+        self.assertIn("sharewise-db-backend", (ROOT / "deploy/cluster/base/backend.yaml").read_text(encoding="utf-8"))
+        self.assertNotIn("secretName: sharewise-db\n", (ROOT / "deploy/cluster/base/backend.yaml").read_text(encoding="utf-8"))
         self.assertIn("host.docker.internal", local_ingress)
         self.assertIn("PathPrefix(`/api`)", local_ingress)
         self.assertIn("secretName: sharewise-tls", local_ingress)

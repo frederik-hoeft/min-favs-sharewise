@@ -427,50 +427,40 @@ def _ensure_local_secrets(
         run(["bash", str(generate), str(assets), str(plan["application_host"])]),
         "generate-assets",
     )
-    db_get = run([
-        tools["kubectl"],
-        "--kubeconfig",
-        str(plan["kubeconfig"]),
-        "get",
-        "secret",
-        "sharewise-db",
-        "-n",
-        ns,
+    kube = ["--kubeconfig", str(plan["kubeconfig"])]
+    postgres_secret = run([
+        tools["kubectl"], *kube, "get", "secret", "sharewise-db-postgres", "-n", ns,
+    ])
+    backend_secret = run([
+        tools["kubectl"], *kube, "get", "secret", "sharewise-db-backend", "-n", ns,
     ])
     pvc_get = run([
-        tools["kubectl"],
-        "--kubeconfig",
-        str(plan["kubeconfig"]),
-        "get",
-        "pvc",
-        "postgres-data",
-        "-n",
-        ns,
+        tools["kubectl"], *kube, "get", "pvc", "postgres-data", "-n", ns,
     ])
-    if db_get.returncode != 0:
+    if postgres_secret.returncode != 0:
         if pvc_get.returncode == 0:
             raise ClusterError(
-                "PostgreSQL data exists without sharewise-db credentials; refusing to generate replacements"
+                "PostgreSQL data exists without sharewise-db-postgres credentials; refusing to generate replacements"
             )
         _require_ok(
             run([
-                tools["kubectl"],
-                "--kubeconfig",
-                str(plan["kubeconfig"]),
-                "create",
-                "secret",
-                "generic",
-                "sharewise-db",
-                "-n",
-                ns,
-                "--from-file",
-                str(assets / "secrets" / "postgres_admin_password"),
-                "--from-file",
-                str(assets / "secrets" / "sharewise.database.app-password"),
-                "--from-file",
-                str(assets / "secrets" / "sharewise.database.migrator-password"),
+                tools["kubectl"], *kube, "create", "secret", "generic", "sharewise-db-postgres",
+                "-n", ns,
+                "--from-file", str(assets / "secrets" / "postgres_admin_password"),
+                "--from-file", str(assets / "secrets" / "sharewise.database.app-password"),
+                "--from-file", str(assets / "secrets" / "sharewise.database.migrator-password"),
             ]),
-            "create sharewise-db secret",
+            "create sharewise-db-postgres secret",
+        )
+    if backend_secret.returncode != 0:
+        _require_ok(
+            run([
+                tools["kubectl"], *kube, "create", "secret", "generic", "sharewise-db-backend",
+                "-n", ns,
+                "--from-file", str(assets / "secrets" / "sharewise.database.app-password"),
+                "--from-file", str(assets / "secrets" / "sharewise.database.migrator-password"),
+            ]),
+            "create sharewise-db-backend secret",
         )
     tls_get = run([
         tools["kubectl"],
@@ -575,6 +565,21 @@ def _apply_modulith(
         raise ClusterError(
             f"create sharewise-ready failed: {(created.stderr or created.stdout).strip()}"
         )
+    _require_ok(
+        run([
+            tools["kubectl"],
+            "--kubeconfig",
+            str(plan["kubeconfig"]),
+            "patch",
+            "configmap",
+            "sharewise-init",
+            "-n",
+            ns,
+            "-p",
+            '{"data":{"key-mode":"require-existing"}}',
+        ]),
+        "patch sharewise-init to require-existing",
+    )
 
 
 def _kubectl(

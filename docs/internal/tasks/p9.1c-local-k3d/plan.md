@@ -147,6 +147,8 @@ Suggested commit: `P9.1c-D: Deploy the modulith on the local cluster`
 
 Self-review: Bug — overlay ConfigMaps were created in `default` until overlays set `namespace: sharewise`. Bug — RollingUpdate could not share RWO key PVCs; backend/postgres use Recreate. Spec D3 loopback registry port documented.
 
+Independent review: Bug — Traefik `/api` had no 1 MiB body limit; `api-body-limit` buffering middleware now returns 413 (live). Bug — backend mounted `postgres_admin_password`; secrets are split `sharewise-db-postgres` / `sharewise-db-backend` (live keys are app+migrator only). HTTP redirect is Traefik 301 with the HTTPS port in Location.
+
 ## Phase E - Disposable smoke and benchmark on both origins
 
 **Covers:** D6, T13, T16.

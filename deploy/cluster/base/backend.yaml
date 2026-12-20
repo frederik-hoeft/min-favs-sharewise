@@ -127,7 +127,7 @@ spec:
       volumes:
         - name: db-secrets
           secret:
-            secretName: sharewise-db
+            secretName: sharewise-db-backend
         - name: iam-private
           persistentVolumeClaim:
             claimName: iam-signing-private
