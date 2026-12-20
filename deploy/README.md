@@ -268,7 +268,42 @@ A separate disposable launcher measures public HTTPS Finance load against a fres
 
 ```sh
 ./scripts/bench-compose.sh
+./scripts/bench-k3d.sh --scenario hot-spread
 ```
+
+## Local k3d cluster
+
+The local Kubernetes origin is a single-node k3d cluster started from the Dev Container through the host Docker daemon. Traefik is the HTTPS edge. Compose remains supported until that path is retired; both can run at the same time because they use different loopback ports.
+
+```sh
+./scripts/k3d.sh up
+./scripts/k3d.sh status
+./scripts/k3d.sh logs
+./scripts/k3d.sh down
+./scripts/k3d.sh destroy --yes
+```
+
+`up` creates or starts `sharewise-local-k3d`, builds the working-tree images, and waits until the probes and modulith are Ready. `down` stops the cluster and keeps its volumes. `destroy --yes` deletes the cluster. The dedicated kubeconfig is `deploy/.k3d/kubeconfig`; the launcher does not change `~/.kube/config`.
+
+Open **https://host.docker.internal:28443/** from the Dev Container (or from a browser on the Docker host). HTTP on `127.0.0.1:18180` redirects to that HTTPS origin. The API is `https://host.docker.internal:28443/api/system/v1/health`. Trust the generated certificate in `deploy/.k3d/assets/tls/fullchain.pem`, or pass `--cacert` to curl.
+
+`status` prints nodes, workloads, Services, PVCs, IngressRoutes, recent namespace events, and the load-balancer host port bindings (`18180`→80, `28443`→443, disposable `18181`/`28445`, API `16443`). That is the closest equivalent of `docker compose ps`. `logs` prints a snapshot of probe and application container logs. To watch a running stack the way `docker compose up` (without `-d`) streams service output:
+
+```sh
+export KUBECONFIG="$PWD/.k3d/kubeconfig"
+kubectl logs -f -n sharewise -l app.kubernetes.io/part-of=sharewise --all-containers=true
+```
+
+Use `-n sharewise-probes` and `-l app.kubernetes.io/part-of=sharewise-probes` for the probe workloads. `kubectl describe pod -n sharewise <name>` and `kubectl get events -n sharewise --sort-by=.lastTimestamp` show why a container is waiting or crash-looping. `kubectl get ingressroute.traefik.io -n sharewise -o yaml` shows which Traefik entrypoints and Services serve `/api` and the static frontend.
+
+Disposable smoke and benchmark use a separate namespace and the `18181`/`28445` host ports:
+
+```sh
+./scripts/test-k3d.sh
+./scripts/bench-k3d.sh --scenario hot-spread
+```
+
+Those launchers print step banners and stream image builds to the terminal. They refuse to run if a previous disposable namespace is still present.
 
 ## Cleanup and resetting local state
 

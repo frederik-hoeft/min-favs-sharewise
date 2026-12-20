@@ -6,7 +6,7 @@
 
 A [Dev Container](https://code.visualstudio.com/docs/devcontainers/containers) is a repository-defined Docker development environment to which VS Code attaches. ShareWise's [`.devcontainer/`](../.devcontainer/devcontainer.json) configuration uses Docker Compose to provide a shared Linux environment with Java 25, Maven, Node.js 24, Grok Build, pinned k3d and kubectl clients, and project-relevant VS Code extensions. The repository is mounted at `/workspace`. Named Docker volumes keep the Maven and npm caches, Zsh history, Grok Build home, GitHub CLI config and PostgreSQL data across container rebuilds. This avoids requiring each developer to install and align language toolchains on the host.
 
-[`deploy/k3d/versions.env`](../deploy/k3d/versions.env) records the Kubernetes client and K3s node versions. The image installs those k3d and kubectl binaries on `PATH` so this container can drive a local cluster through the host Docker daemon.
+[`deploy/k3d/versions.env`](../deploy/k3d/versions.env) records the Kubernetes client and K3s node versions. The image installs those k3d and kubectl binaries on `PATH` so this container can drive a local cluster through the host Docker daemon. The [deployment guide](../deploy/README.md#local-k3d-cluster) covers `k3d.sh` create/start, status, logs, host ports and how to follow workload output.
 
 To get started:
 

@@ -14,6 +14,8 @@ From the repository root:
 ./deploy/scripts/bench-compose.sh
 ```
 
+The same catalog also runs on the local k3d cluster (`./deploy/scripts/bench-k3d.sh`). Reports still land under `deploy/.local/bench/` and record `launcher` as `k3d` or `compose`. See the [local k3d cluster](../../deploy/README.md#local-k3d-cluster) notes for status, logs and host ports.
+
 The default scenario is `hot-spread`: several groups, one busy group beside a spread set, mixed Finance writes and reads. Pass `--scenario NAME` for another catalog entry, or `--run-all` for every name in declaration order. `--run-all` cannot be combined with `--scenario` or with `SHAREWISE_BENCH_SCENARIO`. The first failing name stops the rest of the catalog.
 
 ```bash

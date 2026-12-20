@@ -108,8 +108,17 @@ class ProbeManifestTests(unittest.TestCase):
         manifest = (ROOT / "deploy/k3d/probes/manifests.yaml").read_text(encoding="utf-8")
         self.assertNotIn("docker.sock", manifest)
         self.assertIn("automountServiceAccountToken: false", manifest)
+        self.assertIn("type: Recreate", manifest)
         self.assertIn("dev.sharewise.local/probe-server:dev", manifest)
         self.assertIn("dev.sharewise.local/probe-client:dev", manifest)
+
+
+class ProbeRolloutTests(unittest.TestCase):
+    def test_up_waits_for_probe_deployment_rollout(self) -> None:
+        source = CLUSTER_MODULE.read_text(encoding="utf-8")
+        self.assertIn('["rollout", "status", f"deployment/{name}"', source)
+        self.assertIn("probe-server", source)
+        self.assertIn("probe-client", source)
 
 
 class RegistryConfigTests(unittest.TestCase):
@@ -165,6 +174,7 @@ class StatusLogsTests(unittest.TestCase):
             self.assertEqual(logs, 0)
             self.assertIn("Ready", stdout.getvalue())
             self.assertIn("probe log line", stdout.getvalue())
+            self.assertIn("host bindings", stdout.getvalue())
 
 
 class MissingSocketTests(unittest.TestCase):

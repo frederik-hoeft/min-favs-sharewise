@@ -15,7 +15,7 @@ if str(_K3D) not in sys.path:
 
 import importlib.util
 
-from cluster import ClusterError, execute  # noqa: E402
+from cluster import ClusterError, execute, progress  # noqa: E402
 from disposable import (  # noqa: E402
     DISPOSABLE_NAMESPACE,
     compatible_sut,
@@ -93,6 +93,7 @@ def main(argv: list[str] | None = None) -> int:
     created = False
     try:
         tools = tools_for(document, environ)
+        progress(f"Benchmarking {bench_plan['scenario']} on k3d")
         tag = deploy(document, environ=environ)
         created = True
         revision, dirty = git_identity(sut)
@@ -133,6 +134,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.keep:
             print(f"Disposable namespace {DISPOSABLE_NAMESPACE} retained (--keep).")
             return 0
+        progress("Removing disposable namespaces")
         teardown(document, environ=environ)
         leftover = occupied_namespaces(document, tools, execute)
         if leftover:

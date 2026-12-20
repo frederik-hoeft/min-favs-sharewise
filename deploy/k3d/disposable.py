@@ -27,6 +27,8 @@ from cluster import (  # noqa: E402
     _kubectl,
     _require_ok,
     execute,
+    invoke,
+    progress,
     require_docker_socket,
     require_tool_versions,
 )
@@ -201,7 +203,8 @@ def build_disposable_images(
         if target:
             build_cmd.extend(["--target", str(target)])
         build_cmd.append(str(image["context_path"]))
-        result = run(build_cmd)
+        progress(f"Building {name}")
+        result = invoke(run, build_cmd, stream=True)
         if result.returncode != 0:
             detail = (result.stderr or result.stdout).strip() or "docker build failed"
             raise ClusterError(f"Refusing to deploy {name}: build failed ({detail})")
@@ -295,6 +298,7 @@ def deploy(
         )
     refuse_if_occupied(plan, tools, run)
     applied_tag = tag or f"smoke-{uuid.uuid4().hex[:12]}"
+    progress(f"Deploying disposable namespace {DISPOSABLE_NAMESPACE} ({applied_tag})")
     build_disposable_images(plan, tools, run, applied_tag)
     overlay = _render_overlay(
         Path(str(plan["checkout"])),
@@ -305,6 +309,7 @@ def deploy(
     _create_namespace(plan, tools, run, overlay / "client-namespace.yaml")
     _kubectl(plan, tools, run, ["apply", "-f", str(overlay / "client-networkpolicy.yaml")])
     _ensure_disposable_secrets(plan, tools, run, DISPOSABLE_NAMESPACE)
+    progress("Applying disposable workloads")
     _kubectl(plan, tools, run, ["apply", "-k", str(overlay)])
     for job in ("iam-key-init", "groups-key-init"):
         _kubectl(
@@ -441,6 +446,7 @@ def apply_fixture(
 ) -> None:
     checkout = Path(str(plan["checkout"]))
     tools = require_tool_versions(plan, environ, run)
+    progress("Replacing disposable backend with the private fixture")
     _kubectl(
         plan,
         tools,
@@ -493,6 +499,7 @@ def run_e2e_job(
 ) -> None:
     checkout = Path(str(plan["checkout"]))
     tools = require_tool_versions(plan, environ, run)
+    progress("Building and running the in-cluster frontend e2e job")
     e2e_image = f"{IMAGE_REGISTRY}/frontend-e2e:{tag}"
     build = run([
         tools["docker"],
@@ -549,6 +556,7 @@ def run_bench_job(
     run: Execute = execute,
 ) -> None:
     tools = require_tool_versions(plan, environ, run)
+    progress("Building the benchmark client")
     image = f"{IMAGE_REGISTRY}/bench-client:{tag}"
     build = run([
         tools["docker"],
@@ -580,6 +588,7 @@ def run_bench_job(
         tools["kubectl"], *kube, "delete", "job", "bench-client",
         "-n", DISPOSABLE_CLIENT_NAMESPACE, "--ignore-not-found=true", "--wait=true",
     ])
+    progress("Waiting for the benchmark client to finish")
     _kubectl(plan, tools, run, ["apply", "-f", str(rendered)])
     pod = _wait_file_in_pod(
         plan,

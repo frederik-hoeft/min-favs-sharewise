@@ -14,7 +14,7 @@ _K3D = Path(__file__).resolve().parent
 if str(_K3D) not in sys.path:
     sys.path.insert(0, str(_K3D))
 
-from cluster import ClusterError, execute  # noqa: E402
+from cluster import ClusterError, execute, progress  # noqa: E402
 from disposable import (  # noqa: E402
     DISPOSABLE_NAMESPACE,
     apply_fixture,
@@ -306,11 +306,14 @@ def main(argv: list[str] | None = None) -> int:
         tag = deploy(document, environ=environ)
         created = True
         ca = Path(str(document["state_dir"])) / "assets" / "tls" / "fullchain.pem"
+        progress("Checking the published HTTPS origin")
         origin_checks(ca)
         pem = export_iam_public_key(document, tools, execute)
         public_file = Path(str(document["state_dir"])) / "smoke-iam-public.pem"
         public_file.write_text(pem, encoding="utf-8")
+        progress("Running API HTTPS smoke")
         run_api_smoke(document, ca, public_file)
+        progress("Checking PostgreSQL persistence")
         persistence_checks(document, tools, ca)
         apply_fixture(document, environ=environ, tag=tag)
         fixture = curl_https(
@@ -332,6 +335,7 @@ def main(argv: list[str] | None = None) -> int:
                 f"Disposable namespaces {DISPOSABLE_NAMESPACE} and sharewise-smoke-client retained (--keep)."
             )
             return 0
+        progress("Removing disposable namespaces")
         teardown(document, environ=environ)
         leftover = occupied_namespaces(document, tools, execute)
         if leftover:

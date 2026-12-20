@@ -76,6 +76,24 @@ def execute(argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(list(argv), check=False, capture_output=True, text=True)
 
 
+def progress(message: str) -> None:
+    print(message, file=sys.stderr, flush=True)
+
+
+def invoke(
+    run: Execute,
+    argv: Sequence[str],
+    *,
+    stream: bool = False,
+) -> subprocess.CompletedProcess[str]:
+    """Run a command. Long-lived live steps inherit the terminal instead of capturing."""
+    if stream and run is execute:
+        progress("+ " + " ".join(str(part) for part in argv))
+        completed = subprocess.run(list(argv), check=False)
+        return subprocess.CompletedProcess(list(argv), completed.returncode, "", "")
+    return run(argv)
+
+
 def require_tool_versions(
     plan: Mapping[str, object],
     environ: Mapping[str, str],
@@ -185,6 +203,7 @@ def run_plan(
     if command == "up":
         _up(plan, tools, run, socket_path)
     elif command == "down":
+        progress(f"Stopping cluster {plan['cluster']}")
         _require_ok(run([tools["k3d"], "cluster", "stop", str(plan["cluster"])]), "k3d cluster stop")
     elif command == "destroy":
         _require_ok(run([tools["k3d"], "cluster", "delete", str(plan["cluster"])]), "k3d cluster delete")
@@ -193,9 +212,7 @@ def run_plan(
         if kubeconfig.exists():
             kubeconfig.unlink()
     elif command == "status":
-        sys.stdout.write(_kubectl(plan, tools, run, ["get", "nodes", "-o", "wide"]))
-        sys.stdout.write(_kubectl(plan, tools, run, ["get", "pods", "-n", str(plan["probe_namespace"]), "-o", "wide"]))
-        sys.stdout.write(_kubectl(plan, tools, run, ["get", "pods", "-n", str(plan["developer_namespace"]), "-o", "wide"]))
+        _status(plan, tools, run)
     elif command == "logs":
         sys.stdout.write(_kubectl(
             plan,
@@ -213,6 +230,46 @@ def run_plan(
         raise ClusterError(f"Unsupported command: {command}")
 
 
+def _status(plan: Mapping[str, object], tools: Mapping[str, str], run: Execute) -> None:
+    sys.stdout.write(_kubectl(plan, tools, run, ["get", "nodes", "-o", "wide"]))
+    sys.stdout.write("\n")
+    for namespace in (str(plan["probe_namespace"]), str(plan["developer_namespace"])):
+        sys.stdout.write(f"# {namespace}\n")
+        sys.stdout.write(_kubectl(
+            plan, tools, run,
+            ["get", "deploy,pod,svc,pvc", "-n", namespace, "-o", "wide"],
+        ))
+        sys.stdout.write(_kubectl(
+            plan, tools, run,
+            ["get", "ingressroute.traefik.io", "-n", namespace],
+        ))
+        events = _kubectl(
+            plan, tools, run,
+            ["get", "events", "-n", namespace, "--sort-by=.lastTimestamp"],
+        )
+        lines = [line for line in events.splitlines() if line.strip()]
+        if lines:
+            header = lines[0] if lines[0].upper().startswith("LAST SEEN") else None
+            body = lines[1:] if header else lines
+            if header:
+                sys.stdout.write(header + "\n")
+            sys.stdout.write("\n".join(body[-12:]) + "\n")
+        sys.stdout.write("\n")
+    lb = f"k3d-{plan['cluster']}-serverlb"
+    published = run([tools["docker"], "port", lb])
+    sys.stdout.write(f"# host bindings ({lb})\n")
+    if published.returncode == 0 and published.stdout.strip():
+        sys.stdout.write(published.stdout)
+        if not published.stdout.endswith("\n"):
+            sys.stdout.write("\n")
+    else:
+        sys.stdout.write((published.stderr or "no published ports\n").strip() + "\n")
+    sys.stdout.write(
+        f"# app origin {plan['developer_iam_issuer']}\n"
+        f"# kubeconfig {plan['kubeconfig']}\n"
+    )
+
+
 def _up(plan: Mapping[str, object], tools: Mapping[str, str], run: Execute, socket_path: Path) -> None:
     state = Path(str(plan["state_dir"]))
     state.mkdir(parents=True, exist_ok=True)
@@ -223,27 +280,35 @@ def _up(plan: Mapping[str, object], tools: Mapping[str, str], run: Execute, sock
     listed = _require_ok(run([tools["k3d"], "cluster", "list", "--no-headers"]), "k3d cluster list")
     names = {line.split()[0] for line in listed.splitlines() if line.strip()}
     if cluster in names:
-        _require_ok(run([tools["k3d"], "cluster", "start", cluster]), "k3d cluster start")
-    else:
+        progress(f"Starting cluster {cluster}")
         _require_ok(
-            run([tools["k3d"], "cluster", "create", "--config", str(config_path)]),
+            invoke(run, [tools["k3d"], "cluster", "start", cluster], stream=True),
+            "k3d cluster start",
+        )
+    else:
+        progress(f"Creating cluster {cluster}")
+        _require_ok(
+            invoke(run, [tools["k3d"], "cluster", "create", "--config", str(config_path)], stream=True),
             "k3d cluster create",
         )
     _write_kubeconfig(plan, tools, run)
     build_id = _build_images(plan, tools, run)
     _apply_probes(plan, tools, run, build_id)
     namespace = str(plan["probe_namespace"])
-    _kubectl(
-        plan,
-        tools,
-        run,
-        ["wait", "--for=condition=Ready", "pod", "-n", namespace, "--all", "--timeout=120s"],
-    )
+    progress("Waiting for probe rollouts")
+    for name in ("probe-server", "probe-client"):
+        _kubectl(
+            plan,
+            tools,
+            run,
+            ["rollout", "status", f"deployment/{name}", "-n", namespace, "--timeout=120s"],
+        )
     _require_running_build(plan, tools, run, build_id)
     _ensure_ingress_ports(plan, tools, run)
     _ensure_traefik_disposable_ports(plan, tools, run)
     _ensure_local_secrets(plan, tools, run)
     _apply_modulith(plan, tools, run, build_id)
+    progress(f"Cluster ready at {plan['developer_iam_issuer']}")
 
 
 def _ensure_registry(
@@ -322,7 +387,8 @@ def _build_images(plan: Mapping[str, object], tools: Mapping[str, str], run: Exe
         if target:
             build_cmd.extend(["--target", str(target)])
         build_cmd.extend(["--build-arg", f"BUILD_ID={build_id}", str(image["context_path"])])
-        result = run(build_cmd)
+        progress(f"Building {image['name']}")
+        result = invoke(run, build_cmd, stream=True)
         if result.returncode != 0:
             detail = (result.stderr or result.stdout).strip() or "docker build failed"
             raise ClusterError(
@@ -340,6 +406,25 @@ def _require_running_build(
     run: Execute,
     build_id: str,
 ) -> None:
+    namespace = str(plan["probe_namespace"])
+    image = _kubectl(
+        plan,
+        tools,
+        run,
+        [
+            "get",
+            "deploy",
+            "probe-server",
+            "-n",
+            namespace,
+            "-o",
+            "jsonpath={.spec.template.spec.containers[0].image}",
+        ],
+    ).strip()
+    if not image.endswith(f":{build_id}"):
+        raise ClusterError(
+            f"probe-server image is {image!r}, expected tag {build_id!r}"
+        )
     observed = _kubectl(
         plan,
         tools,
@@ -348,7 +433,7 @@ def _require_running_build(
             "exec",
             "deploy/probe-server",
             "-n",
-            str(plan["probe_namespace"]),
+            namespace,
             "--",
             "python3",
             "-c",
@@ -382,6 +467,7 @@ def _apply_probes(
         rendered = rendered.replace(reference, unique)
     rendered_path = Path(str(plan["state_dir"])) / "probes.yaml"
     rendered_path.write_text(rendered, encoding="utf-8")
+    progress("Applying probes")
     _kubectl(plan, tools, run, ["apply", "-f", str(rendered_path)])
 
 
@@ -558,6 +644,7 @@ def _apply_modulith(
             "--ignore-not-found=true",
             "--wait=true",
         ])
+    progress("Deploying the modulith")
     _kubectl(plan, tools, run, ["apply", "-k", str(dest / "overlays" / "local")])
     for job in ("iam-key-init", "groups-key-init"):
         _kubectl(
@@ -628,6 +715,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     except LaunchError as error:
         print(error, file=sys.stderr)
         return 2
+    except BrokenPipeError:
+        try:
+            sys.stdout.close()
+        except BrokenPipeError:
+            pass
+        return 0
     except ClusterError as error:
         print(error, file=sys.stderr)
         return 1
