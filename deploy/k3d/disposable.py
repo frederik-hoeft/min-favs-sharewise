@@ -293,6 +293,7 @@ def deploy(
         raise ClusterError(
             f"Missing kubeconfig {kubeconfig}. Create the development cluster with k3d.sh up first."
         )
+    refuse_if_occupied(plan, tools, run)
     applied_tag = tag or f"smoke-{uuid.uuid4().hex[:12]}"
     build_disposable_images(plan, tools, run, applied_tag)
     overlay = _render_overlay(
@@ -586,7 +587,7 @@ def run_bench_job(
         run,
         namespace=DISPOSABLE_CLIENT_NAMESPACE,
         label="job-name=bench-client",
-        path="/out/result.json",
+        path="/out/exit-code",
         timeout_seconds=timeout_seconds,
     )
     report_file.parent.mkdir(parents=True, exist_ok=True)

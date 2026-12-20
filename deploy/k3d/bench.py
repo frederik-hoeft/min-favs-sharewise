@@ -15,7 +15,7 @@ if str(_K3D) not in sys.path:
 
 import importlib.util
 
-from cluster import ClusterError  # noqa: E402
+from cluster import ClusterError, execute  # noqa: E402
 from disposable import (  # noqa: E402
     DISPOSABLE_NAMESPACE,
     compatible_sut,

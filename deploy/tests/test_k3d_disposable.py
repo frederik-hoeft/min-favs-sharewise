@@ -169,6 +169,19 @@ class CompatibilityTests(unittest.TestCase):
         self.assertNotIn("kind: Certificate", rendered.stdout)
 
 
+class BenchModuleTests(unittest.TestCase):
+    def test_bench_module_exposes_execute_for_default_cleanup(self) -> None:
+        bench = load("k3d_bench_module_tests", K3D / "bench.py")
+        self.assertTrue(callable(bench.execute))
+        source = (K3D / "bench.py").read_text(encoding="utf-8")
+        self.assertIn("occupied_namespaces(document, tools, execute)", source)
+        stdout = io.StringIO()
+        with patch("sys.stdout", stdout):
+            status = bench.main(["--help"])
+        self.assertEqual(status, 0)
+        self.assertIn("--sut", stdout.getvalue())
+
+
 class SmokeCliTests(unittest.TestCase):
     def test_browser_flag_is_refused_before_deploy(self) -> None:
         stderr = io.StringIO()
