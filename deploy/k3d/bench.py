@@ -37,11 +37,12 @@ _BENCH_SPEC.loader.exec_module(bench_launch)
 
 
 def usage() -> str:
-    return """Usage: deploy/scripts/bench-k3d.sh [--sut DIR] [--keep] [--scenario NAME]
+    return """Usage: deploy/scripts/bench-k3d.sh [--sut DIR] [--keep] [--scenario NAME | --run-all]
 
   --sut DIR       System-under-test checkout. Defaults to this harness repository.
   --keep          Preserve the disposable k3d namespaces after the client exits.
   --scenario NAME Named workload (default hot-spread). Unknown names fail before deploy.
+  --run-all       Run every catalog scenario sequentially, each with its own report file.
 
 Reports are written under the harness checkout's deploy/.local/bench/<scenario>.result.json.
 """
@@ -63,24 +64,11 @@ def git_identity(sut: Path) -> tuple[str, bool]:
     return revision.stdout.strip(), bool(dirty.stdout.strip())
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(usage=usage(), add_help=False)
-    parser.add_argument("--sut", default=None)
-    parser.add_argument("--keep", action="store_true")
-    parser.add_argument("--scenario", default=None)
-    parser.add_argument("-h", "--help", action="store_true")
-    args = parser.parse_args(argv)
-    if args.help:
-        print(usage())
-        return 0
+def run_one(*, sut: Path, scenario: str | None, keep: bool) -> int:
     harness = Path(__file__).resolve().parents[2]
-    sut = Path(args.sut).resolve() if args.sut else harness
-    if not sut.is_dir():
-        print(f"System-under-test is not a directory: {sut}", file=sys.stderr)
-        return 2
     try:
         compatible_sut(sut)
-        bench_plan = bench_launch.plan(harness=harness, sut=sut, scenario=args.scenario)
+        bench_plan = bench_launch.plan(harness=harness, sut=sut, scenario=scenario)
     except (LaunchError, ClusterError, bench_launch.LaunchError) as error:
         print(error, file=sys.stderr)
         return 2
@@ -131,7 +119,7 @@ def main(argv: list[str] | None = None) -> int:
             client_dir=harness / "deploy" / "bench",
         )
         print(f"Wrote {report_file}")
-        if args.keep:
+        if keep:
             print(f"Disposable namespace {DISPOSABLE_NAMESPACE} retained (--keep).")
             return 0
         progress("Removing disposable namespaces")
@@ -145,6 +133,46 @@ def main(argv: list[str] | None = None) -> int:
         if created:
             print("Benchmark did not complete; disposable namespaces are preserved.", file=sys.stderr)
         return 1 if isinstance(error, ClusterError) else 2
+
+
+def run_all(*, sut: Path, keep: bool) -> int:
+    if os.environ.get("SHAREWISE_BENCH_SCENARIO"):
+        print("SHAREWISE_BENCH_SCENARIO cannot be set with --run-all.", file=sys.stderr)
+        return 2
+    names: list[str] = bench_launch.catalog_names()
+    if not names or not names[0]:
+        print("Benchmark catalog is empty", file=sys.stderr)
+        return 1
+    last: str = names[-1]
+    for name in names:
+        status: int = run_one(sut=sut, scenario=name, keep=(keep and name == last))
+        if status != 0:
+            return status
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(usage=usage(), add_help=False, allow_abbrev=False)
+    parser.add_argument("--sut", default=None)
+    parser.add_argument("--keep", action="store_true")
+    parser.add_argument("--scenario", default=None)
+    parser.add_argument("--run-all", action="store_true")
+    parser.add_argument("-h", "--help", action="store_true")
+    args = parser.parse_args(argv)
+    if args.help:
+        print(usage())
+        return 0
+    harness = Path(__file__).resolve().parents[2]
+    sut = Path(args.sut).resolve() if args.sut else harness
+    if not sut.is_dir():
+        print(f"System-under-test is not a directory: {sut}", file=sys.stderr)
+        return 2
+    if args.run_all:
+        if args.scenario is not None:
+            print("Use --run-all or --scenario, not both.", file=sys.stderr)
+            return 2
+        return run_all(sut=sut, keep=args.keep)
+    return run_one(sut=sut, scenario=args.scenario, keep=args.keep)
 
 
 if __name__ == "__main__":

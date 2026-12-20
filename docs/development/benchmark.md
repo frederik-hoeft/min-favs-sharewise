@@ -14,9 +14,9 @@ From the repository root:
 ./deploy/scripts/bench-k3d.sh
 ```
 
-The default scenario is `hot-spread`: several groups, one busy group beside a spread set, mixed Finance writes and reads. Pass `--scenario NAME` for another catalog entry. Unknown names fail before deploy. `./deploy/scripts/bench-compose.sh` exits non-zero and points here.
+The default scenario is `hot-spread`: several groups, one busy group beside a spread set, mixed Finance writes and reads. Pass `--scenario NAME` for another catalog entry. Unknown names fail before deploy. `--run-all` runs every catalog name in declaration order, each with its own report file. It cannot be combined with `--scenario` or `SHAREWISE_BENCH_SCENARIO`. A failed name stops the remainder. `./deploy/scripts/bench-compose.sh` exits non-zero and points here.
 
-Each run starts a fresh `sharewise-smoke` namespace, seeds it only through the public API, discards warmup, measures a timed window, copies a report and removes the namespace unless `--keep` is passed. Occupied disposable namespaces are refused.
+Each run starts a fresh `sharewise-smoke` namespace, seeds it only through the public API, discards warmup, measures a timed window, copies a report and removes the namespaces. Occupied disposable namespaces are refused. `--keep` retains that run's namespaces; with `--run-all` it applies only to the last child.
 
 Defaults are a 60-second discarded warmup, a 180-second measured window and four concurrent workers. That window covers group-attestation renewal and tens of thousands of samples. A longer override remains valid; journal bodies grow with the window, so the run becomes a deeper-history experiment as well as a longer sample. For a short harness check:
 
@@ -86,7 +86,7 @@ From the repository root:
 
 | Parameter | Default | Override |
 | --- | --- | --- |
-| Scenario | `hot-spread` | `--scenario` / `SHAREWISE_BENCH_SCENARIO` |
+| Scenario | `hot-spread` | `--scenario` / `SHAREWISE_BENCH_SCENARIO` / `--run-all` |
 | Groups | Scenario seed | `SHAREWISE_BENCH_GROUPS` |
 | Users | Scenario seed | `SHAREWISE_BENCH_USERS` |
 | Hot groups (`multi-hot`) | 2 | `SHAREWISE_BENCH_HOT_GROUPS` |

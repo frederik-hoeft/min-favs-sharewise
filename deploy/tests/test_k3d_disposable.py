@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -189,6 +190,118 @@ class BenchModuleTests(unittest.TestCase):
             status = bench.main(["--help"])
         self.assertEqual(status, 0)
         self.assertIn("--sut", stdout.getvalue())
+        self.assertIn("--run-all", stdout.getvalue())
+
+
+class BenchRunAllTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.bench = load("k3d_bench_run_all_tests", K3D / "bench.py")
+        self.env = patch.dict(os.environ, {}, clear=False)
+        self.env.start()
+        os.environ.pop("SHAREWISE_BENCH_SCENARIO", None)
+
+    def tearDown(self) -> None:
+        self.env.stop()
+
+    def test_run_all_rejects_scenario_flag(self) -> None:
+        stderr = io.StringIO()
+        with patch("sys.stderr", stderr):
+            with patch.object(self.bench, "run_one") as run_one:
+                status = self.bench.main(["--run-all", "--scenario", "hot-spread"])
+        self.assertEqual(status, 2)
+        self.assertIn("not both", stderr.getvalue())
+        run_one.assert_not_called()
+
+    def test_run_all_rejects_empty_scenario_flag(self) -> None:
+        stderr = io.StringIO()
+        with patch("sys.stderr", stderr):
+            with patch.object(self.bench, "run_one") as run_one:
+                status = self.bench.main(["--run-all", "--scenario", ""])
+        self.assertEqual(status, 2)
+        self.assertIn("not both", stderr.getvalue())
+        run_one.assert_not_called()
+
+    def test_run_is_not_an_abbreviation_of_run_all(self) -> None:
+        stderr = io.StringIO()
+        with patch.object(self.bench, "run_one") as run_one:
+            with patch("sys.stderr", stderr):
+                with self.assertRaises(SystemExit) as raised:
+                    self.bench.main(["--run"])
+        self.assertEqual(raised.exception.code, 2)
+        run_one.assert_not_called()
+
+    def test_run_all_rejects_scenario_environment(self) -> None:
+        stderr = io.StringIO()
+        with patch.dict(os.environ, {"SHAREWISE_BENCH_SCENARIO": "independent"}, clear=False):
+            with patch("sys.stderr", stderr):
+                with patch.object(self.bench, "run_one") as run_one:
+                    status = self.bench.main(["--run-all"])
+        self.assertEqual(status, 2)
+        self.assertIn("SHAREWISE_BENCH_SCENARIO", stderr.getvalue())
+        run_one.assert_not_called()
+
+    def test_run_all_invokes_each_catalog_scenario_in_order(self) -> None:
+        calls: list[tuple[str, bool]] = []
+        names = self.bench.bench_launch.catalog_names()
+
+        def fake_run_one(*, sut: Path, scenario: str | None, keep: bool) -> int:
+            calls.append((str(scenario), keep))
+            return 0
+
+        with patch.object(self.bench, "run_one", fake_run_one):
+            status = self.bench.main(["--run-all"])
+        self.assertEqual(status, 0)
+        self.assertGreater(len(names), 1)
+        self.assertEqual([name for name, _keep in calls], names)
+        self.assertEqual([keep for _name, keep in calls], [False] * len(names))
+
+    def test_run_all_keep_applies_only_to_the_last_child(self) -> None:
+        calls: list[tuple[str, bool]] = []
+        names = self.bench.bench_launch.catalog_names()
+
+        def fake_run_one(*, sut: Path, scenario: str | None, keep: bool) -> int:
+            calls.append((str(scenario), keep))
+            return 0
+
+        with patch.object(self.bench, "run_one", fake_run_one):
+            status = self.bench.main(["--run-all", "--keep"])
+        self.assertEqual(status, 0)
+        self.assertEqual([keep for _name, keep in calls], [False] * (len(names) - 1) + [True])
+        self.assertEqual(calls[-1][0], names[-1])
+
+    def test_run_all_stops_after_a_failed_child(self) -> None:
+        calls: list[str] = []
+        names = self.bench.bench_launch.catalog_names()
+        self.assertGreater(len(names), 1)
+        fail_on = names[1]
+
+        def fake_run_one(*, sut: Path, scenario: str | None, keep: bool) -> int:
+            calls.append(str(scenario))
+            if scenario == fail_on:
+                return 1
+            return 0
+
+        with patch.object(self.bench, "run_one", fake_run_one):
+            status = self.bench.main(["--run-all"])
+        self.assertEqual(status, 1)
+        self.assertEqual(calls, names[:2])
+
+    def test_run_all_forwards_sut_to_each_child(self) -> None:
+        names = self.bench.bench_launch.catalog_names()
+        with tempfile.TemporaryDirectory() as temp:
+            sut = Path(temp) / "sut"
+            sut.mkdir()
+            seen: list[Path] = []
+
+            def fake_run_one(*, sut: Path, scenario: str | None, keep: bool) -> int:
+                seen.append(sut)
+                return 0
+
+            with patch.object(self.bench, "run_one", fake_run_one):
+                status = self.bench.main(["--run-all", "--sut", str(sut)])
+        self.assertEqual(status, 0)
+        self.assertEqual(len(seen), len(names))
+        self.assertTrue(all(path == sut.resolve() for path in seen))
 
 
 class SmokeCliTests(unittest.TestCase):
