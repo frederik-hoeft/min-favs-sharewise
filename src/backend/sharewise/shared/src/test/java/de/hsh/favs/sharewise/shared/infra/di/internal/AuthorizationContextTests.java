@@ -301,6 +301,37 @@ class AuthorizationContextTests {
     }
 
     @Test
+    void materialLookupIsIssuerQualifiedAndFailsClosedOnAmbiguity() {
+        try (AnnotationConfigApplicationContext spring = newContext(MaterialAmbiguity.class)) {
+            OperationDispatcher dispatcher = spring.getBean(OperationDispatcher.class);
+            MaterialAmbiguity.Holder holder = spring.getBean(MaterialAmbiguity.Holder.class);
+            dispatcher.dispatch(inputs -> { }, AdmissionInspection.class, inspection -> {
+                ClaimOrigin iamOrigin = inspection.authorization.credentialsFrom(PRIMARY.issuer(), PRIMARY.name())
+                    .getFirst().origin();
+                ClaimOrigin serviceOrigin = inspection.authorization.credentials().stream()
+                    .map(AuthorizationCredential::origin)
+                    .filter(origin -> origin.issuer().startsWith(ServiceIdentity.ISSUER_PREFIX))
+                    .findFirst().orElseThrow();
+                assertEquals("shared-id", iamOrigin.credentialId().orElseThrow());
+                assertEquals("shared-id", serviceOrigin.credentialId().orElseThrow());
+                assertEquals(holder.iamCompact, inspection.material.find(iamOrigin).orElseThrow().compact());
+                assertEquals(holder.serviceCompact, inspection.material.find(serviceOrigin).orElseThrow().compact());
+                assertEquals(holder.iamCompact,
+                    inspection.material.find(CredentialReference.of(iamOrigin)).orElseThrow().compact());
+                assertEquals(holder.serviceCompact,
+                    inspection.material.find(CredentialReference.of(serviceOrigin)).orElseThrow().compact());
+                ClaimOrigin bare = inspection.authorization.credentialsFrom(MEMBERSHIP.issuer(), MEMBERSHIP.name())
+                    .stream().filter(credential -> credential.origin().credentialId().filter("bare"::equals).isPresent())
+                    .findFirst().orElseThrow().origin();
+                assertEquals(Optional.empty(), inspection.material.find(bare));
+                CredentialReference duplicate = new CredentialReference(MEMBERSHIP.issuer(), MEMBERSHIP.name(), "dup");
+                assertThrows(IllegalStateException.class, () -> inspection.material.find(duplicate));
+                return null;
+            });
+        }
+    }
+
+    @Test
     void concurrentOperationsNeverShareProviderInstancesOrSnapshots() throws Exception {
         try (AnnotationConfigApplicationContext spring = newContext(CountingProvider.class);
              ExecutorService executor = Executors.newFixedThreadPool(2)) {
@@ -371,6 +402,8 @@ class AuthorizationContextTests {
     private static final PkixJwtSignatureService SERVICE_SIGNATURE = PkixTestCertificates.issue(CA,
         JwtSignerName.service(FINANCE.principal(), FINANCE.deployment()), CERT_NBF, CERT_EXP)
         .signing(CA.trust(JwtSignerPolicy.service(FINANCE.principal()), Duration.ZERO), Clock.fixed(NOW, ZoneOffset.UTC));
+    private static final JwtCredentialProfile MEMBERSHIP = profile("https://groups.sharewise.test", "groups-membership",
+        false);
 
     private static JwtCredentialProfile profile(String issuer, String name, boolean primary) {
         return new JwtCredentialProfile(name, issuer, "sw-" + name + "+jwt", Set.of("sharewise"),
@@ -446,6 +479,41 @@ class AuthorizationContextTests {
             VerifiedJwtCredentialCandidate verified = serviceCodec.verify(holder.serviceCompact)
                 .withMaterial(new OpaqueCredential(holder.serviceCompact));
             return () -> List.of(iam, verified);
+        }
+
+        @Bean @Scope("operation") AdmissionInspection inspection(AuthorizationContext authorization,
+                AdmittedCredentialMaterial material) {
+            return new AdmissionInspection(authorization, material);
+        }
+    }
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class MaterialAmbiguity {
+        static final class Holder {
+            String iamCompact;
+            String serviceCompact;
+        }
+
+        @Bean Holder holder() {
+            return new Holder();
+        }
+
+        @Bean @Scope("operation") AuthorizationCredentialProvider provider(Holder holder) {
+            holder.iamCompact = "iam-compact-shared-id";
+            JwtCredentialCodec serviceCodec = new JwtCredentialCodec(SERVICE, SERVICE_SIGNATURE,
+                Clock.fixed(NOW, ZoneOffset.UTC));
+            holder.serviceCompact = serviceCodec.sign(JwtIssueRequest.service(FINANCE, "shared-id", NOW, NOW,
+                NOW.plusSeconds(30)));
+            VerifiedJwtCredentialCandidate iam = credential(PRIMARY, "shared-id")
+                .withMaterial(new OpaqueCredential(holder.iamCompact));
+            VerifiedJwtCredentialCandidate service = serviceCodec.verify(holder.serviceCompact)
+                .withMaterial(new OpaqueCredential(holder.serviceCompact));
+            VerifiedJwtCredentialCandidate firstDup = credential(MEMBERSHIP, "dup")
+                .withMaterial(new OpaqueCredential("group-compact-a"));
+            VerifiedJwtCredentialCandidate secondDup = credential(MEMBERSHIP, "dup")
+                .withMaterial(new OpaqueCredential("group-compact-b"));
+            VerifiedJwtCredentialCandidate bare = credential(MEMBERSHIP, "bare");
+            return () -> List.of(iam, service, firstDup, secondDup, bare);
         }
 
         @Bean @Scope("operation") AdmissionInspection inspection(AuthorizationContext authorization,

@@ -7,6 +7,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -108,7 +109,8 @@ final class ApiRouteAuthorizationManager implements AuthorizationManager<Request
         if (!access.policy().isBlank()) {
             return false;
         }
-        Set<String> principals = Set.of(access.principals());
+        Set<String> principals = new LinkedHashSet<>();
+        Collections.addAll(principals, access.principals());
         boolean needsPrincipals = modes.contains(ApiAccess.Mode.SERVICE) || modes.contains(ApiAccess.Mode.DELEGATED);
         if (needsPrincipals == principals.isEmpty()) {
             return false;

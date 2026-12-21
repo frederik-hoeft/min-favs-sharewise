@@ -144,6 +144,15 @@ class FullApplicationIamIngressTests {
             } else {
                 org.junit.jupiter.api.Assertions.assertTrue(declaration.policy().isBlank());
             }
+            org.junit.jupiter.api.Assertions.assertEquals(0, declaration.also().length,
+                () -> "Production handler must not enable extra caller modes: " + handler);
+            org.junit.jupiter.api.Assertions.assertEquals(0, declaration.principals().length,
+                () -> "Production handler must not declare service principals: " + handler);
+            org.junit.jupiter.api.Assertions.assertTrue(
+                declaration.value() == de.hsh.favs.sharewise.shared.infra.web.ApiAccess.Mode.AUTHENTICATED_IAM
+                    || declaration.value() == de.hsh.favs.sharewise.shared.infra.web.ApiAccess.Mode.ANONYMOUS
+                    || declaration.value() == de.hsh.favs.sharewise.shared.infra.web.ApiAccess.Mode.CUSTOM,
+                () -> "Production handler has a non-user admission mode: " + handler);
         }
     }
 

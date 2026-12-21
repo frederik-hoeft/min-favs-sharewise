@@ -105,6 +105,9 @@ class BearerSourceAdmissionTests {
             .andExpect(status().isForbidden());
         mvc.perform(get("/api/__test/admission/iam-identity").header(HttpHeaders.AUTHORIZATION, "Bearer " + service))
             .andExpect(status().isForbidden());
+        mvc.perform(get("/api/__test/admission/iam-identity").header(HttpHeaders.AUTHORIZATION, "Bearer " + iam))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.mediator").value(""));
         mvc.perform(get("/api/__test/admission/iam-identity")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + service)
                 .header(DelegatedAuthorizationTransport.HEADER, "Bearer " + iam))
@@ -180,29 +183,90 @@ class BearerSourceAdmissionTests {
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + groups)
                 .header(DelegatedAuthorizationTransport.HEADER, "Bearer " + iam))
             .andExpect(status().isForbidden());
+        mvc.perform(get("/api/__test/admission/group-membership").header(HttpHeaders.AUTHORIZATION, "Bearer " + iam))
+            .andExpect(status().isOk());
+        mvc.perform(get("/api/__test/admission/group-membership")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + finance)
+                .header(DelegatedAuthorizationTransport.HEADER, "Bearer " + iam))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.mediator").value(TestServiceTokens.FINANCE));
         mvc.perform(get("/api/__test/admission/projection")
                 .header(HttpHeaders.AUTHORIZATION, TestServiceTokens.bearer(TestServiceTokens.messagingGateway())))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.service").value(TestServiceTokens.MESSAGING_GATEWAY))
             .andExpect(jsonPath("$.authenticated").value(false));
+        mvc.perform(get("/api/__test/admission/projection").header(HttpHeaders.AUTHORIZATION, "Bearer " + iam))
+            .andExpect(status().isForbidden());
+        mvc.perform(get("/api/__test/admission/projection"))
+            .andExpect(status().isUnauthorized());
         mvc.perform(get("/api/__test/admission/effect").header(HttpHeaders.AUTHORIZATION, "Bearer " + iam))
             .andExpect(status().isOk());
         assertEquals(before + 1, effects.count.get());
     }
 
     @Test
-    void existingUserRoutesStayDirectOnlyAndAnonymousEntryRejectsServiceCallers() throws Exception {
+    void delegatedSupplementaryBindsToIamPrimaryAndRejectsMismatchedAttestation() throws Exception {
         String iam = TestAccessTokens.accessToken(ALICE, SESSION.toString());
         String service = TestServiceTokens.token(TestServiceTokens.groups());
-        mvc.perform(get("/api/__test/identity/protected").header(HttpHeaders.AUTHORIZATION, "Bearer " + iam))
-            .andExpect(status().isNotFound());
+        String matching = attestation(ALICE, SESSION);
+        String mismatched = attestation(ALICE, UUID.fromString("12345678-1234-4123-8123-1234567890ad"));
+        mvc.perform(get("/api/__test/admission/iam-identity")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + service)
+                .header(DelegatedAuthorizationTransport.HEADER, "Bearer " + iam)
+                .header(AttestationTransport.HEADER, matching))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.userId").value(ALICE.toString()))
+            .andExpect(jsonPath("$.mediator").value(TestServiceTokens.GROUPS))
+            .andExpect(jsonPath("$.attestationCount").value(1))
+            .andExpect(jsonPath("$.attestationMediator").value(TestServiceTokens.GROUPS));
+        mvc.perform(get("/api/__test/admission/iam-identity")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + service)
+                .header(DelegatedAuthorizationTransport.HEADER, "Bearer " + iam)
+                .header(AttestationTransport.HEADER, mismatched))
+            .andExpect(status().isUnauthorized())
+            .andExpect(jsonPath("$.code").value("invalid_attestation"));
+    }
+
+    @Test
+    void existingUserRoutesStayDirectOnlyAndRejectServiceAndDelegatedCallers() throws Exception {
+        String iam = TestAccessTokens.accessToken(ALICE, SESSION.toString());
+        String service = TestServiceTokens.token(TestServiceTokens.groups());
+        UUID group = UUID.fromString("019ab800-0000-7000-8000-000000000401");
+        mvc.perform(get("/api/groups/v1/groups").header(HttpHeaders.AUTHORIZATION, "Bearer " + service))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.code").value("access_denied"));
+        mvc.perform(get("/api/groups/v1/groups")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + service)
+                .header(DelegatedAuthorizationTransport.HEADER, "Bearer " + iam))
+            .andExpect(status().isForbidden());
+        mvc.perform(get("/api/finance/v1/groups/{groupId}/expenses", group)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + service))
+            .andExpect(status().isForbidden());
+        mvc.perform(get("/api/finance/v1/groups/{groupId}/expenses", group)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + service)
+                .header(DelegatedAuthorizationTransport.HEADER, "Bearer " + iam))
+            .andExpect(status().isForbidden());
         mvc.perform(get("/api/__test/admission/effect")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + service)
                 .header(DelegatedAuthorizationTransport.HEADER, "Bearer " + iam))
             .andExpect(status().isForbidden());
-        assertTrue(iam.length() <= 8192);
-        assertTrue(service.length() <= 4096);
-        assertTrue(iam.length() + service.length() < 48 * 1024);
+    }
+
+    @Test
+    void serviceAndDelegatedTokensAreRejectedAtProfileSizeLimits() throws Exception {
+        String service = TestServiceTokens.token(TestServiceTokens.groups());
+        String oversizedService = oversizedCompact(service, 4097);
+        String oversizedIam = oversizedCompact(TestAccessTokens.accessToken(ALICE, SESSION.toString()), 8193);
+        assertTrue(oversizedService.length() > 4096);
+        assertTrue(oversizedIam.length() > 8192);
+        mvc.perform(get("/api/__test/admission/projection").header(HttpHeaders.AUTHORIZATION, "Bearer " + oversizedService))
+            .andExpect(status().isUnauthorized())
+            .andExpect(jsonPath("$.code").value("invalid_credential"));
+        mvc.perform(get("/api/__test/admission/iam-identity")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + service)
+                .header(DelegatedAuthorizationTransport.HEADER, "Bearer " + oversizedIam))
+            .andExpect(status().isUnauthorized())
+            .andExpect(jsonPath("$.code").value("invalid_credential"));
     }
 
     private static String attestation(UUID user, UUID session) {
@@ -217,6 +281,13 @@ class BearerSourceAdmissionTests {
         return codec.sign(new JwtIssueRequest(user, session.toString(), UUID.randomUUID().toString(), now, now,
             now.plusSeconds(120), Optional.of(TestAccessTokens.PROFILE.issuer()),
             Map.of("group_id", GROUP.toString(), "role", "MEMBER")));
+    }
+
+    private static String oversizedCompact(String token, int minimumLength) {
+        int dot = token.indexOf('.');
+        int second = token.indexOf('.', dot + 1);
+        String pad = "A".repeat(Math.max(0, minimumLength - token.length()));
+        return token.substring(0, second) + pad + token.substring(second);
     }
 
     static final class Effects {
@@ -292,6 +363,8 @@ class BearerSourceAdmissionTests {
                 .map(credential -> credential.origin())
                 .filter(origin -> origin.issuer().startsWith(ServiceIdentity.ISSUER_PREFIX))
                 .findFirst();
+            List<de.hsh.favs.sharewise.shared.infra.claims.AuthorizationCredential> attestations =
+                authorization.credentialsFrom(GroupAttestationTestKeys.ISSUER, "groups-membership");
             String iamToken = iamOrigin.flatMap(material::find).map(OpaqueCredential::compact).orElse("");
             boolean hasIamMaterial = iamOrigin.flatMap(material::find).isPresent();
             boolean hasServiceMaterial = serviceOrigin.flatMap(material::find).isPresent();
@@ -301,16 +374,20 @@ class BearerSourceAdmissionTests {
                 byRef.ifPresent(value -> assertEquals(iamToken, value.compact()));
                 assertEquals("OpaqueCredential", byRef.map(Object::toString).orElse("OpaqueCredential"));
             }
-            return Map.of(
-                "authenticated", identity.isAuthenticated(),
-                "userId", identity.userId().map(UUID::toString).orElse(""),
-                "sessionId", identity.sessionId().map(UUID::toString).orElse(""),
-                "mediator", identity.mediator().map(ServiceIdentity::principal).orElse(""),
-                "service", service.service().map(ServiceIdentity::principal).orElse(""),
-                "credentials", authorization.credentials().size(),
-                "hasIamMaterial", hasIamMaterial,
-                "hasServiceMaterial", hasServiceMaterial,
-                "iamToken", iamToken);
+            java.util.LinkedHashMap<String, Object> snapshot = new java.util.LinkedHashMap<>();
+            snapshot.put("authenticated", identity.isAuthenticated());
+            snapshot.put("userId", identity.userId().map(UUID::toString).orElse(""));
+            snapshot.put("sessionId", identity.sessionId().map(UUID::toString).orElse(""));
+            snapshot.put("mediator", identity.mediator().map(ServiceIdentity::principal).orElse(""));
+            snapshot.put("service", service.service().map(ServiceIdentity::principal).orElse(""));
+            snapshot.put("credentials", authorization.credentials().size());
+            snapshot.put("hasIamMaterial", hasIamMaterial);
+            snapshot.put("hasServiceMaterial", hasServiceMaterial);
+            snapshot.put("iamToken", iamToken);
+            snapshot.put("attestationCount", attestations.size());
+            snapshot.put("attestationMediator", attestations.isEmpty() ? ""
+                : attestations.getFirst().origin().mediator().map(ServiceIdentity::principal).orElse(""));
+            return snapshot;
         }
     }
 
