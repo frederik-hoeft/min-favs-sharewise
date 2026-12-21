@@ -9,7 +9,7 @@ import java.util.Map;
 
 /** Routes bounded compact JWS values to explicitly registered trusted profiles. */
 public final class SupplementaryCredentialRouter {
-    public static final int MAX_TOKEN_LENGTH = 2048;
+    public static final int MAX_TOKEN_LENGTH = 4096;
     private final Map<Route, SupplementaryCredentialVerifier> verifiers;
 
     public SupplementaryCredentialRouter(List<SupplementaryCredentialVerifier> registered) {

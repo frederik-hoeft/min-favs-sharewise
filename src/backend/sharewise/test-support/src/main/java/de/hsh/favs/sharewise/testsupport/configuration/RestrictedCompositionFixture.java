@@ -1,16 +1,18 @@
 package de.hsh.favs.sharewise.testsupport.configuration;
 
+import de.hsh.favs.sharewise.shared.infra.security.JwtSignerName;
+import de.hsh.favs.sharewise.testsupport.security.CredentialCertificates;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyPair;
-import java.security.KeyPairGenerator;
-import java.security.spec.ECGenParameterSpec;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Base64;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import javax.sql.DataSource;
@@ -78,7 +80,8 @@ public class RestrictedCompositionFixture {
      * Public-key Spring properties plus the generated pair so a test can mint matching evidence.
      * Only an authority composition receives the private key as a configuration property.
      */
-    public record TrustMaterial(List<String> properties, KeyPair pair) { }
+    public record TrustMaterial(List<String> properties, KeyPair pair, CredentialCertificates.Issued issued,
+            CredentialCertificates.Authority ca) { }
 
     public static List<String> trust(Path directory, String prefix, String issuer, boolean signing) throws Exception {
         return provision(directory, prefix, issuer, signing).properties();
@@ -86,21 +89,25 @@ public class RestrictedCompositionFixture {
 
     public static TrustMaterial provision(Path directory, String prefix, String issuer, boolean signing)
             throws Exception {
-        KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
-        generator.initialize(new ECGenParameterSpec("secp256r1"));
-        KeyPair pair = generator.generateKeyPair();
-        Path publicFile = Files.writeString(directory.resolve(prefix + "-public.pem"),
-            pem("PUBLIC KEY", pair.getPublic().getEncoded()));
-        List<String> values = new ArrayList<>(List.of(prefix + ".enabled=true", prefix + ".issuer=" + issuer,
-            prefix + ".audience=sw-api-v1", prefix + ".keys[0].id=test",
-            prefix + ".keys[0].public-key-file=" + publicFile));
-        if (signing) {
-            Path privateFile = Files.writeString(directory.resolve(prefix + "-private.pem"),
-                pem("PRIVATE KEY", pair.getPrivate().getEncoded()));
-            values.add(prefix + ".active-key-id=test");
-            values.add(prefix + ".keys[0].private-key-file=" + privateFile);
+        Instant notBefore = Instant.now().minus(Duration.ofDays(1));
+        Instant notAfter = Instant.now().plus(Duration.ofDays(7));
+        CredentialCertificates.Authority ca = CredentialCertificates.credentialCa(notBefore, notAfter);
+        JwtSignerName signer = prefix.contains("groups")
+            ? JwtSignerName.groupsMembership("groups-main") : JwtSignerName.iamAccess("iam-main");
+        CredentialCertificates.Issued issued = CredentialCertificates.issue(ca, signer, notBefore, notAfter);
+        List<String> values = new ArrayList<>(List.of(prefix + ".issuer=" + issuer, prefix + ".audience=sw-api-v1"));
+        values.addAll(CredentialCertificates.trustProperties(directory, prefix, ca, issued, signing));
+        return new TrustMaterial(List.copyOf(values), issued.keyPair(), issued, ca);
+    }
+
+    /** Converts provisioned Spring properties into a map for servlet E2E fixtures. */
+    public static Map<String, Object> propertyMap(TrustMaterial material) {
+        Map<String, Object> values = new LinkedHashMap<>();
+        for (String property : material.properties()) {
+            int separator = property.indexOf('=');
+            values.put(property.substring(0, separator), property.substring(separator + 1));
         }
-        return new TrustMaterial(List.copyOf(values), pair);
+        return Map.copyOf(values);
     }
 
     public static Set<String> routes(ApplicationContext context) {
@@ -126,9 +133,4 @@ public class RestrictedCompositionFixture {
         return Set.copyOf(repositories);
     }
 
-    private static String pem(String kind, byte[] bytes) {
-        return "-----BEGIN " + kind + "-----\n"
-            + Base64.getMimeEncoder(64, new byte[]{'\n'}).encodeToString(bytes)
-            + "\n-----END " + kind + "-----\n";
-    }
 }

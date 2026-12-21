@@ -292,7 +292,7 @@ A rehearsal failure points to the tooling, the release or the GitLab settings. R
 
 The rollback scenarios need a release that fails at startup. Create it on a scratch branch from the tooling revision, and never merge that branch:
 
-1. In `deploy/compose.yaml`, change the backend setting `SHAREWISE_IAM_AUTH_KEYS_0_PUBLIC_KEY_FILE: /run/iam/public/active.pem` to `/run/iam/public/missing.pem`.
+1. In `deploy/compose.yaml`, change the backend setting `SHAREWISE_IAM_AUTH_TRUST_ANCHOR_FILE: /run/iam/public/ca.pem` to `/run/iam/public/missing.pem`.
 2. Commit the change, tag the commit `dev-p26cd-broken`, and push only the tag: `git push origin dev-p26cd-broken`.
 3. Wait for the tag pipeline to publish the release, then deploy `0.1.<IID>-p26cd-broken` with `--preview`.
 

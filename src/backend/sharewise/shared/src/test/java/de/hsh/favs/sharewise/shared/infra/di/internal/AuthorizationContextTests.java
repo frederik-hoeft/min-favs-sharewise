@@ -15,13 +15,13 @@ import de.hsh.favs.sharewise.shared.infra.claims.ClaimOrigin;
 import de.hsh.favs.sharewise.shared.infra.claims.internal.AuthorizationConfiguration;
 import de.hsh.favs.sharewise.shared.infra.di.OperationDispatcher;
 import de.hsh.favs.sharewise.shared.infra.di.ServiceScopeFactory;
-import de.hsh.favs.sharewise.shared.infra.security.Es256JwtSignatureService;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
-import de.hsh.favs.sharewise.shared.infra.security.JwtEcKey;
+import de.hsh.favs.sharewise.shared.infra.security.JwtSignerName;
+import de.hsh.favs.sharewise.shared.infra.security.JwtSignerPolicy;
+import de.hsh.favs.sharewise.shared.infra.security.PkixJwtSignatureService;
+import de.hsh.favs.sharewise.shared.infra.security.PkixTestCertificates;
 import de.hsh.favs.sharewise.shared.infra.security.VerifiedJwtCredentialCandidate;
-import java.security.KeyPairGenerator;
-import java.security.spec.ECGenParameterSpec;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -320,18 +320,15 @@ class AuthorizationContextTests {
     private static final UUID USER = UUID.fromString("12345678-1234-4123-8123-1234567890ab");
     private static final Instant NOW = Instant.parse("2026-11-20T12:00:00Z");
     private static final JwtCredentialProfile PRIMARY = profile("primary", "access", true);
-    private static final Es256JwtSignatureService SIGNATURE = signature();
-
-    private static Es256JwtSignatureService signature() {
-        try {
-            KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
-            generator.initialize(new ECGenParameterSpec("secp256r1"));
-            return new Es256JwtSignatureService(List.of(JwtEcKey.signing("fixture", generator.generateKeyPair())),
-                Optional.of("fixture"));
-        } catch (java.security.GeneralSecurityException exception) {
-            throw new AssertionError(exception);
-        }
-    }
+    private static final Instant CERT_NBF = NOW.minus(Duration.ofDays(1));
+    private static final Instant CERT_EXP = NOW.plus(Duration.ofDays(7));
+    private static final PkixTestCertificates.Authority CA = PkixTestCertificates.ca(CERT_NBF, CERT_EXP);
+    private static final PkixJwtSignatureService PRIMARY_SIGNATURE = PkixTestCertificates.issue(CA,
+        JwtSignerName.iamAccess("iam-main"), CERT_NBF, CERT_EXP)
+        .signing(CA.trust(JwtSignerPolicy.iamAccess(), Duration.ZERO), Clock.fixed(NOW, ZoneOffset.UTC));
+    private static final PkixJwtSignatureService GROUP_SIGNATURE = PkixTestCertificates.issue(CA,
+        JwtSignerName.groupsMembership("groups-main"), CERT_NBF, CERT_EXP)
+        .signing(CA.trust(JwtSignerPolicy.groupsMembership(), Duration.ZERO), Clock.fixed(NOW, ZoneOffset.UTC));
 
     private static JwtCredentialProfile profile(String issuer, String name, boolean primary) {
         return new JwtCredentialProfile(name, issuer, "sw-" + name + "+jwt", Set.of("sharewise"),
@@ -353,8 +350,10 @@ class AuthorizationContextTests {
             values.computeIfAbsent(data.type(), ignored -> new ArrayList<>()).add(data.value());
         }
         values.forEach((name, entries) -> builder.claim(name, entries.size() == 1 ? entries.getFirst() : entries));
-        JwtCredentialCodec codec = new JwtCredentialCodec(profile, SIGNATURE, Clock.fixed(NOW, ZoneOffset.UTC));
-        return codec.verify(SIGNATURE.sign(profile.tokenType(), builder.build()));
+        PkixJwtSignatureService signature = profile.kind() == JwtCredentialProfile.Kind.PRIMARY
+            ? PRIMARY_SIGNATURE : GROUP_SIGNATURE;
+        JwtCredentialCodec codec = new JwtCredentialCodec(profile, signature, Clock.fixed(NOW, ZoneOffset.UTC));
+        return codec.verify(signature.sign(profile.tokenType(), builder.build()));
     }
 
     private static AnnotationConfigApplicationContext newContext(Class<?>... fixtures) {

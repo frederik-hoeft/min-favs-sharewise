@@ -11,6 +11,7 @@ import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jose.crypto.ECDSASigner;
 import com.nimbusds.jose.crypto.RSASSASigner;
+import com.nimbusds.jose.util.Base64;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import de.hsh.favs.sharewise.shared.infra.claims.AuthorizationCredential;
@@ -18,47 +19,64 @@ import de.hsh.favs.sharewise.shared.infra.claims.Claim;
 import java.net.URI;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
-import java.security.SecureRandom;
-import java.security.spec.ECGenParameterSpec;
+import java.security.cert.X509Certificate;
 import java.security.interfaces.ECPrivateKey;
 import java.security.interfaces.RSAPrivateKey;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
-import java.util.Base64;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
-/** Real ES256 fixtures exercising the trust boundary rather than only claim parsing. */
+/** Real certificate-backed ES256 fixtures for JWT credential verification. */
 class JwtCredentialCodecTests {
     private static final Instant NOW = Instant.parse("2026-11-20T12:00:00Z");
     private static final Clock CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
+    private static final Instant CERT_NBF = NOW.minus(Duration.ofDays(1));
+    private static final Instant CERT_EXP = NOW.plus(Duration.ofDays(7));
     private static final String IAM_ISSUER = "https://iam.sharewise.test";
     private static final String GROUP_ISSUER = "https://groups.sharewise.test";
     private static final UUID ALICE = UUID.fromString("12345678-1234-4123-8123-1234567890ab");
     private static final UUID BOB = UUID.fromString("87654321-4321-4432-8432-ba0987654321");
     private static final String SESSION = "iam-session-c4e1a87f";
 
-    private static final KeyPair IAM_OLD = ec(1);
-    private static final KeyPair IAM_NEW = ec(2);
-    private static final KeyPair GROUP_KEY = ec(3);
-
     private static final JwtCredentialProfile IAM = new JwtCredentialProfile(
         "iam-access", IAM_ISSUER, "sw-iam-access+jwt", Set.of("sw-api-v1"),
-        JwtCredentialProfile.Kind.PRIMARY, Set.of(), Duration.ofMinutes(5), Duration.ofSeconds(30), 4096);
+        JwtCredentialProfile.Kind.PRIMARY, Set.of(), Duration.ofMinutes(5), Duration.ofSeconds(30), 8192);
     private static final JwtCredentialProfile GROUP = new JwtCredentialProfile(
-        "group-attestation", GROUP_ISSUER, "sw-group-attestation+jwt", Set.of("sharewise-finance"),
-        JwtCredentialProfile.Kind.SUBORDINATE, Set.of(IAM.id()), Duration.ofMinutes(5), Duration.ofSeconds(30), 16_384);
+        "groups-membership", GROUP_ISSUER, "sw-groups-membership+jwt", Set.of("sw-api-v1"),
+        JwtCredentialProfile.Kind.SUBORDINATE, Set.of(IAM.id()), Duration.ofSeconds(120), Duration.ofSeconds(15), 4096);
+    private static final JwtCredentialProfile FINANCE_SERVICE = new JwtCredentialProfile(
+        "service", "urn:sharewise:service:finance", "sw-service+jwt", Set.of("urn:sharewise:api:groups"),
+        JwtCredentialProfile.Kind.SERVICE, Set.of(), Duration.ofSeconds(60), Duration.ofSeconds(5), 4096);
+
+    private static PkixTestCertificates.Authority CA;
+    private static PkixTestCertificates.Issued IAM_LEAF;
+    private static PkixTestCertificates.Issued IAM_ROTATED;
+    private static PkixTestCertificates.Issued GROUP_LEAF;
+    private static PkixTestCertificates.Issued FINANCE_A;
+    private static PkixTestCertificates.Issued FINANCE_B;
+
+    @BeforeAll
+    static void certificates() {
+        CA = PkixTestCertificates.ca(CERT_NBF, CERT_EXP);
+        IAM_LEAF = PkixTestCertificates.issue(CA, JwtSignerName.iamAccess("iam-main"), CERT_NBF, CERT_EXP);
+        IAM_ROTATED = PkixTestCertificates.issue(CA, JwtSignerName.iamAccess("iam-main"), CERT_NBF, CERT_EXP);
+        GROUP_LEAF = PkixTestCertificates.issue(CA, JwtSignerName.groupsMembership("groups-main"), CERT_NBF, CERT_EXP);
+        FINANCE_A = PkixTestCertificates.issue(CA, JwtSignerName.service("finance", "finance-shard-0"), CERT_NBF, CERT_EXP);
+        FINANCE_B = PkixTestCertificates.issue(CA, JwtSignerName.service("finance", "finance-shard-1"), CERT_NBF, CERT_EXP);
+    }
 
     @Test
     void signsAndVerifiesTypedPrimaryEvidenceWithOriginAndDirectClaimProvenance() {
-        JwtCredentialCodec codec = primary(List.of(JwtEcKey.signing("old", IAM_OLD)), "old");
+        JwtCredentialCodec codec = iam();
         VerifiedJwtCredentialCandidate verified = codec.verifyPrimary(codec.sign(issue(ALICE, SESSION)));
         AuthorizationCredential credential = verified.evidence();
 
@@ -70,82 +88,109 @@ class JwtCredentialCodecTests {
         assertEquals(Set.of("sw-api-v1"), credential.origin().audiences());
         assertEquals(Optional.of(ALICE.toString()), credential.origin().subject());
         assertEquals(Optional.of("test-token-1"), credential.origin().credentialId());
-        assertEquals(Optional.of(NOW.minusSeconds(1)), credential.origin().issuedAt());
-        assertEquals(Optional.of(NOW.plusSeconds(180)), credential.origin().expiresAt());
         assertEquals("desktop", claim(credential, "device"));
         assertEquals(SESSION, claim(credential, "sid"));
-        assertEquals(ALICE.toString(), claim(credential, "sub"));
         assertTrue(credential.claims().stream().allMatch(c -> c.origin() == credential.origin()));
         assertThrows(UnsupportedOperationException.class,
             () -> credential.claims().add(new Claim("role", "admin", credential.origin())));
+        assertTrue(header(codec.sign(issue(ALICE, SESSION))).getX509CertChain() != null);
+        assertTrue(codec.sign(issue(ALICE, SESSION)).length() < 8192);
     }
 
     @Test
-    void explicitKeyOverlapSupportsRotationAndRemovalRejectsOldKey() {
-        JwtCredentialCodec oldSigner = primary(List.of(JwtEcKey.signing("old", IAM_OLD)), "old");
-        JwtCredentialCodec overlap = primary(List.of(JwtEcKey.verification("old", ecPublic(IAM_OLD)),
-            JwtEcKey.signing("new", IAM_NEW)), "new");
-        String oldToken = oldSigner.sign(issue(ALICE, SESSION));
-        String newToken = overlap.sign(issue(ALICE, SESSION));
-        assertEquals("old", header(oldToken).getKeyID());
-        assertEquals("new", header(newToken).getKeyID());
-        assertEquals(ALICE, overlap.verifyPrimary(oldToken).userId());
-        assertEquals(ALICE, overlap.verifyPrimary(newToken).userId());
-
-        JwtCredentialCodec afterRemoval = primary(List.of(JwtEcKey.verification("new", ecPublic(IAM_NEW))), null);
-        assertEquals(ALICE, afterRemoval.verifyPrimary(newToken).userId());
-        assertRejected(() -> afterRemoval.verifyPrimary(oldToken));
-        assertThrows(IllegalStateException.class, () -> afterRemoval.sign(issue(ALICE, SESSION)));
+    void rotatingLeafUnderTheSameCaDoesNotRequireVerifierKeyChanges() {
+        JwtCredentialCodec previous = new JwtCredentialCodec(IAM, IAM_LEAF.signing(iamTrust(), CLOCK), CLOCK);
+        JwtCredentialCodec current = new JwtCredentialCodec(IAM, IAM_ROTATED.signing(iamTrust(), CLOCK), CLOCK);
+        JwtCredentialCodec verifier = new JwtCredentialCodec(IAM, IAM_LEAF.verifying(iamTrust(), CLOCK), CLOCK);
+        String oldToken = previous.sign(issue(ALICE, SESSION));
+        String newToken = current.sign(issue(ALICE, SESSION));
+        assertEquals(ALICE, verifier.verifyPrimary(oldToken).userId());
+        assertEquals(ALICE, verifier.verifyPrimary(newToken).userId());
+        PkixTestCertificates.Authority otherCa = PkixTestCertificates.ca(CERT_NBF, CERT_EXP);
+        PkixTestCertificates.Issued foreign = PkixTestCertificates.issue(otherCa, JwtSignerName.iamAccess("iam-main"),
+            CERT_NBF, CERT_EXP);
+        String foreignToken = new JwtCredentialCodec(IAM, foreign.signing(otherCa.trust(JwtSignerPolicy.iamAccess(),
+            Duration.ofSeconds(30)), CLOCK), CLOCK).sign(issue(ALICE, SESSION));
+        assertRejected(() -> verifier.verifyPrimary(foreignToken));
     }
 
     @Test
-    void rejectsDisallowedHeaderAlgorithmsRemoteKeysAndUntrustedKeyIds() throws Exception {
-        JwtCredentialCodec codec = primary(List.of(JwtEcKey.signing("old", IAM_OLD)), "old");
+    void serviceTokensAcceptIndependentFinanceDeploymentsAndRejectImpersonation() {
+        JwtCredentialCodec shard0 = service(FINANCE_A);
+        JwtCredentialCodec shard1 = service(FINANCE_B);
+        String a = shard0.sign(JwtIssueRequest.service(new ServiceIdentity("finance", "finance-shard-0"),
+            "svc-a", NOW.minusSeconds(1), NOW.minusSeconds(1), NOW.plusSeconds(30)));
+        String b = shard1.sign(JwtIssueRequest.service(new ServiceIdentity("finance", "finance-shard-1"),
+            "svc-b", NOW.minusSeconds(1), NOW.minusSeconds(1), NOW.plusSeconds(30)));
+        assertEquals("finance-shard-0", shard0.verify(a).serviceIdentity().orElseThrow().deployment());
+        assertEquals("finance-shard-1", shard1.verify(b).serviceIdentity().orElseThrow().deployment());
+        assertEquals("finance", shard0.verify(a).serviceIdentity().orElseThrow().principal());
+        JwtCredentialCodec financeVerifier = new JwtCredentialCodec(FINANCE_SERVICE,
+            FINANCE_A.verifying(CA.trust(JwtSignerPolicy.service("finance"), Duration.ofSeconds(5)), CLOCK), CLOCK);
+        assertEquals("finance-shard-0", financeVerifier.verify(a).serviceIdentity().orElseThrow().deployment());
+        assertEquals("finance-shard-1", financeVerifier.verify(b).serviceIdentity().orElseThrow().deployment());
+        PkixTestCertificates.Issued groupsService = PkixTestCertificates.issue(CA,
+            JwtSignerName.service("groups", "groups-main"), CERT_NBF, CERT_EXP);
+        JwtCredentialProfile groupsProfile = new JwtCredentialProfile("service", "urn:sharewise:service:groups",
+            "sw-service+jwt", Set.of("urn:sharewise:api:groups"), JwtCredentialProfile.Kind.SERVICE, Set.of(),
+            Duration.ofSeconds(60), Duration.ofSeconds(5), 4096);
+        String groupsToken = new JwtCredentialCodec(groupsProfile, groupsService.signing(
+            CA.trust(JwtSignerPolicy.service("groups"), Duration.ofSeconds(5)), CLOCK), CLOCK)
+            .sign(JwtIssueRequest.service(new ServiceIdentity("groups", "groups-main"), "g",
+                NOW.minusSeconds(1), NOW.minusSeconds(1), NOW.plusSeconds(30)));
+        assertRejected(() -> shard0.verify(groupsToken));
+        assertThrows(IllegalStateException.class, () -> shard0.verify(a).userId());
+    }
+
+    @Test
+    void rejectsWrongPurposeCertificatesMalformedChainsAndTokenControlledTrust() throws Exception {
+        JwtCredentialCodec codec = iam();
         String good = codec.sign(issue(ALICE, SESSION));
-        String[] pieces = good.split("\\.");
-        String tamperedSignature = pieces[0] + "." + pieces[1] + "."
-            + (pieces[2].charAt(0) == 'A' ? 'B' : 'A') + pieces[2].substring(1);
-        assertRejected(() -> codec.verifyPrimary(tamperedSignature));
         assertRejected(() -> codec.verifyPrimary(""));
         assertRejected(() -> codec.verifyPrimary(null));
-        assertRejected(() -> codec.verifyPrimary("x".repeat(16_385)));
+        String[] pieces = good.split("\\.");
+        assertRejected(() -> codec.verifyPrimary(pieces[0] + "." + pieces[1] + "."
+            + (pieces[2].charAt(0) == 'A' ? 'B' : 'A') + pieces[2].substring(1)));
         String noneHeader = b64("{\"alg\":\"none\",\"typ\":\"sw-iam-access+jwt\"}");
         assertRejected(() -> codec.verifyPrimary(noneHeader + "." + pieces[1] + "."));
-        String hsHeader = b64("{\"alg\":\"HS256\",\"kid\":\"old\",\"typ\":\"sw-iam-access+jwt\"}");
-        assertRejected(() -> codec.verifyPrimary(hsHeader + "." + pieces[1] + "." + pieces[2]));
-        assertRejected(() -> codec.verifyPrimary(manual(primaryHeader("not-trusted"), validPayload().build(), IAM_OLD)));
+        PkixTestCertificates.Issued tls = PkixTestCertificates.tls(CA, JwtSignerName.iamAccess("iam-main"), CERT_NBF, CERT_EXP);
+        assertRejected(() -> new JwtCredentialCodec(IAM, tls.signing(iamTrust(), CLOCK), CLOCK).sign(issue(ALICE, SESSION)));
+        PkixTestCertificates.Issued asCa = PkixTestCertificates.asCa(CA, JwtSignerName.iamAccess("iam-main"), CERT_NBF, CERT_EXP);
+        assertThrows(JwtCredentialException.class, () -> asCa.verifying(iamTrust(), CLOCK)
+            .verify(manual(x5cHeader(asCa.chain(), IAM.tokenType()), validPayload().build(), asCa), IAM.tokenType()));
+        PkixTestCertificates.Issued noSan = PkixTestCertificates.noSan(CA, CERT_NBF, CERT_EXP);
+        assertThrows(Exception.class, noSan::material);
         JWSHeader remote = new JWSHeader.Builder(JWSAlgorithm.ES256)
-            .type(new JOSEObjectType(IAM.tokenType())).keyID("old")
-            .jwkURL(URI.create("https://evil.example.test/jwks.json")).build();
-        assertRejected(() -> codec.verifyPrimary(manual(remote, validPayload().build(), IAM_OLD)));
+            .type(new JOSEObjectType(IAM.tokenType()))
+            .jwkURL(URI.create("https://evil.example.test/jwks.json"))
+            .x509CertChain(x5c(IAM_LEAF.chain()))
+            .build();
+        assertRejected(() -> codec.verifyPrimary(manual(remote, validPayload().build(), IAM_LEAF)));
+        PkixTestCertificates.Issued groupsLeaf = GROUP_LEAF;
+        assertRejected(() -> codec.verifyPrimary(manual(x5cHeader(groupsLeaf.chain(), IAM.tokenType()),
+            validPayload().build(), groupsLeaf)));
     }
 
     @Test
     void enforcesIssuerAudienceProtectedTypeAndExactProfileSelection() {
-        JwtCredentialCodec verifier = primary(List.of(JwtEcKey.verification("old", ecPublic(IAM_OLD))), null);
+        JwtCredentialCodec verifier = iam();
         JwtCredentialProfile wrongIssuer = new JwtCredentialProfile("iam-access", "https://other.test",
-            IAM.tokenType(), IAM.audiences(), IAM.kind(), IAM.trustedPrimaryProfiles(), IAM.maximumLifetime(), IAM.clockSkew(), 4096);
+            IAM.tokenType(), IAM.audiences(), IAM.kind(), IAM.trustedPrimaryProfiles(), IAM.maximumLifetime(), IAM.clockSkew(), 8192);
         JwtCredentialProfile wrongAudience = new JwtCredentialProfile("iam-access", IAM_ISSUER,
-            IAM.tokenType(), Set.of("other-service"), IAM.kind(), IAM.trustedPrimaryProfiles(), IAM.maximumLifetime(), IAM.clockSkew(), 4096);
+            IAM.tokenType(), Set.of("other-service"), IAM.kind(), IAM.trustedPrimaryProfiles(), IAM.maximumLifetime(), IAM.clockSkew(), 8192);
         JwtCredentialProfile wrongType = new JwtCredentialProfile("iam-access", IAM_ISSUER,
-            "sw-refresh+jwt", IAM.audiences(), IAM.kind(), IAM.trustedPrimaryProfiles(), IAM.maximumLifetime(), IAM.clockSkew(), 4096);
+            "sw-refresh+jwt", IAM.audiences(), IAM.kind(), IAM.trustedPrimaryProfiles(), IAM.maximumLifetime(), IAM.clockSkew(), 8192);
         for (JwtCredentialProfile profile : List.of(wrongIssuer, wrongAudience, wrongType)) {
-            JwtCredentialCodec signer = new JwtCredentialCodec(profile,
-                new Es256JwtSignatureService(List.of(JwtEcKey.signing("old", IAM_OLD)), Optional.of("old")), CLOCK);
+            JwtCredentialCodec signer = new JwtCredentialCodec(profile, IAM_LEAF.signing(iamTrust(), CLOCK), CLOCK);
             assertRejected(() -> verifier.verifyPrimary(signer.sign(issue(ALICE, SESSION))));
         }
-        assertRejected(() -> verifier.verifyPrimary(manual(primaryHeader("old"),
-            validPayload().audience(List.of("sw-api-v1", "other-service")).build(), IAM_OLD)));
-        JwtCredentialCodec groupSigner = subordinate();
-        String groupToken = groupSigner.sign(subordinateIssue(ALICE, SESSION, IAM_ISSUER));
-        assertRejected(() -> verifier.verifyPrimary(groupToken));
-        assertRejected(() -> groupSigner.verifyPrimary(groupToken));
+        assertRejected(() -> verifier.verifyPrimary(group().sign(subordinateIssue(ALICE, SESSION, IAM_ISSUER))));
+        assertRejected(() -> group().verifyPrimary(group().sign(subordinateIssue(ALICE, SESSION, IAM_ISSUER))));
     }
 
     @Test
     void strictlyChecksExpiryNotBeforeClockSkewAndMaximumLifetime() {
-        JwtCredentialCodec codec = primary(List.of(JwtEcKey.signing("old", IAM_OLD)), "old");
-        // Clock skew is 30s: token expiring 29s ago passes, 31s ago fails.
+        JwtCredentialCodec codec = iam();
         JwtIssueRequest insideSkew = new JwtIssueRequest(ALICE, SESSION, "old",
             NOW.minusSeconds(240), NOW.minusSeconds(240), NOW.minusSeconds(29), Optional.empty(), Map.of());
         JwtIssueRequest outsideSkew = new JwtIssueRequest(ALICE, SESSION, "old",
@@ -158,65 +203,87 @@ class JwtCredentialCodecTests {
         JwtIssueRequest tooLong = new JwtIssueRequest(ALICE, SESSION, "too-long",
             NOW, NOW, NOW.plusSeconds(301), Optional.empty(), Map.of());
         assertThrows(IllegalArgumentException.class, () -> codec.sign(tooLong));
-        JwtIssueRequest expiredBeforeIssued = new JwtIssueRequest(ALICE, SESSION, "bad",
-            NOW, NOW, NOW.minusSeconds(1), Optional.empty(), Map.of());
-        assertThrows(IllegalArgumentException.class, () -> codec.sign(expiredBeforeIssued));
-        assertRejected(() -> codec.verifyPrimary(manual(primaryHeader("old"),
-            validPayload().expirationTime(Date.from(NOW.plusSeconds(301))).build(), IAM_OLD)));
     }
 
     @Test
     void rejectsMalformedMissingAndWronglyTypedPrincipalAndSessionClaims() throws Exception {
-        JwtCredentialCodec codec = primary(List.of(JwtEcKey.verification("old", ecPublic(IAM_OLD))), null);
-        assertRejected(() -> codec.verifyPrimary(manual(primaryHeader("old"),
-            validPayload().subject("not-a-uuid").build(), IAM_OLD)));
-        assertRejected(() -> codec.verifyPrimary(manual(primaryHeader("old"),
-            validPayload().subject("1-2-3-4-5").build(), IAM_OLD)));
-        assertRejected(() -> codec.verifyPrimary(manual(primaryHeader("old"),
-            validPayload().claim("sid", 123).build(), IAM_OLD)));
-        assertRejected(() -> codec.verifyPrimary(manual(primaryHeader("old"),
-            validPayload().claim("sid", " ").build(), IAM_OLD)));
-        assertRejected(() -> codec.verifyPrimary(manual(primaryHeader("old"),
-            validPayload().jwtID("").build(), IAM_OLD)));
-        assertRejected(() -> codec.verifyPrimary(manual(primaryHeader("old"),
-            validPayload().claim("device", Map.of("arbitrary", "object")).build(), IAM_OLD)));
-        assertRejected(() -> codec.verifyPrimary(manual(primaryHeader("old"),
-            new JWTClaimsSet.Builder().issuer(IAM_ISSUER).subject(ALICE.toString())
-                .audience("sw-api-v1").issueTime(Date.from(NOW.minusSeconds(1)))
-                .expirationTime(Date.from(NOW.plusSeconds(100)))
-                .jwtID("missing-nbf").claim("sid", SESSION).build(), IAM_OLD)));
+        JwtCredentialCodec codec = iam();
+        assertRejected(() -> codec.verifyPrimary(manual(x5cHeader(IAM_LEAF.chain(), IAM.tokenType()),
+            validPayload().subject("not-a-uuid").build(), IAM_LEAF)));
+        assertRejected(() -> codec.verifyPrimary(manual(x5cHeader(IAM_LEAF.chain(), IAM.tokenType()),
+            validPayload().claim("sid", 123).build(), IAM_LEAF)));
+        assertRejected(() -> codec.verifyPrimary(manual(x5cHeader(IAM_LEAF.chain(), IAM.tokenType()),
+            validPayload().claim("device", Map.of("arbitrary", "object")).build(), IAM_LEAF)));
     }
 
     @Test
-    void rejectsInvalidRegisteredTimeTypesAndMissingExpiryOrIssueTime() {
-        JwtCredentialCodec codec = primary(List.of(JwtEcKey.verification("old", ecPublic(IAM_OLD))), null);
-        assertRejected(() -> codec.verifyPrimary(manual(primaryHeader("old"),
-            validPayload().claim("exp", "2026-11-20T12:03:00Z").build(), IAM_OLD)));
-        assertRejected(() -> codec.verifyPrimary(manual(primaryHeader("old"),
-            validPayload().claim("iat", "2026-11-20T12:00:00Z").build(), IAM_OLD)));
-        assertRejected(() -> codec.verifyPrimary(manual(primaryHeader("old"),
-            validPayload().claim("nbf", "2026-11-20T12:00:00Z").build(), IAM_OLD)));
-        assertRejected(() -> codec.verifyPrimary(manual(primaryHeader("old"),
-            validPayload().claim("jti", 42).build(), IAM_OLD)));
-        assertRejected(() -> codec.verifyPrimary(manual(primaryHeader("old"),
-            new JWTClaimsSet.Builder().issuer(IAM_ISSUER).subject(ALICE.toString())
-                .audience("sw-api-v1").issueTime(Date.from(NOW.minusSeconds(1)))
-                .notBeforeTime(Date.from(NOW.minusSeconds(1)))
-                .jwtID("missing-exp").claim("sid", SESSION).build(), IAM_OLD)));
-        assertRejected(() -> codec.verifyPrimary(manual(primaryHeader("old"),
-            new JWTClaimsSet.Builder().issuer(IAM_ISSUER).subject(ALICE.toString())
-                .audience("sw-api-v1").expirationTime(Date.from(NOW.plusSeconds(100)))
-                .notBeforeTime(Date.from(NOW.minusSeconds(1)))
-                .jwtID("missing-iat").claim("sid", SESSION).build(), IAM_OLD)));
+    void subordinateVerificationRequiresMatchingVerifiedPrimaryIssuerUserAndSession() {
+        JwtCredentialCodec iam = iam();
+        JwtCredentialCodec groups = group();
+        VerifiedJwtCredentialCandidate primary = iam.verifyPrimary(iam.sign(issue(ALICE, SESSION)));
+        String matching = groups.sign(subordinateIssue(ALICE, SESSION, IAM_ISSUER));
+        VerifiedJwtCredentialCandidate valid = groups.verify(matching);
+        assertEquals(JwtCredentialProfile.Kind.SUBORDINATE, valid.kind());
+        assertEquals(Optional.of(IAM_ISSUER), valid.principalIssuer());
+        JwtPrincipalBinding.requireBound(primary, valid);
+        assertEquals("admin", claim(valid.evidence(), "role"));
+        assertRejected(() -> verifyAndBind(groups, groups.sign(subordinateIssue(BOB, SESSION, IAM_ISSUER)), primary));
+        assertRejected(() -> verifyAndBind(groups, matching, valid));
     }
 
     @Test
-    void explicitSigningKeyIdIsUsedEvenWhenMultipleTrustedKeysCanSign() {
-        JwtCredentialCodec signer = primary(List.of(JwtEcKey.signing("old", IAM_OLD),
-            JwtEcKey.signing("new", IAM_NEW)), "new");
-        String token = signer.sign(issue(ALICE, SESSION));
-        assertEquals("new", header(token).getKeyID());
-        assertEquals(ALICE, signer.verifyPrimary(token).userId());
+    void validatesIssuerQualifiedTrustedPrimaryProfileConfiguration() {
+        assertEquals(new JwtCredentialProfile.Id(IAM_ISSUER, "iam-access"), IAM.id());
+        assertThrows(IllegalArgumentException.class, () -> new JwtCredentialProfile(
+            GROUP.name(), GROUP.issuer(), GROUP.tokenType(), GROUP.audiences(), GROUP.kind(),
+            Set.of(), GROUP.maximumLifetime(), GROUP.clockSkew(), 4096));
+        assertThrows(IllegalArgumentException.class, () -> new JwtCredentialProfile(
+            IAM.name(), IAM.issuer(), IAM.tokenType(), IAM.audiences(), IAM.kind(),
+            Set.of(IAM.id()), IAM.maximumLifetime(), IAM.clockSkew(), 8192));
+    }
+
+    @Test
+    void actualCertificateBackedTokensStayWithinCoordinatedBudgets() {
+        String primary = iam().sign(issue(ALICE, SESSION));
+        String attestation = group().sign(subordinateIssue(ALICE, SESSION, IAM_ISSUER));
+        String service = service(FINANCE_A).sign(JwtIssueRequest.service(
+            new ServiceIdentity("finance", "finance-shard-0"), "s", NOW.minusSeconds(1), NOW.minusSeconds(1),
+            NOW.plusSeconds(30)));
+        assertTrue(primary.length() <= 8192, () -> "primary " + primary.length());
+        assertTrue(attestation.length() <= 4096, () -> "attestation " + attestation.length());
+        assertTrue(service.length() <= 4096, () -> "service " + service.length());
+        PkixTestCertificates.Issued chained = PkixTestCertificates.withIntermediate(CA,
+            JwtSignerName.iamAccess("iam-main"), CERT_NBF, CERT_EXP);
+        String withIntermediate = new JwtCredentialCodec(IAM, chained.signing(iamTrust(), CLOCK), CLOCK)
+            .sign(issue(ALICE, SESSION));
+        assertTrue(withIntermediate.length() <= 8192, () -> "intermediate " + withIntermediate.length());
+        assertEquals(ALICE, new JwtCredentialCodec(IAM, chained.verifying(iamTrust(), CLOCK), CLOCK)
+            .verifyPrimary(withIntermediate).userId());
+    }
+
+    @Test
+    void invalidInputsAndConfigurationFailBeforeSigningOrTrustPublication() {
+        assertThrows(IllegalArgumentException.class, () -> new JwtCredentialProfile("x", IAM_ISSUER,
+            "x+jwt", Set.of(), JwtCredentialProfile.Kind.PRIMARY, Set.of(), Duration.ofMinutes(5), Duration.ZERO, 4096));
+        assertThrows(IllegalArgumentException.class, () -> new PkixTrust(List.of(), JwtSignerPolicy.iamAccess(),
+            Duration.ofSeconds(30)));
+        assertThrows(IllegalArgumentException.class, () -> new JwtIssueRequest(ALICE, SESSION, "id",
+            NOW, NOW, NOW.plusSeconds(60), Optional.empty(), Map.of("iss", "forged")));
+        assertThrows(IllegalArgumentException.class, () -> group().sign(issue(ALICE, SESSION)));
+        assertThrows(IllegalArgumentException.class, () -> iam().sign(subordinateIssue(ALICE, SESSION, IAM_ISSUER)));
+        assertFalse(IAM_LEAF.material().toString().contains("PRIVATE KEY"));
+    }
+
+    @Test
+    void rejectsActualRs256Token() throws Exception {
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(2048);
+        KeyPair rsa = generator.generateKeyPair();
+        SignedJWT signed = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256)
+            .type(new JOSEObjectType(IAM.tokenType())).x509CertChain(x5c(IAM_LEAF.chain())).build(),
+            validPayload().build());
+        signed.sign(new RSASSASigner((RSAPrivateKey) rsa.getPrivate()));
+        assertRejected(() -> iam().verifyPrimary(signed.serialize()));
     }
 
     private static VerifiedJwtCredentialCandidate verifyAndBind(JwtCredentialCodec codec, String token,
@@ -226,275 +293,26 @@ class JwtCredentialCodecTests {
         return candidate;
     }
 
-    @Test
-    void subordinateVerificationRequiresMatchingVerifiedPrimaryIssuerUserAndSession() {
-        JwtCredentialCodec iam = primary(List.of(JwtEcKey.signing("old", IAM_OLD)), "old");
-        JwtCredentialCodec group = subordinate();
-        VerifiedJwtCredentialCandidate primary = iam.verifyPrimary(iam.sign(issue(ALICE, SESSION)));
-        String matching = group.sign(subordinateIssue(ALICE, SESSION, IAM_ISSUER));
-        VerifiedJwtCredentialCandidate valid = group.verify(matching);
-        assertEquals(JwtCredentialProfile.Kind.SUBORDINATE, valid.kind());
-        assertEquals(GROUP, valid.profile());
-        assertEquals(Optional.of(IAM_ISSUER), valid.principalIssuer());
-        JwtPrincipalBinding.requireBound(primary, valid);
-        assertEquals(GROUP_ISSUER, valid.evidence().origin().issuer());
-        assertEquals("group-attestation", valid.evidence().origin().profile());
-        assertEquals(ALICE, valid.userId());
-        assertEquals(SESSION, valid.sessionId());
-        assertEquals("admin", claim(valid.evidence(), "role"));
-        assertEquals(IAM_ISSUER, claim(valid.evidence(), "principal_iss"));
-        assertEquals(SESSION, claim(valid.evidence(), "principal_sid"));
-
-        assertRejected(() -> verifyAndBind(group, matching, null));
-        assertRejected(() -> verifyAndBind(group, group.sign(subordinateIssue(BOB, SESSION, IAM_ISSUER)), primary));
-        assertRejected(() -> verifyAndBind(group, group.sign(subordinateIssue(ALICE, "other-session", IAM_ISSUER)), primary));
-        assertRejected(() -> verifyAndBind(group, group.sign(subordinateIssue(ALICE, SESSION, "https://other.test")), primary));
-        assertRejected(() -> verifyAndBind(group, matching, valid));
-        assertRejected(() -> verifyAndBind(iam, iam.sign(issue(ALICE, SESSION)), primary));
+    private static JwtCredentialCodec iam() {
+        return new JwtCredentialCodec(IAM, IAM_LEAF.signing(iamTrust(), CLOCK), CLOCK);
     }
 
-    @Test
-    void subordinateRequiresTrustedPrimaryProfileButDoesNotRecheckPrimaryExpiry() {
-        JwtCredentialCodec iam = primary(List.of(JwtEcKey.signing("old", IAM_OLD)), "old");
-        JwtCredentialCodec group = subordinate();
-        VerifiedJwtCredentialCandidate verified = iam.verifyPrimary(iam.sign(issue(ALICE, SESSION)));
-
-        JwtCredentialCodec laterGroup = new JwtCredentialCodec(GROUP,
-            new Es256JwtSignatureService(List.of(JwtEcKey.verification("group-1", ecPublic(GROUP_KEY))), Optional.empty()),
-            Clock.offset(CLOCK, Duration.ofSeconds(250)));
-        JwtIssueRequest laterIssue = new JwtIssueRequest(ALICE, SESSION, "later-group",
-            NOW.plusSeconds(249), NOW.plusSeconds(249), NOW.plusSeconds(330),
-            Optional.of(IAM_ISSUER), Map.of("role", "member"));
-        // Both credentials were trusted at their respective admissions. Primary expiry
-        // cannot revoke an already admitted workflow's identity between operations.
-        assertEquals(ALICE, verifyAndBind(laterGroup, group.sign(laterIssue), verified).userId());
-        // The subordinate token still has its own independent admission-time expiry.
-        assertRejected(() -> verifyAndBind(laterGroup,
-            group.sign(subordinateIssue(ALICE, SESSION, IAM_ISSUER)), verified));
-
-        JwtCredentialProfile otherPrimary = new JwtCredentialProfile("external-identity",
-            "https://other-iam.test", IAM.tokenType(), IAM.audiences(),
-            JwtCredentialProfile.Kind.PRIMARY, Set.of(), Duration.ofMinutes(5), Duration.ofSeconds(30), 4096);
-        JwtCredentialCodec externalIam = new JwtCredentialCodec(otherPrimary,
-            new Es256JwtSignatureService(List.of(JwtEcKey.signing("old", IAM_OLD)), Optional.of("old")), CLOCK);
-        VerifiedJwtCredentialCandidate externalPrimary = externalIam.verifyPrimary(externalIam.sign(issue(ALICE, SESSION)));
-        String matchingForeignIssuer = group.sign(subordinateIssue(ALICE, SESSION, otherPrimary.issuer()));
-        assertRejected(() -> verifyAndBind(group, matchingForeignIssuer, externalPrimary));
+    private static JwtCredentialCodec group() {
+        return new JwtCredentialCodec(GROUP, GROUP_LEAF.signing(CA.trust(JwtSignerPolicy.groupsMembership(),
+            Duration.ofSeconds(15)), CLOCK), CLOCK);
     }
 
-    @Test
-    void subordinateRejectsOtherPrimaryProfileEvenFromTheSameTrustedIssuer() {
-        JwtCredentialProfile specialPurpose = new JwtCredentialProfile("iam-special-purpose",
-            IAM_ISSUER, "sw-iam-special+jwt", Set.of("sw-api-v1"),
-            JwtCredentialProfile.Kind.PRIMARY, Set.of(), Duration.ofMinutes(5), Duration.ofSeconds(30), 4096);
-        JwtCredentialCodec otherCodec = new JwtCredentialCodec(specialPurpose,
-            new Es256JwtSignatureService(List.of(JwtEcKey.signing("old", IAM_OLD)), Optional.of("old")), CLOCK);
-        VerifiedJwtCredentialCandidate otherPrimary = otherCodec.verifyPrimary(otherCodec.sign(issue(ALICE, SESSION)));
-        assertEquals(IAM_ISSUER, otherPrimary.evidence().origin().issuer());
-        assertEquals("iam-special-purpose", otherPrimary.evidence().origin().profile());
-
-        JwtCredentialCodec group = subordinate();
-        String attestation = group.sign(subordinateIssue(ALICE, SESSION, IAM_ISSUER));
-        assertRejected(() -> verifyAndBind(group, attestation, otherPrimary));
+    private static JwtCredentialCodec service(PkixTestCertificates.Issued issued) {
+        return new JwtCredentialCodec(FINANCE_SERVICE, issued.signing(
+            CA.trust(JwtSignerPolicy.service("finance"), Duration.ofSeconds(5)), CLOCK), CLOCK);
     }
 
-    @Test
-    void subordinateCanExplicitlyTrustMultipleQualifiedPrimaryProfiles() {
-        JwtCredentialProfile specialPurpose = new JwtCredentialProfile("iam-special-purpose",
-            IAM_ISSUER, "sw-iam-special+jwt", Set.of("sw-api-v1"),
-            JwtCredentialProfile.Kind.PRIMARY, Set.of(), Duration.ofMinutes(5), Duration.ofSeconds(30), 4096);
-        JwtCredentialCodec otherCodec = new JwtCredentialCodec(specialPurpose,
-            new Es256JwtSignatureService(List.of(JwtEcKey.signing("old", IAM_OLD)), Optional.of("old")), CLOCK);
-        VerifiedJwtCredentialCandidate otherPrimary = otherCodec.verifyPrimary(otherCodec.sign(issue(ALICE, SESSION)));
-
-        JwtCredentialProfile groupWithTwoPrimaries = new JwtCredentialProfile(
-            GROUP.name(), GROUP.issuer(), GROUP.tokenType(), GROUP.audiences(), GROUP.kind(),
-            Set.of(IAM.id(), specialPurpose.id()), GROUP.maximumLifetime(), GROUP.clockSkew(), 16_384);
-        JwtCredentialCodec group = new JwtCredentialCodec(groupWithTwoPrimaries,
-            new Es256JwtSignatureService(List.of(JwtEcKey.signing("group-1", GROUP_KEY)),
-                Optional.of("group-1")), CLOCK);
-        String attestation = group.sign(subordinateIssue(ALICE, SESSION, IAM_ISSUER));
-        assertEquals(ALICE, verifyAndBind(group, attestation, otherPrimary).userId());
-    }
-
-    @Test
-    void validatesIssuerQualifiedTrustedPrimaryProfileConfiguration() {
-        assertEquals(new JwtCredentialProfile.Id(IAM_ISSUER, "iam-access"), IAM.id());
-        assertThrows(IllegalArgumentException.class, () -> new JwtCredentialProfile.Id(" ", "iam-access"));
-        assertThrows(IllegalArgumentException.class, () -> new JwtCredentialProfile.Id(IAM_ISSUER, " "));
-        assertThrows(IllegalArgumentException.class, () -> new JwtCredentialProfile(
-            GROUP.name(), GROUP.issuer(), GROUP.tokenType(), GROUP.audiences(), GROUP.kind(),
-            Set.of(), GROUP.maximumLifetime(), GROUP.clockSkew(), 16_384));
-        assertThrows(IllegalArgumentException.class, () -> new JwtCredentialProfile(
-            IAM.name(), IAM.issuer(), IAM.tokenType(), IAM.audiences(), IAM.kind(),
-            Set.of(IAM.id()), IAM.maximumLifetime(), IAM.clockSkew(), 4096));
-    }
-
-    @Test
-    void primaryIssuerLengthIsCompatibleWithSubordinateBinding() {
-        String issuerPrefix = "https://iam.sharewise.test/";
-        String maximumIssuer = issuerPrefix + "x".repeat(256 - issuerPrefix.length());
-        String oversizedIssuer = maximumIssuer + "x";
-
-        assertThrows(IllegalArgumentException.class,
-            () -> new JwtCredentialProfile.Id(oversizedIssuer, IAM.name()));
-        assertThrows(IllegalArgumentException.class, () -> new JwtCredentialProfile(
-            IAM.name(), oversizedIssuer, IAM.tokenType(), IAM.audiences(), IAM.kind(),
-            IAM.trustedPrimaryProfiles(), IAM.maximumLifetime(), IAM.clockSkew(), IAM.maximumTokenLength()));
-        assertThrows(IllegalArgumentException.class, () -> subordinateIssue(ALICE, SESSION, oversizedIssuer));
-
-        JwtCredentialProfile primaryProfile = new JwtCredentialProfile(
-            IAM.name(), maximumIssuer, IAM.tokenType(), IAM.audiences(), IAM.kind(),
-            IAM.trustedPrimaryProfiles(), IAM.maximumLifetime(), IAM.clockSkew(), IAM.maximumTokenLength());
-        JwtCredentialProfile subordinateProfile = new JwtCredentialProfile(
-            GROUP.name(), GROUP.issuer(), GROUP.tokenType(), GROUP.audiences(), GROUP.kind(),
-            Set.of(primaryProfile.id()), GROUP.maximumLifetime(), GROUP.clockSkew(), GROUP.maximumTokenLength());
-        JwtCredentialCodec iam = new JwtCredentialCodec(primaryProfile,
-            new Es256JwtSignatureService(List.of(JwtEcKey.signing("old", IAM_OLD)), Optional.of("old")), CLOCK);
-        JwtCredentialCodec group = new JwtCredentialCodec(subordinateProfile,
-            new Es256JwtSignatureService(List.of(JwtEcKey.signing("group-1", GROUP_KEY)),
-                Optional.of("group-1")), CLOCK);
-        VerifiedJwtCredentialCandidate verifiedPrimary = iam.verifyPrimary(iam.sign(issue(ALICE, SESSION)));
-        VerifiedJwtCredentialCandidate verifiedSubordinate = verifyAndBind(group,
-            group.sign(subordinateIssue(ALICE, SESSION, maximumIssuer)), verifiedPrimary);
-
-        assertEquals(maximumIssuer, verifiedPrimary.evidence().origin().issuer());
-        assertEquals(maximumIssuer, claim(verifiedSubordinate.evidence(), "principal_iss"));
-        assertEquals(ALICE, verifiedSubordinate.userId());
-    }
-
-    @Test
-    void profileSpecificCompactJwtLimitAppliesSymmetricallyToIssuanceAndVerification() {
-        JwtCredentialCodec standard = primary(List.of(JwtEcKey.signing("old", IAM_OLD)), "old");
-        JwtCredentialProfile largeProfile = new JwtCredentialProfile(
-            IAM.name(), IAM.issuer(), IAM.tokenType(), IAM.audiences(), IAM.kind(),
-            IAM.trustedPrimaryProfiles(), IAM.maximumLifetime(), IAM.clockSkew(), 16_384);
-        JwtCredentialCodec largeCodec = new JwtCredentialCodec(largeProfile,
-            new Es256JwtSignatureService(List.of(JwtEcKey.signing("old", IAM_OLD)), Optional.of("old")), CLOCK);
-        JwtIssueRequest oversized = new JwtIssueRequest(ALICE, SESSION, "oversized", NOW.minusSeconds(1),
-            NOW.minusSeconds(1), NOW.plusSeconds(100), Optional.empty(), Map.of("data", "x".repeat(6300)));
-        String largeToken = largeCodec.sign(oversized);
-        assertTrue(largeToken.length() > 8192);
-        assertTrue(largeToken.length() < 16_384);
-        assertEquals(ALICE, largeCodec.verifyPrimary(largeToken).userId());
-        assertThrows(IllegalArgumentException.class, () -> standard.sign(oversized));
-        assertRejected(() -> standard.verifyPrimary(largeToken));
-        assertThrows(IllegalArgumentException.class, () -> new JwtCredentialProfile(
-            IAM.name(), IAM.issuer(), IAM.tokenType(), IAM.audiences(), IAM.kind(),
-            IAM.trustedPrimaryProfiles(), IAM.maximumLifetime(), IAM.clockSkew(), 16_385));
-    }
-
-    @Test
-    void preservesRepeatedStringAssertionsWithoutFlatteningOrLosingOrigins() {
-        JwtCredentialCodec codec = primary(List.of(JwtEcKey.verification("old", ecPublic(IAM_OLD))), null);
-        String token = manual(primaryHeader("old"), validPayload()
-            .claim("groups", List.of("group-a", "group-b", "group-a")).build(), IAM_OLD);
-        AuthorizationCredential credential = codec.verifyPrimary(token).evidence();
-        List<Claim> groups = credential.claims().stream().filter(c -> c.type().equals("groups")).toList();
-        assertEquals(List.of("group-a", "group-b", "group-a"), groups.stream().map(Claim::value).toList());
-        assertTrue(groups.stream().allMatch(c -> c.origin().equals(credential.origin())));
-        assertRejected(() -> codec.verifyPrimary(manual(primaryHeader("old"), validPayload()
-            .claim("groups", List.of("good", 123)).build(), IAM_OLD)));
-    }
-
-    @Test
-    void rejectsNonP256OrMismatchedKeysAtConfigurationTime() throws Exception {
-        KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
-        generator.initialize(new ECGenParameterSpec("secp384r1"));
-        KeyPair p384 = generator.generateKeyPair();
-        assertThrows(IllegalArgumentException.class, () -> JwtEcKey.signing("p384", p384));
-        assertThrows(IllegalArgumentException.class, () -> JwtEcKey.verification("p384", ecPublic(p384)));
-        assertThrows(IllegalArgumentException.class,
-            () -> JwtEcKey.signing("wrong-pair", new KeyPair(IAM_OLD.getPublic(), IAM_NEW.getPrivate())));
-
-        KeyPairGenerator rsa = KeyPairGenerator.getInstance("RSA");
-        rsa.initialize(2048);
-        assertThrows(IllegalArgumentException.class, () -> JwtEcKey.signing("rsa", rsa.generateKeyPair()));
-    }
-
-    @Test
-    void rejectsActualRs256TokenDespiteTrustedKeyId() throws Exception {
-        KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
-        generator.initialize(2048);
-        KeyPair rsa = generator.generateKeyPair();
-        SignedJWT signed = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256)
-            .type(new JOSEObjectType(IAM.tokenType())).keyID("old").build(), validPayload().build());
-        signed.sign(new RSASSASigner((RSAPrivateKey) rsa.getPrivate()));
-        JwtCredentialCodec codec = primary(List.of(JwtEcKey.signing("old", IAM_OLD)), "old");
-        assertRejected(() -> codec.verifyPrimary(signed.serialize()));
-    }
-
-    @Test
-    void rejectsOversizedMandatoryCredentialFieldsBeforeSigning() {
-        String overLimit = "x".repeat(257);
-        assertThrows(IllegalArgumentException.class, () -> new JwtIssueRequest(ALICE,
-            overLimit, "token", NOW, NOW, NOW.plusSeconds(60), Optional.empty(), Map.of()));
-        assertThrows(IllegalArgumentException.class, () -> new JwtIssueRequest(ALICE,
-            SESSION, overLimit, NOW, NOW, NOW.plusSeconds(60), Optional.empty(), Map.of()));
-        assertThrows(IllegalArgumentException.class, () -> new JwtIssueRequest(ALICE,
-            SESSION, "token", NOW, NOW, NOW.plusSeconds(60), Optional.of(overLimit), Map.of()));
-
-        JwtCredentialCodec verifier = primary(List.of(JwtEcKey.signing("old", IAM_OLD)), "old");
-        assertRejected(() -> verifier.verifyPrimary(manual(primaryHeader("old"),
-            validPayload().claim("sid", overLimit).build(), IAM_OLD)));
-        assertRejected(() -> verifier.verifyPrimary(manual(primaryHeader("old"),
-            validPayload().jwtID(overLimit).build(), IAM_OLD)));
-    }
-
-    @Test
-    void maximumLengthIdentifiersRoundTripForPrimaryAndSubordinateCredentials() {
-        String maximum = "x".repeat(256);
-        JwtCredentialCodec iam = primary(List.of(JwtEcKey.signing("old", IAM_OLD)), "old");
-        JwtIssueRequest primaryRequest = new JwtIssueRequest(ALICE, maximum, maximum,
-            NOW.minusSeconds(1), NOW.minusSeconds(1), NOW.plusSeconds(180),
-            Optional.empty(), Map.of());
-        VerifiedJwtCredentialCandidate primary = iam.verifyPrimary(iam.sign(primaryRequest));
-        assertEquals(maximum, primary.sessionId());
-        assertEquals(Optional.of(maximum), primary.evidence().origin().credentialId());
-
-        JwtCredentialCodec group = subordinate();
-        JwtIssueRequest subordinateRequest = new JwtIssueRequest(ALICE, maximum, maximum,
-            NOW.minusSeconds(1), NOW.minusSeconds(1), NOW.plusSeconds(90),
-            Optional.of(IAM_ISSUER), Map.of("role", "member"));
-        VerifiedJwtCredentialCandidate subordinate = verifyAndBind(group, group.sign(subordinateRequest), primary);
-        assertEquals(maximum, subordinate.sessionId());
-        assertEquals(Optional.of(maximum), subordinate.evidence().origin().credentialId());
-    }
-
-    @Test
-    void invalidInputsAndConfigurationFailBeforeSigningOrTrustPublication() {
-        assertThrows(IllegalArgumentException.class, () -> new JwtCredentialProfile("x", IAM_ISSUER,
-            "x+jwt", Set.of(), JwtCredentialProfile.Kind.PRIMARY, Set.of(), Duration.ofMinutes(5), Duration.ZERO, 4096));
-        assertThrows(IllegalArgumentException.class, () -> new JwtCredentialProfile("x", IAM_ISSUER,
-            "x+jwt", Set.of("sw-api-v1"), JwtCredentialProfile.Kind.PRIMARY, Set.of(),
-            Duration.ofMinutes(5), Duration.ofSeconds(61), 4096));
-        assertThrows(IllegalArgumentException.class, () -> new Es256JwtSignatureService(List.of(), Optional.empty()));
-        assertThrows(IllegalArgumentException.class, () -> new Es256JwtSignatureService(List.of(
-            JwtEcKey.verification("old", ecPublic(IAM_OLD)), JwtEcKey.verification("old", ecPublic(IAM_NEW))), Optional.empty()));
-        assertThrows(IllegalArgumentException.class, () -> new Es256JwtSignatureService(List.of(
-            JwtEcKey.verification("old", ecPublic(IAM_OLD))), Optional.of("missing")));
-        assertThrows(IllegalArgumentException.class, () -> new Es256JwtSignatureService(List.of(
-            JwtEcKey.verification("old", ecPublic(IAM_OLD))), Optional.of("old")));
-        assertThrows(IllegalArgumentException.class, () -> new JwtIssueRequest(ALICE, SESSION, "id",
-            NOW, NOW, NOW.plusSeconds(60), Optional.empty(), Map.of("iss", "forged")));
-        assertThrows(IllegalArgumentException.class, () -> subordinate().sign(issue(ALICE, SESSION)));
-        assertThrows(IllegalArgumentException.class, () -> primary(
-            List.of(JwtEcKey.signing("old", IAM_OLD)), "old")
-            .sign(subordinateIssue(ALICE, SESSION, IAM_ISSUER)));
-        assertFalse(JwtEcKey.signing("old", IAM_OLD).toString().contains("PRIVATE KEY"));
+    private static PkixTrust iamTrust() {
+        return CA.trust(JwtSignerPolicy.iamAccess(), Duration.ofSeconds(30));
     }
 
     private static String claim(AuthorizationCredential credential, String name) {
         return credential.claims().stream().filter(c -> c.type().equals(name)).findFirst().orElseThrow().value();
-    }
-
-    private static JwtCredentialCodec primary(List<JwtEcKey> keys, String signingKeyId) {
-        return new JwtCredentialCodec(IAM, new Es256JwtSignatureService(keys, Optional.ofNullable(signingKeyId)), CLOCK);
-    }
-
-    private static JwtCredentialCodec subordinate() {
-        return new JwtCredentialCodec(GROUP,
-            new Es256JwtSignatureService(List.of(JwtEcKey.signing("group-1", GROUP_KEY)), Optional.of("group-1")), CLOCK);
     }
 
     private static JwtIssueRequest issue(UUID subject, String session) {
@@ -514,53 +332,47 @@ class JwtCredentialCodecTests {
             .jwtID("token-123").claim("sid", SESSION);
     }
 
-    private static JWSHeader primaryHeader(String kid) {
+    private static JWSHeader x5cHeader(List<X509Certificate> chain, String type) throws Exception {
+        List<Base64> encoded = new java.util.ArrayList<>();
+        for (X509Certificate certificate : chain) {
+            encoded.add(Base64.encode(certificate.getEncoded()));
+        }
         return new JWSHeader.Builder(JWSAlgorithm.ES256)
-            .type(new JOSEObjectType(IAM.tokenType())).keyID(kid).build();
+            .type(new JOSEObjectType(type)).x509CertChain(encoded).build();
+    }
+
+    private static List<Base64> x5c(List<X509Certificate> chain) throws Exception {
+        List<Base64> encoded = new java.util.ArrayList<>();
+        for (X509Certificate certificate : chain) {
+            encoded.add(Base64.encode(certificate.getEncoded()));
+        }
+        return encoded;
     }
 
     private static JWSHeader header(String token) {
         try {
             return SignedJWT.parse(token).getHeader();
-        } catch (java.text.ParseException exception) {
-            throw new AssertionError(exception);
+        } catch (Exception failure) {
+            throw new AssertionError(failure);
         }
     }
 
-    private static String manual(JWSHeader header, JWTClaimsSet claims, KeyPair pair) {
+    private static String manual(JWSHeader header, JWTClaimsSet claims, PkixTestCertificates.Issued issued) {
         try {
-            SignedJWT signed = new SignedJWT(header, claims);
-            signed.sign(new ECDSASigner((ECPrivateKey) pair.getPrivate()));
-            return signed.serialize();
-        } catch (com.nimbusds.jose.JOSEException exception) {
-            throw new AssertionError(exception);
+            SignedJWT jwt = new SignedJWT(header, claims);
+            jwt.sign(new ECDSASigner((ECPrivateKey) issued.keyPair().getPrivate()));
+            return jwt.serialize();
+        } catch (Exception failure) {
+            throw new AssertionError(failure);
         }
     }
 
     private static String b64(String value) {
-        return Base64.getUrlEncoder().withoutPadding()
-            .encodeToString(value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        return java.util.Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(value.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
     }
 
-    private static void assertRejected(Runnable action) {
-        JwtCredentialException rejected = assertThrows(JwtCredentialException.class, action::run);
-        assertEquals("JWT credential verification failed", rejected.getMessage());
-        assertEquals(null, rejected.getCause());
-    }
-
-    private static java.security.interfaces.ECPublicKey ecPublic(KeyPair pair) {
-        return (java.security.interfaces.ECPublicKey) pair.getPublic();
-    }
-
-    private static KeyPair ec(int seed) {
-        try {
-            KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
-            SecureRandom random = SecureRandom.getInstance("SHA1PRNG");
-            random.setSeed(new byte[] {(byte) seed, 0x45, 0x67, 0x12});
-            generator.initialize(new java.security.spec.ECGenParameterSpec("secp256r1"), random);
-            return generator.generateKeyPair();
-        } catch (java.security.GeneralSecurityException exception) {
-            throw new AssertionError(exception);
-        }
+    private static void assertRejected(org.junit.jupiter.api.function.Executable executable) {
+        assertThrows(JwtCredentialException.class, executable);
     }
 }

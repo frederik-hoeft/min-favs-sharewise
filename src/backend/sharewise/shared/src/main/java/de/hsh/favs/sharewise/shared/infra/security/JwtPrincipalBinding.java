@@ -11,6 +11,7 @@ public final class JwtPrincipalBinding {
         if (primary == null || subordinate == null
             || primary.kind() != JwtCredentialProfile.Kind.PRIMARY
             || subordinate.kind() != JwtCredentialProfile.Kind.SUBORDINATE
+            || primary.serviceIdentity().isPresent() || subordinate.serviceIdentity().isPresent()
             || !subordinate.profile().trustedPrimaryProfiles().contains(primary.profile().id())
             || !subordinate.principalIssuer().equals(Optional.of(primary.profile().issuer()))
             || !subordinate.userId().equals(primary.userId())

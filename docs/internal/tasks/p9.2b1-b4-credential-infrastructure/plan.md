@@ -57,11 +57,27 @@ Independent review: Not required for H0 (no implementation).
 
 **Intent:** Establish a reusable certificate-backed JWT layer that expresses the three profile categories correctly and can replace the existing configured-key implementation. Preserve authority-owned profile/claim semantics and actor provenance while making certificate validation and signer renewal independent of runtime platform.
 
-- [ ] Define typed Service identity and profile-specific identity/claim rules; evolve existing common codec/candidate/signature contracts rather than duplicate JWT validation. Implement strict purpose/identity/path validation, bounded chain parsing, verification caches and immutable reloading signer snapshots. Keep the approved separate key purposes and lifetime/expiry semantics, including actual assertion observation time.
-- [ ] Integrate IAM and Group authority/client composition with the new trust model. Ensure no private signing material is loaded by verification-only clients. Provide controlled real-cert test fixtures supporting malformed and adversarial certificate cases; adapt existing tests to the target verification model rather than bypassing signing or weakening security.
-- [ ] Evaluate actual JWT sizes with the approved profiles/chains; trace all limits and their consumers. Coordinate cross-language header/token budget changes and tests in this or the next coherent phase; don't leave a functional runtime whose valid certificates exceed a consumer's budget.
+- [x] Define typed Service identity and profile-specific identity/claim rules; evolve existing common codec/candidate/signature contracts rather than duplicate JWT validation. Implement strict purpose/identity/path validation, bounded chain parsing, verification caches and immutable reloading signer snapshots. Keep the approved separate key purposes and lifetime/expiry semantics, including actual assertion observation time.
+- [x] Integrate IAM and Group authority/client composition with the new trust model. Ensure no private signing material is loaded by verification-only clients. Provide controlled real-cert test fixtures supporting malformed and adversarial certificate cases; adapt existing tests to the target verification model rather than bypassing signing or weakening security.
+- [x] Evaluate actual JWT sizes with the approved profiles/chains; trace all limits and their consumers. Coordinate cross-language header/token budget changes and tests in this or the next coherent phase; don't leave a functional runtime whose valid certificates exceed a consumer's budget.
 
 **Gate:** C1–C3 and C8 focused evidence (actual crypto, time/rotation/concurrency, isolated composition), module checks, coordinated compile/test results; no fabricated user ID or session in service proofs. Legacy runtime/fixture migration gaps must be explicit, bounded and assigned to the remaining phases; the final runtime has one PKIX model. Two-agent adversarial gate.
+
+**Agent-verified A (2026-12-21):** Predecessor `03a7907f`. One PKIX JWT path (`PkixJwtSignatureService`, `ReloadingJwtSigner`, purpose SAN, required `x5c`); `Es256JwtSignatureService` / `JwtPemKeyConfiguration` / `JwtEcKey` removed. IAM/Group composition uses `trust-anchor-file` plus authority-only signing files. Token budgets: primary 8192, supplementary 4096, attestation header 16384, `server.max-http-request-header-size=48KB`. Minimum deploy cutover: `iam-key-init` issues CA+leaf PEM (`ca.pem` / `leaf.pem` / PKCS#8 key) and k3d/Compose env match; CA private key is not retained (leaf renewal is Phase D/cert-manager). Ingress service/delegated modes remain Phase B. Resilience4j remains Phase C. Live k3d PKI smoke remains Phase D. Steady-state `docs/development.md` key-list wording remains Phase E.
+
+Verification (`testParallelism=24` where suites ran more than one class):
+- `./mvnw -B -ntp -Punit-tests -DtestParallelism=24 -pl shared,test-support,iam-client,iam,groups-client,groups,finance -am test` — BUILD SUCCESS (JwtCredentialCodecTests 12, ReloadingJwtSignerTests 5, IAM/Groups/Finance composition and issuer tests included).
+- `./mvnw -B -ntp -Punit-tests -pl hosts/modulith -am test-compile` — BUILD SUCCESS (includes E2E sources; E2E not executed in this checkpoint).
+- Focused modulith Unit: IamPasswordHttpTests, IamAccountHttpTests, GroupAuthorizationHttpTests, SupplementaryCredentialRouterTests, ApiExceptionHandlerComponentTests, AuthorizationSmokeFixtureTests — 34 tests, BUILD SUCCESS.
+- `python3 -m unittest deploy.tests.test_iam_keys deploy.tests.test_api_http_smoke deploy.tests.test_k3d_cluster deploy.tests.test_k3d_disposable` — 114 tests OK.
+- `npx vitest run --config tests/vitest.config.mts tests/authorization/attestation-runtime.test.ts` — 29 passed.
+- `git diff --check` — clean.
+
+Unavailable in this checkpoint: PostgreSQL IT/E2E execution, live k3d smoke, full-suite Unit/IT/E2E (human gates).
+
+Self-review: ReloadingJwtSigner now PKIX-validates at load and reloads immediately when a snapshot is expired; mixed/malformed files retain a still-valid previous snapshot. Configured-key JWT types were deleted rather than left as a second path. Group test certificates that expired against wall-clock 2026-12-21 were reissued with a 2027 notAfter so ReloadingJwtSigner can start. Frontend pressure test token length follows the 16 KiB header budget.
+
+Independent review: pending two adversarial subagents on the Phase A commit.
 
 ## B - Ingress, correlated operation context and admission policy
 

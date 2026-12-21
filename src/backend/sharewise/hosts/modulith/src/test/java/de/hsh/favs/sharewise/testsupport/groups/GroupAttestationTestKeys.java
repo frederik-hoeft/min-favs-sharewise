@@ -1,65 +1,66 @@
 package de.hsh.favs.sharewise.testsupport.groups;
 
+import de.hsh.favs.sharewise.shared.infra.security.JwtSignerName;
 import de.hsh.favs.sharewise.testsupport.identity.TestAccessTokens;
+import de.hsh.favs.sharewise.testsupport.security.CredentialCertificates;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyPair;
-import java.security.KeyPairGenerator;
-import java.security.spec.ECGenParameterSpec;
-import java.util.Base64;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
  * Test-only signing trust for Group membership attestations. Its settings enable the production
- * issuer and consumer with a generated key and trust {@link TestAccessTokens} as primary issuer, so
+ * issuer and consumer with a generated certificate and trust {@link TestAccessTokens} as primary issuer, so
  * a test can acquire real attestations over HTTP and present them to any route of the application.
  */
 public final class GroupAttestationTestKeys {
 
     public static final String ISSUER = "https://groups.sharewise.test";
     public static final String KEY_ID = "groups-test";
-    public static final KeyPair KEY = newKey();
+    private static final Instant CERT_NBF = Instant.parse("2026-11-19T12:00:00Z");
+    private static final Instant CERT_EXP = Instant.parse("2027-12-20T12:00:00Z");
+    public static final CredentialCertificates.Authority CA = CredentialCertificates.credentialCa(CERT_NBF, CERT_EXP);
+    public static final CredentialCertificates.Issued ISSUED = CredentialCertificates.issue(CA,
+        JwtSignerName.groupsMembership("groups-main"), CERT_NBF, CERT_EXP);
+    public static final KeyPair KEY = ISSUED.keyPair();
 
-    private static final Path PUBLIC_KEY = pem(KEY, false);
-    private static final Path PRIVATE_KEY = pem(KEY, true);
+    private static final Path CA_FILE = write("group-ca-", CA.pem());
+    private static final Path CERT_FILE = write("group-leaf-", ISSUED.certificatePem());
+    private static final Path KEY_FILE = write("group-key-", ISSUED.privateKeyPem());
 
     private GroupAttestationTestKeys() {
     }
 
-    /** Application properties that enable issuance and verification with {@link #KEY}. */
+    /** Application properties that enable issuance and verification with {@link #ISSUED}. */
     public static Map<String, Object> settings() {
-        return Map.of("sharewise.groups.attestation.enabled", "true",
-            "sharewise.groups.attestation.issuer", ISSUER,
-            "sharewise.groups.attestation.trusted-primary-issuer", TestAccessTokens.PROFILE.issuer(),
-            "sharewise.groups.attestation.keys[0].id", KEY_ID,
-            "sharewise.groups.attestation.keys[0].public-key-file", PUBLIC_KEY.toString(),
-            "sharewise.groups.attestation.active-key-id", KEY_ID,
-            "sharewise.groups.attestation.keys[0].private-key-file", PRIVATE_KEY.toString());
+        Map<String, Object> values = new HashMap<>();
+        values.put("sharewise.groups.attestation.enabled", "true");
+        values.put("sharewise.groups.attestation.issuer", ISSUER);
+        values.put("sharewise.groups.attestation.trusted-primary-issuer", TestAccessTokens.PROFILE.issuer());
+        values.put("sharewise.groups.attestation.trust-anchor-file", CA_FILE.toString());
+        values.put("sharewise.groups.attestation.signing-certificate-file", CERT_FILE.toString());
+        values.put("sharewise.groups.attestation.signing-key-file", KEY_FILE.toString());
+        return Map.copyOf(values);
     }
 
-    /** A fresh P-256 key pair. */
+    /** A fresh purpose-specific leaf under {@link #CA}. */
     public static KeyPair newKey() {
-        try {
-            KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
-            generator.initialize(new ECGenParameterSpec("secp256r1"));
-            return generator.generateKeyPair();
-        } catch (Exception failure) {
-            throw new IllegalStateException("Test key generation failed", failure);
-        }
+        return CredentialCertificates.issue(CA, JwtSignerName.groupsMembership("groups-main"), CERT_NBF, CERT_EXP)
+            .keyPair();
     }
 
-    private static Path pem(KeyPair key, boolean privateKey) {
+    private static Path write(String prefix, String pem) {
         try {
-            Path path = Files.createTempFile("group-credential-test-", ".pem");
+            Path path = Files.createTempFile(prefix, ".pem");
             path.toFile().deleteOnExit();
-            String kind = privateKey ? "PRIVATE KEY" : "PUBLIC KEY";
-            byte[] encoded = privateKey ? key.getPrivate().getEncoded() : key.getPublic().getEncoded();
-            Files.writeString(path, "-----BEGIN " + kind + "-----\n"
-                + Base64.getMimeEncoder(64, new byte[] {'\n'}).encodeToString(encoded)
-                + "\n-----END " + kind + "-----\n");
+            Files.writeString(path, pem);
             return path;
         } catch (Exception failure) {
-            throw new IllegalStateException("Test key fixture failed", failure);
+            throw new IllegalStateException("Test certificate fixture failed", failure);
         }
     }
 }

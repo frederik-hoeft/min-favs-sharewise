@@ -4,7 +4,7 @@ package de.hsh.favs.sharewise.shared.infra.web;
 public final class AttestationTransport {
     public static final String HEADER = "ShareWise-Attestation";
     public static final int MAX_COUNT = 4;
-    public static final int MAX_HEADER_LENGTH = 8192;
+    public static final int MAX_HEADER_LENGTH = 16384;
 
     private AttestationTransport() { }
 }

@@ -312,7 +312,7 @@ def der_integer(integer: bytes) -> bytes:
     return b"\x02" + bytes([len(value)]) + value
 
 
-def verify_es256(jwt: str, public_pem: str, issuer: str, audience: str) -> dict:
+def verify_es256(jwt: str, ca_pem: str, issuer: str, audience: str) -> dict:
     pieces = jwt.split(".")
     if len(pieces) != 3:
         raise RuntimeError("IAM returned a noncompact JWT")
@@ -325,6 +325,9 @@ def verify_es256(jwt: str, public_pem: str, issuer: str, audience: str) -> dict:
     signature = decode(pieces[2])
     if header.get("alg") != "ES256" or header.get("typ") != "sw-iam-access+jwt":
         raise RuntimeError("Unexpected IAM JWT algorithm/type")
+    chain = header.get("x5c")
+    if not isinstance(chain, list) or not chain or not isinstance(chain[0], str):
+        raise RuntimeError("IAM JWT is missing a certificate chain")
     if claims.get("iss") != issuer or audience not in ([claims.get("aud")] if isinstance(claims.get("aud"), str)
                                                else claims.get("aud", [])):
         raise RuntimeError("IAM JWT issuer/audience mismatch")
@@ -334,9 +337,28 @@ def verify_es256(jwt: str, public_pem: str, issuer: str, audience: str) -> dict:
         raise RuntimeError("Expected ES256 raw signature")
     signature_der = der_integer(signature[:32]) + der_integer(signature[32:])
     signature_der = b"\x30" + bytes([len(signature_der)]) + signature_der
+    leaf_der = base64.b64decode(chain[0])
     with tempfile.TemporaryDirectory(prefix="sharewise-iam-verify-") as dirname:
         directory = Path(dirname)
-        (directory / "public.pem").write_text(public_pem)
+        (directory / "ca.pem").write_text(ca_pem)
+        (directory / "leaf.der").write_bytes(leaf_der)
+        convert = subprocess.run([
+            "openssl", "x509", "-inform", "DER", "-in", str(directory / "leaf.der"),
+            "-out", str(directory / "leaf.pem"),
+        ], capture_output=True, check=False, timeout=CLI_TIMEOUT)
+        if convert.returncode != 0:
+            raise RuntimeError("IAM JWT certificate chain is not a valid X.509 certificate")
+        verified = subprocess.run([
+            "openssl", "verify", "-CAfile", str(directory / "ca.pem"), str(directory / "leaf.pem"),
+        ], capture_output=True, check=False, timeout=CLI_TIMEOUT)
+        if verified.returncode != 0:
+            raise RuntimeError("IAM JWT certificate is not anchored in the exported CA")
+        public = subprocess.run([
+            "openssl", "x509", "-in", str(directory / "leaf.pem"), "-noout", "-pubkey",
+        ], capture_output=True, check=False, timeout=CLI_TIMEOUT, text=True)
+        if public.returncode != 0 or "BEGIN PUBLIC KEY" not in public.stdout:
+            raise RuntimeError("IAM JWT leaf has no extractable public key")
+        (directory / "public.pem").write_text(public.stdout)
         (directory / "signed").write_bytes(f"{pieces[0]}.{pieces[1]}".encode("ascii"))
         (directory / "signature").write_bytes(signature_der)
         result = subprocess.run([
@@ -344,7 +366,7 @@ def verify_es256(jwt: str, public_pem: str, issuer: str, audience: str) -> dict:
             "-signature", str(directory / "signature"), str(directory / "signed"),
         ], capture_output=True, check=False, timeout=CLI_TIMEOUT)
         if result.returncode != 0:
-            raise RuntimeError("IAM JWT signature does not verify against exported public key")
+            raise RuntimeError("IAM JWT signature does not verify against the certified leaf")
     return claims
 
 
@@ -652,7 +674,7 @@ def main() -> None:
         except subprocess.TimeoutExpired:
             raise RuntimeError("IAM public key export did not finish in time") from None
         # The export also runs through the Compose CLI; fail clearly if its output was lost.
-        require("-----BEGIN PUBLIC KEY-----" in public, "IAM public key export returned no PEM public key")
+        require("-----BEGIN CERTIFICATE-----" in public, "IAM trust-anchor export returned no PEM certificate")
         registered_user_id = None
         for operation, expected in (("register", 201), ("login", 200)):
             status, response = mutate(args.host, args.port, cookie_file, operation, origin, {**payload, "displayName": SMOKE_DISPLAY_NAME} if operation == "register" else payload)

@@ -20,10 +20,10 @@ import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialException;
 import de.hsh.favs.sharewise.shared.infra.claims.internal.SupplementaryCredentialRejected;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
 import de.hsh.favs.sharewise.shared.infra.security.JwtIssueRequest;
-import de.hsh.favs.sharewise.shared.infra.security.JwtEcKey;
+import de.hsh.favs.sharewise.shared.infra.security.JwtSignerName;
+import de.hsh.favs.sharewise.shared.infra.security.JwtSignerPolicy;
+import de.hsh.favs.sharewise.shared.infra.security.PkixTestCertificates;
 import de.hsh.favs.sharewise.shared.infra.security.VerifiedJwtCredentialCandidate;
-import java.security.KeyPair;
-import java.security.KeyPairGenerator;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -191,29 +191,24 @@ class VerifiedJwtPublicationTests {
         final java.util.ArrayList<String> validatorOrder = new java.util.ArrayList<>();
 
         State() {
-            try {
-                KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
-                generator.initialize(new java.security.spec.ECGenParameterSpec("secp256r1"));
-                KeyPair iamKeys = generator.generateKeyPair();
-                KeyPair groupKeys = generator.generateKeyPair();
-                Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
-                iam = new JwtCredentialCodec(new JwtCredentialProfile("iam-access", IAM_ISSUER,
-                    "sw-iam-access+jwt", Set.of("api"), JwtCredentialProfile.Kind.PRIMARY, Set.of(),
-                    Duration.ofMinutes(5), Duration.ofSeconds(30), 4096),
-                    new de.hsh.favs.sharewise.shared.infra.security.Es256JwtSignatureService(
-                        List.of(JwtEcKey.signing("iam-key", iamKeys)), Optional.of("iam-key")), clock);
-                group = new JwtCredentialCodec(new JwtCredentialProfile("group-attestation",
-                    "https://groups.sharewise.test", "sw-group+jwt", Set.of("api"),
-                    JwtCredentialProfile.Kind.SUBORDINATE, Set.of(iam.profile().id()), Duration.ofMinutes(5), Duration.ofSeconds(30), 16_384),
-                    new de.hsh.favs.sharewise.shared.infra.security.Es256JwtSignatureService(
-                        List.of(JwtEcKey.signing("group-key", groupKeys)), Optional.of("group-key")), clock);
-                primaryToken = iam.sign(new JwtIssueRequest(USER, SESSION, "primary-token",
-                    NOW.minusSeconds(1), NOW.minusSeconds(1), NOW.plusSeconds(120),
-                    Optional.empty(), Map.of()));
-                subordinateToken = group.sign(groupIssue(SESSION));
-            } catch (java.security.GeneralSecurityException exception) {
-                throw new AssertionError(exception);
-            }
+            Instant notBefore = NOW.minus(Duration.ofDays(1));
+            Instant notAfter = NOW.plus(Duration.ofDays(7));
+            PkixTestCertificates.Authority ca = PkixTestCertificates.ca(notBefore, notAfter);
+            Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
+            iam = new JwtCredentialCodec(new JwtCredentialProfile("iam-access", IAM_ISSUER,
+                "sw-iam-access+jwt", Set.of("api"), JwtCredentialProfile.Kind.PRIMARY, Set.of(),
+                Duration.ofMinutes(5), Duration.ofSeconds(30), 8192),
+                PkixTestCertificates.issue(ca, JwtSignerName.iamAccess("iam-main"), notBefore, notAfter)
+                    .signing(ca.trust(JwtSignerPolicy.iamAccess(), Duration.ofSeconds(30)), clock), clock);
+            group = new JwtCredentialCodec(new JwtCredentialProfile("group-attestation",
+                "https://groups.sharewise.test", "sw-group+jwt", Set.of("api"),
+                JwtCredentialProfile.Kind.SUBORDINATE, Set.of(iam.profile().id()), Duration.ofMinutes(5), Duration.ofSeconds(30), 16_384),
+                PkixTestCertificates.issue(ca, JwtSignerName.groupsMembership("groups-main"), notBefore, notAfter)
+                    .signing(ca.trust(JwtSignerPolicy.groupsMembership(), Duration.ofSeconds(30)), clock), clock);
+            primaryToken = iam.sign(new JwtIssueRequest(USER, SESSION, "primary-token",
+                NOW.minusSeconds(1), NOW.minusSeconds(1), NOW.plusSeconds(120),
+                Optional.empty(), Map.of()));
+            subordinateToken = group.sign(groupIssue(SESSION));
         }
 
         JwtIssueRequest groupIssue(String session) {

@@ -79,14 +79,14 @@ The signing identity has a stable `kid` (default `iam-local-1` on the local over
 
 | Store | Contents | Access |
 | --- | --- | --- |
-| IAM signing private | `active.pem` (unencrypted PKCS#8 private key), `key-id` | Key-init writes; backend UID/GID `10001` reads through a read-only mount; no other service mounts it |
-| IAM verification public | `active.pem` (SPKI PEM public key), `key-id` | Key-init writes; backend and public-key export read; future verifiers may mount read-only |
+| IAM signing private | `active.pem` (unencrypted PKCS#8 private key), `leaf.pem` (signing certificate), `key-id` | Key-init writes; backend UID/GID `10001` reads through a read-only mount; no other service mounts it |
+| IAM verification public | `ca.pem` (Credential Signing CA), `key-id` | Key-init writes; backend and public-key export read; future verifiers may mount read-only |
 
 On k3d those stores are PersistentVolumeClaims in the workload namespace. On Compose they are named Docker volumes. The job runs with no network access, a read-only container filesystem, and temporary work within the private store. Its private key never passes through image layers, environment variables, logs, or host paths. **Cluster or Docker administrators who can read the private store can still extract the key**; a volume is not an HSM. Back up and protect the private store accordingly.
 
 The initializer and Compose fallback default to `require-existing`. The local k3d overlay uses `generate-if-absent` for the first `up` of a namespace. Once the launcher has recorded `sharewise-ready`, later `up` runs switch the job to `require-existing` so a missing or incomplete pair fails instead of minting a replacement signer. Copying a local template into a durable installation also opts into implicit regeneration if both stores are lost; set `SHAREWISE_IAM_KEY_MODE=require-existing` after the single authorized provisioning run. The key-init container drops all Linux capabilities except `CHOWN` (needed to grant backend GID `10001` read access).
 
-On subsequent runs, the job **verifies** the stored key ID, P-256 algorithm and public/private match without replacing the pair. A partial fixture, changed `kid`, invalid key, symlink, or concurrent/interrupted initializer causes failure instead of an implicit rotation. The store-local `.iam-lock` prevents two provisioning jobs from both creating a new identity; an orphaned lock or staging directory requires operator investigation before removal. The backend uses `sharewise.iam.auth.enabled=true` and key paths `/run/iam/{private,public}/active.pem`. Externally provisioned private keys must contain exactly one unencrypted PKCS#8 PEM block with **LF line endings**; this initializer rejects CRLF-formatted PEMs even though the Java key loader accepts them. Convert line endings before placing such keys in the store.
+On subsequent runs, the job **verifies** the stored key ID, P-256 algorithm and public/private match without replacing the pair. A partial fixture, changed `kid`, invalid key, symlink, or concurrent/interrupted initializer causes failure instead of an implicit rotation. The store-local `.iam-lock` prevents two provisioning jobs from both creating a new identity; an orphaned lock or staging directory requires operator investigation before removal. The backend uses `sharewise.iam.auth.enabled=true` with `trust-anchor-file=/run/iam/public/ca.pem`, `signing-certificate-file=/run/iam/private/leaf.pem` and `signing-key-file=/run/iam/private/active.pem`. Externally provisioned private keys must contain exactly one unencrypted PKCS#8 PEM block with **LF line endings**; this initializer rejects CRLF-formatted PEMs even though the Java key loader accepts them. Convert line endings before placing such keys in the store.
 
 The local overlay sets the IAM issuer to `https://localhost:28443`. When changing the public host or HTTPS port, set the issuer to that exact origin. Disposable k3d smoke uses `https://localhost:28445` so tests do not inherit the developer origin.
 
@@ -94,7 +94,7 @@ To export a **public key only** from the local cluster:
 
 ```sh
 export KUBECONFIG="$PWD/deploy/.k3d/kubeconfig"
-kubectl exec -n sharewise deploy/backend -- cat /run/iam/public/active.pem
+kubectl exec -n sharewise deploy/backend -- cat /run/iam/public/ca.pem
 ```
 
 On the university Compose host, `./scripts/iam-keys.sh export` mounts **only** the public volume. The PEM may be distributed through configuration management to future extracted microservices; each verifier must explicitly bind the trusted public key to the approved `kid`, issuer, audience, algorithm and token profile. There is no public JWKS endpoint or automated cross-host trust distribution yet. A future container can mount the public store read-only, but must never mount the private store.
@@ -154,7 +154,7 @@ Run `./scripts/jwt-keys.sh groups init` after building the key-init image, or fo
 
 ```sh
 export KUBECONFIG="$PWD/deploy/.k3d/kubeconfig"
-kubectl exec -n sharewise deploy/backend -- cat /run/groups/public/active.pem
+kubectl exec -n sharewise deploy/backend -- cat /run/groups/public/ca.pem
 ```
 
 On Compose:

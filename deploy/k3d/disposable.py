@@ -548,11 +548,11 @@ def export_iam_public_key(
             DISPOSABLE_NAMESPACE,
             "--",
             "cat",
-            "/run/iam/public/active.pem",
+            "/run/iam/public/ca.pem",
         ],
     )
-    if "-----BEGIN PUBLIC KEY-----" not in pem:
-        raise ClusterError("IAM public key export returned no PEM public key")
+    if "-----BEGIN CERTIFICATE-----" not in pem:
+        raise ClusterError("IAM trust-anchor export returned no PEM certificate")
     return pem
 
 

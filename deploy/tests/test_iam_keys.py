@@ -52,18 +52,21 @@ class IamKeyInitializationTests(unittest.TestCase):
             check=False,
         )
 
-    def test_new_key_is_p256_pkcs8_and_public_spki_with_separate_permissions(self) -> None:
+    def test_new_key_is_p256_pkcs8_and_public_ca_with_separate_permissions(self) -> None:
         generated = self.run_init()
         self.assertEqual(generated.returncode, 0, generated.stderr)
         self.assertEqual(generated.stdout, "")
         self.assertFalse((self.private / ".iam-lock").exists())
         private = self.private / "active.pem"
-        public = self.public / "active.pem"
+        leaf = self.private / "leaf.pem"
+        public = self.public / "ca.pem"
         self.assertTrue(private.read_text().startswith("-----BEGIN PRIVATE KEY-----"))
-        self.assertTrue(public.read_text().startswith("-----BEGIN PUBLIC KEY-----"))
+        self.assertTrue(leaf.read_text().startswith("-----BEGIN CERTIFICATE-----"))
+        self.assertTrue(public.read_text().startswith("-----BEGIN CERTIFICATE-----"))
         self.assertEqual((self.private / "key-id").read_text(), "iam-local-1")
         self.assertEqual((self.public / "key-id").read_text(), "iam-local-1")
         self.assertEqual(private.stat().st_mode & 0o777, 0o440)
+        self.assertEqual(leaf.stat().st_mode & 0o777, 0o440)
         self.assertEqual(public.stat().st_mode & 0o777, 0o444)
         self.assertEqual(self.private.stat().st_mode & 0o777, 0o750)
         self.assertEqual(self.public.stat().st_mode & 0o777, 0o755)
@@ -73,8 +76,10 @@ class IamKeyInitializationTests(unittest.TestCase):
         self.assertFalse(any(self.public.glob("*private*")))
         self.assertIn("ASN1 OID: prime256v1", subprocess.check_output(
             ["openssl", "pkey", "-in", str(private), "-text", "-noout"], text=True))
-        derived = subprocess.check_output(["openssl", "pkey", "-in", str(private), "-pubout"])
-        self.assertEqual(derived, public.read_bytes())
+        self.assertIn("URI:urn:sharewise:signer:iam:access:iam-local-1", subprocess.check_output(
+            ["openssl", "x509", "-in", str(leaf), "-noout", "-text"], text=True))
+        subprocess.run(["openssl", "verify", "-CAfile", str(public), str(leaf)], check=True,
+                       stdout=subprocess.DEVNULL)
 
     def test_valid_sec1_key_is_rejected_as_incompatible_with_jvm_loader(self) -> None:
         subprocess.run([
@@ -97,6 +102,7 @@ class IamKeyInitializationTests(unittest.TestCase):
         self.assertEqual(self.run_init().returncode, 0)
         private = self.private / "active.pem"
         original = private.read_bytes()
+        private.chmod(0o644)
         private.write_bytes(original + original)
         rejected = self.run_init(mode="require-existing")
         self.assertNotEqual(rejected.returncode, 0)
@@ -107,11 +113,13 @@ class IamKeyInitializationTests(unittest.TestCase):
         self.assertNotEqual(self.run_init(mode="require-existing").returncode, 0)
         self.assertEqual(self.run_init().returncode, 0)
         private_before = (self.private / "active.pem").read_bytes()
-        public_before = (self.public / "active.pem").read_bytes()
+        public_before = (self.public / "ca.pem").read_bytes()
+        leaf_before = (self.private / "leaf.pem").read_bytes()
         again = self.run_init(mode="require-existing")
         self.assertEqual(again.returncode, 0, again.stderr)
         self.assertEqual((self.private / "active.pem").read_bytes(), private_before)
-        self.assertEqual((self.public / "active.pem").read_bytes(), public_before)
+        self.assertEqual((self.public / "ca.pem").read_bytes(), public_before)
+        self.assertEqual((self.private / "leaf.pem").read_bytes(), leaf_before)
         wrong_id = self.run_init(key_id="iam-local-2")
         self.assertNotEqual(wrong_id.returncode, 0)
         self.assertIn("refusing implicit rotation", wrong_id.stderr)
@@ -119,7 +127,7 @@ class IamKeyInitializationTests(unittest.TestCase):
 
     def test_partial_or_invalid_state_fails_closed(self) -> None:
         self.assertEqual(self.run_init().returncode, 0)
-        (self.public / "active.pem").unlink()
+        (self.public / "ca.pem").unlink()
         incomplete = self.run_init()
         self.assertNotEqual(incomplete.returncode, 0)
         self.assertIn("Partial IAM signing key fixture", incomplete.stderr)
@@ -149,10 +157,12 @@ class IamKeyInitializationTests(unittest.TestCase):
     def test_tampered_public_key_is_rejected_without_replacement(self) -> None:
         self.assertEqual(self.run_init().returncode, 0)
         private_before = (self.private / "active.pem").read_bytes()
-        (self.public / "active.pem").write_text("-----BEGIN PUBLIC KEY-----\nbad\n-----END PUBLIC KEY-----\n")
+        ca = self.public / "ca.pem"
+        ca.chmod(0o644)
+        ca.write_text("-----BEGIN CERTIFICATE-----\nbad\n-----END CERTIFICATE-----\n")
         rejected = self.run_init()
         self.assertNotEqual(rejected.returncode, 0)
-        self.assertIn("Invalid IAM public key", rejected.stderr)
+        self.assertIn("Invalid IAM trust anchor", rejected.stderr)
         self.assertEqual((self.private / "active.pem").read_bytes(), private_before)
 
     def test_symlink_and_invalid_id_are_rejected(self) -> None:
@@ -207,12 +217,14 @@ class IamKeyInitializationTests(unittest.TestCase):
             "JWT_KEY_MODE": "generate-if-absent", "JWT_PRIVATE_DIR": str(private), "JWT_PUBLIC_DIR": str(public)}
         generated = subprocess.run(command, env=environment, capture_output=True, text=True)
         self.assertEqual(generated.returncode, 0, generated.stderr)
-        self.assertNotEqual((public / "active.pem").read_bytes(), (self.public / "active.pem").read_bytes())
+        self.assertNotEqual((public / "ca.pem").read_bytes(), (self.public / "ca.pem").read_bytes())
         self.assertEqual((private / "key-id").read_text(), "groups-local-1")
-        old = (public / "active.pem").read_bytes()
+        self.assertIn("URI:urn:sharewise:signer:groups:membership:groups-local-1", subprocess.check_output(
+            ["openssl", "x509", "-in", str(private / "leaf.pem"), "-noout", "-text"], text=True))
+        old = (public / "ca.pem").read_bytes()
         self.assertEqual(subprocess.run(command, env=environment | {"JWT_KEY_MODE": "require-existing"},
             capture_output=True).returncode, 0)
-        self.assertEqual((public / "active.pem").read_bytes(), old)
+        self.assertEqual((public / "ca.pem").read_bytes(), old)
         self.assertIn("groups_signing_private:/run/groups/private:ro", COMPOSE)
         self.assertIn("groups_verification_public:/run/groups/public:ro", COMPOSE)
         exporter = COMPOSE.split("\n  groups-public-export:\n", 1)[1].split("\n  # Only public", 1)[0]

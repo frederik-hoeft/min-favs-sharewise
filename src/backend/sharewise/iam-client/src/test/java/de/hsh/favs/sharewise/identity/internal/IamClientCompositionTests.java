@@ -14,28 +14,21 @@ import de.hsh.favs.sharewise.identity.internal.web.IamBearerIngressFilter;
 import de.hsh.favs.sharewise.identity.transport.IamApiSecurityContribution;
 import de.hsh.favs.sharewise.shared.infra.claims.internal.AuthorizationConfiguration;
 import de.hsh.favs.sharewise.shared.infra.di.OperationDispatcher;
-import de.hsh.favs.sharewise.shared.infra.security.Es256JwtSignatureService;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialException;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
-import de.hsh.favs.sharewise.shared.infra.security.JwtEcKey;
 import de.hsh.favs.sharewise.shared.infra.security.JwtIssueRequest;
+import de.hsh.favs.sharewise.shared.infra.security.JwtSignerName;
+import de.hsh.favs.sharewise.shared.infra.security.JwtSignerPolicy;
 import de.hsh.favs.sharewise.shared.infra.security.VerifiedJwtCredentialCandidate;
 import de.hsh.favs.sharewise.shared.infra.web.HttpProblemWriter;
 import de.hsh.favs.sharewise.testsupport.configuration.OperationScopeTestComponents;
-import java.nio.file.Files;
+import de.hsh.favs.sharewise.testsupport.security.CredentialCertificates;
 import java.nio.file.Path;
-import java.security.KeyPair;
-import java.security.KeyPairGenerator;
-import java.security.spec.ECGenParameterSpec;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Base64;
-import java.util.List;
-import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
@@ -59,8 +52,8 @@ class IamClientCompositionTests {
 
     @Test
     void publicTrustAdmitsVerifiedEvidenceToIndependentOperationScopes() throws Exception {
-        KeyPair pair = keys();
-        runner(pair).run(context -> {
+        FixtureKeys keys = keys();
+        runner(keys).run(context -> {
             assertNull(context.getStartupFailure());
             assertThrows(ClassNotFoundException.class, () -> Class.forName(
                 "de.hsh.favs.sharewise.identity.internal.auth.RegistrationService"));
@@ -76,7 +69,7 @@ class IamClientCompositionTests {
             OperationDispatcher dispatcher = context.getBean(OperationDispatcher.class);
             Instant now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
             JwtIssueRequest request = request(SESSION.toString(), now);
-            JwtCredentialCodec issuer = signing(codec.profile(), pair);
+            JwtCredentialCodec issuer = signing(codec.profile(), keys);
             assertThrows(IllegalStateException.class, () -> codec.sign(request));
             VerifiedJwtCredentialCandidate candidate = verifier.verify(issuer.sign(request));
             dispatcher.dispatch(inputs -> inputs.add(VerifiedJwtCredentialCandidate.class, candidate),
@@ -108,19 +101,19 @@ class IamClientCompositionTests {
 
     @Test
     void incorrectProfileSessionExpiryAndSignatureAreRejected() throws Exception {
-        KeyPair pair = keys();
-        KeyPair untrusted = keys();
-        runner(pair).run(context -> {
+        FixtureKeys keys = keys();
+        FixtureKeys untrusted = keys();
+        runner(keys).run(context -> {
             assertNull(context.getStartupFailure());
             IamCredentialVerifier verifier = context.getBean(IamCredentialVerifier.class);
             JwtCredentialProfile profile = verifier.requireCodec().profile();
-            JwtCredentialCodec issuer = signing(profile, pair);
+            JwtCredentialCodec issuer = signing(profile, keys);
             Instant now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
             JwtCredentialProfile wrong = new JwtCredentialProfile(profile.name(), "https://wrong.example.test",
-                profile.tokenType(), profile.audiences(), JwtCredentialProfile.Kind.PRIMARY, Set.of(),
-                profile.maximumLifetime(), Duration.ofSeconds(30), 4096);
+                profile.tokenType(), profile.audiences(), JwtCredentialProfile.Kind.PRIMARY, java.util.Set.of(),
+                profile.maximumLifetime(), Duration.ofSeconds(30), 8192);
             assertThrows(JwtCredentialException.class,
-                () -> verifier.verify(signing(wrong, pair).sign(request(SESSION.toString(), now))));
+                () -> verifier.verify(signing(wrong, keys).sign(request(SESSION.toString(), now))));
             assertThrows(JwtCredentialException.class,
                 () -> verifier.verify(issuer.sign(request("not-a-session-uuid", now))));
             assertThrows(JwtCredentialException.class,
@@ -138,32 +131,33 @@ class IamClientCompositionTests {
             .run(context -> assertNotNull(context.getStartupFailure()));
     }
 
-    private ApplicationContextRunner runner(KeyPair pair) throws Exception {
-        Path publicKey = directory.resolve("public.pem");
-        Files.writeString(publicKey, "-----BEGIN PUBLIC KEY-----\n"
-            + Base64.getMimeEncoder(64, new byte[]{'\n'}).encodeToString(pair.getPublic().getEncoded())
-            + "\n-----END PUBLIC KEY-----\n");
+    private ApplicationContextRunner runner(FixtureKeys keys) {
+        Path anchor = CredentialCertificates.writePem(directory, "iam-ca.pem", keys.ca.pem());
         return new ApplicationContextRunner().withUserConfiguration(IamClientConfiguration.class,
                 OperationScopeTestComponents.class, AuthorizationConfiguration.class, Fixture.class)
             .withPropertyValues("sharewise.iam.auth.enabled=true", "sharewise.iam.auth.issuer=" + ISSUER,
-                "sharewise.iam.auth.audience=sw-api-v1", "sharewise.iam.auth.keys[0].id=test",
-                "sharewise.iam.auth.keys[0].public-key-file=" + publicKey);
+                "sharewise.iam.auth.audience=sw-api-v1", "sharewise.iam.auth.trust-anchor-file=" + anchor);
     }
 
-    private static KeyPair keys() throws Exception {
-        KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
-        generator.initialize(new ECGenParameterSpec("secp256r1"));
-        return generator.generateKeyPair();
+    private static FixtureKeys keys() {
+        Instant notBefore = Instant.now().minus(Duration.ofDays(1));
+        Instant notAfter = Instant.now().plus(Duration.ofDays(7));
+        CredentialCertificates.Authority ca = CredentialCertificates.credentialCa(notBefore, notAfter);
+        CredentialCertificates.Issued issued = CredentialCertificates.issue(ca, JwtSignerName.iamAccess("iam-main"),
+            notBefore, notAfter);
+        return new FixtureKeys(ca, issued);
     }
 
-    private static JwtCredentialCodec signing(JwtCredentialProfile profile, KeyPair pair) {
-        return new JwtCredentialCodec(profile, new Es256JwtSignatureService(
-            List.of(JwtEcKey.signing("test", pair)), Optional.of("test")), Clock.systemUTC());
+    private static JwtCredentialCodec signing(JwtCredentialProfile profile, FixtureKeys keys) {
+        return new JwtCredentialCodec(profile, keys.issued.signer(keys.ca.trust(JwtSignerPolicy.iamAccess(),
+            Duration.ofSeconds(30)), Clock.systemUTC()), Clock.systemUTC());
     }
+
+    private record FixtureKeys(CredentialCertificates.Authority ca, CredentialCertificates.Issued issued) { }
 
     private static JwtIssueRequest request(String session, Instant issuedAt) {
         return new JwtIssueRequest(USER, session, "test-credential", issuedAt, issuedAt, issuedAt.plusSeconds(60),
-            Optional.empty(), Map.of());
+            Optional.empty(), java.util.Map.of());
     }
 
     @TestConfiguration(proxyBeanMethods = false)

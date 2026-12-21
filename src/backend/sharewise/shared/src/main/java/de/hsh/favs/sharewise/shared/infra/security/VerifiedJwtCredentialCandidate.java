@@ -18,16 +18,30 @@ public final class VerifiedJwtCredentialCandidate {
     private final UUID userId;
     private final String sessionId;
     private final Optional<String> principalIssuer;
+    private final Optional<ServiceIdentity> service;
     private final Set<String> scalarClaims;
 
     VerifiedJwtCredentialCandidate(AuthorizationCredential evidence, JwtCredentialProfile profile,
-                                   UUID userId, String sessionId, Optional<String> principalIssuer, Set<String> scalarClaims) {
+                                   UUID userId, String sessionId, Optional<String> principalIssuer,
+                                   Optional<ServiceIdentity> service, Set<String> scalarClaims) {
         this.evidence = Objects.requireNonNull(evidence, "evidence");
         this.profile = Objects.requireNonNull(profile, "profile");
-        this.userId = Objects.requireNonNull(userId, "userId");
-        this.sessionId = Objects.requireNonNull(sessionId, "sessionId");
         this.principalIssuer = Objects.requireNonNull(principalIssuer, "principalIssuer");
+        this.service = Objects.requireNonNull(service, "service");
         this.scalarClaims = Set.copyOf(scalarClaims);
+        if (profile.kind() == JwtCredentialProfile.Kind.SERVICE) {
+            if (userId != null || sessionId == null || !sessionId.isEmpty() || service.isEmpty()) {
+                throw new IllegalStateException("Service credential identity is inconsistent");
+            }
+            this.userId = null;
+            this.sessionId = "";
+        } else {
+            if (userId == null || sessionId == null || sessionId.isEmpty() || service.isPresent()) {
+                throw new IllegalStateException("User credential identity is inconsistent");
+            }
+            this.userId = userId;
+            this.sessionId = sessionId;
+        }
     }
 
     /** Source-verified evidence, not yet admitted to an application context. */
@@ -36,11 +50,24 @@ public final class VerifiedJwtCredentialCandidate {
     /** Trusted verification configuration, never supplied by the token. */
     public JwtCredentialProfile profile() { return profile; }
 
-    public UUID userId() { return userId; }
+    public UUID userId() {
+        if (userId == null) {
+            throw new IllegalStateException("Service credentials do not identify an IAM user");
+        }
+        return userId;
+    }
 
-    public String sessionId() { return sessionId; }
+    public String sessionId() {
+        if (userId == null) {
+            throw new IllegalStateException("Service credentials do not identify an IAM session");
+        }
+        return sessionId;
+    }
 
     public Optional<String> principalIssuer() { return principalIssuer; }
+
+    /** Certified service identity, empty for user and membership credentials. */
+    public Optional<ServiceIdentity> serviceIdentity() { return service; }
 
     /** Distinguishes a verified textual JSON scalar from even a single-element array. */
     public boolean hasScalarClaim(String type) { return scalarClaims.contains(type); }

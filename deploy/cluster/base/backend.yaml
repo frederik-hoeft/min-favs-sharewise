@@ -46,7 +46,7 @@ spec:
             - /bin/sh
             - -c
             - |
-              for path in /run/iam/private/active.pem /run/iam/public/active.pem /run/groups/private/active.pem /run/groups/public/active.pem; do
+              for path in /run/iam/private/active.pem /run/iam/private/leaf.pem /run/iam/public/ca.pem /run/groups/private/active.pem /run/groups/private/leaf.pem /run/groups/public/ca.pem; do
                 until [ -s "$path" ]; do sleep 2; done
               done
           volumeMounts:
@@ -75,25 +75,21 @@ spec:
               value: "true"
             - name: SHAREWISE_IAM_AUTH_AUDIENCE
               value: sw-api-v1
-            - name: SHAREWISE_IAM_AUTH_ACTIVE_KEY_ID
-              value: iam-local-1
-            - name: SHAREWISE_IAM_AUTH_KEYS_0_ID
-              value: iam-local-1
-            - name: SHAREWISE_IAM_AUTH_KEYS_0_PUBLIC_KEY_FILE
-              value: /run/iam/public/active.pem
-            - name: SHAREWISE_IAM_AUTH_KEYS_0_PRIVATE_KEY_FILE
+            - name: SHAREWISE_IAM_AUTH_TRUST_ANCHOR_FILE
+              value: /run/iam/public/ca.pem
+            - name: SHAREWISE_IAM_AUTH_SIGNING_CERTIFICATE_FILE
+              value: /run/iam/private/leaf.pem
+            - name: SHAREWISE_IAM_AUTH_SIGNING_KEY_FILE
               value: /run/iam/private/active.pem
             - name: SHAREWISE_GROUPS_ATTESTATION_ENABLED
               value: "true"
             - name: SHAREWISE_GROUPS_ATTESTATION_AUDIENCE
               value: sw-api-v1
-            - name: SHAREWISE_GROUPS_ATTESTATION_ACTIVE_KEY_ID
-              value: groups-local-1
-            - name: SHAREWISE_GROUPS_ATTESTATION_KEYS_0_ID
-              value: groups-local-1
-            - name: SHAREWISE_GROUPS_ATTESTATION_KEYS_0_PUBLIC_KEY_FILE
-              value: /run/groups/public/active.pem
-            - name: SHAREWISE_GROUPS_ATTESTATION_KEYS_0_PRIVATE_KEY_FILE
+            - name: SHAREWISE_GROUPS_ATTESTATION_TRUST_ANCHOR_FILE
+              value: /run/groups/public/ca.pem
+            - name: SHAREWISE_GROUPS_ATTESTATION_SIGNING_CERTIFICATE_FILE
+              value: /run/groups/private/leaf.pem
+            - name: SHAREWISE_GROUPS_ATTESTATION_SIGNING_KEY_FILE
               value: /run/groups/private/active.pem
           envFrom:
             - configMapRef:

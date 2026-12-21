@@ -1,14 +1,14 @@
 package de.hsh.favs.sharewise.groups.internal.authorization;
 
-import de.hsh.favs.sharewise.shared.infra.security.EcPemKeyLoader;
-import de.hsh.favs.sharewise.shared.infra.security.Es256JwtSignatureService;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
-import de.hsh.favs.sharewise.shared.infra.security.JwtEcKey;
+import de.hsh.favs.sharewise.shared.infra.security.JwtSignerPolicy;
+import de.hsh.favs.sharewise.shared.infra.security.PkixCertificates;
+import de.hsh.favs.sharewise.shared.infra.security.PkixJwtSignatureService;
+import de.hsh.favs.sharewise.shared.infra.security.PkixTrust;
 import de.hsh.favs.sharewise.shared.infra.security.SupplementaryCredentialVerifier;
+import java.nio.file.Path;
 import java.time.Clock;
-import java.util.List;
-import java.util.Optional;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -23,12 +23,16 @@ class GroupMembershipVerificationConfiguration {
     @Bean
     GroupMembershipTrust groupMembershipTrust(GroupMembershipVerificationSettings settings,
             @Qualifier("groupAuthorizationClock") Clock clock) {
-        JwtCredentialProfile profile = GroupMembershipTrust.profile(settings.issuer(), settings.audience(),
-            settings.trustedPrimaryIssuer(), settings.clockSkew());
-        List<JwtEcKey> keys = settings.keys().stream()
-            .map(key -> EcPemKeyLoader.verification(key.id(), key.publicKeyFile())).toList();
+        if (settings.trustAnchorFile() == null || settings.trustAnchorFile().isBlank()
+                || settings.issuer() == null || settings.trustedPrimaryIssuer() == null) {
+            throw new IllegalStateException("Group membership JWT trust configuration is required");
+        }
+        JwtCredentialProfile profile = GroupMembershipTrust.profile(
+            settings.issuer(), settings.audience(), settings.trustedPrimaryIssuer(), settings.clockSkew());
+        PkixTrust trust = new PkixTrust(PkixCertificates.readPem(Path.of(settings.trustAnchorFile())),
+            JwtSignerPolicy.groupsMembership(), settings.clockSkew());
         return new GroupMembershipTrust(new JwtCredentialCodec(profile,
-            new Es256JwtSignatureService(keys, Optional.empty()), clock), keys);
+            new PkixJwtSignatureService(trust, clock), clock), trust);
     }
 
     @Bean

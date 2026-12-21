@@ -9,19 +9,18 @@ import de.hsh.favs.sharewise.identity.IdentityContext;
 import de.hsh.favs.sharewise.shared.infra.claims.AuthorizationContext;
 import de.hsh.favs.sharewise.shared.infra.claims.CredentialRequirement;
 import de.hsh.favs.sharewise.shared.infra.di.OperationIngressDispatcher;
-import de.hsh.favs.sharewise.shared.infra.security.Es256JwtSignatureService;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
-import de.hsh.favs.sharewise.shared.infra.security.JwtEcKey;
 import de.hsh.favs.sharewise.shared.infra.security.JwtIssueRequest;
+import de.hsh.favs.sharewise.shared.infra.security.JwtSignerName;
+import de.hsh.favs.sharewise.shared.infra.security.JwtSignerPolicy;
+import de.hsh.favs.sharewise.testsupport.security.CredentialCertificates;
 import de.hsh.favs.sharewise.shared.infra.security.SupplementaryCredentialVerifier;
 import de.hsh.favs.sharewise.shared.infra.web.ApiAccess;
 import de.hsh.favs.sharewise.shared.infra.web.ApiProblems;
 import de.hsh.favs.sharewise.shared.infra.web.AttestationAffinityPolicy;
 import de.hsh.favs.sharewise.shared.infra.web.AttestationChallenge;
 import de.hsh.favs.sharewise.shared.infra.web.AttestationProblems;
-import java.security.KeyPairGenerator;
-import java.security.spec.ECGenParameterSpec;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -64,14 +63,18 @@ public class AuthorizationSmokeApplication {
     }
 
     @Bean FixtureAuthority fixtureAuthority(@Value("${sharewise.iam.auth.issuer}") String issuer,
-            @Value("${sharewise.iam.auth.audience:sw-api-v1}") String audience) throws Exception {
-        var generator = KeyPairGenerator.getInstance("EC");
-        generator.initialize(new ECGenParameterSpec("secp256r1"));
-        var profile = new JwtCredentialProfile(PROFILE, issuer + ROOT + "/domain-principal", "sw-smoke+jwt",
+            @Value("${sharewise.iam.auth.audience:sw-api-v1}") String audience) {
+        Instant now = Instant.now();
+        Instant notBefore = now.minus(Duration.ofDays(1));
+        Instant notAfter = now.plus(Duration.ofDays(7));
+        CredentialCertificates.Authority ca = CredentialCertificates.credentialCa(notBefore, notAfter);
+        CredentialCertificates.Issued issued = CredentialCertificates.issue(ca,
+            JwtSignerName.groupsMembership("smoke-main"), notBefore, notAfter);
+        JwtCredentialProfile profile = new JwtCredentialProfile(PROFILE, issuer + ROOT + "/domain-principal", "sw-smoke+jwt",
             Set.of(audience), JwtCredentialProfile.Kind.SUBORDINATE,
-            Set.of(new JwtCredentialProfile.Id(issuer, "iam-access")), Duration.ofSeconds(120), Duration.ofSeconds(15), 2048);
-        var codec = new JwtCredentialCodec(profile, new Es256JwtSignatureService(
-            List.of(JwtEcKey.signing("smoke", generator.generateKeyPair())), Optional.of("smoke")), Clock.systemUTC());
+            Set.of(new JwtCredentialProfile.Id(issuer, "iam-access")), Duration.ofSeconds(120), Duration.ofSeconds(15), 4096);
+        JwtCredentialCodec codec = new JwtCredentialCodec(profile, issued.signer(
+            ca.trust(JwtSignerPolicy.groupsMembership(), Duration.ofSeconds(15)), Clock.systemUTC()), Clock.systemUTC());
         return new FixtureAuthority(codec, issuer);
     }
 

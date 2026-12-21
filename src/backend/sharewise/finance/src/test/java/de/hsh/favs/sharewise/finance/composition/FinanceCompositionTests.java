@@ -17,10 +17,8 @@ import de.hsh.favs.sharewise.identity.composition.IamClientConfiguration;
 import de.hsh.favs.sharewise.shared.composition.SharedInfrastructureConfiguration;
 import de.hsh.favs.sharewise.shared.infra.claims.SupplementaryCredentialInputs;
 import de.hsh.favs.sharewise.shared.infra.di.OperationDispatcher;
-import de.hsh.favs.sharewise.shared.infra.security.Es256JwtSignatureService;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
-import de.hsh.favs.sharewise.shared.infra.security.JwtEcKey;
 import de.hsh.favs.sharewise.shared.infra.security.JwtIssueRequest;
 import de.hsh.favs.sharewise.shared.infra.security.SupplementaryCredentialVerifier;
 import de.hsh.favs.sharewise.shared.infra.security.VerifiedJwtCredentialCandidate;
@@ -28,7 +26,6 @@ import de.hsh.favs.sharewise.shared.result.Result;
 import de.hsh.favs.sharewise.testsupport.configuration.RestrictedCompositionFixture;
 import de.hsh.favs.sharewise.testsupport.configuration.RestrictedCompositionFixture.TrustMaterial;
 import java.nio.file.Path;
-import java.security.KeyPair;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -96,11 +93,11 @@ class FinanceCompositionTests {
                     context.getBean(OperationDispatcher.class).dispatch(GroupAuthorizationPort.class,
                         port -> port.verifyCurrent(UUID.randomUUID())));
                 assertEquals(Result.err(new LifecycleFailure.AuthorityUnavailable()),
-                    archive(context, iam.pair(), groups.pair()));
+                    archive(context, iam, groups));
             });
     }
 
-    private static Result<?, LifecycleFailure> archive(ApplicationContext context, KeyPair iam, KeyPair groups) {
+    private static Result<?, LifecycleFailure> archive(ApplicationContext context, TrustMaterial iam, TrustMaterial groups) {
         Instant now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
         JwtCredentialCodec primaryCodec = context.getBean("iamPrimaryJwtCredentialCodec", JwtCredentialCodec.class);
         SupplementaryCredentialVerifier verifier = context.getBean(SupplementaryCredentialVerifier.class);
@@ -118,9 +115,13 @@ class FinanceCompositionTests {
             new LifecycleCommand(GROUP, "archived", Result.ok(new FinancialRevision(1)))));
     }
 
-    private static JwtCredentialCodec signer(JwtCredentialProfile profile, KeyPair pair) {
-        return new JwtCredentialCodec(profile, new Es256JwtSignatureService(
-            List.of(JwtEcKey.signing("test", pair)), Optional.of("test")), Clock.systemUTC());
+    private static JwtCredentialCodec signer(JwtCredentialProfile profile, TrustMaterial material) {
+        de.hsh.favs.sharewise.shared.infra.security.JwtSignerPolicy policy =
+            profile.kind() == JwtCredentialProfile.Kind.PRIMARY
+                ? de.hsh.favs.sharewise.shared.infra.security.JwtSignerPolicy.iamAccess()
+                : de.hsh.favs.sharewise.shared.infra.security.JwtSignerPolicy.groupsMembership();
+        return new JwtCredentialCodec(profile, material.issued().signer(material.ca().trust(policy, profile.clockSkew()),
+            Clock.systemUTC()), Clock.systemUTC());
     }
 
     @TestConfiguration(proxyBeanMethods = false)

@@ -1,0 +1,114 @@
+package de.hsh.favs.sharewise.shared.infra.security;
+
+import java.nio.file.Path;
+import java.security.interfaces.ECPrivateKey;
+import java.security.cert.X509Certificate;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtClaimsSet;
+
+/**
+ * File-backed JWT signer that reloads a matching certificate chain and private key
+ * as one immutable snapshot.
+ *
+ * <p>Verification trust anchors are loaded separately and are not mixed with a
+ * new private key. Expired material cannot be used; a previously valid snapshot
+ * may serve a transient incomplete replacement.
+ */
+public final class ReloadingJwtSigner implements JwtSignatureService {
+    private static final Logger LOG = LoggerFactory.getLogger(ReloadingJwtSigner.class);
+
+    private final PkixTrust trust;
+    private final Path certificateFile;
+    private final Path privateKeyFile;
+    private final Duration refresh;
+    private final Clock clock;
+    private final AtomicReference<Snapshot> snapshot = new AtomicReference<>();
+
+    public ReloadingJwtSigner(PkixTrust trust, Path certificateFile, Path privateKeyFile,
+            Duration refresh, Clock clock) {
+        this.trust = Objects.requireNonNull(trust, "trust");
+        this.certificateFile = Objects.requireNonNull(certificateFile, "certificateFile");
+        this.privateKeyFile = Objects.requireNonNull(privateKeyFile, "privateKeyFile");
+        this.refresh = Objects.requireNonNull(refresh, "refresh");
+        this.clock = Objects.requireNonNull(clock, "clock");
+        if (refresh.compareTo(Duration.ofMinutes(1)) < 0 || refresh.compareTo(Duration.ofMinutes(5)) > 0) {
+            throw new IllegalArgumentException("Signer refresh interval must be between 1 and 5 minutes");
+        }
+        Snapshot loaded = load(clock.instant()).orElseThrow(() ->
+            new IllegalStateException("JWT signing material is unavailable"));
+        snapshot.set(loaded);
+    }
+
+    @Override
+    public String sign(String tokenType, JwtClaimsSet claims) {
+        return current().service.sign(tokenType, claims);
+    }
+
+    @Override
+    public Jwt verify(String token, String expectedType) {
+        return current().service.verify(token, expectedType);
+    }
+
+    private Snapshot current() {
+        Instant now = clock.instant();
+        Snapshot present = snapshot.get();
+        boolean usable = present != null && usable(present, now);
+        if (usable && now.isBefore(present.refreshAt)) {
+            return present;
+        }
+        Optional<Snapshot> reloaded = load(now);
+        if (reloaded.isPresent()) {
+            snapshot.set(reloaded.get());
+            return reloaded.get();
+        }
+        if (usable) {
+            LOG.warn("JWT signing material reload failed; retaining the previous snapshot");
+            return present;
+        }
+        if (present != null) {
+            throw new IllegalStateException("JWT signing material is expired");
+        }
+        throw new IllegalStateException("JWT signing material is unavailable");
+    }
+
+    private static boolean usable(Snapshot present, Instant now) {
+        return !now.isBefore(present.material.notBefore()) && now.isBefore(present.material.notAfter());
+    }
+
+    private Optional<Snapshot> load(Instant now) {
+        try {
+            List<X509Certificate> certificates = new ArrayList<>(PkixCertificates.readPem(certificateFile));
+            Set<X509Certificate> anchors = new HashSet<>(trust.anchors());
+            certificates.removeIf(anchors::contains);
+            if (certificates.isEmpty() || certificates.size() > PkixTrust.MAX_CHAIN_CERTIFICATES) {
+                return Optional.empty();
+            }
+            ECPrivateKey key = EcPemKeyLoader.privateKey(privateKeyFile);
+            JwtSignerName signer = PkixCertificates.signerName(certificates.getFirst());
+            SigningMaterial material = new SigningMaterial(key, certificates, signer);
+            if (now.isBefore(material.notBefore()) || !now.isBefore(material.notAfter())) {
+                return Optional.empty();
+            }
+            PkixPathValidator.validate(material.chain(), trust, now);
+            PkixJwtSignatureService service = new PkixJwtSignatureService(trust, material, clock);
+            return Optional.of(new Snapshot(service, material, now.plus(refresh)));
+        } catch (RuntimeException failure) {
+            LOG.warn("JWT signing material could not be loaded ({})", failure.getClass().getSimpleName());
+            return Optional.empty();
+        }
+    }
+
+    private record Snapshot(PkixJwtSignatureService service, SigningMaterial material, Instant refreshAt) { }
+}

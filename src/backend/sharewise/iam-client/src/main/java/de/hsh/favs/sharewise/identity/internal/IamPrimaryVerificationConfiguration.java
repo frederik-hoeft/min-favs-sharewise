@@ -1,12 +1,14 @@
 package de.hsh.favs.sharewise.identity.internal;
 
-import de.hsh.favs.sharewise.shared.infra.security.EcPemKeyLoader;
-import de.hsh.favs.sharewise.shared.infra.security.Es256JwtSignatureService;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
+import de.hsh.favs.sharewise.shared.infra.security.JwtSignerPolicy;
+import de.hsh.favs.sharewise.shared.infra.security.PkixCertificates;
+import de.hsh.favs.sharewise.shared.infra.security.PkixJwtSignatureService;
+import de.hsh.favs.sharewise.shared.infra.security.PkixTrust;
+import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
-import java.util.Optional;
 import java.util.Set;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -26,21 +28,21 @@ public class IamPrimaryVerificationConfiguration {
     IamPrimaryTrust iamPrimaryTrust(IamPrimaryTrustSettings settings) {
         if (settings.issuer() == null || settings.issuer().isBlank()
                 || settings.audience() == null || settings.audience().isBlank()
-                || settings.keys() == null || settings.keys().isEmpty()) {
+                || settings.trustAnchorFile() == null || settings.trustAnchorFile().isBlank()) {
             throw new IllegalStateException("IAM primary JWT trust configuration is required");
         }
         JwtCredentialProfile profile = new JwtCredentialProfile(
             "iam-access", settings.issuer(), "sw-iam-access+jwt", Set.of(settings.audience()),
             JwtCredentialProfile.Kind.PRIMARY, Set.of(), settings.session().accessLifetime(),
             Duration.ofSeconds(30), IamCredentialVerifier.MAX_HTTP_ACCESS_TOKEN_LENGTH);
-        return new IamPrimaryTrust(profile, settings.keys().stream()
-            .map(key -> EcPemKeyLoader.verification(key.id(), key.publicKeyFile())).toList());
+        PkixTrust trust = new PkixTrust(PkixCertificates.readPem(Path.of(settings.trustAnchorFile())),
+            JwtSignerPolicy.iamAccess(), Duration.ofSeconds(30));
+        return new IamPrimaryTrust(profile, trust);
     }
 
     @Bean("iamPrimaryJwtCredentialCodec")
     JwtCredentialCodec iamPrimaryJwtCredentialCodec(IamPrimaryTrust trust,
             @Qualifier("iamClock") Clock clock) {
-        return new JwtCredentialCodec(trust.profile(),
-            new Es256JwtSignatureService(trust.keys(), Optional.empty()), clock);
+        return new JwtCredentialCodec(trust.profile(), new PkixJwtSignatureService(trust.trust(), clock), clock);
     }
 }

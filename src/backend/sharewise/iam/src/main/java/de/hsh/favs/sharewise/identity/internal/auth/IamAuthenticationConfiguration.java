@@ -11,8 +11,8 @@ import de.hsh.favs.sharewise.identity.internal.auth.session.SessionLifecycleStor
 import de.hsh.favs.sharewise.identity.internal.auth.session.SessionStore;
 import de.hsh.favs.sharewise.identity.internal.auth.token.AccessTokenIssuer;
 import de.hsh.favs.sharewise.shared.infra.identifiers.UuidV7Generator;
-import de.hsh.favs.sharewise.shared.infra.security.JwtPemKeyConfiguration;
 import de.hsh.favs.sharewise.identity.internal.auth.token.PrimaryAccessTokenIssuer;
+import de.hsh.favs.sharewise.shared.infra.security.ReloadingJwtSigner;
 import de.hsh.favs.sharewise.shared.infra.security.ApplicationTokenGenerator;
 import de.hsh.favs.sharewise.shared.infra.security.ApplicationTokenParser;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
@@ -71,13 +71,13 @@ class IamAuthenticationConfiguration {
     @Bean
     AccessTokenIssuer iamAccessTokenIssuer(IamAuthenticationSettings settings, IamPrimaryTrust trust,
             @Qualifier("iamClock") Clock clock) {
-        if (settings.keys() == null || settings.keys().isEmpty()) {
+        if (settings.signingCertificateFile() == null || settings.signingCertificateFile().isBlank()
+                || settings.signingKeyFile() == null || settings.signingKeyFile().isBlank()) {
             throw new IllegalStateException("IAM primary JWT signing configuration is required");
         }
         JwtCredentialCodec signing = new JwtCredentialCodec(trust.profile(),
-            JwtPemKeyConfiguration.signing(trust.keys(), settings.keys().stream()
-                .map(key -> new JwtPemKeyConfiguration.SigningKey(key.id(), key.privateKeyFile())).toList(),
-                settings.activeKeyId()), clock);
+            new ReloadingJwtSigner(trust.trust(), java.nio.file.Path.of(settings.signingCertificateFile()),
+                java.nio.file.Path.of(settings.signingKeyFile()), java.time.Duration.ofMinutes(2), clock), clock);
         return new PrimaryAccessTokenIssuer(signing);
     }
 

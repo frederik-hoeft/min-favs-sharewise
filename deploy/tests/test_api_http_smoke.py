@@ -86,7 +86,7 @@ class FakeIam:
         return {"accessToken": token, "tokenType": "Bearer", "sessionId": SESSION_ID}
 
 
-PUBLIC_PEM = "-----BEGIN PUBLIC KEY-----\nfixture\n-----END PUBLIC KEY-----\n"
+PUBLIC_PEM = "-----BEGIN CERTIFICATE-----\nfixture\n-----END CERTIFICATE-----\n"
 
 
 class IamHttpSmokeTests(unittest.TestCase):

@@ -12,14 +12,13 @@ import de.hsh.favs.sharewise.identity.IdentityContext;
 import de.hsh.favs.sharewise.shared.infra.claims.AuthorizationContext;
 import de.hsh.favs.sharewise.shared.infra.claims.AuthorizationCredential;
 import de.hsh.favs.sharewise.shared.infra.claims.ClaimOrigin;
-import de.hsh.favs.sharewise.shared.infra.security.Es256JwtSignatureService;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
-import de.hsh.favs.sharewise.shared.infra.security.JwtEcKey;
 import de.hsh.favs.sharewise.shared.infra.security.JwtSignatureService;
+import de.hsh.favs.sharewise.shared.infra.security.JwtSignerName;
+import de.hsh.favs.sharewise.shared.infra.security.JwtSignerPolicy;
 import de.hsh.favs.sharewise.shared.result.Result;
-import java.security.KeyPairGenerator;
-import java.security.spec.ECGenParameterSpec;
+import de.hsh.favs.sharewise.testsupport.security.CredentialCertificates;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -52,10 +51,14 @@ class GroupAttestationIssuerTests {
     private GroupAttestationIssuer issuer;
 
     @BeforeEach
-    void configure() throws Exception {
-        KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
-        generator.initialize(new ECGenParameterSpec("secp256r1"));
-        signer = new SigningFixture(new Es256JwtSignatureService(List.of(JwtEcKey.signing("key", generator.generateKeyPair())), Optional.of("key")));
+    void configure() {
+        Instant notBefore = OBSERVED.minus(Duration.ofDays(1));
+        Instant notAfter = OBSERVED.plus(Duration.ofDays(7));
+        CredentialCertificates.Authority ca = CredentialCertificates.credentialCa(notBefore, notAfter);
+        CredentialCertificates.Issued issued = CredentialCertificates.issue(ca,
+            JwtSignerName.groupsMembership("groups-main"), notBefore, notAfter);
+        signer = new SigningFixture(issued.signer(ca.trust(JwtSignerPolicy.groupsMembership(), Duration.ofSeconds(15)),
+            clock));
         JwtCredentialProfile profile = GroupMembershipTrust.profile("https://groups.example", "sw-api-v1", IAM, Duration.ofSeconds(15));
         codec = new JwtCredentialCodec(profile, signer, clock);
         StaticListableBeanFactory beans = new StaticListableBeanFactory();

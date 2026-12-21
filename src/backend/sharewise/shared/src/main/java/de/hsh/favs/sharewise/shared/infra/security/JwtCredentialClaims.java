@@ -34,26 +34,49 @@ final class JwtCredentialClaims {
 
     JwtClaimsSet issue(JwtIssueRequest request) {
         Objects.requireNonNull(request, "request");
-        if ((profile.kind() == JwtCredentialProfile.Kind.PRIMARY) != request.principalIssuer().isEmpty()) {
-            throw new IllegalArgumentException("JWT binding does not match profile kind");
-        }
+        validateBinding(request);
         validateLifetime(request.issuedAt(), request.notBefore(), request.expiresAt());
         JwtClaimsSet.Builder claims = JwtClaimsSet.builder()
             .issuer(profile.issuer())
-            .subject(request.subject().toString())
+            .subject(request.subject())
             .audience(List.copyOf(profile.audiences()))
             .issuedAt(request.issuedAt())
             .notBefore(request.notBefore())
             .expiresAt(request.expiresAt())
             .id(request.tokenId());
-        if (profile.kind() == JwtCredentialProfile.Kind.PRIMARY) {
-            claims.claim("sid", request.sessionId());
-        } else {
-            claims.claim("principal_iss", request.principalIssuer().orElseThrow());
-            claims.claim("principal_sid", request.sessionId());
+        switch (profile.kind()) {
+            case PRIMARY -> claims.claim("sid", request.sessionId().orElseThrow());
+            case SUBORDINATE -> {
+                claims.claim("principal_iss", request.principalIssuer().orElseThrow());
+                claims.claim("principal_sid", request.sessionId().orElseThrow());
+            }
+            case SERVICE -> ServiceIdentity.principalFromIssuer(profile.issuer());
         }
         request.assertions().forEach(claims::claim);
         return claims.build();
+    }
+
+    private void validateBinding(JwtIssueRequest request) {
+        boolean userSession = request.sessionId().isPresent();
+        boolean subordinate = request.principalIssuer().isPresent();
+        switch (profile.kind()) {
+            case PRIMARY -> {
+                if (!userSession || subordinate) {
+                    throw new IllegalArgumentException("JWT binding does not match profile kind");
+                }
+            }
+            case SUBORDINATE -> {
+                if (!userSession || !subordinate) {
+                    throw new IllegalArgumentException("JWT binding does not match profile kind");
+                }
+            }
+            case SERVICE -> {
+                if (userSession || subordinate) {
+                    throw new IllegalArgumentException("JWT binding does not match profile kind");
+                }
+                ServiceIdentity.principalFromIssuer(profile.issuer());
+            }
+        }
     }
 
     VerifiedJwtCredentialCandidate accept(Jwt jwt) {
@@ -65,20 +88,36 @@ final class JwtCredentialClaims {
             || !new HashSet<>(audienceList).equals(profile.audiences())) {
             throw new JwtCredentialException();
         }
-        UUID subject = parseUuid(claims.get("sub"));
-        String session;
+        String session = "";
         Optional<String> principalIssuer = Optional.empty();
-        if (profile.kind() == JwtCredentialProfile.Kind.PRIMARY) {
-            if (claims.containsKey("principal_iss") || claims.containsKey("principal_sid")) {
+        Optional<ServiceIdentity> service = Optional.empty();
+        UUID userId = null;
+        if (profile.kind() == JwtCredentialProfile.Kind.SERVICE) {
+            if (claims.containsKey("sid") || claims.containsKey("principal_iss")
+                || claims.containsKey("principal_sid")) {
                 throw new JwtCredentialException();
             }
-            session = requiredString(claims.get("sid"));
+            try {
+                String principal = ServiceIdentity.principalFromIssuer(profile.issuer());
+                String deployment = JwtSignerName.requireIdentifier(requiredString(claims.get("sub")), "deployment");
+                service = Optional.of(new ServiceIdentity(principal, deployment));
+            } catch (IllegalArgumentException invalid) {
+                throw new JwtCredentialException();
+            }
         } else {
-            if (claims.containsKey("sid")) {
-                throw new JwtCredentialException();
+            userId = parseUuid(claims.get("sub"));
+            if (profile.kind() == JwtCredentialProfile.Kind.PRIMARY) {
+                if (claims.containsKey("principal_iss") || claims.containsKey("principal_sid")) {
+                    throw new JwtCredentialException();
+                }
+                session = requiredString(claims.get("sid"));
+            } else {
+                if (claims.containsKey("sid")) {
+                    throw new JwtCredentialException();
+                }
+                session = requiredString(claims.get("principal_sid"));
+                principalIssuer = Optional.of(requiredString(claims.get("principal_iss")));
             }
-            session = requiredString(claims.get("principal_sid"));
-            principalIssuer = Optional.of(requiredString(claims.get("principal_iss")));
         }
         String tokenId = requiredString(claims.get("jti"));
         Instant issuedAt = Objects.requireNonNull(jwt.getIssuedAt());
@@ -91,8 +130,10 @@ final class JwtCredentialClaims {
             || !now.isBefore(expiresAt.plus(skew))) {
             throw new JwtCredentialException();
         }
+        String subject = profile.kind() == JwtCredentialProfile.Kind.SERVICE
+            ? service.orElseThrow().deployment() : userId.toString();
         ClaimOrigin origin = new ClaimOrigin(profile.issuer(), profile.name(),
-            profile.audiences(), Optional.of(subject.toString()), Optional.of(tokenId),
+            profile.audiences(), Optional.of(subject), Optional.of(tokenId),
             Optional.of(issuedAt), Optional.of(notBefore), Optional.of(expiresAt));
         List<Claim> translated = new ArrayList<>();
         Set<String> scalarClaims = new HashSet<>();
@@ -114,7 +155,7 @@ final class JwtCredentialClaims {
             }
         });
         return new VerifiedJwtCredentialCandidate(new AuthorizationCredential(origin, translated),
-            profile, subject, session, principalIssuer, scalarClaims);
+            profile, userId, session, principalIssuer, service, scalarClaims);
     }
 
     private void validateLifetime(Instant issuedAt, Instant notBefore, Instant expiresAt) {

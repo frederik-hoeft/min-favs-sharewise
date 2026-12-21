@@ -59,7 +59,9 @@ public record JwtCredentialProfile(
         /** Authenticates the principal and its IAM session. */
         PRIMARY,
         /** Adds issuer-qualified evidence requiring a matching primary identity/session. */
-        SUBORDINATE
+        SUBORDINATE,
+        /** Authenticates a Service Principal and certified deployment. */
+        SERVICE
     }
 
     /**
@@ -83,7 +85,7 @@ public record JwtCredentialProfile(
         audiences.forEach(audience -> nonBlank(audience, "audience"));
         Objects.requireNonNull(kind, "kind");
         trustedPrimaryProfiles = Set.copyOf(Objects.requireNonNull(trustedPrimaryProfiles, "trustedPrimaryProfiles"));
-        if ((kind == Kind.PRIMARY) != trustedPrimaryProfiles.isEmpty()) {
+        if ((kind == Kind.SUBORDINATE) == trustedPrimaryProfiles.isEmpty()) {
             throw new IllegalArgumentException("Trusted primary profiles must be specified only for subordinate profiles");
         }
         Objects.requireNonNull(maximumLifetime, "maximumLifetime");
