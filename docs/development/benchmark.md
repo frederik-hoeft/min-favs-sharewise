@@ -1,53 +1,46 @@
 # Modulith performance benchmark
 
-This guide is for contributors who measure Finance load against the production-style Compose modulith. The harness drives the public HTTPS edge from a dedicated client container on a disposable `sharewise-local-bench` stack. GitLab CI and [`test-compose.sh`](../../deploy/scripts/test-compose.sh) own functional correctness; they do not run this workload. Each report is local to the machine that produced it and is not a baseline for another host.
+This guide is for contributors who measure Finance load against the local k3d modulith. The harness drives the public HTTPS ingress from a dedicated client Job in `sharewise-smoke-client`. GitLab CI and [`test-k3d.sh`](../../deploy/scripts/test-k3d.sh) own functional correctness; they do not run this workload. Each report is local to the machine that produced it and is not a baseline for another host.
 
 The same scenarios can be rerun against extracted or sharded topologies. Those comparisons add host resource and lock evidence; this harness records client-observable latency, throughput and errors. The [P9.1a specification](../internal/tasks/p9.1a-modulith-reference/specification.md) defines the workload contract.
 
 ## Run a scenario
 
-You need a trusted Docker Engine with Compose and a bootstrapped `deploy/.env` for the checkout under test, the same first-time setup as [local Compose acceptance](production-compose.md). Commands work from the VS Code devcontainer through Docker-outside-of-Docker or directly on the Docker host.
+You need Docker Desktop, the Dev Container's pinned k3d/kubectl, and a running developer cluster (`./deploy/scripts/k3d.sh up`). Commands run from the Dev Container.
 
 From the repository root:
 
 ```bash
-./deploy/scripts/bench-compose.sh
+./deploy/scripts/bench-k3d.sh
 ```
 
-The default scenario is `hot-spread`: several groups, one busy group beside a spread set, mixed Finance writes and reads. Pass `--scenario NAME` for another catalog entry, or `--run-all` for every name in declaration order. `--run-all` cannot be combined with `--scenario` or with `SHAREWISE_BENCH_SCENARIO`. The first failing name stops the rest of the catalog.
+The default scenario is `hot-spread`: several groups, one busy group beside a spread set, mixed Finance writes and reads. Pass `--scenario NAME` for another catalog entry. Unknown names fail before deploy. `--run-all` runs every catalog name in declaration order, each with its own report file. It cannot be combined with `--scenario` or `SHAREWISE_BENCH_SCENARIO`. A failed name stops the remainder. `./deploy/scripts/bench-compose.sh` exits non-zero and points here.
 
-```bash
-./deploy/scripts/bench-compose.sh --scenario independent
-./deploy/scripts/bench-compose.sh --run-all
-```
-
-Each name starts a fresh stack, seeds it only through the public API, discards warmup, measures a timed window, copies a report and removes the client. The project and its volumes are removed afterward unless `--keep` is passed. `--run-all` always tears down intermediate stacks so the next name does not reuse a populated volume; `--keep` applies only to the last name.
+Each run starts a fresh `sharewise-smoke` namespace, seeds it only through the public API, discards warmup, measures a timed window, copies a report and removes the namespaces. Occupied disposable namespaces are refused. `--keep` retains that run's namespaces; with `--run-all` it applies only to the last child.
 
 Defaults are a 60-second discarded warmup, a 180-second measured window and four concurrent workers. That window covers group-attestation renewal and tens of thousands of samples. A longer override remains valid; journal bodies grow with the window, so the run becomes a deeper-history experiment as well as a longer sample. For a short harness check:
 
 ```bash
-SHAREWISE_BENCH_WARMUP_SECONDS=5 SHAREWISE_BENCH_DURATION_SECONDS=15 ./deploy/scripts/bench-compose.sh
+SHAREWISE_BENCH_WARMUP_SECONDS=5 SHAREWISE_BENCH_DURATION_SECONDS=15 ./deploy/scripts/bench-k3d.sh
 ```
 
-`--run-all` at those defaults is seven full stacks. Timing overrides apply to every name.
+`--sut DIR` builds application images and cluster manifests from another checkout, including a Git worktree. This tree still supplies the client image and the report directory. The other checkout must contain `deploy/k3d/origin` and `deploy/cluster`. The client must match the public session contract of the stack it drives.
 
-`--sut DIR` builds and starts Compose files from another checkout, including a Git worktree. This tree still supplies the client and the report directory; the other checkout does not need a copy of the harness. The client must match the public session contract of the stack it drives. Revisions without the production Compose stack are outside the comparison set.
+The disposable origin uses `https://localhost:28445` on host ports `18181`/`28445`. See the [local k3d cluster](../../deploy/README.md#local-k3d-cluster) notes for status, logs and occupancy.
 
-The launcher admits only the `sharewise-local-bench` project prefix and refuses a populated benchmark volume. Set `SHAREWISE_COMPOSE_BENCH_PROJECT` for a second disposable stack. Loopback ports default to `28081`/`18444` so they stay clear of the ordinary local deployment and of the smoke (`28080`/`18443`).
-
-Daemon-free tests under `deploy/tests/test_bench_*.py` cover project names, accounting, assignment and mix in the deployment-contract CI job. They do not start the live stack.
+Daemon-free tests under `deploy/tests/test_bench_*.py` cover accounting, assignment and mix in the deployment-contract CI job. They do not start the live cluster.
 
 ## What a run does
 
 Setup is untimed. The client registers the scenario's users, creates its groups, joins members through the public invitation flow, waits until Finance reports those members active, and writes the committed expense and settlement history. Login and password hashing belong to this phase.
 
-The measured window starts after the edge is healthy, setup has committed and warmup has been discarded. Workers repeat the scenario's operation list until the window ends. Amounts use the existing equal-split expense and settlement commands between admitted members. The client reuses sessions and reacquires access tokens and group attestations through the public 401 recovery contract; those recovery calls are untimed and are not Finance samples.
+The measured window starts after the edge is healthy, setup has committed and warmup has been discarded. Workers repeat the scenario's operation list until the window ends. Amounts use the existing equal-split expense and settlement commands between admitted members. The k3d client verifies Traefik TLS with the cluster CA. The client reuses sessions and reacquires access tokens and group attestations through the public 401 recovery contract; those recovery calls are untimed and are not Finance samples.
 
 After the window, the client reads balances and the journal for one group in each series. Each read must return HTTP 200 with a revision strictly greater than setup. That check shows the group is still readable and that at least one measured write committed. It does not require an exact balance under concurrent writers; conservation remains the responsibility of the existing Finance tests.
 
 ## Named scenarios
 
-The launcher owns Compose, sessions, curl, summary and teardown. Each catalog name supplies seed size, worker-to-group assignment, the per-iteration mix and the series labels in the report.
+The launcher owns sessions, curl, summary and teardown. Each catalog name supplies seed size, worker-to-group assignment, the per-iteration mix and the series labels in the report.
 
 | Name | Question | Seed and mix |
 | --- | --- | --- |
@@ -63,34 +56,31 @@ A scenario that needs more groups or users than an override supplies fails befor
 
 ## Reports
 
-Each run writes `deploy/.local/bench/<scenario>.result.json` in the harness checkout. `.local/` is gitignored. The report records the launcher (`compose`), the scenario, the system-under-test Git revision, whether that tree was dirty, the resolved parameters, and, for each series, request counts, error and timeout rate, throughput, and nearest-rank latency percentiles of the measured window. It omits passwords, cookies, access tokens, attestation JWTs and invitation tokens.
+Each run writes `deploy/.local/bench/<scenario>.result.json` in the harness checkout. `.local/` is gitignored. The report records the launcher (`k3d`), the scenario, the system-under-test Git revision, whether that tree was dirty, the resolved parameters, and, for each series, request counts, error and timeout rate, throughput, and nearest-rank latency percentiles of the measured window. It omits passwords, cookies, access tokens, attestation JWTs and invitation tokens.
 
 A dirty tree is recorded and does not fail the run by itself. Image build and stack startup are outside the measured window. There is no throughput or latency target. The error ceiling (default 1 percent) is a validity check: a run that mostly fails is not a performance sample.
 
-The client writes `/out/result.json` inside its container. The launcher copies that file with `docker cp` because a bind mount from the devcontainer is not a path on the Docker daemon host.
+The client writes `/out/result.json` inside its Job. The launcher copies that file with `kubectl cp` while the container is still running.
 
 ## Edge attachment
 
-The client container joins only the Compose edge network. It preserves the stack's public hostname for TLS SNI and the HTTP Host header, and it reaches the frontend through Compose DNS, the same routing rule as the smoke. The production Compose files do not declare this client as a service, and CI does not publish its image.
+The client Job runs in `sharewise-smoke-client` with no ServiceAccount token and egress limited to Traefik and DNS. It preserves `localhost` for TLS SNI and the HTTP Host header, and connects to Traefik inside the cluster. It has no application secrets, data volumes or Docker socket.
 
-The devcontainer shares the Docker daemon, not its network namespace. The stack publishes ports on the daemon's loopback, so a process inside the devcontainer cannot treat published `localhost` as the edge. Edge attachment avoids that mismatch and keeps the client off the database network.
-
-The client has its own cgroup. It still consumes host CPU, as any external driver on one machine does. That cost is common to every revision measured on that host.
+The Dev Container shares the Docker daemon, not its network namespace. Host `localhost:28445` is the Docker-host browser URL; in-cluster clients use Service DNS to the same Traefik entrypoint.
 
 ## Failure and cleanup
 
-Setup failure, an edge that does not become healthy, or a membership projection that does not become ready fails the run before any measured series is presented as a result. Exceeding the error ceiling during the window also fails the run. A diagnostic report may still be written. The client container is removed on success and on failure.
+Setup failure, an edge that does not become healthy, or a membership projection that does not become ready fails the run before any measured series is presented as a result. Exceeding the error ceiling during the window also fails the run. A diagnostic report may still be written. Default teardown deletes the disposable namespaces.
 
-If a run fails, inspect `docker compose -p sharewise-local-bench ps -a` and `docker compose -p sharewise-local-bench logs` before removing the project. The ordinary local deployment (`sharewise-local`) and the smoke project are unaffected.
+If a run fails, the client Job is removed and the disposable namespaces are deleted unless `--keep` was passed. Use `--keep` to inspect `kubectl logs` in `sharewise-smoke` / `sharewise-smoke-client`. The developer namespace is unaffected.
 
-From `deploy/`:
+From the repository root:
 
 ```bash
-./scripts/cleanup.sh test sharewise-local-bench
-./scripts/cleanup.sh tests
+./deploy/scripts/k3d.sh status
 ```
 
-`test` destroys one allowlisted disposable project. `tests` discovers every `sharewise-local-smoke*` and `sharewise-local-bench*` project. Both require confirmation or `--yes`. `cleanup.sh local` deletes the long-lived local stack and its credentials; it is the wrong tool for discarding a benchmark project.
+`--keep` retains `sharewise-smoke` for diagnosis. The next run refuses until those namespaces are deleted.
 
 ## Parameters
 
@@ -105,7 +95,5 @@ From `deploy/`:
 | Discarded warmup | 60 seconds | `SHAREWISE_BENCH_WARMUP_SECONDS` |
 | Measured window | 180 seconds | `SHAREWISE_BENCH_DURATION_SECONDS` |
 | Measured error ceiling | 1 percent | `SHAREWISE_BENCH_MAX_ERROR_RATE` |
-| Compose project | `sharewise-local-bench` | `SHAREWISE_COMPOSE_BENCH_PROJECT` |
-| HTTPS loopback port | `18444` | `SHAREWISE_BENCH_HTTPS_PORT` |
 
 Back to [development guides](README.md).

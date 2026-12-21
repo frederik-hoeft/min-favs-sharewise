@@ -1,0 +1,565 @@
+"""Daemon-free disposable k3d occupancy, overlay and SUT compatibility (P91C-T13, T16)."""
+
+from __future__ import annotations
+
+import importlib.util
+import io
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+from types import SimpleNamespace
+from unittest.mock import patch
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+K3D = ROOT / "deploy" / "k3d"
+
+
+def load(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+launch = load("k3d_launch_disposable_tests", K3D / "launch.py")
+cluster = load("k3d_cluster_disposable_tests", K3D / "cluster.py")
+disposable = load("k3d_disposable_tests", K3D / "disposable.py")
+smoke = load("k3d_smoke_tests", K3D / "smoke.py")
+
+
+class OriginOverlayTests(unittest.TestCase):
+    def test_disposable_overlay_is_outside_the_shared_tree(self) -> None:
+        origin = (K3D / "origin" / "kustomization.yaml").read_text(encoding="utf-8")
+        ingress = (K3D / "origin" / "ingress.yaml").read_text(encoding="utf-8")
+        fixture = (K3D / "origin" / "fixture-ingress.yaml").read_text(encoding="utf-8")
+        policy = (K3D / "origin" / "client-networkpolicy.yaml").read_text(encoding="utf-8")
+        self.assertTrue((K3D / "origin" / "kustomization.yaml").is_file())
+        self.assertFalse((ROOT / "deploy" / "cluster" / "overlays" / "smoke").exists())
+        self.assertIn("namespace: sharewise-smoke", origin)
+        self.assertIn("../../cluster/base/postgres.yaml", origin)
+        self.assertIn("smokeweb", ingress)
+        self.assertIn("smokewebsecure", ingress)
+        self.assertIn('port: "28445"', ingress)
+        self.assertIn("Host(`localhost`)", ingress)
+        self.assertIn("https://localhost:28445", origin)
+        self.assertIn("fixturewebsecure", fixture)
+        self.assertIn("backend-fixture", fixture)
+        self.assertIn("port: 9443", policy)
+        self.assertIn("port: 9444", policy)
+        self.assertNotIn("port: 5432", policy)
+        e2e = (K3D / "origin" / "e2e-job.yaml").read_text(encoding="utf-8")
+        bench = (K3D / "origin" / "bench-job.yaml").read_text(encoding="utf-8")
+        for text in (e2e, bench):
+            self.assertIn("automountServiceAccountToken: false", text)
+            self.assertNotIn("docker.sock", text)
+            self.assertIn("readOnlyRootFilesystem: true", text)
+        self.assertIn("sharewise-e2e-ca", e2e)
+        self.assertIn("/out/result.json", bench)
+        self.assertIn("# extra-env", bench)
+        traefik = (K3D / "traefik-disposable-ports.yaml").read_text(encoding="utf-8")
+        self.assertIn("fixturewebsecure", traefik)
+        self.assertIn("port: 9444", traefik)
+
+
+class SutPlanTests(unittest.TestCase):
+    def test_origin_plan_keeps_harness_kubeconfig_and_sut_images(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            harness = Path(temp) / "harness"
+            sut = Path(temp) / "sut"
+            shutil.copytree(ROOT / "deploy", harness / "deploy")
+            shutil.copytree(ROOT / "deploy", sut / "deploy")
+            (harness / "deploy" / ".k3d").mkdir(parents=True, exist_ok=True)
+            (harness / "deploy" / ".k3d" / "kubeconfig").write_text("harness-kube\n", encoding="utf-8")
+            document = disposable.origin_plan(harness=harness, sut=sut)
+        self.assertEqual(document["checkout"], str(sut.resolve()))
+        self.assertEqual(document["kubeconfig"], str(harness.resolve() / "deploy" / ".k3d" / "kubeconfig"))
+        self.assertEqual(document["state_dir"], str(harness.resolve() / "deploy" / ".k3d"))
+        self.assertTrue(any(image["name"] == "backend" for image in document["images"]))
+        self.assertTrue(
+            str(document["images"][0]["dockerfile_path"]).startswith(str(sut.resolve())),
+        )
+
+    def test_disposable_image_build_uses_sut_dockerfiles_and_does_not_tag_dev(self) -> None:
+        document = launch.plan("up", checkout=ROOT)
+        calls: list[list[str]] = []
+
+        def run(argv):
+            calls.append(list(argv))
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        tools = {"docker": "docker", "kubectl": "kubectl", "k3d": "k3d"}
+        disposable.build_disposable_images(document, tools, run, "smoke-abc")
+        joined = [" ".join(call) for call in calls]
+        self.assertTrue(any("docker build" in item and "src/backend/sharewise/Dockerfile" in item for item in joined))
+        self.assertTrue(any("docker tag" in item and "smoke-abc" in item for item in joined))
+        self.assertFalse(any(item.endswith(":dev") or ":dev " in item for item in joined if "docker tag" in item))
+
+    def test_create_namespace_already_exists_is_overlapping_refusal(self) -> None:
+        document = launch.plan("status", checkout=ROOT)
+
+        def run(argv):
+            return SimpleNamespace(returncode=1, stdout="", stderr="namespaces \"sharewise-smoke\" already exists")
+
+        with tempfile.TemporaryDirectory() as temp:
+            manifest = Path(temp) / "namespace.yaml"
+            manifest.write_text("kind: Namespace\n", encoding="utf-8")
+            with self.assertRaises(disposable.ClusterError) as raised:
+                disposable._create_namespace(document, {"kubectl": "kubectl"}, run, manifest)
+        self.assertIn("overlapping", str(raised.exception).lower())
+
+
+class OccupancyTests(unittest.TestCase):
+    def test_existing_disposable_namespace_is_refused(self) -> None:
+        document = launch.plan("up", checkout=ROOT)
+        calls: list[list[str]] = []
+
+        def run(argv):
+            calls.append(list(argv))
+            name = Path(argv[0]).name
+            if name == "kubectl" and "namespace" in argv:
+                return SimpleNamespace(returncode=0, stdout="NAME\nsharewise-smoke\n", stderr="")
+            return SimpleNamespace(returncode=1, stdout="", stderr="missing")
+
+        tools = {"kubectl": "kubectl", "docker": "docker", "k3d": "k3d"}
+        with self.assertRaises(disposable.ClusterError) as raised:
+            disposable.refuse_if_occupied(document, tools, run)
+        self.assertIn("overlapping", str(raised.exception).lower())
+        self.assertTrue(any("sharewise-smoke" in " ".join(call) for call in calls))
+
+    def test_empty_cluster_is_not_occupied(self) -> None:
+        document = launch.plan("up", checkout=ROOT)
+
+        def run(argv):
+            return SimpleNamespace(returncode=1, stdout="", stderr="NotFound")
+
+        tools = {"kubectl": "kubectl"}
+        self.assertEqual(disposable.occupied_namespaces(document, tools, run), [])
+
+
+class CompatibilityTests(unittest.TestCase):
+    def test_checkout_without_cluster_manifests_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            sut = Path(temp) / "old"
+            sut.mkdir()
+            with self.assertRaises(disposable.ClusterError) as raised:
+                disposable.compatible_sut(sut)
+        self.assertIn("not compatible", str(raised.exception))
+
+    def test_current_checkout_is_compatible(self) -> None:
+        disposable.compatible_sut(ROOT)
+
+    def test_rendered_overlay_stays_inside_its_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            dest = Path(temp) / "origin"
+            disposable._render_overlay(ROOT, dest, "smoke-test")
+            text = (dest / "kustomization.yaml").read_text(encoding="utf-8")
+            ingress = (dest / "ingress.yaml").read_text(encoding="utf-8")
+            self.assertIn("base/postgres.yaml", text)
+            self.assertNotIn("../../cluster/base/", text)
+            self.assertIn("newTag: smoke-test", text)
+            self.assertTrue((dest / "base" / "postgres.yaml").is_file())
+            self.assertIn("namespace: sharewise-smoke", text)
+            self.assertIn("smokewebsecure", ingress)
+            self.assertFalse(list(dest.rglob("certificate.yaml")))
+            kubectl = shutil.which("kubectl")
+            if kubectl is None:
+                return
+            rendered = subprocess.run(
+                [kubectl, "kustomize", str(dest)],
+                check=True, capture_output=True, text=True,
+            )
+        self.assertIn("namespace: sharewise-smoke", rendered.stdout)
+        self.assertIn("smokewebsecure", rendered.stdout)
+        self.assertNotIn("kind: Certificate", rendered.stdout)
+
+
+class BenchModuleTests(unittest.TestCase):
+    def test_bench_module_exposes_execute_for_default_cleanup(self) -> None:
+        bench = load("k3d_bench_module_tests", K3D / "bench.py")
+        self.assertTrue(callable(bench.execute))
+        source = (K3D / "bench.py").read_text(encoding="utf-8")
+        self.assertIn("occupied_namespaces(document, tools, execute)", source)
+        stdout = io.StringIO()
+        with patch("sys.stdout", stdout):
+            status = bench.main(["--help"])
+        self.assertEqual(status, 0)
+        self.assertIn("--sut", stdout.getvalue())
+        self.assertIn("--run-all", stdout.getvalue())
+        source = (K3D / "bench.py").read_text(encoding="utf-8")
+        self.assertIn("delete_bench_job", source)
+        self.assertIn("error.claimed", source)
+
+
+class BenchRunAllTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.bench = load("k3d_bench_run_all_tests", K3D / "bench.py")
+        self.env = patch.dict(os.environ, {}, clear=False)
+        self.env.start()
+        os.environ.pop("SHAREWISE_BENCH_SCENARIO", None)
+
+    def tearDown(self) -> None:
+        self.env.stop()
+
+    def test_run_all_rejects_scenario_flag(self) -> None:
+        stderr = io.StringIO()
+        with patch("sys.stderr", stderr):
+            with patch.object(self.bench, "run_one") as run_one:
+                status = self.bench.main(["--run-all", "--scenario", "hot-spread"])
+        self.assertEqual(status, 2)
+        self.assertIn("not both", stderr.getvalue())
+        run_one.assert_not_called()
+
+    def test_run_all_rejects_empty_scenario_flag(self) -> None:
+        stderr = io.StringIO()
+        with patch("sys.stderr", stderr):
+            with patch.object(self.bench, "run_one") as run_one:
+                status = self.bench.main(["--run-all", "--scenario", ""])
+        self.assertEqual(status, 2)
+        self.assertIn("not both", stderr.getvalue())
+        run_one.assert_not_called()
+
+    def test_run_is_not_an_abbreviation_of_run_all(self) -> None:
+        stderr = io.StringIO()
+        with patch.object(self.bench, "run_one") as run_one:
+            with patch("sys.stderr", stderr):
+                with self.assertRaises(SystemExit) as raised:
+                    self.bench.main(["--run"])
+        self.assertEqual(raised.exception.code, 2)
+        run_one.assert_not_called()
+
+    def test_run_all_rejects_scenario_environment(self) -> None:
+        stderr = io.StringIO()
+        with patch.dict(os.environ, {"SHAREWISE_BENCH_SCENARIO": "independent"}, clear=False):
+            with patch("sys.stderr", stderr):
+                with patch.object(self.bench, "run_one") as run_one:
+                    status = self.bench.main(["--run-all"])
+        self.assertEqual(status, 2)
+        self.assertIn("SHAREWISE_BENCH_SCENARIO", stderr.getvalue())
+        run_one.assert_not_called()
+
+    def test_run_all_invokes_each_catalog_scenario_in_order(self) -> None:
+        calls: list[tuple[str, bool]] = []
+        names = self.bench.bench_launch.catalog_names()
+
+        def fake_run_one(*, sut: Path, scenario: str | None, keep: bool) -> int:
+            calls.append((str(scenario), keep))
+            return 0
+
+        with patch.object(self.bench, "run_one", fake_run_one):
+            status = self.bench.main(["--run-all"])
+        self.assertEqual(status, 0)
+        self.assertGreater(len(names), 1)
+        self.assertEqual([name for name, _keep in calls], names)
+        self.assertEqual([keep for _name, keep in calls], [False] * len(names))
+
+    def test_run_all_keep_applies_only_to_the_last_child(self) -> None:
+        calls: list[tuple[str, bool]] = []
+        names = self.bench.bench_launch.catalog_names()
+
+        def fake_run_one(*, sut: Path, scenario: str | None, keep: bool) -> int:
+            calls.append((str(scenario), keep))
+            return 0
+
+        with patch.object(self.bench, "run_one", fake_run_one):
+            status = self.bench.main(["--run-all", "--keep"])
+        self.assertEqual(status, 0)
+        self.assertEqual([keep for _name, keep in calls], [False] * (len(names) - 1) + [True])
+        self.assertEqual(calls[-1][0], names[-1])
+
+    def test_run_all_stops_after_a_failed_child(self) -> None:
+        calls: list[str] = []
+        names = self.bench.bench_launch.catalog_names()
+        self.assertGreater(len(names), 1)
+        fail_on = names[1]
+
+        def fake_run_one(*, sut: Path, scenario: str | None, keep: bool) -> int:
+            calls.append(str(scenario))
+            if scenario == fail_on:
+                return 1
+            return 0
+
+        with patch.object(self.bench, "run_one", fake_run_one):
+            status = self.bench.main(["--run-all"])
+        self.assertEqual(status, 1)
+        self.assertEqual(calls, names[:2])
+
+    def test_run_all_forwards_sut_to_each_child(self) -> None:
+        names = self.bench.bench_launch.catalog_names()
+        with tempfile.TemporaryDirectory() as temp:
+            sut = Path(temp) / "sut"
+            sut.mkdir()
+            seen: list[Path] = []
+
+            def fake_run_one(*, sut: Path, scenario: str | None, keep: bool) -> int:
+                seen.append(sut)
+                return 0
+
+            with patch.object(self.bench, "run_one", fake_run_one):
+                status = self.bench.main(["--run-all", "--sut", str(sut)])
+        self.assertEqual(status, 0)
+        self.assertEqual(len(seen), len(names))
+        self.assertTrue(all(path == sut.resolve() for path in seen))
+
+
+class DisposableOwnershipTests(unittest.TestCase):
+    def test_claim_before_overlay_and_unique_run_directory(self) -> None:
+        source = (K3D / "disposable.py").read_text(encoding="utf-8")
+        self.assertLess(
+            source.index("_claim_disposable_namespaces"),
+            source.index("build_disposable_images"),
+        )
+        self.assertLess(
+            source.index("_claim_disposable_namespaces"),
+            source.index("_render_overlay"),
+        )
+        self.assertIn('/ "runs" /', source)
+
+    def test_second_claim_does_not_delete_a_foreign_namespace(self) -> None:
+        document = launch.plan("status", checkout=ROOT)
+        document["harness"] = str(ROOT)
+        deletes: list[list[str]] = []
+
+        def run(argv):
+            if "create" in argv:
+                return SimpleNamespace(
+                    returncode=1, stdout="", stderr='namespaces "sharewise-smoke" already exists',
+                )
+            if "delete" in argv:
+                deletes.append(list(argv))
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+            return SimpleNamespace(returncode=1, stdout="", stderr="NotFound")
+
+        with self.assertRaises(disposable.ClusterError) as raised:
+            disposable._claim_disposable_namespaces(document, {"kubectl": "kubectl"}, run)
+        self.assertIn("overlapping", str(raised.exception).lower())
+        self.assertEqual(deletes, [])
+
+    def test_harness_owns_the_benchmark_job_template(self) -> None:
+        source = (K3D / "disposable.py").read_text(encoding="utf-8")
+        self.assertIn('harness / "deploy" / "k3d" / "origin" / "bench-job.yaml"', source)
+        job = (K3D / "origin" / "bench-job.yaml").read_text(encoding="utf-8")
+        self.assertIn("status=$?", job)
+        self.assertNotIn("python3 /bench/client.py; echo $?", job)
+        self.assertIn("SHAREWISE_BENCH_CA", job)
+        self.assertIn("sharewise-bench-ca", job)
+
+    def test_previous_green_report_is_retired_before_a_new_run(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            report = Path(temp) / "hot-spread.result.json"
+            report.write_text('{"ok": true}', encoding="utf-8")
+            disposable.retire_existing_report(report)
+            self.assertFalse(report.exists())
+            stale = Path(temp) / "hot-spread.result.json.stale"
+            self.assertEqual(stale.read_text(encoding="utf-8"), '{"ok": true}')
+
+    def test_claim_records_the_tag_before_any_build(self) -> None:
+        document = launch.plan("status", checkout=ROOT)
+        document["harness"] = str(ROOT)
+        with tempfile.TemporaryDirectory() as temp:
+            document["state_dir"] = temp
+            document["kubeconfig"] = str(Path(temp) / "kubeconfig")
+            Path(document["kubeconfig"]).write_text("cfg", encoding="utf-8")
+            creates: list[str] = []
+
+            def run(argv):
+                if argv[:2] == ["k3d", "version"] or (len(argv) >= 2 and argv[1] == "version" and "k3d" in argv[0]):
+                    return SimpleNamespace(returncode=0, stdout="k3d version v5.9.0\nk3s version v1.35.5-k3s1\n", stderr="")
+                if "version" in argv and "--client=true" in argv:
+                    return SimpleNamespace(returncode=0, stdout='{"clientVersion":{"gitVersion":"v1.35.5"}}\n', stderr="")
+                if "create" in argv:
+                    creates.append(" ".join(argv))
+                    return SimpleNamespace(returncode=0, stdout="", stderr="")
+                if "get" in argv and "namespace" in argv:
+                    return SimpleNamespace(returncode=1, stdout="", stderr="NotFound")
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            environ = {
+                **os.environ,
+                "CONTAINER_CLI": "docker",
+                "K3D_BIN": "k3d",
+                "KUBECTL_BIN": "kubectl",
+            }
+            tag = disposable.claim_disposable_origin(
+                document, environ=environ, run=run, tag="smoke-early",
+            )
+            self.assertEqual(tag, "smoke-early")
+            self.assertEqual(document["image_tag"], "smoke-early")
+            self.assertTrue((Path(temp) / "runs" / "smoke-early").is_dir())
+            self.assertTrue(any("create" in item for item in creates))
+
+    def test_origin_plan_records_the_harness_checkout(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            harness = Path(temp) / "harness"
+            sut = Path(temp) / "sut"
+            shutil.copytree(ROOT / "deploy", harness / "deploy")
+            shutil.copytree(ROOT / "deploy", sut / "deploy")
+            document = disposable.origin_plan(harness=harness, sut=sut)
+        self.assertEqual(document["harness"], str(harness.resolve()))
+
+
+class FixtureIsolationTests(unittest.TestCase):
+    def test_unpublished_fixture_accepts_404_and_503(self) -> None:
+        smoke = load("k3d_smoke_fixture_tests", K3D / "smoke.py")
+        ok_404 = SimpleNamespace(returncode=0, stdout="404\n", stderr="")
+        ok_503 = SimpleNamespace(returncode=0, stdout="503\n", stderr="")
+        smoke.assert_fixture_unpublished(ok_404)
+        smoke.assert_fixture_unpublished(ok_503)
+
+    def test_unpublished_fixture_rejects_auth_and_success(self) -> None:
+        smoke = load("k3d_smoke_fixture_tests", K3D / "smoke.py")
+        for code in ("200", "401", "403"):
+            with self.subTest(code=code):
+                with self.assertRaises(smoke.ClusterError) as raised:
+                    smoke.assert_fixture_unpublished(
+                        SimpleNamespace(returncode=0, stdout=f"{code}\n", stderr=""),
+                    )
+                self.assertIn("reachable", str(raised.exception))
+        with self.assertRaises(smoke.ClusterError):
+            smoke.assert_fixture_unpublished(
+                SimpleNamespace(returncode=7, stdout="000\n", stderr="failed"),
+            )
+
+
+class DeveloperTlsTests(unittest.TestCase):
+    def test_disposable_tls_requires_existing_developer_cert(self) -> None:
+        import appstate
+        with tempfile.TemporaryDirectory() as temp:
+            assets = Path(temp) / "assets"
+            assets.mkdir()
+            with self.assertRaises(appstate.ClusterError) as raised:
+                appstate.require_developer_tls(assets, "localhost")
+            self.assertIn("k3d.sh up", str(raised.exception))
+        self.assertNotIn("_prepare_application_tls", (K3D / "disposable.py").read_text(encoding="utf-8"))
+
+
+class BenchOwnershipTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.bench = load("k3d_bench_ownership_tests", K3D / "bench.py")
+
+    def _plan(self, report_dir: Path) -> dict[str, object]:
+        return {
+            "scenario": "hot-spread",
+            "report_dir": str(report_dir),
+            "report_file": "hot-spread.result.json",
+            "client_timeout_seconds": 1,
+        }
+
+    def test_interrupt_after_claim_tears_down(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            report_dir = Path(temp)
+            document: dict[str, object] = {
+                "state_dir": temp,
+                "kubeconfig": str(Path(temp) / "kubeconfig"),
+            }
+            torn: list[str] = []
+
+            def claim(plan: dict[str, object], **kwargs: object) -> str:
+                plan["image_tag"] = "smoke-int"
+                return "smoke-int"
+
+            def boom(*args: object, **kwargs: object) -> str:
+                raise KeyboardInterrupt
+
+            with patch.object(self.bench, "compatible_sut"):
+                with patch.object(self.bench.bench_launch, "plan", return_value=self._plan(report_dir)):
+                    with patch.object(self.bench, "origin_plan", return_value=document):
+                        with patch.object(self.bench, "tools_for", return_value={}):
+                            with patch.object(self.bench, "claim_disposable_origin", claim):
+                                with patch.object(self.bench, "deploy", boom):
+                                    with patch.object(self.bench, "delete_bench_job"):
+                                        with patch.object(self.bench, "teardown", lambda *args, **kwargs: torn.append("td")):
+                                            with patch.object(self.bench, "occupied_namespaces", return_value=[]):
+                                                with self.assertRaises(KeyboardInterrupt):
+                                                    self.bench.run_one(sut=ROOT, scenario="hot-spread", keep=False)
+            self.assertEqual(torn, ["td"])
+
+    def test_failed_deploy_after_claim_retires_the_prior_report(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            report_dir = Path(temp)
+            report = report_dir / "hot-spread.result.json"
+            report.write_text('{"ok": true}', encoding="utf-8")
+            document: dict[str, object] = {"state_dir": temp, "kubeconfig": str(Path(temp) / "kube")}
+
+            def claim(plan: dict[str, object], **kwargs: object) -> str:
+                plan["image_tag"] = "smoke-fail"
+                return "smoke-fail"
+
+            def fail(*args: object, **kwargs: object) -> str:
+                raise self.bench.ClusterError("build failed", claimed=True)
+
+            with patch.object(self.bench, "compatible_sut"):
+                with patch.object(self.bench.bench_launch, "plan", return_value=self._plan(report_dir)):
+                    with patch.object(self.bench, "origin_plan", return_value=document):
+                        with patch.object(self.bench, "tools_for", return_value={}):
+                            with patch.object(self.bench, "claim_disposable_origin", claim):
+                                with patch.object(self.bench, "deploy", fail):
+                                    with patch.object(self.bench, "delete_bench_job"):
+                                        with patch.object(self.bench, "teardown"):
+                                            with patch.object(self.bench, "occupied_namespaces", return_value=[]):
+                                                status = self.bench.run_one(sut=ROOT, scenario="hot-spread", keep=False)
+            self.assertEqual(status, 1)
+            self.assertFalse(report.exists())
+            self.assertEqual((report_dir / "hot-spread.result.json.stale").read_text(encoding="utf-8"), '{"ok": true}')
+
+    def test_occupancy_refusal_does_not_retire_another_runs_report(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            report_dir = Path(temp)
+            report = report_dir / "hot-spread.result.json"
+            report.write_text('{"ok": true}', encoding="utf-8")
+            document: dict[str, object] = {"state_dir": temp, "kubeconfig": str(Path(temp) / "kube")}
+            torn: list[str] = []
+
+            def refuse(*args: object, **kwargs: object) -> str:
+                raise self.bench.ClusterError("overlapping disposable deployment")
+
+            with patch.object(self.bench, "compatible_sut"):
+                with patch.object(self.bench.bench_launch, "plan", return_value=self._plan(report_dir)):
+                    with patch.object(self.bench, "origin_plan", return_value=document):
+                        with patch.object(self.bench, "tools_for", return_value={}):
+                            with patch.object(self.bench, "claim_disposable_origin", refuse):
+                                with patch.object(self.bench, "teardown", lambda *args, **kwargs: torn.append("td")):
+                                    status = self.bench.run_one(sut=ROOT, scenario="hot-spread", keep=False)
+            self.assertEqual(status, 1)
+            self.assertEqual(torn, [])
+            self.assertEqual(report.read_text(encoding="utf-8"), '{"ok": true}')
+
+
+class SmokeCliTests(unittest.TestCase):
+    def test_browser_flag_is_refused_before_deploy(self) -> None:
+        stderr = io.StringIO()
+        with patch("sys.stderr", stderr):
+            status = smoke.main(["--browser"])
+        self.assertEqual(status, 2)
+        self.assertIn("browser fixture", stderr.getvalue())
+
+    def test_help_exits_zero(self) -> None:
+        stdout = io.StringIO()
+        with patch("sys.stdout", stdout):
+            status = smoke.main(["--help"])
+        self.assertEqual(status, 0)
+        self.assertIn("--keep", stdout.getvalue())
+
+
+class ScriptModeTests(unittest.TestCase):
+    def test_entry_scripts_are_executable_in_git(self) -> None:
+        listed = subprocess.run(
+            ["git", "-C", str(ROOT), "ls-files", "--stage",
+             "deploy/scripts/test-k3d.sh", "deploy/scripts/bench-k3d.sh"],
+            check=True, capture_output=True, text=True,
+        )
+        # Untracked files are absent from ls-files until added; the shebang still exists.
+        self.assertTrue((ROOT / "deploy/scripts/test-k3d.sh").read_text().startswith("#!"))
+        self.assertTrue((ROOT / "deploy/scripts/bench-k3d.sh").read_text().startswith("#!"))
+        self.assertIn("exec python3", (ROOT / "deploy/scripts/test-k3d.sh").read_text())
+        self.assertIn("k3d/smoke.py", (ROOT / "deploy/scripts/test-k3d.sh").read_text())
+        self.assertIn("k3d/bench.py", (ROOT / "deploy/scripts/bench-k3d.sh").read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()

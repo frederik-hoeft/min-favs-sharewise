@@ -1,8 +1,13 @@
 FROM mcr.microsoft.com/devcontainers/java:25-trixie
 
 # Needed by setup-shell.sh when fetching the shared shell dotfiles.
-RUN apt-get update && apt-get install -y --no-install-recommends wget python3 vim \
+RUN apt-get update && apt-get install -y --no-install-recommends wget python3 vim curl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
+
+# Pinned k3d and kubectl clients; versions live in deploy/k3d/versions.env.
+COPY deploy/k3d/versions.env deploy/k3d/install-clients.sh /tmp/sharewise-k3d/
+RUN bash /tmp/sharewise-k3d/install-clients.sh /tmp/sharewise-k3d/versions.env \
+    && rm -rf /tmp/sharewise-k3d
 
 # Docker initializes named volumes from these directories on first use.
 # Make sure the non-root workspace user owns the Maven, npm, Zsh history, Grok home and GitHub CLI volumes.

@@ -1,0 +1,71 @@
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: https-redirect
+spec:
+  redirectScheme:
+    scheme: https
+    permanent: true
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: backend-forwarded
+spec:
+  headers:
+    customRequestHeaders:
+      X-Forwarded-Proto: "https"
+      X-Forwarded-Host: "prod.invalid"
+      Forwarded: ""
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: api-body-limit
+spec:
+  buffering:
+    maxRequestBodyBytes: 1048576
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: sharewise-http
+  labels:
+    app.kubernetes.io/part-of: sharewise
+spec:
+  entryPoints:
+    - web
+  routes:
+    - match: Host(`prod.invalid`)
+      kind: Rule
+      middlewares:
+        - name: https-redirect
+      services:
+        - name: frontend
+          port: 80
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: sharewise-https
+  labels:
+    app.kubernetes.io/part-of: sharewise
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - match: Host(`prod.invalid`) && PathPrefix(`/api`)
+      kind: Rule
+      middlewares:
+        - name: backend-forwarded
+        - name: api-body-limit
+      services:
+        - name: backend
+          port: 8080
+    - match: Host(`prod.invalid`)
+      kind: Rule
+      services:
+        - name: frontend
+          port: 80
+  tls:
+    secretName: sharewise-tls

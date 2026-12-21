@@ -72,7 +72,6 @@ class ProductionComposeContractTests(unittest.TestCase):
         base = COMPOSE.read_text()
         example = (ROOT / "deploy/.env.example").read_text()
         devcontainer = (ROOT / ".devcontainer/docker-compose.yml").read_text()
-        smoke = (ROOT / "deploy/scripts/test-compose.sh").read_text()
         cleanup = (ROOT / "deploy/scripts/cleanup.sh").read_text()
 
         # No default database host publishing; the optional override is never
@@ -89,8 +88,6 @@ class ProductionComposeContractTests(unittest.TestCase):
         self.assertIn("    internal: true", base)
         self.assertIn("host.docker.internal:host-gateway", devcontainer)
 
-        # Disposable test stacks must not inherit local host publication.
-        self.assertIn("export COMPOSE_FILE=compose.yaml", smoke)
         self.assertIn("export COMPOSE_FILE=compose.yaml", cleanup)
 
     def test_local_deployment_ports_do_not_overlap_explicit_development_forwards(self):
@@ -115,11 +112,9 @@ class ProductionComposeContractTests(unittest.TestCase):
                 self.assertIn(f"{key}={port}", example)
                 self.assertIn("${" + key + f":-{port}" + "}", compose)
 
-        acceptance_script = (ROOT / "deploy/scripts/test-compose.sh").read_text()
-        self.assertIn("SHAREWISE_SMOKE_HTTP_PORT:-28080", acceptance_script)
-        self.assertIn("SHAREWISE_SMOKE_HTTPS_PORT:-18443", acceptance_script)
-        self.assertTrue({18080, 8443}.isdisjoint({28080, 18443}))
-        self.assertTrue(forwarded.isdisjoint({28080, 18443}))
+        retired = (ROOT / "deploy/scripts/test-compose.sh").read_text()
+        self.assertIn("test-k3d.sh", retired)
+        self.assertTrue(forwarded.isdisjoint({18180, 28443, 18181, 28445}))
 
     def test_named_volumes_replace_daemon_side_bind_mounts(self):
         yaml = COMPOSE.read_text()

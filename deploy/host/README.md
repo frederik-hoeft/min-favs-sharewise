@@ -1,6 +1,6 @@
 # Operating the ShareWise host
 
-This runbook is the operator's guide to the ShareWise installation on the eduDScloud VM `docker-01` and to its local rehearsal. It covers access, the one-time host preparation, deployments, rollbacks, backups and the manual procedures that the tooling deliberately leaves to a person. The [deployment README](../README.md) describes the Compose stack itself, and the [production Compose guide](../../docs/development/production-compose.md) explains its configuration.
+This runbook is the operator's guide to the ShareWise installation on the eduDScloud VM `docker-01` and to its local rehearsal. It covers access, the one-time host preparation, deployments, rollbacks, backups and the manual procedures that the tooling deliberately leaves to a person. The [university Compose stack](../../docs/development/production-compose.md) describes that topology. The [deployment README](../README.md) is the local k3d developer runbook and the shared signing-key contract.
 
 Two scripts from a checkout of this repository operate the host. [`bootstrap-host.sh`](bootstrap-host.sh) prepares it once and verifies that preparation on every later run. [`deploy.sh`](../scripts/deploy.sh) deploys a release that CI has published, rolls back to the previous release, and takes and checks backups. Both run as `root` through `sudo`. All team members share the VM's `student` account, so a lock admits only one bootstrap or deployment at a time, and every deployment records the operator's name in a log.
 

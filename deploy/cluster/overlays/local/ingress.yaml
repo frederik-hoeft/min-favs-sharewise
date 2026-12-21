@@ -1,0 +1,76 @@
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: https-redirect
+spec:
+  redirectScheme:
+    scheme: https
+    port: "28443"
+    permanent: true
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: backend-forwarded
+spec:
+  headers:
+    customRequestHeaders:
+      Host: "localhost:28443"
+      X-Forwarded-Proto: "https"
+      X-Forwarded-Port: "28443"
+      X-Forwarded-Host: "localhost:28443"
+      X-Forwarded-Ssl: ""
+      X-Forwarded-Prefix: ""
+      Forwarded: ""
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: api-body-limit
+spec:
+  buffering:
+    maxRequestBodyBytes: 1048576
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: sharewise-http
+  labels:
+    app.kubernetes.io/part-of: sharewise
+spec:
+  entryPoints:
+    - web
+  routes:
+    - match: Host(`localhost`)
+      kind: Rule
+      middlewares:
+        - name: https-redirect
+      services:
+        - name: frontend
+          port: 80
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: sharewise-https
+  labels:
+    app.kubernetes.io/part-of: sharewise
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - match: Host(`localhost`) && PathPrefix(`/api`)
+      kind: Rule
+      middlewares:
+        - name: backend-forwarded
+        - name: api-body-limit
+      services:
+        - name: backend
+          port: 8080
+    - match: Host(`localhost`)
+      kind: Rule
+      services:
+        - name: frontend
+          port: 80
+  tls:
+    secretName: sharewise-tls

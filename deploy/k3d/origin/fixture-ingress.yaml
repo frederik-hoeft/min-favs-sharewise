@@ -1,0 +1,27 @@
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: sharewise-fixture-https
+  namespace: sharewise-smoke
+  labels:
+    app.kubernetes.io/part-of: sharewise
+    sharewise.io/fixture: "true"
+spec:
+  entryPoints:
+    - fixturewebsecure
+  routes:
+    - match: Host(`localhost`) && PathPrefix(`/api`)
+      kind: Rule
+      middlewares:
+        - name: backend-forwarded
+        - name: api-body-limit
+      services:
+        - name: backend-fixture
+          port: 8080
+    - match: Host(`localhost`)
+      kind: Rule
+      services:
+        - name: frontend
+          port: 80
+  tls:
+    secretName: sharewise-tls

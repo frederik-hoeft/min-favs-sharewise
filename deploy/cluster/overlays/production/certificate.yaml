@@ -1,0 +1,13 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: sharewise-tls
+  labels:
+    app.kubernetes.io/part-of: sharewise
+spec:
+  secretName: sharewise-tls
+  dnsNames:
+    - prod.invalid
+  issuerRef:
+    name: sharewise-placeholder
+    kind: ClusterIssuer

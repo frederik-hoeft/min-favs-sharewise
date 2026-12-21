@@ -2,6 +2,7 @@
 
 import importlib.util
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -35,6 +36,74 @@ class CurlTransportTests(unittest.TestCase):
         response = self._response(6)
         self.assertFalse(response.timed_out)
         self.assertEqual(response.status, 0)
+
+    def test_default_connect_to_is_the_compose_frontend(self):
+        transport = client.CurlTransport("localhost", "18444", Path("/tmp"))
+        completed = unittest.mock.Mock()
+        completed.returncode = 0
+        completed.stdout = '{"ok":true}\n200'
+        with patch("client.subprocess.run", return_value=completed) as run:
+            transport.request("GET", "/api/system/v1/health")
+        argv = run.call_args.args[0]
+        self.assertIn("localhost:18444:frontend:443", argv)
+
+    def test_k3d_connect_to_uses_traefik_service(self):
+        transport = client.CurlTransport(
+            "localhost", "28445", Path("/tmp"),
+            connect_host="traefik.kube-system.svc.cluster.local",
+            connect_port="9443",
+        )
+        completed = unittest.mock.Mock()
+        completed.returncode = 0
+        completed.stdout = '{"ok":true}\n200'
+        with patch("client.subprocess.run", return_value=completed) as run:
+            transport.request("GET", "/api/system/v1/health")
+        argv = run.call_args.args[0]
+        self.assertIn(
+            "localhost:28445:traefik.kube-system.svc.cluster.local:9443",
+            argv,
+        )
+        self.assertIn("--insecure", argv)
+
+    def test_k3d_launcher_requires_a_ca_file(self) -> None:
+        transport = client.CurlTransport("localhost", "28445", Path("/tmp"))
+        with patch.dict("os.environ", {"SHAREWISE_BENCH_LAUNCHER": "k3d"}, clear=False):
+            with self.assertRaises(RuntimeError):
+                transport.request("GET", "/api/system/v1/health")
+
+    def test_k3d_launcher_uses_cacert(self) -> None:
+        transport = client.CurlTransport("localhost", "28445", Path("/tmp"))
+        completed = unittest.mock.Mock()
+        completed.returncode = 0
+        completed.stdout = '{"ok":true}\n200'
+        with tempfile.TemporaryDirectory() as temp:
+            ca = Path(temp) / "ca.pem"
+            ca.write_text("-----BEGIN CERTIFICATE-----\nM\n-----END CERTIFICATE-----\n")
+            with patch.dict(
+                "os.environ",
+                {"SHAREWISE_BENCH_LAUNCHER": "k3d", "SHAREWISE_BENCH_CA": str(ca)},
+                clear=False,
+            ):
+                with patch("client.subprocess.run", return_value=completed) as run:
+                    transport.request("GET", "/api/system/v1/health")
+        argv = run.call_args.args[0]
+        self.assertIn("--cacert", argv)
+        self.assertIn(str(ca), argv)
+        self.assertNotIn("--insecure", argv)
+
+    def test_ca_file_is_used_even_without_k3d_launcher_env(self) -> None:
+        transport = client.CurlTransport("localhost", "28445", Path("/tmp"))
+        completed = unittest.mock.Mock()
+        completed.returncode = 0
+        completed.stdout = '{"ok":true}\n200'
+        with tempfile.TemporaryDirectory() as temp:
+            ca = Path(temp) / "ca.pem"
+            ca.write_text("-----BEGIN CERTIFICATE-----\nM\n-----END CERTIFICATE-----\n")
+            with patch.dict("os.environ", {"SHAREWISE_BENCH_CA": str(ca)}, clear=False):
+                with patch("client.subprocess.run", return_value=completed) as run:
+                    transport.request("GET", "/api/system/v1/health")
+        self.assertIn("--cacert", run.call_args.args[0])
+        self.assertNotIn("--insecure", run.call_args.args[0])
 
 
 if __name__ == "__main__":

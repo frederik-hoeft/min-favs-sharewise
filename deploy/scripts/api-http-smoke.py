@@ -83,6 +83,8 @@ def container_run(cli: str, container: str, *args: str, input_body: str | None =
 
 def compose_exec(*args: str, input_body: str | None = None, service: str = "backend",
                  timeout: float = 45.0) -> str:
+    if os.environ.get("SHAREWISE_SMOKE_TRANSPORT") == "host":
+        return host_exec(*args, input_body=input_body, service=service, timeout=timeout)
     # With Docker Desktop in a dev container, `compose exec -T` and `exec` intermittently returned
     # an empty stdout, reliably so for slower commands such as a registration. The command's
     # result therefore never travels on its own exec stream: it runs exactly once and leaves its
@@ -182,9 +184,62 @@ def remove_cookie_jars(*cookie_files: str | None) -> None:
         raise RuntimeError("Compose smoke could not remove a cookie jar")
 
 
+def host_exec(*args: str, input_body: str | None = None, service: str = "backend",
+              timeout: float = 45.0) -> str:
+    if service == "postgres":
+        kubeconfig = os.environ.get("KUBECONFIG")
+        namespace = os.environ.get("SHAREWISE_K3D_SMOKE_NAMESPACE")
+        kubectl = os.environ.get("KUBECTL_BIN") or "kubectl"
+        if not kubeconfig or not namespace:
+            raise RuntimeError("k3d API smoke is missing kubeconfig or disposable namespace")
+        command = [
+            kubectl, "--kubeconfig", kubeconfig, "exec", "-i", "deploy/postgres",
+            "-n", namespace, "--", *args,
+        ]
+        try:
+            completed = bounded_run(command, timeout, input_body)
+        except CliTimeout:
+            raise RuntimeError("k3d smoke SQL helper did not finish in time") from None
+        if completed.returncode != 0:
+            raise RuntimeError("k3d smoke command failed in postgres")
+        return completed.stdout
+    if args[:1] == ("mktemp",):
+        handle, path = tempfile.mkstemp(prefix="sharewise-smoke-")
+        os.close(handle)
+        return path + "\n"
+    if args[:1] == ("cp",) and len(args) == 3:
+        Path(args[2]).write_bytes(Path(args[1]).read_bytes())
+        return ""
+    if args[:1] == ("cat",) and len(args) == 2:
+        return Path(args[1]).read_text(encoding="utf-8")
+    if args[:2] == ("rm", "-f") and len(args) == 3:
+        Path(args[2]).unlink(missing_ok=True)
+        return ""
+    if args[:1] == ("curl",):
+        try:
+            completed = bounded_run(list(args), timeout, input_body)
+        except CliTimeout:
+            raise RuntimeError("k3d smoke curl did not finish in time") from None
+        if completed.returncode != 0:
+            raise RuntimeError("k3d smoke command failed in backend")
+        return completed.stdout
+    raise RuntimeError("Unsupported k3d smoke host command")
+
+
 def edge_options(host: str, port: str) -> list[str]:
-    return ["curl", "-q", "--silent", "--show-error", "--insecure", "--max-time", "20",
-            "--connect-to", f"{host}:{port}:frontend:443", "--write-out", "\\n%{http_code}"]
+    options = ["curl", "-q", "--silent", "--show-error", "--max-time", "20",
+               "--write-out", "\\n%{http_code}"]
+    ca = os.environ.get("SHAREWISE_SMOKE_CA")
+    if ca:
+        options += ["--cacert", ca]
+    else:
+        options += ["--insecure"]
+    connect = os.environ.get("SHAREWISE_SMOKE_CONNECT")
+    if connect:
+        options += ["--connect-to", connect]
+    elif os.environ.get("SHAREWISE_SMOKE_TRANSPORT") != "host":
+        options += ["--connect-to", f"{host}:{port}:frontend:443"]
+    return options
 
 
 def curl(host: str, port: str, cookie_file: str, path: str,
@@ -572,9 +627,11 @@ def main() -> None:
     parser.add_argument("--audience", required=True)
     args = parser.parse_args()
     # The probe creates permanent accounts and writes groups.users directly, so it runs
-    # only on test-compose.sh's reserved projects or the disposable rehearsal host's
-    # project, never on production. Compose uses this variable over any .env value.
-    if (not DISPOSABLE_PROJECT.fullmatch(os.environ.get("COMPOSE_PROJECT_NAME", ""))
+    # only on a disposable Compose project, the rehearsal host, or test-k3d.sh's namespace.
+    if os.environ.get("SHAREWISE_SMOKE_TRANSPORT") == "host":
+        if os.environ.get("SHAREWISE_K3D_SMOKE_NAMESPACE") != "sharewise-smoke":
+            raise RuntimeError("Run the API smoke through test-k3d.sh on the disposable namespace")
+    elif (not DISPOSABLE_PROJECT.fullmatch(os.environ.get("COMPOSE_PROJECT_NAME", ""))
             or os.environ.get("COMPOSE_FILE") != "compose.yaml"):
         raise RuntimeError("Run the API smoke through test-compose.sh or in the rehearsal, "
                            "on a disposable Compose project")
@@ -585,9 +642,13 @@ def main() -> None:
         password = secrets.token_urlsafe(32)
         payload = {"email": email, "password": password}
         origin = f"https://{args.host}:{args.port}"
+        public_file = os.environ.get("SHAREWISE_SMOKE_IAM_PUBLIC_KEY")
         try:
-            public = subprocess.run([str(Path(__file__).resolve().parent / "iam-keys.sh"), "export"],
-                                    capture_output=True, text=True, check=True, timeout=2 * CLI_TIMEOUT).stdout
+            if public_file:
+                public = Path(public_file).read_text(encoding="utf-8")
+            else:
+                public = subprocess.run([str(Path(__file__).resolve().parent / "iam-keys.sh"), "export"],
+                                        capture_output=True, text=True, check=True, timeout=2 * CLI_TIMEOUT).stdout
         except subprocess.TimeoutExpired:
             raise RuntimeError("IAM public key export did not finish in time") from None
         # The export also runs through the Compose CLI; fail clearly if its output was lost.
