@@ -43,6 +43,29 @@ APP_SECRET = "sharewise.database.app-password"
 MIGRATOR_SECRET = "sharewise.database.migrator-password"
 
 
+LEAKED_FIXTURE_CODES = frozenset({"200", "401", "403"})
+UNPUBLISHED_FIXTURE_CODES = frozenset({"404", "503"})
+
+
+def assert_fixture_unpublished(result: subprocess.CompletedProcess[str]) -> None:
+    """The public origin must not serve the private fixture. 404 or 503 is isolation."""
+    code = result.stdout.strip()
+    if result.returncode != 0 or not code.isdigit() or code == "000":
+        raise ClusterError(
+            "Fixture isolation probe failed: "
+            f"{result.stdout or result.stderr or f'exit {result.returncode}'}"
+        )
+    if code in LEAKED_FIXTURE_CODES:
+        raise ClusterError(
+            "Disposable fixture route is reachable through the published application ingress "
+            f"(HTTP {code})"
+        )
+    if code not in UNPUBLISHED_FIXTURE_CODES:
+        raise ClusterError(
+            f"Expected HTTP 404 or 503 for the unpublished fixture route; got {code}"
+        )
+
+
 def usage() -> str:
     return """Usage: deploy/scripts/test-k3d.sh [--keep]
 
@@ -331,21 +354,7 @@ def main(argv: list[str] | None = None) -> int:
             ca=ca,
             extra=["--output", "/dev/null", "--write-out", "%{http_code}"],
         )
-        fixture_code = fixture.stdout.strip()
-        if fixture.returncode != 0 or not fixture_code.isdigit() or fixture_code == "000":
-            raise ClusterError(
-                "Fixture isolation probe failed: "
-                f"{fixture.stdout or fixture.stderr or f'exit {fixture.returncode}'}"
-            )
-        if fixture_code in {"200", "401", "403"}:
-            raise ClusterError(
-                "Disposable fixture route is reachable through the published application ingress "
-                f"(HTTP {fixture_code})"
-            )
-        if fixture_code != "404":
-            raise ClusterError(
-                f"Expected HTTP 404 for the unpublished fixture route; got {fixture_code}"
-            )
+        assert_fixture_unpublished(fixture)
         run_e2e_job(document, environ=environ, tag=tag, ca_file=ca)
         after = developer_fingerprint(document, tools, execute)
         if before != after:

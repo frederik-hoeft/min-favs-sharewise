@@ -345,6 +345,47 @@ class PersistenceGuardTests(unittest.TestCase):
         self.assertTrue(state.ready)
         self.assertFalse(state.pvc)
 
+    def test_postgres_only_secret_rebuilds_backend_through_ensure_secrets(self) -> None:
+        import base64
+        import json
+        document = launch.plan("up", checkout=ROOT)
+        payload = json.dumps({
+            "data": {
+                "sharewise.database.app-password": base64.b64encode(b"app-secret").decode("ascii"),
+                "sharewise.database.migrator-password": base64.b64encode(b"mig-secret").decode("ascii"),
+            }
+        })
+        created: list[str] = []
+
+        def run(argv):
+            created.append(" ".join(argv))
+            if "get" in argv and "sharewise-db-postgres" in argv and "-o" in argv:
+                return SimpleNamespace(returncode=0, stdout=payload, stderr="")
+            if "get" in argv:
+                kind = argv[argv.index("get") + 1]
+                name = argv[argv.index("get") + 2]
+                if (kind, name) == ("secret", "sharewise-db-postgres"):
+                    return SimpleNamespace(returncode=0, stdout=name, stderr="")
+                return SimpleNamespace(returncode=1, stdout="", stderr=f'{kind} "{name}" not found')
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        with patch("appstate._prepare_application_tls"):
+            with patch("appstate._apply_tls_secret"):
+                cluster._ensure_local_secrets(document, {"kubectl": "kubectl"}, run)
+        self.assertTrue(any("sharewise-db-backend" in item and "create" in item for item in created))
+        self.assertFalse(any("refusing" in item for item in created))
+
+    def test_orphaned_backend_secret_without_postgres_is_refused(self) -> None:
+        document = launch.plan("up", checkout=ROOT)
+        tools = {"kubectl": "kubectl"}
+        run = _lookup_run({("secret", "sharewise-db-backend")})
+        with patch("appstate._prepare_application_tls"):
+            with patch("appstate._apply_tls_secret"):
+                with self.assertRaises(cluster.ClusterError) as raised:
+                    cluster._ensure_local_secrets(document, tools, run)
+        self.assertIn("sharewise-db-backend", str(raised.exception))
+        self.assertIn("destroy", str(raised.exception))
+
     def test_secrets_alone_are_not_an_established_deployment(self) -> None:
         document = launch.plan("up", checkout=ROOT)
         tools = {"kubectl": "kubectl"}
@@ -605,11 +646,14 @@ class RegistryLifecycleTests(unittest.TestCase):
         joined = [" ".join(call) for call in calls]
         self.assertTrue(any("k3d cluster stop" in item for item in joined))
         self.assertTrue(any("docker stop k3d-sharewise-local-registry" in item for item in joined))
+        stop_cluster = next(i for i, item in enumerate(joined) if "k3d cluster stop" in item)
+        stop_registry = next(i for i, item in enumerate(joined) if "docker stop k3d-sharewise-local-registry" in item)
+        self.assertLess(stop_cluster, stop_registry)
 
     def test_existing_cluster_starts_before_the_registry(self) -> None:
         document = launch.plan("up", checkout=ROOT)
         calls: list[list[str]] = []
-        running = {"value": "false"}
+        running = {"value": "true"}
 
         def run(argv):
             calls.append(list(argv))
@@ -621,6 +665,9 @@ class RegistryLifecycleTests(unittest.TestCase):
                 return SimpleNamespace(returncode=0, stdout="", stderr="")
             if argv[:3] == ["docker", "inspect", "-f"]:
                 return SimpleNamespace(returncode=0, stdout=running["value"] + "\n", stderr="")
+            if argv[:2] == ["docker", "stop"]:
+                running["value"] = "false"
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
             if argv[:2] == ["docker", "start"]:
                 running["value"] = "true"
                 return SimpleNamespace(returncode=0, stdout="", stderr="")
@@ -631,8 +678,10 @@ class RegistryLifecycleTests(unittest.TestCase):
             run, Path("/var/run/docker.sock"), Path("/tmp/k3d.yaml"),
         )
         joined = [" ".join(call) for call in calls]
+        stop_at = next(i for i, item in enumerate(joined) if "docker stop k3d-sharewise-local-registry" in item)
         start_at = next(i for i, item in enumerate(joined) if "cluster start" in item)
         registry_at = next(i for i, item in enumerate(joined) if "docker start k3d-sharewise-local-registry" in item)
+        self.assertLess(stop_at, start_at)
         self.assertLess(start_at, registry_at)
         self.assertFalse(any("cluster create" in item for item in joined))
 
@@ -664,18 +713,22 @@ class RegistryLifecycleTests(unittest.TestCase):
             kubeconfig.write_text("apiVersion: v1\n", encoding="utf-8")
             document["kubeconfig"] = str(kubeconfig)
 
+            waited = {"value": False}
+
             def run(argv):
                 if argv[1:3] == ["cluster", "start"]:
                     return SimpleNamespace(
                         returncode=1, stdout="", stderr="status=restarting cluster dns configmap",
                     )
                 if "wait" in argv and "--for=condition=Ready" in argv and "nodes" in argv:
+                    waited["value"] = True
                     return SimpleNamespace(returncode=0, stdout="node/k3d-sharewise-local-k3d-server-0 condition met\n", stderr="")
                 return SimpleNamespace(returncode=0, stdout="", stderr="")
 
             cluster._start_existing_cluster(
                 document, {"k3d": "k3d", "kubectl": "kubectl", "docker": "docker"}, run,
             )
+            self.assertTrue(waited["value"])
 
 
 class UniqueTagGcTests(unittest.TestCase):

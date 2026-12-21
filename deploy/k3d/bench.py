@@ -18,11 +18,13 @@ import importlib.util
 from cluster import ClusterError, execute, progress  # noqa: E402
 from disposable import (  # noqa: E402
     DISPOSABLE_NAMESPACE,
+    claim_disposable_origin,
     compatible_sut,
     delete_bench_job,
     deploy,
     occupied_namespaces,
     origin_plan,
+    retire_existing_report,
     run_bench_job,
     teardown,
     tools_for,
@@ -81,11 +83,15 @@ def run_one(*, sut: Path, scenario: str | None, keep: bool) -> int:
     environ = os.environ
     owned = False
     status = 0
+    interrupted = False
+    report_file = Path(str(bench_plan["report_dir"])) / str(bench_plan["report_file"])
     try:
         tools = tools_for(document, environ)
         progress(f"Benchmarking {bench_plan['scenario']} on k3d")
-        tag = deploy(document, environ=environ)
+        tag = claim_disposable_origin(document, environ=environ)
         owned = True
+        retire_existing_report(report_file)
+        deploy(document, environ=environ, tag=tag, claimed=True)
         revision, dirty = git_identity(sut)
         extra_env = {
             "SHAREWISE_BENCH_REVISION": revision,
@@ -109,8 +115,6 @@ def run_one(*, sut: Path, scenario: str | None, keep: bool) -> int:
             value = os.environ.get(name)
             if value:
                 extra_env[name] = value
-        report_dir = Path(str(bench_plan["report_dir"]))
-        report_file = report_dir / str(bench_plan["report_file"])
         run_bench_job(
             document,
             environ=environ,
@@ -121,6 +125,10 @@ def run_one(*, sut: Path, scenario: str | None, keep: bool) -> int:
             client_dir=harness / "deploy" / "bench",
         )
         print(f"Wrote {report_file}")
+    except KeyboardInterrupt:
+        interrupted = True
+        status = 1
+        print("Interrupted; cleaning up disposable namespaces.", file=sys.stderr)
     except (LaunchError, ClusterError) as error:
         print(error, file=sys.stderr)
         owned = owned or (isinstance(error, ClusterError) and error.claimed)
@@ -148,6 +156,8 @@ def run_one(*, sut: Path, scenario: str | None, keep: bool) -> int:
                     print(error, file=sys.stderr)
                     if status == 0:
                         status = 1
+    if interrupted:
+        raise KeyboardInterrupt
     return status
 
 

@@ -318,6 +318,8 @@ def _bring_up_cluster(
     the server node's restart.
     """
     if _cluster_exists(plan, tools, run):
+        if _registry_is_running(plan, tools, run) is True:
+            _stop_registry(plan, tools, run)
         _start_existing_cluster(plan, tools, run)
         _ensure_registry(plan, tools, run, socket_path)
         return

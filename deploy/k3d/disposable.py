@@ -21,7 +21,7 @@ _K3D = Path(__file__).resolve().parent
 if str(_K3D) not in sys.path:
     sys.path.insert(0, str(_K3D))
 
-from appstate import _prepare_application_tls  # noqa: E402
+from appstate import require_developer_tls  # noqa: E402
 from runtime import (  # noqa: E402
     ClusterError,
     Execute,
@@ -89,7 +89,7 @@ def _claim_disposable_namespaces(
         ):
             _create_namespace(plan, tools, run, manifest)
             created.append(name)
-    except Exception:
+    except BaseException:
         for name in created:
             run([
                 tools["kubectl"],
@@ -102,6 +102,40 @@ def _claim_disposable_namespaces(
                 "--wait=true",
             ])
         raise
+
+
+def record_run_identity(plan: Mapping[str, object], tag: str) -> Path:
+    """Remember the unique tag before any image build so teardown can reclaim it."""
+    dest = Path(str(plan["state_dir"])) / "runs" / tag
+    dest.mkdir(parents=True, exist_ok=True)
+    if isinstance(plan, dict):
+        plan["image_tag"] = tag
+        plan["disposable_overlay"] = str(dest)
+    return dest
+
+
+def claim_disposable_origin(
+    plan: Mapping[str, object],
+    *,
+    environ: Mapping[str, str],
+    run: Execute = execute,
+    tag: str | None = None,
+) -> str:
+    """Acquire disposable namespaces and record the run tag before provisioning."""
+    tools = require_tool_versions(plan, environ, run)
+    refuse_if_occupied(plan, tools, run)
+    applied_tag = tag or f"smoke-{uuid.uuid4().hex[:12]}"
+    _claim_disposable_namespaces(plan, tools, run)
+    try:
+        record_run_identity(plan, applied_tag)
+        return applied_tag
+    except ClusterError:
+        raise
+    except BaseException as error:
+        raise ClusterError(
+            str(error) or "interrupted after claiming disposable namespaces",
+            claimed=True,
+        ) from error
 
 
 def overlay_dir(plan: Mapping[str, object], tag: str) -> Path:
@@ -269,8 +303,7 @@ def _ensure_disposable_secrets(
     state = Path(str(plan["state_dir"]))
     developer_assets = state / "assets"
     generate = checkout / "deploy" / "scripts" / "generate-assets.sh"
-    developer_assets.mkdir(parents=True, exist_ok=True)
-    _prepare_application_tls(developer_assets, str(plan["application_host"]), generate, run)
+    require_developer_tls(developer_assets, str(plan["application_host"]))
     smoke_assets = state / "smoke-assets"
     if smoke_assets.exists():
         shutil.rmtree(smoke_assets)
@@ -317,6 +350,7 @@ def deploy(
     environ: Mapping[str, str],
     run: Execute = execute,
     tag: str | None = None,
+    claimed: bool = False,
 ) -> str:
     """Create a fresh disposable stack. Returns the image tag applied."""
     compatible_sut(Path(str(plan["checkout"])))
@@ -327,22 +361,28 @@ def deploy(
         raise ClusterError(
             f"Missing kubeconfig {kubeconfig}. Create the development cluster with k3d.sh up first."
         )
-    refuse_if_occupied(plan, tools, run)
-    applied_tag = tag or f"smoke-{uuid.uuid4().hex[:12]}"
+    owned = claimed
+    if claimed:
+        applied_tag = str(plan.get("image_tag") or tag or "")
+        if not applied_tag:
+            raise ClusterError("claimed deploy requires a recorded image_tag")
+    else:
+        applied_tag = claim_disposable_origin(plan, environ=environ, run=run, tag=tag)
+        owned = True
     progress(f"Deploying disposable namespace {DISPOSABLE_NAMESPACE} ({applied_tag})")
-    claimed = False
     try:
-        _claim_disposable_namespaces(plan, tools, run)
-        claimed = True
+        require_developer_tls(
+            Path(str(plan["state_dir"])) / "assets",
+            str(plan["application_host"]),
+        )
         build_disposable_images(plan, tools, run, applied_tag)
         overlay = _render_overlay(
             Path(str(plan["checkout"])),
-            Path(str(plan["state_dir"])) / "runs" / applied_tag,
+            overlay_dir(plan, applied_tag),
             applied_tag,
         )
         if isinstance(plan, dict):
             plan["disposable_overlay"] = str(overlay)
-            plan["image_tag"] = applied_tag
         _kubectl(plan, tools, run, ["apply", "-f", str(overlay / "client-networkpolicy.yaml")])
         _ensure_disposable_secrets(plan, tools, run, DISPOSABLE_NAMESPACE)
         progress("Applying disposable workloads")
@@ -392,11 +432,11 @@ def deploy(
         )
         return applied_tag
     except ClusterError as error:
-        if claimed and not error.claimed:
+        if owned and not error.claimed:
             raise ClusterError(str(error), claimed=True) from error
         raise
     except Exception as error:
-        if claimed:
+        if owned:
             raise ClusterError(str(error), claimed=True) from error
         raise
 
@@ -685,7 +725,6 @@ def run_bench_job(
         ]),
         "create benchmark CA secret",
     )
-    retire_existing_report(report_file)
     run([
         tools["kubectl"], *kube, "delete", "job", "bench-client",
         "-n", DISPOSABLE_CLIENT_NAMESPACE, "--ignore-not-found=true", "--wait=true",

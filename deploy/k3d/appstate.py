@@ -36,6 +36,30 @@ def _tls_covers_host(cert: Path, host: str) -> bool:
     return check.returncode == 0
 
 
+def require_developer_tls(assets: Path, host: str) -> None:
+    """Refuse to mint a second localhost certificate for a disposable run."""
+    cert = assets / "tls" / "fullchain.pem"
+    key = assets / "tls" / "privkey.pem"
+    if not cert.is_file() or not key.is_file():
+        raise ClusterError(
+            "Disposable runs need the developer TLS certificate at "
+            f"{cert} and {key}. Start the developer cluster with k3d.sh up first."
+        )
+    if not _tls_covers_host(cert, host):
+        raise ClusterError(
+            f"Developer TLS in {cert} does not cover {host}. "
+            "Repair the developer deployment with k3d.sh up."
+        )
+    checkend = subprocess.run(
+        ["openssl", "x509", "-in", str(cert), "-noout", "-checkend", "0"],
+        check=False, capture_output=True, text=True,
+    )
+    if checkend.returncode != 0:
+        raise ClusterError(
+            f"Developer TLS in {cert} is expired. Repair the developer deployment with k3d.sh up."
+        )
+
+
 def _prepare_application_tls(assets: Path, host: str, generate: Path, run: Execute) -> None:
     cert = assets / "tls" / "fullchain.pem"
     key = assets / "tls" / "privkey.pem"
@@ -196,6 +220,12 @@ def _ensure_local_secrets(
             "PostgreSQL data exists without sharewise-db-postgres credentials; refusing to generate replacements"
         )
     if not state.postgres_secret:
+        if state.backend_secret:
+            raise ClusterError(
+                "sharewise-db-backend exists without sharewise-db-postgres or postgres-data; "
+                "refusing to initialize a new database against leftover application credentials. "
+                "Run k3d.sh destroy --yes to reset."
+            )
         if state.established:
             raise ClusterError(
                 "Established deployment is missing sharewise-db-postgres; refusing to generate replacements. "
