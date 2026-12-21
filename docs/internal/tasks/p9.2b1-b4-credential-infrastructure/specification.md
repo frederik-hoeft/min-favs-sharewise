@@ -1,6 +1,6 @@
 # P9.2b1/b4 - Credential infrastructure and deployment-local PKI
 
-**Status:** Agreed architectural direction; specification for human review before implementation. **Scope:** [P9.2b1 and P9.2b4](../backlog.md#p92---database-ownership-and-incremental-service-extraction). **Plan:** [Implementation plan](plan.md).
+**Status:** Approved. **Scope:** [P9.2b1 and P9.2b4](../backlog.md#p92---database-ownership-and-incremental-service-extraction). **Plan:** [Implementation plan](plan.md).
 
 ShareWise must authenticate services across process boundaries without replacing its existing decentralized user and domain authorization model. The same application operations will execute in the modulith and in independently composed services. The recipient of a credential verifies it independently, correlates it with the accompanying evidence, admits only the permitted caller mode and interprets it through operation-scoped semantic contexts. The deployment platform provisions cryptographic material; it does not become an application identity or credential authority.
 

@@ -1,6 +1,10 @@
 # P9.2b1/b4 - Implementation plan
 
-**Status:** For human review; no implementation phases completed. **Specification:** [Agreed architecture and acceptance cases](specification.md). **Workflow:** [AI-assisted development and quality assurance](../../../development/ai-development-workflow.md).
+**Status:** approved. **Specification:** [Agreed architecture and acceptance cases](specification.md). **Workflow:** [AI-assisted development and quality assurance](../../../development/ai-development-workflow.md) [autonomous implementation extension](../../../development/ai-development-workflow.md#autonomous-implementation-extension).
+
+Implement on `task/p9.2b1+4-cluster-local-pkix-jwts`. Each phase produces a focused commit. On 2026-12-21 the maintainer approved the specification and plan, marked H0 complete, and authorized autonomous execution of Phases A–D, with agent self-review and two independent adversarial review subagents after each phase. **Baseline:** `f60904a2`. **Delegated scope:** Phases A–D as specified below. **Human gates:** H1 aggregate implementation acceptance, E documentation reconciliation, H2 final review and merge. Do not start H1 until the maintainer accepts A–D.
+
+Dependencies (including Resilience4j and cert-manager) are installed in the phase that first needs them. k3d tooling and the workload tree live under `deploy/`.
 
 ## Execution contract
 
@@ -19,7 +23,7 @@ The task changes the common trust boundary, so system-wide coherence takes prior
 
 ### Review workflow and mandatory two-agent adversarial gate
 
-Default to the repository's human-gated workflow until the maintainer explicitly authorizes autonomous phase execution in this plan or a linked workflow. The specification and plan must be approved and committed to the authoritative task branch before dependent implementation. If using the autonomous extension, follow its human gates, self-review and reproducible phase handoffs; any exception to upstream patch integration requires explicit recorded authorization. The requirement for two independent adversarial agents below applies in either execution mode and is not waived by autonomous authorization.
+The maintainer authorized autonomous execution of Phases A–D on 2026-12-21 after approving the specification, plan and H0 baseline. Follow the autonomous extension's self-review, two-agent adversarial gate, and reproducible phase handoffs. Human gates remain H1, E and H2. The requirement for two independent adversarial agents applies to every implementation phase and is not waived by autonomous authorization.
 
 **Every implementation phase (including any implementation follow-up) must be reviewed by two independent adversarial subagents before that phase can be closed.** This is in addition to the implementation agent's own review and the final independent merge-request review. The reviewers must review the changes *and their integration into the rest of the system*, not just the diff or the tests written by the implementer.
 
@@ -37,11 +41,17 @@ After each approved increment, maintain reviewable Git commits/patches and a pha
 
 ## H0 - Prerequisites and unchanged baseline
 
-- [ ] Verify and record exact source revision/tree, approved specification/plan and workspace/toolchain/fixture availability. Use the actual project build and supplied handoff where appropriate; obtain a refreshed matching Maven cache if dependencies change (the current supplied cache lacks Resilience4j). Obtain the configured local Maven `testParallelism` count before the full-suite gate. Establish unchanged baseline test outcomes, including the frontend and deployment test results; distinguish known failures from environmental limitations.
-- [ ] Identify end-to-end existing integration paths and test/fixture ownership. Review the real IAM/Group signer and verifier composition (including no-authority client classpath), all operation input/claim providers and dispatch continuations, route inventory and custom policies, supplemental recovery, frontend token limits, actual certificate/key provisioners and Compose/k3d startup dependencies. Identify the supported release paths and explicit cutover requirements.
-- [ ] Identify intended runtime prerequisites (cert-manager pinned install, certificate generation fixtures, PostgreSQL, actual HTTPS, Kubernetes/container runtime) and where they can be verified. Do not alter baseline product code or downgrade dependencies to accommodate an incomplete workspace.
+- [x] Verify and record exact source revision/tree, approved specification/plan and workspace/toolchain/fixture availability. Use the actual project build and supplied handoff where appropriate; obtain a refreshed matching Maven cache if dependencies change (the current supplied cache lacks Resilience4j). Obtain the configured local Maven `testParallelism` count before the full-suite gate. Establish unchanged baseline test outcomes, including the frontend and deployment test results; distinguish known failures from environmental limitations.
+- [x] Identify end-to-end existing integration paths and test/fixture ownership. Review the real IAM/Group signer and verifier composition (including no-authority client classpath), all operation input/claim providers and dispatch continuations, route inventory and custom policies, supplemental recovery, frontend token limits, actual certificate/key provisioners and Compose/k3d startup dependencies. Identify the supported release paths and explicit cutover requirements.
+- [x] Identify intended runtime prerequisites (cert-manager pinned install, certificate generation fixtures, PostgreSQL, actual HTTPS, Kubernetes/container runtime) and where they can be verified. Do not alter baseline product code or downgrade dependencies to accommodate an incomplete workspace.
 
 **Gate:** Human approves specification and plan; agreed baseline and verification gaps recorded. No product implementation has begun. In an autonomous workflow this is the unchanged-baseline gate. If artifacts or dependencies are missing, determine the refreshed toolchain/cache or human-run verification prerequisite before dependent work.
+
+**Agent-verified H0 (2026-12-21):** Maintainer approved the specification and plan and authorized autonomous Phases A–D. Product tree is unchanged at `f60904a2` (`task/p9.2b1+4-cluster-local-pkix-jwts`). Local `testParallelism=24` in `.agents/local.toml`. Resilience4j is absent from the current Maven cache and is added in Phase C. cert-manager and live PKI are Phase D; k3d launcher and workload tree already live under `deploy/`. Existing IAM/Group paths: configured PEM ES256 keys (`Es256JwtSignatureService` / `JwtPemKeyConfiguration`), `IamBearerIngressFilter` + supplementary `ShareWise-Attestation`, operation `CredentialAdmission`, `IdentityContext` / `GroupAuthorizationContext`. Frontend attestation limits are 4 × 2048 / 8192 aggregate. Deploy still uses `iam-key-init` / `groups-key-init` raw-key volumes. A fresh full-suite baseline run is deferred by maintainer instruction; later phases install dependencies as encountered and verify incrementally.
+
+Self-review: No product code in this checkpoint.
+
+Independent review: Not required for H0 (no implementation).
 
 ## A - Credential identity, crypto and certificate lifecycle
 
