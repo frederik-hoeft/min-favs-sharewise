@@ -20,15 +20,24 @@ public final class VerifiedJwtCredentialCandidate {
     private final Optional<String> principalIssuer;
     private final Optional<ServiceIdentity> service;
     private final Set<String> scalarClaims;
+    private final Optional<OpaqueCredential> material;
 
     VerifiedJwtCredentialCandidate(AuthorizationCredential evidence, JwtCredentialProfile profile,
                                    UUID userId, String sessionId, Optional<String> principalIssuer,
                                    Optional<ServiceIdentity> service, Set<String> scalarClaims) {
+        this(evidence, profile, userId, sessionId, principalIssuer, service, scalarClaims, Optional.empty());
+    }
+
+    private VerifiedJwtCredentialCandidate(AuthorizationCredential evidence, JwtCredentialProfile profile,
+                                           UUID userId, String sessionId, Optional<String> principalIssuer,
+                                           Optional<ServiceIdentity> service, Set<String> scalarClaims,
+                                           Optional<OpaqueCredential> material) {
         this.evidence = Objects.requireNonNull(evidence, "evidence");
         this.profile = Objects.requireNonNull(profile, "profile");
         this.principalIssuer = Objects.requireNonNull(principalIssuer, "principalIssuer");
         this.service = Objects.requireNonNull(service, "service");
         this.scalarClaims = Set.copyOf(scalarClaims);
+        this.material = Objects.requireNonNull(material, "material");
         if (profile.kind() == JwtCredentialProfile.Kind.SERVICE) {
             if (userId != null || sessionId == null || !sessionId.isEmpty() || service.isEmpty()) {
                 throw new IllegalStateException("Service credential identity is inconsistent");
@@ -42,6 +51,17 @@ public final class VerifiedJwtCredentialCandidate {
             this.userId = userId;
             this.sessionId = sessionId;
         }
+    }
+
+    /** Same verified evidence with the compact bearer retained from HTTP presentation. */
+    public VerifiedJwtCredentialCandidate withMaterial(OpaqueCredential compact) {
+        return new VerifiedJwtCredentialCandidate(evidence, profile, userId, sessionId, principalIssuer, service,
+            scalarClaims, Optional.of(Objects.requireNonNull(compact, "compact")));
+    }
+
+    /** Compact bearer from HTTP admission; empty for non-HTTP continuations. */
+    public Optional<OpaqueCredential> material() {
+        return material;
     }
 
     /** Source-verified evidence, not yet admitted to an application context. */

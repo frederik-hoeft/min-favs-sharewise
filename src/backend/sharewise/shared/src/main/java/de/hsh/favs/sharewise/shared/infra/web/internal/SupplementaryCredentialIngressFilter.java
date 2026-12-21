@@ -6,6 +6,7 @@ import de.hsh.favs.sharewise.shared.infra.web.HttpProblemWriter;
 
 import de.hsh.favs.sharewise.shared.infra.claims.SupplementaryCredentialInputs;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialException;
+import de.hsh.favs.sharewise.shared.infra.security.OpaqueCredential;
 import de.hsh.favs.sharewise.shared.infra.security.SupplementaryCredentialRouter;
 import de.hsh.favs.sharewise.shared.infra.claims.internal.SupplementaryCredentialRejected;
 import de.hsh.favs.sharewise.shared.infra.security.VerifiedJwtCredentialCandidate;
@@ -15,6 +16,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Enumeration;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
@@ -56,7 +58,8 @@ final class SupplementaryCredentialIngressFilter extends OncePerRequestFilter {
         List<VerifiedJwtCredentialCandidate> candidates = new ArrayList<>();
         for (int i = 0; i < tokens.size(); i++) {
             try {
-                candidates.add(router.verify(tokens.get(i)));
+                String token = tokens.get(i);
+                candidates.add(router.verify(token).withMaterial(new OpaqueCredential(token)));
             } catch (JwtCredentialException rejected) {
                 problems.write(response, AttestationProblems.invalid(OptionalInt.of(i)));
                 return;
@@ -74,7 +77,7 @@ final class SupplementaryCredentialIngressFilter extends OncePerRequestFilter {
         List<String> tokens = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         int length = 0;
-        var fields = request.getHeaders(AttestationTransport.HEADER);
+        Enumeration<String> fields = request.getHeaders(AttestationTransport.HEADER);
         while (fields.hasMoreElements()) {
             String field = fields.nextElement();
             // Include one separator between normalized field lines.
@@ -117,7 +120,7 @@ final class SupplementaryCredentialIngressFilter extends OncePerRequestFilter {
     static OptionalInt rejectedIndex(HttpServletRequest request, SupplementaryCredentialRejected rejection) {
         if (!(request.getAttribute(INPUT_ATTRIBUTE) instanceof SupplementaryCredentialInputs input)
                 || rejection.candidate().isEmpty()) return OptionalInt.empty();
-        var candidates = input.candidates();
+        List<VerifiedJwtCredentialCandidate> candidates = input.candidates();
         int index = -1;
         for (int i = 0; i < candidates.size(); i++) {
             if (candidates.get(i) == rejection.candidate().get()) {

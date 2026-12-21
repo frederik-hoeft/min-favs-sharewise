@@ -6,6 +6,7 @@ import de.hsh.favs.sharewise.shared.infra.claims.AuthorizationCredential;
 import de.hsh.favs.sharewise.shared.infra.claims.Claim;
 import de.hsh.favs.sharewise.shared.infra.claims.ClaimOrigin;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
+import de.hsh.favs.sharewise.shared.infra.security.ServiceIdentity;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -19,6 +20,7 @@ import org.springframework.stereotype.Component;
 final class DefaultIdentityContext implements IdentityContext {
 
     private final Optional<Caller> caller;
+    private final Optional<ServiceIdentity> mediator;
 
     DefaultIdentityContext(AuthorizationContext authorization, IamCredentialVerifier verifier) {
         Objects.requireNonNull(authorization);
@@ -37,10 +39,24 @@ final class DefaultIdentityContext implements IdentityContext {
             }
             selected = Optional.of(new Caller(subject, IamCredentialVerifier.parseSessionId(sessions.getFirst().value())));
         }
-        if (selected.isEmpty() && !authorization.credentials().isEmpty()) {
+        Optional<ServiceIdentity> presentation = Optional.empty();
+        boolean serviceEvidence = false;
+        for (AuthorizationCredential credential : authorization.credentials()) {
+            if (credential.origin().mediator().isPresent()) {
+                if (presentation.isPresent() && !presentation.equals(credential.origin().mediator())) {
+                    throw new IllegalStateException("Ambiguous service presentation provenance");
+                }
+                presentation = credential.origin().mediator();
+            }
+            if (credential.origin().issuer().startsWith(ServiceIdentity.ISSUER_PREFIX)) {
+                serviceEvidence = true;
+            }
+        }
+        if (selected.isEmpty() && !authorization.credentials().isEmpty() && !serviceEvidence && presentation.isEmpty()) {
             throw new IllegalStateException("Authorization evidence without a primary IAM credential");
         }
         caller = selected;
+        mediator = selected.isPresent() ? presentation : Optional.empty();
     }
 
     private static UUID parseSubject(ClaimOrigin origin) {
@@ -64,6 +80,11 @@ final class DefaultIdentityContext implements IdentityContext {
     @Override
     public Optional<UUID> sessionId() {
         return caller.map(Caller::sessionId);
+    }
+
+    @Override
+    public Optional<ServiceIdentity> mediator() {
+        return mediator;
     }
 
     private record Caller(UUID userId, UUID sessionId) { }

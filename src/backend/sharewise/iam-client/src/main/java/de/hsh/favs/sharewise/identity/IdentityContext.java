@@ -1,5 +1,6 @@
 package de.hsh.favs.sharewise.identity;
 
+import de.hsh.favs.sharewise.shared.infra.security.ServiceIdentity;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -39,5 +40,13 @@ public interface IdentityContext {
     /** Returns whether the operation has an authenticated IAM caller. */
     default boolean isAuthenticated() {
         return userId().isPresent();
+    }
+
+    /**
+     * Independently authenticated Service Principal that presented this operation's
+     * IAM evidence. Empty for direct user admission and for anonymous operations.
+     */
+    default Optional<ServiceIdentity> mediator() {
+        return Optional.empty();
     }
 }

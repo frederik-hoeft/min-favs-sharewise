@@ -7,17 +7,22 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import de.hsh.favs.sharewise.shared.infra.claims.AdmittedCredentialMaterial;
 import de.hsh.favs.sharewise.shared.infra.claims.AuthorizationContext;
 import de.hsh.favs.sharewise.shared.infra.claims.AuthorizationCredential;
 import de.hsh.favs.sharewise.shared.infra.claims.AuthorizationCredentialProvider;
 import de.hsh.favs.sharewise.shared.infra.claims.Claim;
 import de.hsh.favs.sharewise.shared.infra.claims.ClaimOrigin;
+import de.hsh.favs.sharewise.shared.infra.claims.CredentialReference;
 import de.hsh.favs.sharewise.shared.infra.claims.internal.AuthorizationConfiguration;
 import de.hsh.favs.sharewise.shared.infra.di.OperationDispatcher;
 import de.hsh.favs.sharewise.shared.infra.di.ServiceScopeFactory;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
+import de.hsh.favs.sharewise.shared.infra.security.JwtIssueRequest;
 import de.hsh.favs.sharewise.shared.infra.security.JwtSignerName;
+import de.hsh.favs.sharewise.shared.infra.security.OpaqueCredential;
+import de.hsh.favs.sharewise.shared.infra.security.ServiceIdentity;
 import de.hsh.favs.sharewise.shared.infra.security.JwtSignerPolicy;
 import de.hsh.favs.sharewise.shared.infra.security.PkixJwtSignatureService;
 import de.hsh.favs.sharewise.shared.infra.security.PkixTestCertificates;
@@ -266,6 +271,36 @@ class AuthorizationContextTests {
     }
 
     @Test
+    void serviceAndPrimaryCorrelateMediatorAndRetainDistinctMaterial() {
+        try (AnnotationConfigApplicationContext spring = newContext(DelegatedMaterial.class)) {
+            OperationDispatcher dispatcher = spring.getBean(OperationDispatcher.class);
+            DelegatedMaterial.Holder holder = spring.getBean(DelegatedMaterial.Holder.class);
+            dispatcher.dispatch(inputs -> { }, AdmissionInspection.class, inspection -> {
+                assertEquals(Optional.of(new ServiceIdentity("finance", "finance-shard-0")),
+                    inspection.authorization.credentialsFrom(PRIMARY.issuer(), PRIMARY.name()).getFirst()
+                        .origin().mediator());
+                assertEquals(Optional.empty(), inspection.authorization.credentials().stream()
+                    .filter(credential -> credential.origin().issuer().startsWith(ServiceIdentity.ISSUER_PREFIX))
+                    .findFirst().orElseThrow().origin().mediator());
+                ClaimOrigin iamOrigin = inspection.authorization.credentialsFrom(PRIMARY.issuer(), PRIMARY.name())
+                    .getFirst().origin();
+                OpaqueCredential iamMaterial = inspection.material.find(iamOrigin).orElseThrow();
+                assertEquals(holder.iamCompact, iamMaterial.compact());
+                assertEquals(holder.iamCompact,
+                    inspection.material.find(CredentialReference.of(iamOrigin)).orElseThrow().compact());
+                assertEquals("OpaqueCredential", iamMaterial.toString());
+                ClaimOrigin serviceOrigin = inspection.authorization.credentials().stream()
+                    .map(AuthorizationCredential::origin)
+                    .filter(origin -> origin.issuer().startsWith(ServiceIdentity.ISSUER_PREFIX))
+                    .findFirst().orElseThrow();
+                assertEquals(holder.serviceCompact,
+                    inspection.material.find(serviceOrigin).orElseThrow().compact());
+                return null;
+            });
+        }
+    }
+
+    @Test
     void concurrentOperationsNeverShareProviderInstancesOrSnapshots() throws Exception {
         try (AnnotationConfigApplicationContext spring = newContext(CountingProvider.class);
              ExecutorService executor = Executors.newFixedThreadPool(2)) {
@@ -329,6 +364,13 @@ class AuthorizationContextTests {
     private static final PkixJwtSignatureService GROUP_SIGNATURE = PkixTestCertificates.issue(CA,
         JwtSignerName.groupsMembership("groups-main"), CERT_NBF, CERT_EXP)
         .signing(CA.trust(JwtSignerPolicy.groupsMembership(), Duration.ZERO), Clock.fixed(NOW, ZoneOffset.UTC));
+    private static final ServiceIdentity FINANCE = new ServiceIdentity("finance", "finance-shard-0");
+    private static final JwtCredentialProfile SERVICE = new JwtCredentialProfile("service", FINANCE.issuer(),
+        "sw-service+jwt", Set.of("sharewise"), JwtCredentialProfile.Kind.SERVICE, Set.of(), Duration.ofSeconds(60),
+        Duration.ZERO, 4096);
+    private static final PkixJwtSignatureService SERVICE_SIGNATURE = PkixTestCertificates.issue(CA,
+        JwtSignerName.service(FINANCE.principal(), FINANCE.deployment()), CERT_NBF, CERT_EXP)
+        .signing(CA.trust(JwtSignerPolicy.service(FINANCE.principal()), Duration.ZERO), Clock.fixed(NOW, ZoneOffset.UTC));
 
     private static JwtCredentialProfile profile(String issuer, String name, boolean primary) {
         return new JwtCredentialProfile(name, issuer, "sw-" + name + "+jwt", Set.of("sharewise"),
@@ -370,6 +412,46 @@ class AuthorizationContextTests {
         final AtomicInteger instances = new AtomicInteger();
         final AtomicInteger credentialsCalls = new AtomicInteger();
         final AtomicInteger published = new AtomicInteger();
+    }
+
+    static final class AdmissionInspection {
+        final AuthorizationContext authorization;
+        final AdmittedCredentialMaterial material;
+
+        AdmissionInspection(AuthorizationContext authorization, AdmittedCredentialMaterial material) {
+            this.authorization = authorization;
+            this.material = material;
+        }
+    }
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class DelegatedMaterial {
+        static final class Holder {
+            String iamCompact;
+            String serviceCompact;
+        }
+
+        @Bean Holder holder() {
+            return new Holder();
+        }
+
+        @Bean @Scope("operation") AuthorizationCredentialProvider provider(Holder holder) {
+            holder.iamCompact = "iam-compact-placeholder";
+            VerifiedJwtCredentialCandidate iam = credential(PRIMARY, "primary-jti")
+                .withMaterial(new OpaqueCredential(holder.iamCompact));
+            JwtCredentialCodec serviceCodec = new JwtCredentialCodec(SERVICE, SERVICE_SIGNATURE,
+                Clock.fixed(NOW, ZoneOffset.UTC));
+            holder.serviceCompact = serviceCodec.sign(JwtIssueRequest.service(FINANCE, "service-jti", NOW, NOW,
+                NOW.plusSeconds(30)));
+            VerifiedJwtCredentialCandidate verified = serviceCodec.verify(holder.serviceCompact)
+                .withMaterial(new OpaqueCredential(holder.serviceCompact));
+            return () -> List.of(iam, verified);
+        }
+
+        @Bean @Scope("operation") AdmissionInspection inspection(AuthorizationContext authorization,
+                AdmittedCredentialMaterial material) {
+            return new AdmissionInspection(authorization, material);
+        }
     }
 
     @TestConfiguration(proxyBeanMethods = false)

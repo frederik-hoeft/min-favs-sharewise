@@ -1,6 +1,7 @@
 package de.hsh.favs.sharewise.identity.internal;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -12,6 +13,7 @@ import de.hsh.favs.sharewise.shared.infra.claims.Claim;
 import de.hsh.favs.sharewise.shared.infra.claims.ClaimOrigin;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
+import de.hsh.favs.sharewise.shared.infra.security.ServiceIdentity;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
@@ -67,9 +69,33 @@ class DefaultIdentityContextTests {
                 primary(USER.toString(), SESSION.toString()))));
     }
 
+    @Test
+    void serviceOnlyAdmissionHasNoIamCaller() {
+        ServiceIdentity groups = new ServiceIdentity("groups", "groups-main");
+        DefaultIdentityContext identity = context(List.of(service(groups)));
+        assertEquals(Optional.empty(), identity.userId());
+        assertEquals(Optional.empty(), identity.sessionId());
+        assertEquals(Optional.empty(), identity.mediator());
+        assertFalse(identity.isAuthenticated());
+    }
+
+    @Test
+    void delegatedAdmissionExposesUserSessionAndMediator() {
+        ServiceIdentity groups = new ServiceIdentity("groups", "groups-main");
+        DefaultIdentityContext identity = context(List.of(primary(USER.toString(), SESSION.toString(), groups),
+            service(groups)));
+        assertEquals(USER, identity.requireUserId());
+        assertEquals(SESSION, identity.requireSessionId());
+        assertEquals(Optional.of(groups), identity.mediator());
+    }
+
     private static DefaultIdentityContext context(List<AuthorizationCredential> credentials) {
         AuthorizationContext authorization = mock(AuthorizationContext.class);
-        when(authorization.credentialsFrom(PROFILE.issuer(), PROFILE.name())).thenReturn(credentials);
+        List<AuthorizationCredential> primaries = credentials.stream()
+            .filter(credential -> PROFILE.issuer().equals(credential.origin().issuer())
+                && PROFILE.name().equals(credential.origin().profile()))
+            .toList();
+        when(authorization.credentialsFrom(PROFILE.issuer(), PROFILE.name())).thenReturn(primaries);
         when(authorization.credentials()).thenReturn(credentials);
         IamCredentialVerifier verifier = mock(IamCredentialVerifier.class);
         JwtCredentialCodec codec = mock(JwtCredentialCodec.class);
@@ -79,12 +105,26 @@ class DefaultIdentityContextTests {
     }
 
     private static AuthorizationCredential primary(String userId, String sessionId) {
-        ClaimOrigin origin = origin(userId);
+        return primary(userId, sessionId, null);
+    }
+
+    private static AuthorizationCredential primary(String userId, String sessionId, ServiceIdentity mediator) {
+        ClaimOrigin origin = origin(PROFILE.issuer(), PROFILE.name(), userId, mediator);
         return new AuthorizationCredential(origin, List.of(new Claim("sid", sessionId, origin)));
     }
 
+    private static AuthorizationCredential service(ServiceIdentity identity) {
+        ClaimOrigin origin = origin(identity.issuer(), "service", identity.deployment(), null);
+        return new AuthorizationCredential(origin, List.of());
+    }
+
     private static ClaimOrigin origin(String userId) {
-        return new ClaimOrigin(PROFILE.issuer(), PROFILE.name(), Set.of("sw-api-v1"),
-                Optional.of(userId), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
+        return origin(PROFILE.issuer(), PROFILE.name(), userId, null);
+    }
+
+    private static ClaimOrigin origin(String issuer, String profile, String subject, ServiceIdentity mediator) {
+        ClaimOrigin origin = new ClaimOrigin(issuer, profile, Set.of("sw-api-v1"),
+                Optional.of(subject), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
+        return mediator == null ? origin : origin.withMediator(mediator);
     }
 }

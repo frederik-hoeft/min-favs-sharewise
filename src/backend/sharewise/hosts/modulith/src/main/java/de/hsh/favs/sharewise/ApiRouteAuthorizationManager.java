@@ -4,10 +4,13 @@ import de.hsh.favs.sharewise.identity.transport.IamApiSecurityContribution;
 import de.hsh.favs.sharewise.shared.infra.web.ApiAccess;
 import de.hsh.favs.sharewise.shared.infra.web.ApiCustomAccessPolicy;
 import jakarta.servlet.http.HttpServletRequest;
+import java.util.Collections;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.security.authorization.AuthorizationDecision;
@@ -86,16 +89,42 @@ final class ApiRouteAuthorizationManager implements AuthorizationManager<Request
         if (access == null) {
             return false;
         }
-        if (access.value() == ApiAccess.Mode.ANONYMOUS) {
-            return access.policy().isBlank();
+        EnumSet<ApiAccess.Mode> modes = EnumSet.of(access.value());
+        Collections.addAll(modes, access.also());
+        IamApiSecurityContribution.CallerMode caller = iam.callerMode(request);
+        if (modes.contains(ApiAccess.Mode.ANONYMOUS)) {
+            return modes.size() == 1 && access.policy().isBlank() && access.principals().length == 0
+                && (caller == IamApiSecurityContribution.CallerMode.ANONYMOUS
+                    || caller == IamApiSecurityContribution.CallerMode.DIRECT_USER);
         }
-        if (!iam.hasVerifiedIdentity(request)) {
+        if (modes.contains(ApiAccess.Mode.CUSTOM)) {
+            if (modes.size() != 1 || access.policy().isBlank() || access.principals().length != 0
+                    || caller != IamApiSecurityContribution.CallerMode.DIRECT_USER) {
+                return false;
+            }
+            ApiCustomAccessPolicy custom = customPolicies.get(access.policy());
+            return custom != null && custom.allows(request);
+        }
+        if (!access.policy().isBlank()) {
             return false;
         }
-        if (access.value() == ApiAccess.Mode.AUTHENTICATED_IAM) {
-            return access.policy().isBlank();
+        Set<String> principals = Set.of(access.principals());
+        boolean needsPrincipals = modes.contains(ApiAccess.Mode.SERVICE) || modes.contains(ApiAccess.Mode.DELEGATED);
+        if (needsPrincipals == principals.isEmpty()) {
+            return false;
         }
-        ApiCustomAccessPolicy custom = customPolicies.get(access.policy());
-        return custom != null && custom.allows(request);
+        if (caller == IamApiSecurityContribution.CallerMode.DIRECT_USER
+                && modes.contains(ApiAccess.Mode.AUTHENTICATED_IAM)) {
+            return true;
+        }
+        if (caller == IamApiSecurityContribution.CallerMode.SERVICE_ONLY
+                && modes.contains(ApiAccess.Mode.SERVICE)) {
+            return iam.verifiedService(request).map(service -> principals.contains(service.principal())).orElse(false);
+        }
+        if (caller == IamApiSecurityContribution.CallerMode.DELEGATED
+                && modes.contains(ApiAccess.Mode.DELEGATED)) {
+            return iam.verifiedService(request).map(service -> principals.contains(service.principal())).orElse(false);
+        }
+        return false;
     }
 }
