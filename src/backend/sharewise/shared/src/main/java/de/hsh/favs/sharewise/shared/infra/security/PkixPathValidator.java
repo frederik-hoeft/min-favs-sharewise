@@ -3,6 +3,7 @@ package de.hsh.favs.sharewise.shared.infra.security;
 import java.security.cert.CertPath;
 import java.security.cert.CertPathValidator;
 import java.security.cert.CertificateFactory;
+import java.security.cert.PKIXCertPathValidatorResult;
 import java.security.cert.PKIXParameters;
 import java.security.cert.TrustAnchor;
 import java.security.cert.X509Certificate;
@@ -27,7 +28,8 @@ final class PkixPathValidator {
         if (!trust.policy().matches(signer)) {
             throw new JwtCredentialException();
         }
-        requireValidity(chain, trust.anchors(), now, trust.clockSkew());
+        requireValidity(chain, now, trust.clockSkew());
+        X509Certificate usedAnchor;
         try {
             CertificateFactory factory = CertificateFactory.getInstance("X.509");
             CertPath path = factory.generateCertPath(chain);
@@ -38,11 +40,13 @@ final class PkixPathValidator {
             PKIXParameters parameters = new PKIXParameters(anchors);
             parameters.setRevocationEnabled(false);
             parameters.setDate(Date.from(now));
-            CertPathValidator.getInstance("PKIX").validate(path, parameters);
+            PKIXCertPathValidatorResult result = (PKIXCertPathValidatorResult)
+                CertPathValidator.getInstance("PKIX").validate(path, parameters);
+            usedAnchor = result.getTrustAnchor().getTrustedCert();
         } catch (Exception failure) {
             throw new JwtCredentialException();
         }
-        Instant notAfter = earliestNotAfter(chain, trust.anchors());
+        Instant notAfter = earliestNotAfter(chain, usedAnchor == null ? List.of() : List.of(usedAnchor));
         return new CertificateValidationCache.Validated(leaf, signer, notAfter);
     }
 
@@ -81,13 +85,9 @@ final class PkixPathValidator {
         }
     }
 
-    private static void requireValidity(List<X509Certificate> chain, List<X509Certificate> anchors, Instant now,
-            java.time.Duration skew) {
+    private static void requireValidity(List<X509Certificate> chain, Instant now, java.time.Duration skew) {
         for (X509Certificate certificate : chain) {
             requireValidity(certificate, now, skew);
-        }
-        for (X509Certificate anchor : anchors) {
-            requireValidity(anchor, now, skew);
         }
     }
 

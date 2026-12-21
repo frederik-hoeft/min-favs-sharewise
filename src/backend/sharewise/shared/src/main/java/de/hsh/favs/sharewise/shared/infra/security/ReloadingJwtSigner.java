@@ -34,6 +34,7 @@ public final class ReloadingJwtSigner implements JwtSignatureService {
     private final Path privateKeyFile;
     private final Duration refresh;
     private final Clock clock;
+    private final PkixJwtSignatureService verifier;
     private final AtomicReference<Snapshot> snapshot = new AtomicReference<>();
 
     public ReloadingJwtSigner(PkixTrust trust, Path certificateFile, Path privateKeyFile,
@@ -46,6 +47,7 @@ public final class ReloadingJwtSigner implements JwtSignatureService {
         if (refresh.compareTo(Duration.ofMinutes(1)) < 0 || refresh.compareTo(Duration.ofMinutes(5)) > 0) {
             throw new IllegalArgumentException("Signer refresh interval must be between 1 and 5 minutes");
         }
+        this.verifier = new PkixJwtSignatureService(trust, clock);
         Snapshot loaded = load(clock.instant()).orElseThrow(() ->
             new IllegalStateException("JWT signing material is unavailable"));
         snapshot.set(loaded);
@@ -58,7 +60,7 @@ public final class ReloadingJwtSigner implements JwtSignatureService {
 
     @Override
     public Jwt verify(String token, String expectedType) {
-        return current().service.verify(token, expectedType);
+        return verifier.verify(token, expectedType);
     }
 
     private Snapshot current() {

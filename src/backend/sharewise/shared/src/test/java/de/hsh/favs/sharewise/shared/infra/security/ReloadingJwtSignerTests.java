@@ -119,6 +119,30 @@ class ReloadingJwtSignerTests {
     }
 
     @Test
+    void mixedGenerationFilesKeepThePreviousSnapshot() throws Exception {
+        PkixTestCertificates.Authority ca = PkixTestCertificates.ca(CERT_NBF, CERT_EXP);
+        PkixTrust trust = ca.trust(JwtSignerPolicy.iamAccess(), Duration.ofSeconds(30));
+        PkixTestCertificates.Issued first = PkixTestCertificates.issue(ca, JwtSignerName.iamAccess("iam-main"),
+            CERT_NBF, CERT_EXP);
+        PkixTestCertificates.Issued second = PkixTestCertificates.issue(ca, JwtSignerName.iamAccess("iam-main"),
+            CERT_NBF, CERT_EXP);
+        Path certificate = directory.resolve("leaf.pem");
+        Path key = directory.resolve("key.pem");
+        write(certificate, first.certificatePem());
+        write(key, first.privateKeyPem());
+        MutableClock clock = new MutableClock(NOW);
+        ReloadingJwtSigner signer = new ReloadingJwtSigner(trust, certificate, key, Duration.ofMinutes(1), clock);
+        JwtCredentialCodec codec = new JwtCredentialCodec(PROFILE, signer, clock);
+        String original = codec.sign(issue(NOW.plusSeconds(180)));
+        write(certificate, first.certificatePem());
+        write(key, second.privateKeyPem());
+        clock.now = NOW.plus(Duration.ofMinutes(1));
+        String retained = codec.sign(issue(clock.now.plusSeconds(180)));
+        assertEquals(USER, codec.verifyPrimary(original).userId());
+        assertEquals(USER, codec.verifyPrimary(retained).userId());
+    }
+
+    @Test
     void concurrentSignAndVerifySurviveAMatchingReload() throws Exception {
         PkixTestCertificates.Authority ca = PkixTestCertificates.ca(CERT_NBF, CERT_EXP);
         PkixTrust trust = ca.trust(JwtSignerPolicy.iamAccess(), Duration.ofSeconds(30));

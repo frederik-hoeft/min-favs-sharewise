@@ -70,6 +70,7 @@ public final class PkixJwtSignatureService implements JwtSignatureService {
         Objects.requireNonNull(claims, "claims");
         SigningMaterial material = signing.orElseThrow(() ->
             new IllegalStateException("JWT signature service is verification-only"));
+        bindIssuedServiceIdentity(material.signer(), claims);
         Instant now = clock.instant();
         Instant expires = Objects.requireNonNull(claims.getExpiresAt(), "expiresAt");
         if (now.isBefore(material.notBefore()) || !expires.isBefore(material.notAfter().plusNanos(1))) {
@@ -137,6 +138,20 @@ public final class PkixJwtSignatureService implements JwtSignatureService {
             throw failure;
         } catch (Exception failure) {
             throw new JwtCredentialException();
+        }
+    }
+
+    private void bindIssuedServiceIdentity(JwtSignerName signer, JwtClaimsSet claims) {
+        Optional<String> principal = trust.policy().servicePrincipal();
+        if (principal.isEmpty()) {
+            return;
+        }
+        Object issuer = claims.getClaims().get("iss");
+        if (issuer == null
+            || !principal.get().equals(signer.purpose())
+            || !principal.get().equals(ServiceIdentity.principalFromIssuer(issuer.toString()))
+            || !signer.deployment().equals(claims.getSubject())) {
+            throw new IllegalArgumentException("Service JWT identity does not match the signing certificate");
         }
     }
 

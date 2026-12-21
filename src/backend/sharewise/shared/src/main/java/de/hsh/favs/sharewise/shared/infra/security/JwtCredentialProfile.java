@@ -99,6 +99,10 @@ public record JwtCredentialProfile(
         if (maximumTokenLength < 1 || maximumTokenLength > ABSOLUTE_MAXIMUM_TOKEN_LENGTH) {
             throw new IllegalArgumentException("JWT profile size limit is outside supported bounds");
         }
+        if (kind == Kind.SERVICE && (maximumLifetime.compareTo(Duration.ofSeconds(60)) > 0
+                || clockSkew.compareTo(Duration.ofSeconds(5)) > 0)) {
+            throw new IllegalArgumentException("Service JWT lifetime must be at most 60 seconds with at most 5 seconds of skew");
+        }
     }
 
     private static void requireIssuer(String issuer) {

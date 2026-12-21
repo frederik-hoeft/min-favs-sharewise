@@ -140,6 +140,9 @@ class JwtCredentialCodecTests {
                 NOW.minusSeconds(1), NOW.minusSeconds(1), NOW.plusSeconds(30)));
         assertRejected(() -> shard0.verify(groupsToken));
         assertThrows(IllegalStateException.class, () -> shard0.verify(a).userId());
+        assertThrows(IllegalArgumentException.class, () -> shard0.sign(JwtIssueRequest.service(
+            new ServiceIdentity("finance", "finance-shard-1"), "wrong-sub", NOW.minusSeconds(1),
+            NOW.minusSeconds(1), NOW.plusSeconds(30))));
     }
 
     @Test
@@ -166,6 +169,28 @@ class JwtCredentialCodecTests {
             .x509CertChain(x5c(IAM_LEAF.chain()))
             .build();
         assertRejected(() -> codec.verifyPrimary(manual(remote, validPayload().build(), IAM_LEAF)));
+        JWSHeader missingChain = new JWSHeader.Builder(JWSAlgorithm.ES256)
+            .type(new JOSEObjectType(IAM.tokenType())).build();
+        assertRejected(() -> codec.verifyPrimary(manual(missingChain, validPayload().build(), IAM_LEAF)));
+        JWSHeader jwkHeader = new JWSHeader.Builder(JWSAlgorithm.ES256)
+            .type(new JOSEObjectType(IAM.tokenType()))
+            .jwk(new com.nimbusds.jose.jwk.ECKey.Builder(com.nimbusds.jose.jwk.Curve.P_256,
+                (java.security.interfaces.ECPublicKey) IAM_LEAF.keyPair().getPublic()).build())
+            .x509CertChain(x5c(IAM_LEAF.chain()))
+            .build();
+        assertRejected(() -> codec.verifyPrimary(manual(jwkHeader, validPayload().build(), IAM_LEAF)));
+        JWSHeader x5uHeader = new JWSHeader.Builder(JWSAlgorithm.ES256)
+            .type(new JOSEObjectType(IAM.tokenType()))
+            .x509CertURL(URI.create("https://evil.example.test/leaf.cer"))
+            .x509CertChain(x5c(IAM_LEAF.chain()))
+            .build();
+        assertRejected(() -> codec.verifyPrimary(manual(x5uHeader, validPayload().build(), IAM_LEAF)));
+        JWSHeader critHeader = new JWSHeader.Builder(JWSAlgorithm.ES256)
+            .type(new JOSEObjectType(IAM.tokenType()))
+            .criticalParams(Set.of("exp"))
+            .x509CertChain(x5c(IAM_LEAF.chain()))
+            .build();
+        assertRejected(() -> codec.verifyPrimary(manual(critHeader, validPayload().build(), IAM_LEAF)));
         PkixTestCertificates.Issued groupsLeaf = GROUP_LEAF;
         assertRejected(() -> codec.verifyPrimary(manual(x5cHeader(groupsLeaf.chain(), IAM.tokenType()),
             validPayload().build(), groupsLeaf)));
@@ -259,6 +284,15 @@ class JwtCredentialCodecTests {
         assertTrue(withIntermediate.length() <= 8192, () -> "intermediate " + withIntermediate.length());
         assertEquals(ALICE, new JwtCredentialCodec(IAM, chained.verifying(iamTrust(), CLOCK), CLOCK)
             .verifyPrimary(withIntermediate).userId());
+    }
+
+    @Test
+    void unusedExpiredTrustAnchorDoesNotRejectALiveCaPath() {
+        PkixTestCertificates.Authority expired = PkixTestCertificates.ca(CERT_NBF, NOW.minus(Duration.ofMinutes(1)));
+        PkixTrust dual = new PkixTrust(List.of(expired.certificate(), CA.certificate()),
+            JwtSignerPolicy.iamAccess(), Duration.ofSeconds(30));
+        JwtCredentialCodec verifier = new JwtCredentialCodec(IAM, IAM_LEAF.verifying(dual, CLOCK), CLOCK);
+        assertEquals(ALICE, verifier.verifyPrimary(iam().sign(issue(ALICE, SESSION))).userId());
     }
 
     @Test

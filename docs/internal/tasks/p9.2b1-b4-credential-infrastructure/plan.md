@@ -77,7 +77,9 @@ Unavailable in this checkpoint: PostgreSQL IT/E2E execution, live k3d smoke, ful
 
 Self-review: ReloadingJwtSigner now PKIX-validates at load and reloads immediately when a snapshot is expired; mixed/malformed files retain a still-valid previous snapshot. Configured-key JWT types were deleted rather than left as a second path. Group test certificates that expired against wall-clock 2026-12-21 were reissued with a 2027 notAfter so ReloadingJwtSigner can start. Frontend pressure test token length follows the 16 KiB header budget.
 
-Independent review: pending two adversarial subagents on the Phase A commit.
+Independent review of `7c080e70`: both adversarial reviewers found no P1 trust bypass. Confirmed P2s: Compose nginx 16k buffers vs 16 KiB attestation line; unused expired trust anchors failing all verification; Service `sign` not binding `sub` to the certified leaf; C8 Group observation × leaf renewal untested. P3s recorded: ReloadingJwtSigner.verify gated on signing snapshot; remaining C3 JOSE negatives; SERVICE profile caps; two key-init CAs (Phase D).
+
+Follow-up on this checkpoint: nginx `large_client_header_buffers 4 32k`; PKIX validates only the used path; Service sign binds SAN identity; ReloadingJwtSigner verifies through trust-only PKIX; SERVICE lifetime/skew caps; tests for missing `x5c`/`jwk`/`x5u`/`crit`, dual-anchor overlap, mixed-generation reload, Group observation spanning rotation, and short-leaf UNAVAILABLE.
 
 ## B - Ingress, correlated operation context and admission policy
 

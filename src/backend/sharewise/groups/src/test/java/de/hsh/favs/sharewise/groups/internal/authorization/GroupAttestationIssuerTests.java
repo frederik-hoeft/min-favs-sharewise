@@ -17,8 +17,12 @@ import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
 import de.hsh.favs.sharewise.shared.infra.security.JwtSignatureService;
 import de.hsh.favs.sharewise.shared.infra.security.JwtSignerName;
 import de.hsh.favs.sharewise.shared.infra.security.JwtSignerPolicy;
+import de.hsh.favs.sharewise.shared.infra.security.ReloadingJwtSigner;
 import de.hsh.favs.sharewise.shared.result.Result;
 import de.hsh.favs.sharewise.testsupport.security.CredentialCertificates;
+import com.nimbusds.jwt.SignedJWT;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -30,6 +34,7 @@ import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -49,6 +54,7 @@ class GroupAttestationIssuerTests {
     private SigningFixture signer;
     private JwtCredentialCodec codec;
     private GroupAttestationIssuer issuer;
+    @TempDir Path directory;
 
     @BeforeEach
     void configure() {
@@ -105,6 +111,59 @@ class GroupAttestationIssuerTests {
         signer.fail = true;
         assertUnavailable();
         assertEquals(1, signer.calls);
+    }
+
+    @Test
+    void leafRotationKeepsObservationExpiryAndAShortLeafCannotExtendFreshness() throws Exception {
+        Instant notBefore = OBSERVED.minus(Duration.ofDays(1));
+        Instant notAfter = OBSERVED.plus(Duration.ofDays(7));
+        CredentialCertificates.Authority ca = CredentialCertificates.credentialCa(notBefore, notAfter);
+        CredentialCertificates.Issued first = CredentialCertificates.issue(ca,
+            JwtSignerName.groupsMembership("groups-main"), notBefore, notAfter);
+        CredentialCertificates.Issued rotated = CredentialCertificates.issue(ca,
+            JwtSignerName.groupsMembership("groups-main"), notBefore, notAfter);
+        Path certificate = directory.resolve("leaf.pem");
+        Path key = directory.resolve("key.pem");
+        Files.writeString(certificate, first.certificatePem());
+        Files.writeString(key, first.privateKeyPem());
+        ReloadingJwtSigner reloading = new ReloadingJwtSigner(
+            ca.trust(JwtSignerPolicy.groupsMembership(), Duration.ofSeconds(15)),
+            certificate, key, Duration.ofMinutes(1), clock);
+        JwtCredentialProfile profile = GroupMembershipTrust.profile("https://groups.example", "sw-api-v1", IAM,
+            Duration.ofSeconds(15));
+        codec = new JwtCredentialCodec(profile, reloading, clock);
+        StaticListableBeanFactory beans = new StaticListableBeanFactory();
+        beans.addBean("trust", new GroupAttestationSigning(Optional.of(codec)));
+        issuer = new GroupAttestationIssuer(identity, authorization, memberships,
+            beans.getBeanProvider(GroupAttestationSigning.class), clock);
+        IssuedGroupAttestation original = issuer.issue(GROUP).fold(value -> value, failure -> {
+            throw new AssertionError(failure);
+        });
+        assertEquals(EXPIRY, original.expiresAt());
+        Files.writeString(certificate, rotated.certificatePem());
+        Files.writeString(key, rotated.privateKeyPem());
+        clock.now = OBSERVED.plus(Duration.ofMinutes(1));
+        IssuedGroupAttestation renewed = issuer.issue(GROUP).fold(value -> value, failure -> {
+            throw new AssertionError(failure);
+        });
+        assertEquals(EXPIRY, renewed.expiresAt());
+        assertEquals(Optional.of(EXPIRY), codec.verify(renewed.attestation()).evidence().origin().expiresAt());
+        assertEquals(java.util.Base64.getEncoder().encodeToString(rotated.chain().getFirst().getEncoded()),
+            SignedJWT.parse(renewed.attestation()).getHeader().getX509CertChain().getFirst().toString());
+        CredentialCertificates.Issued shortLived = CredentialCertificates.issue(ca,
+            JwtSignerName.groupsMembership("groups-main"), notBefore, OBSERVED.plusSeconds(30));
+        Files.writeString(directory.resolve("short-leaf.pem"), shortLived.certificatePem());
+        Files.writeString(directory.resolve("short-key.pem"), shortLived.privateKeyPem());
+        clock.now = OBSERVED;
+        ReloadingJwtSigner shortSigner = new ReloadingJwtSigner(
+            ca.trust(JwtSignerPolicy.groupsMembership(), Duration.ofSeconds(15)),
+            directory.resolve("short-leaf.pem"), directory.resolve("short-key.pem"), Duration.ofMinutes(1), clock);
+        codec = new JwtCredentialCodec(profile, shortSigner, clock);
+        StaticListableBeanFactory shortBeans = new StaticListableBeanFactory();
+        shortBeans.addBean("trust", new GroupAttestationSigning(Optional.of(codec)));
+        issuer = new GroupAttestationIssuer(identity, authorization, memberships,
+            shortBeans.getBeanProvider(GroupAttestationSigning.class), clock);
+        assertEquals(Result.err(GroupAuthorizationVerificationFailure.UNAVAILABLE), issuer.issue(GROUP));
     }
 
     private void assertUnavailable() {
