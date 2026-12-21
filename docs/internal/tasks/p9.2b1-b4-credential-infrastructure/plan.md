@@ -103,7 +103,7 @@ Verification (`testParallelism=24` where more than one class ran):
 - `./mvnw -B -ntp -Punit-tests -pl hosts/modulith -am -Dtest=DefaultIdentityContextTests,BearerSourceAdmissionTests,FullApplicationIamIngressTests,PhaseDIamIngressTests,ApplicationModuleStructureTests,GroupAuthorizationHttpTests,IamPasswordHttpTests,SupplementaryCredentialRouterTests -Dsurefire.failIfNoSpecifiedTests=false -DrequireUnitTests=false -DtestParallelism=24 test` — BUILD SUCCESS after follow-up (BearerSourceAdmissionTests 6, FullApplicationIamIngressTests 9).
 - `git diff --check` — clean.
 
-Unavailable in this checkpoint: PostgreSQL IT/E2E, live k3d/proxy C10, full-suite Unit (human gates).
+PostgreSQL IT/E2E and local k3d smoke are available in this environment (`deploy/scripts/k3d.sh`, `deploy/scripts/test-k3d.sh`). Phase B focused Unit closed the admission gate; IAM/Group/Finance HTTP E2E and Integration run with this checkpoint's remaining verification rather than being treated as absent. Full-suite Unit remains the H1 aggregate. Live proxy C10 and cert-manager PKI stay Phase D.
 
 Self-review: Invalid combinations fail closed as `invalid_credential`; service denials on user routes are `403 access_denied`. Material is redacted (`OpaqueCredential`). Non-HTTP candidates have no compact bearer.
 
