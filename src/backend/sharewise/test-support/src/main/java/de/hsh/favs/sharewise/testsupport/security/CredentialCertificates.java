@@ -105,6 +105,27 @@ public final class CredentialCertificates {
         return issue(ca, signer, notBefore, notAfter, false, true, false);
     }
 
+    /** Transport leaf with a DNS SAN for HTTPS fixtures. */
+    public static Issued dnsServer(Authority ca, String dnsName, Instant notBefore, Instant notAfter) {
+        try {
+            KeyPair pair = ec();
+            X500Name issuer = new X500Name(ca.certificate().getSubjectX500Principal().getName());
+            JcaX509v3CertificateBuilder builder = new JcaX509v3CertificateBuilder(
+                issuer, serial(), Date.from(notBefore), Date.from(notAfter),
+                new X500Name("CN=" + dnsName), pair.getPublic());
+            builder.addExtension(Extension.basicConstraints, true, new BasicConstraints(false));
+            builder.addExtension(Extension.keyUsage, true, new KeyUsage(KeyUsage.digitalSignature));
+            builder.addExtension(Extension.subjectAlternativeName, true,
+                new GeneralNames(new GeneralName(GeneralName.dNSName, dnsName)));
+            builder.addExtension(Extension.extendedKeyUsage, true,
+                new org.bouncycastle.asn1.x509.ExtendedKeyUsage(KeyPurposeId.id_kp_serverAuth));
+            X509Certificate leaf = sign(builder, ca.keyPair());
+            return new Issued(JwtSignerName.iamAccess("transport"), leaf, List.of(leaf), pair, notBefore, notAfter);
+        } catch (Exception failure) {
+            throw new IllegalStateException("Test DNS server certificate failed", failure);
+        }
+    }
+
     public static Issued caAsLeaf(Authority ca, JwtSignerName signer, Instant notBefore, Instant notAfter) {
         return issue(ca, signer, notBefore, notAfter, true, false, false);
     }
