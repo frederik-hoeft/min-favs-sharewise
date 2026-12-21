@@ -28,7 +28,7 @@ curl -fsS --cacert deploy/.k3d/assets/tls/fullchain.pem \
   https://localhost:28443/api/system/v1/health
 ```
 
-Trust the generated certificate in `deploy/.k3d/assets/tls/fullchain.pem`. Traefik rejects an unrecognized Host.
+Trust the generated certificate in `deploy/.k3d/assets/tls/fullchain.pem`. `k3d.sh up` writes that file and `privkey.pem`; smoke and benchmark copy them into disposable namespaces. Replacing those files by hand, or using a different localhost certificate than the one `up` applied, is unsupported. Traefik rejects an unrecognized Host.
 
 `status` is the current-pod snapshot: node health, labeled host ports and running workloads. Kubernetes Events are a history log, not live process state; inspect them with `kubectl get events` when diagnosing a failed start. To follow application logs:
 

@@ -406,22 +406,33 @@ def _registry_container(plan: Mapping[str, object]) -> str:
     return f"k3d-{plan['registry_name']}"
 
 
+def _docker_object_missing(detail: str) -> bool:
+    text = detail.lower()
+    return "no such object" in text or "no such container" in text
+
+
 def _registry_is_running(
     plan: Mapping[str, object],
     tools: Mapping[str, str],
     run: Execute,
 ) -> bool | None:
     """True if running, False if present but stopped, None if missing."""
+    container = _registry_container(plan)
     result = run([
         tools["docker"],
         "inspect",
         "-f",
         "{{.State.Running}}",
-        _registry_container(plan),
+        container,
     ])
-    if result.returncode != 0:
+    if result.returncode == 0:
+        return result.stdout.strip().lower() == "true"
+    detail = (result.stderr or result.stdout).strip()
+    if _docker_object_missing(detail):
         return None
-    return result.stdout.strip().lower() == "true"
+    raise ClusterError(
+        f"Cannot inspect registry {container}: {detail or f'exit {result.returncode}'}"
+    )
 
 
 def _ensure_registry(
@@ -476,12 +487,10 @@ def _stop_registry(
     progress(f"Stopping registry {container}")
     result = run([tools["docker"], "stop", container])
     if result.returncode != 0:
-        detail = (result.stderr or result.stdout).strip().lower()
-        if "no such container" in detail:
+        detail = (result.stderr or result.stdout).strip()
+        if _docker_object_missing(detail):
             return
-        raise ClusterError(
-            f"docker stop {container} failed: {(result.stderr or result.stdout).strip()}"
-        )
+        raise ClusterError(f"docker stop {container} failed: {detail}")
 
 
 def parse_published_ports(published: str) -> list[tuple[str, str, str]]:

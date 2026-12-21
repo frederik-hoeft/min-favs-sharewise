@@ -379,8 +379,14 @@ class DisposableOwnershipTests(unittest.TestCase):
                     return SimpleNamespace(returncode=1, stdout="", stderr="NotFound")
                 return SimpleNamespace(returncode=0, stdout="", stderr="")
 
+            environ = {
+                **os.environ,
+                "CONTAINER_CLI": "docker",
+                "K3D_BIN": "k3d",
+                "KUBECTL_BIN": "kubectl",
+            }
             tag = disposable.claim_disposable_origin(
-                document, environ=os.environ, run=run, tag="smoke-early",
+                document, environ=environ, run=run, tag="smoke-early",
             )
             self.assertEqual(tag, "smoke-early")
             self.assertEqual(document["image_tag"], "smoke-early")

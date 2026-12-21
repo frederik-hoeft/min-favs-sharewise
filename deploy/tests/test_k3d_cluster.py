@@ -40,6 +40,7 @@ with open(log, "a", encoding="utf-8") as handle:
 args = sys.argv[1:]
 name = os.path.basename(sys.argv[0])
 if name == "docker" and args[:1] == ["inspect"]:
+    sys.stderr.write("Error: No such object: " + (args[-1] if args else "") + "\n")
     sys.exit(1)
 if name == "docker" and args[:1] == ["build"]:
     sys.exit(1)
@@ -579,6 +580,51 @@ class BuildIdentityTests(unittest.TestCase):
 
 
 class RegistryLifecycleTests(unittest.TestCase):
+    def test_missing_registry_inspect_is_none(self) -> None:
+        document = launch.plan("up", checkout=ROOT)
+
+        def run(argv):
+            return SimpleNamespace(
+                returncode=1, stdout="", stderr='Error: No such object: k3d-sharewise-local-registry\n',
+            )
+
+        self.assertIsNone(
+            cluster._registry_is_running(document, {"docker": "docker"}, run)
+        )
+
+    def test_registry_inspect_daemon_error_is_refused(self) -> None:
+        document = launch.plan("up", checkout=ROOT)
+
+        def run(argv):
+            return SimpleNamespace(
+                returncode=1, stdout="", stderr="Cannot connect to the Docker daemon\n",
+            )
+
+        with self.assertRaises(cluster.ClusterError) as raised:
+            cluster._registry_is_running(document, {"docker": "docker"}, run)
+        self.assertIn("Cannot inspect registry", str(raised.exception))
+        self.assertIn("Docker daemon", str(raised.exception))
+
+    def test_down_does_not_skip_stop_after_inspect_failure(self) -> None:
+        document = launch.plan("down", checkout=ROOT)
+
+        def run(argv):
+            if argv[:3] == ["docker", "inspect", "-f"]:
+                return SimpleNamespace(
+                    returncode=1, stdout="", stderr="Cannot connect to the Docker daemon\n",
+                )
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        with patch.object(cluster, "require_docker_socket", return_value=Path("/dev/null")):
+            with patch.object(
+                cluster,
+                "require_tool_versions",
+                return_value={"k3d": "k3d", "kubectl": "kubectl", "docker": "docker"},
+            ):
+                with self.assertRaises(cluster.ClusterError) as raised:
+                    cluster.run_plan(document, environ=os.environ, run=run)
+        self.assertIn("Cannot inspect registry", str(raised.exception))
+
     def test_exited_registry_is_started_not_recreated(self) -> None:
         document = launch.plan("up", checkout=ROOT)
         calls: list[list[str]] = []
