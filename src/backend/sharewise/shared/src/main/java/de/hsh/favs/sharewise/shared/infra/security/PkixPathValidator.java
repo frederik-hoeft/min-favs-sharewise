@@ -46,7 +46,11 @@ final class PkixPathValidator {
         } catch (Exception failure) {
             throw new JwtCredentialException();
         }
-        Instant notAfter = earliestNotAfter(chain, usedAnchor == null ? List.of() : List.of(usedAnchor));
+        if (usedAnchor == null) {
+            throw new JwtCredentialException();
+        }
+        requireValidity(usedAnchor, now, trust.clockSkew());
+        Instant notAfter = earliestNotAfter(chain, List.of(usedAnchor));
         return new CertificateValidationCache.Validated(leaf, signer, notAfter);
     }
 

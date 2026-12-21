@@ -296,6 +296,23 @@ class JwtCredentialCodecTests {
     }
 
     @Test
+    void expiredUsedTrustAnchorRejectsAStillValidLeaf() throws Exception {
+        Instant caExpiry = NOW.minus(Duration.ofMinutes(1));
+        PkixTestCertificates.Authority expired = PkixTestCertificates.ca(CERT_NBF, caExpiry);
+        PkixTestCertificates.Issued leaf = PkixTestCertificates.issue(expired, JwtSignerName.iamAccess("iam-main"),
+            CERT_NBF, CERT_EXP);
+        PkixTrust trust = expired.trust(JwtSignerPolicy.iamAccess(), Duration.ofSeconds(30));
+        String token = manual(x5cHeader(leaf.chain(), IAM.tokenType()), validPayload().build(), leaf);
+        JwtCredentialCodec verifier = new JwtCredentialCodec(IAM, leaf.verifying(trust, CLOCK), CLOCK);
+        assertRejected(() -> verifier.verifyPrimary(token));
+        PkixTrust dual = new PkixTrust(List.of(expired.certificate(), CA.certificate()),
+            JwtSignerPolicy.iamAccess(), Duration.ofSeconds(30));
+        assertRejected(() -> new JwtCredentialCodec(IAM, leaf.verifying(dual, CLOCK), CLOCK).verifyPrimary(token));
+        assertThrows(IllegalStateException.class, () -> new JwtCredentialCodec(IAM, leaf.signing(trust, CLOCK), CLOCK)
+            .sign(issue(ALICE, SESSION)));
+    }
+
+    @Test
     void invalidInputsAndConfigurationFailBeforeSigningOrTrustPublication() {
         assertThrows(IllegalArgumentException.class, () -> new JwtCredentialProfile("x", IAM_ISSUER,
             "x+jwt", Set.of(), JwtCredentialProfile.Kind.PRIMARY, Set.of(), Duration.ofMinutes(5), Duration.ZERO, 4096));

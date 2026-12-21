@@ -73,7 +73,13 @@ public final class PkixJwtSignatureService implements JwtSignatureService {
         bindIssuedServiceIdentity(material.signer(), claims);
         Instant now = clock.instant();
         Instant expires = Objects.requireNonNull(claims.getExpiresAt(), "expiresAt");
-        if (now.isBefore(material.notBefore()) || !expires.isBefore(material.notAfter().plusNanos(1))) {
+        Instant pathExpiry;
+        try {
+            pathExpiry = PkixPathValidator.validate(material.chain(), trust, now).notAfter();
+        } catch (JwtCredentialException invalid) {
+            throw new IllegalStateException("Signing certificate cannot cover the requested JWT lifetime");
+        }
+        if (now.isBefore(material.notBefore()) || !expires.isBefore(pathExpiry.plusNanos(1))) {
             throw new IllegalStateException("Signing certificate cannot cover the requested JWT lifetime");
         }
         try {

@@ -86,7 +86,7 @@ public final class ReloadingJwtSigner implements JwtSignatureService {
     }
 
     private static boolean usable(Snapshot present, Instant now) {
-        return !now.isBefore(present.material.notBefore()) && now.isBefore(present.material.notAfter());
+        return !now.isBefore(present.material.notBefore()) && now.isBefore(present.notAfter);
     }
 
     private Optional<Snapshot> load(Instant now) {
@@ -103,14 +103,15 @@ public final class ReloadingJwtSigner implements JwtSignatureService {
             if (now.isBefore(material.notBefore()) || !now.isBefore(material.notAfter())) {
                 return Optional.empty();
             }
-            PkixPathValidator.validate(material.chain(), trust, now);
+            CertificateValidationCache.Validated validated = PkixPathValidator.validate(material.chain(), trust, now);
             PkixJwtSignatureService service = new PkixJwtSignatureService(trust, material, clock);
-            return Optional.of(new Snapshot(service, material, now.plus(refresh)));
+            return Optional.of(new Snapshot(service, material, now.plus(refresh), validated.notAfter()));
         } catch (RuntimeException failure) {
             LOG.warn("JWT signing material could not be loaded ({})", failure.getClass().getSimpleName());
             return Optional.empty();
         }
     }
 
-    private record Snapshot(PkixJwtSignatureService service, SigningMaterial material, Instant refreshAt) { }
+    private record Snapshot(PkixJwtSignatureService service, SigningMaterial material, Instant refreshAt,
+            Instant notAfter) { }
 }
