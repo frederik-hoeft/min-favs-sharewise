@@ -16,7 +16,7 @@ From the repository root:
 ./deploy/scripts/k3d.sh destroy --yes
 ```
 
-`up` creates or starts `sharewise-local-k3d`, builds working-tree images, and waits until the probes and modulith are Ready. After a successful rollout it removes the previous unique image tags (not `:dev`). `down` stops the cluster and keeps its volumes. `destroy --yes` deletes the cluster, recorded unique developer and disposable tags, and local database credential files under `deploy/.k3d/assets/secrets`; it keeps ingress TLS. The dedicated kubeconfig is `deploy/.k3d/kubeconfig`; the launcher does not change `~/.kube/config`. `cleanup.sh local` does not delete `deploy/.k3d/`.
+`up` creates or starts `sharewise-local-k3d` and the loopback image registry, builds working-tree images, and waits until the probes and modulith are Ready. After a successful rollout it removes the previous unique image tags (not `:dev`). `down` stops the cluster and the registry and keeps their volumes. `destroy --yes` deletes the cluster, the registry, recorded unique developer and disposable tags, and local database credential files under `deploy/.k3d/assets/secrets`; it keeps ingress TLS. The dedicated kubeconfig is `deploy/.k3d/kubeconfig`; the launcher does not change `~/.kube/config`. `cleanup.sh local` does not delete `deploy/.k3d/`.
 
 Open **https://localhost:28443/** in a browser on the **Docker daemon host**. HTTP on `127.0.0.1:18180` redirects to that origin. IAM cookies are hostname-scoped, not port-scoped: use a separate browser profile if a leftover Compose stack on `localhost:8443` is still running.
 

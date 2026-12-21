@@ -128,6 +128,7 @@ def run_plan(
     elif command == "down":
         progress(f"Stopping cluster {plan['cluster']}")
         _require_ok(run([tools["k3d"], "cluster", "stop", str(plan["cluster"])]), "k3d cluster stop")
+        _stop_registry(plan, tools, run)
     elif command == "destroy":
         _require_ok(run([tools["k3d"], "cluster", "delete", str(plan["cluster"])]), "k3d cluster delete")
         run([tools["k3d"], "registry", "delete", f"k3d-{plan['registry_name']}"])
@@ -252,27 +253,88 @@ def _status(plan: Mapping[str, object], tools: Mapping[str, str], run: Execute) 
     )
 
 
+def _cluster_exists(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+) -> bool:
+    listed = _require_ok(run([tools["k3d"], "cluster", "list", "--no-headers"]), "k3d cluster list")
+    names = {line.split()[0] for line in listed.splitlines() if line.strip()}
+    return str(plan["cluster"]) in names
+
+
+def _wait_nodes_ready(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+    *,
+    timeout_seconds: int = 90,
+) -> bool:
+    kubeconfig = Path(str(plan["kubeconfig"]))
+    if not kubeconfig.is_file():
+        return False
+    result = run([
+        tools["kubectl"],
+        "--kubeconfig",
+        str(kubeconfig),
+        "wait",
+        "--for=condition=Ready",
+        "nodes",
+        "--all",
+        f"--timeout={timeout_seconds}s",
+    ])
+    return result.returncode == 0
+
+
+def _start_existing_cluster(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+) -> None:
+    cluster = str(plan["cluster"])
+    progress(f"Starting cluster {cluster}")
+    result = invoke(run, [tools["k3d"], "cluster", "start", cluster], stream=True)
+    if result.returncode == 0:
+        return
+    detail = (result.stderr or result.stdout).strip() or f"exit {result.returncode}"
+    progress("k3d cluster start returned an error; waiting for Ready nodes")
+    if _wait_nodes_ready(plan, tools, run):
+        progress("Nodes are Ready after the k3d start race")
+        return
+    raise ClusterError(f"k3d cluster start failed: {detail}")
+
+
+def _bring_up_cluster(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+    socket_path: Path,
+    config_path: Path,
+) -> None:
+    """Create needs the registry first; start an existing cluster before starting the registry.
+
+    k3d cluster start injects CoreDNS records for every container already on the
+    cluster network. Starting the registry first makes that post-start step race
+    the server node's restart.
+    """
+    if _cluster_exists(plan, tools, run):
+        _start_existing_cluster(plan, tools, run)
+        _ensure_registry(plan, tools, run, socket_path)
+        return
+    _ensure_registry(plan, tools, run, socket_path)
+    progress(f"Creating cluster {plan['cluster']}")
+    _require_ok(
+        invoke(run, [tools["k3d"], "cluster", "create", "--config", str(config_path)], stream=True),
+        "k3d cluster create",
+    )
+
+
 def _up(plan: Mapping[str, object], tools: Mapping[str, str], run: Execute, socket_path: Path) -> None:
     state = Path(str(plan["state_dir"]))
     state.mkdir(parents=True, exist_ok=True)
     config_path = state / "k3d.yaml"
     config_path.write_text(k3d_config_text(plan), encoding="utf-8")
-    _ensure_registry(plan, tools, run, socket_path)
-    cluster = str(plan["cluster"])
-    listed = _require_ok(run([tools["k3d"], "cluster", "list", "--no-headers"]), "k3d cluster list")
-    names = {line.split()[0] for line in listed.splitlines() if line.strip()}
-    if cluster in names:
-        progress(f"Starting cluster {cluster}")
-        _require_ok(
-            invoke(run, [tools["k3d"], "cluster", "start", cluster], stream=True),
-            "k3d cluster start",
-        )
-    else:
-        progress(f"Creating cluster {cluster}")
-        _require_ok(
-            invoke(run, [tools["k3d"], "cluster", "create", "--config", str(config_path)], stream=True),
-            "k3d cluster create",
-        )
+    _bring_up_cluster(plan, tools, run, socket_path, config_path)
     _write_kubeconfig(plan, tools, run)
     build_id = _build_images(plan, tools, run)
     _apply_probes(plan, tools, run, build_id)
@@ -338,21 +400,52 @@ def _gc_recorded_image_tags(
         last.unlink()
 
 
+def _registry_container(plan: Mapping[str, object]) -> str:
+    return f"k3d-{plan['registry_name']}"
+
+
+def _registry_is_running(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+) -> bool | None:
+    """True if running, False if present but stopped, None if missing."""
+    result = run([
+        tools["docker"],
+        "inspect",
+        "-f",
+        "{{.State.Running}}",
+        _registry_container(plan),
+    ])
+    if result.returncode != 0:
+        return None
+    return result.stdout.strip().lower() == "true"
+
+
 def _ensure_registry(
     plan: Mapping[str, object],
     tools: Mapping[str, str],
     run: Execute,
     socket_path: Path,
 ) -> None:
-    name = str(plan["registry_name"])
-    listed = _require_ok(run([tools["k3d"], "registry", "list", "--no-headers"]), "k3d registry list")
-    names = {line.split()[0] for line in listed.splitlines() if line.strip()}
-    container = f"k3d-{name}"
-    if name in names or container in names:
+    container = _registry_container(plan)
+    running = _registry_is_running(plan, tools, run)
+    if running is True:
         return
+    if running is False:
+        progress(f"Starting registry {container}")
+        _require_ok(run([tools["docker"], "start", container]), f"docker start {container}")
+        if _registry_is_running(plan, tools, run) is not True:
+            raise ClusterError(
+                f"Registry {container} did not start. Image pulls for "
+                f"{plan['image_registry']} will fail."
+            )
+        return
+    name = str(plan["registry_name"])
     bindings = plan["host_bindings"]
     if not isinstance(bindings, Mapping):
         raise ClusterError("Launch plan is missing host bindings")
+    progress(f"Creating registry {container}")
     _require_ok(
         run([
             tools["k3d"],
@@ -368,6 +461,25 @@ def _ensure_registry(
         ]),
         "k3d registry create",
     )
+
+
+def _stop_registry(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+) -> None:
+    container = _registry_container(plan)
+    if _registry_is_running(plan, tools, run) is None:
+        return
+    progress(f"Stopping registry {container}")
+    result = run([tools["docker"], "stop", container])
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip().lower()
+        if "no such container" in detail:
+            return
+        raise ClusterError(
+            f"docker stop {container} failed: {(result.stderr or result.stdout).strip()}"
+        )
 
 
 def parse_published_ports(published: str) -> list[tuple[str, str, str]]:

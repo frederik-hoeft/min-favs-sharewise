@@ -537,6 +537,147 @@ class BuildIdentityTests(unittest.TestCase):
         self.assertFalse(any(":repeated" in " ".join(call) for call in calls))
 
 
+class RegistryLifecycleTests(unittest.TestCase):
+    def test_exited_registry_is_started_not_recreated(self) -> None:
+        document = launch.plan("up", checkout=ROOT)
+        calls: list[list[str]] = []
+        running = {"value": "false"}
+
+        def run(argv):
+            calls.append(list(argv))
+            if argv[:3] == ["docker", "inspect", "-f"]:
+                return SimpleNamespace(returncode=0, stdout=running["value"] + "\n", stderr="")
+            if argv[:2] == ["docker", "start"]:
+                running["value"] = "true"
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        cluster._ensure_registry(document, {"docker": "docker", "k3d": "k3d"}, run, Path("/var/run/docker.sock"))
+        joined = [" ".join(call) for call in calls]
+        self.assertTrue(any("docker start k3d-sharewise-local-registry" in item for item in joined))
+        self.assertFalse(any("registry create" in item for item in joined))
+
+    def test_missing_registry_is_created(self) -> None:
+        document = launch.plan("up", checkout=ROOT)
+        calls: list[list[str]] = []
+
+        def run(argv):
+            calls.append(list(argv))
+            if argv[:3] == ["docker", "inspect", "-f"]:
+                return SimpleNamespace(returncode=1, stdout="", stderr="No such container")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        cluster._ensure_registry(document, {"docker": "docker", "k3d": "k3d"}, run, Path("/var/run/docker.sock"))
+        self.assertTrue(any("registry create" in " ".join(call) for call in calls))
+        self.assertFalse(any(call[:2] == ["docker", "start"] for call in calls))
+
+    def test_running_registry_is_left_alone(self) -> None:
+        document = launch.plan("up", checkout=ROOT)
+        calls: list[list[str]] = []
+
+        def run(argv):
+            calls.append(list(argv))
+            if argv[:3] == ["docker", "inspect", "-f"]:
+                return SimpleNamespace(returncode=0, stdout="true\n", stderr="")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        cluster._ensure_registry(document, {"docker": "docker", "k3d": "k3d"}, run, Path("/var/run/docker.sock"))
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][:3], ["docker", "inspect", "-f"])
+
+    def test_down_stops_the_registry(self) -> None:
+        document = launch.plan("down", checkout=ROOT)
+        calls: list[list[str]] = []
+
+        def run(argv):
+            calls.append(list(argv))
+            if argv[:3] == ["docker", "inspect", "-f"]:
+                return SimpleNamespace(returncode=0, stdout="true\n", stderr="")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        with patch.object(cluster, "require_docker_socket", return_value=Path("/dev/null")):
+            with patch.object(
+                cluster,
+                "require_tool_versions",
+                return_value={"k3d": "k3d", "kubectl": "kubectl", "docker": "docker"},
+            ):
+                cluster.run_plan(document, environ=os.environ, run=run)
+        joined = [" ".join(call) for call in calls]
+        self.assertTrue(any("k3d cluster stop" in item for item in joined))
+        self.assertTrue(any("docker stop k3d-sharewise-local-registry" in item for item in joined))
+
+    def test_existing_cluster_starts_before_the_registry(self) -> None:
+        document = launch.plan("up", checkout=ROOT)
+        calls: list[list[str]] = []
+        running = {"value": "false"}
+
+        def run(argv):
+            calls.append(list(argv))
+            if argv[1:3] == ["cluster", "list"]:
+                return SimpleNamespace(
+                    returncode=0, stdout="sharewise-local-k3d   1/1   0/0   true\n", stderr="",
+                )
+            if argv[1:3] == ["cluster", "start"]:
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+            if argv[:3] == ["docker", "inspect", "-f"]:
+                return SimpleNamespace(returncode=0, stdout=running["value"] + "\n", stderr="")
+            if argv[:2] == ["docker", "start"]:
+                running["value"] = "true"
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        cluster._bring_up_cluster(
+            document, {"docker": "docker", "k3d": "k3d", "kubectl": "kubectl"},
+            run, Path("/var/run/docker.sock"), Path("/tmp/k3d.yaml"),
+        )
+        joined = [" ".join(call) for call in calls]
+        start_at = next(i for i, item in enumerate(joined) if "cluster start" in item)
+        registry_at = next(i for i, item in enumerate(joined) if "docker start k3d-sharewise-local-registry" in item)
+        self.assertLess(start_at, registry_at)
+        self.assertFalse(any("cluster create" in item for item in joined))
+
+    def test_new_cluster_creates_the_registry_before_cluster_create(self) -> None:
+        document = launch.plan("up", checkout=ROOT)
+        calls: list[list[str]] = []
+
+        def run(argv):
+            calls.append(list(argv))
+            if argv[1:3] == ["cluster", "list"]:
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+            if argv[:3] == ["docker", "inspect", "-f"]:
+                return SimpleNamespace(returncode=1, stdout="", stderr="No such container")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        cluster._bring_up_cluster(
+            document, {"docker": "docker", "k3d": "k3d", "kubectl": "kubectl"},
+            run, Path("/var/run/docker.sock"), Path("/tmp/k3d.yaml"),
+        )
+        joined = [" ".join(call) for call in calls]
+        create_reg = next(i for i, item in enumerate(joined) if "registry create" in item)
+        create_cluster = next(i for i, item in enumerate(joined) if "cluster create" in item)
+        self.assertLess(create_reg, create_cluster)
+
+    def test_cluster_start_dns_race_is_ok_when_nodes_are_ready(self) -> None:
+        document = launch.plan("up", checkout=ROOT)
+        with tempfile.TemporaryDirectory() as temp:
+            kubeconfig = Path(temp) / "kubeconfig"
+            kubeconfig.write_text("apiVersion: v1\n", encoding="utf-8")
+            document["kubeconfig"] = str(kubeconfig)
+
+            def run(argv):
+                if argv[1:3] == ["cluster", "start"]:
+                    return SimpleNamespace(
+                        returncode=1, stdout="", stderr="status=restarting cluster dns configmap",
+                    )
+                if "wait" in argv and "--for=condition=Ready" in argv and "nodes" in argv:
+                    return SimpleNamespace(returncode=0, stdout="node/k3d-sharewise-local-k3d-server-0 condition met\n", stderr="")
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            cluster._start_existing_cluster(
+                document, {"k3d": "k3d", "kubectl": "kubectl", "docker": "docker"}, run,
+            )
+
+
 class UniqueTagGcTests(unittest.TestCase):
     def test_unique_refs_never_include_dev_tag(self) -> None:
         document = launch.plan("up", checkout=ROOT)
