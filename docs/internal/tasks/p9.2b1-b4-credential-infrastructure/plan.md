@@ -89,11 +89,31 @@ Re-review of `f3b39d8b`: both reviewers agreed prior P2s were fixed except used-
 
 **Intent:** End-to-end credential admission yields one immutable semantic snapshot and a separate generic raw-material context. Existing business operations see the same direct identities and permissions, while explicitly enabled capabilities may distinguish independent service and delegated user identity.
 
-- [ ] Generalize the existing bearer ingress and contribution model, retain trusted issuer/profile selection and contextual Group binding, and reject ambiguous or invalid source combinations before entry. Wire verified service and user candidates into correlation and initialize scope state before business service resolution.
-- [ ] Publish mediator provenance in `ClaimOrigin`, credentials grouped/ordered as today, a service semantic context and IAM provenance access. Derive and publish the compound-key credential-material dictionary only from successful admission; support lookup by origin, redact secret wrappers and test scope isolation and non-HTTP paths. Use the existing operation lifecycle rather than a parallel context registry.
-- [ ] Evolve route authorization and policies in the selected host, audit every existing endpoint (including anonymous/cookie entry points and Finance), and demonstrate permitted future b2/b3/projection modes through explicitly test-only capabilities. Preserve browser challenge/error behavior and enforce both cross-policy denial directions. Complete the coordinated frontend/proxy/request-budget changes from A using actual certificate-bearing credentials and boundary tests.
+- [x] Generalize the existing bearer ingress and contribution model, retain trusted issuer/profile selection and contextual Group binding, and reject ambiguous or invalid source combinations before entry. Wire verified service and user candidates into correlation and initialize scope state before business service resolution.
+- [x] Publish mediator provenance in `ClaimOrigin`, credentials grouped/ordered as today, a service semantic context and IAM provenance access. Derive and publish the compound-key credential-material dictionary only from successful admission; support lookup by origin, redact secret wrappers and test scope isolation and non-HTTP paths. Use the existing operation lifecycle rather than a parallel context registry.
+- [x] Evolve route authorization and policies in the selected host, audit every existing endpoint (including anonymous/cookie entry points and Finance), and demonstrate permitted future b2/b3/projection modes through explicitly test-only capabilities. Preserve browser challenge/error behavior and enforce both cross-policy denial directions. Complete the coordinated frontend/proxy/request-budget changes from A using actual certificate-bearing credentials and boundary tests.
 
 **Gate:** C4–C7 and C10 focused evidence through the real security chain and operation scope, existing IAM/Group/Finance and client protocol tests, module/route inventory validation; security failures cannot dispatch business effects or leak state. Real ingress parts of C10 are also exercised in D. Two-agent adversarial gate.
+
+**Agent-verified B (2026-12-21):** Predecessor `d7d5ced2`. Candidate `a51a2e6c`. One bearer ingress snapshot (`VerifiedBearerIngress`) distinguishes anonymous, direct-user, service-only and delegated sources. `ShareWise-Delegated-Authorization` carries a forwarded IAM primary. Correlation admits at most one PRIMARY and one SERVICE, stamps `ClaimOrigin.mediator` on non-service evidence, and publishes `AdmittedCredentialMaterial` from the same snapshot. `IdentityContext` stays user/session for direct and delegated callers; `ServicePrincipalContext` holds the independent service identity. Default `@ApiAccess` remains direct-user; `SERVICE`/`DELEGATED` require explicit principals. Production inventory forbids extra caller modes. Test-only b2/b3/projection probes exercise permitted principals. Supplementary attestation still requires an IAM primary.
+
+Verification (`testParallelism=24` where more than one class ran):
+- `./mvnw -B -ntp -Punit-tests -pl shared -Dtest=AuthorizationContextTests,ServiceCredentialVerifierTests,VerifiedJwtPublicationTests,JwtCredentialCodecTests test` — BUILD SUCCESS (33 then 14+ on follow-up).
+- `./mvnw -B -ntp -Punit-tests -pl iam-client -am -Dtest=IamClientCompositionTests -Dsurefire.failIfNoSpecifiedTests=false -DrequireUnitTests=false test` — BUILD SUCCESS (3).
+- `./mvnw -B -ntp -Punit-tests -pl hosts/modulith -am -Dtest=DefaultIdentityContextTests,BearerSourceAdmissionTests,FullApplicationIamIngressTests,PhaseDIamIngressTests,ApplicationModuleStructureTests,GroupAuthorizationHttpTests,IamPasswordHttpTests,SupplementaryCredentialRouterTests -Dsurefire.failIfNoSpecifiedTests=false -DrequireUnitTests=false -DtestParallelism=24 test` — BUILD SUCCESS after follow-up (BearerSourceAdmissionTests 6, FullApplicationIamIngressTests 9).
+- `git diff --check` — clean.
+
+Unavailable in this checkpoint: PostgreSQL IT/E2E, live k3d/proxy C10, full-suite Unit (human gates).
+
+Self-review: Invalid combinations fail closed as `invalid_credential`; service denials on user routes are `403 access_denied`. Material is redacted (`OpaqueCredential`). Non-HTTP candidates have no compact bearer.
+
+Independent review of `00aad18c`: both reviewers found no P1. Shared P2s: C7 did not hit real Groups/Finance routes; C4 delegated supplementary untested; C6 coinciding/ambiguous material untested; C10 service/delegated size unproven at ingress; service composition reached only by scan.
+
+Follow-up `a51a2e6c`: real Groups/Finance 403s; delegated matching/mismatched attestation; issuer-qualified material lookup; over-budget service 4097 and delegated IAM 8193; `IamClientConfiguration` imports `ServiceCredentialConfiguration`; production inventory forbids `also()`/`principals()`.
+
+Re-review of `a51a2e6c`: both reviewers marked prior P2s fixed; no remaining P1/P2. Residual P3s: `IdentityContext.mediator()` default empty; service-only + attestation uses `invalid_attestation`; service identity reconstructed from issuer prefix.
+
+**Phase B closed** on `a51a2e6c`. Independent review: two adversarial passes on `00aad18c`, two on `a51a2e6c`.
 
 ## C - Outbound authenticated transport and resilience
 
