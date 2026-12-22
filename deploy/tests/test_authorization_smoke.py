@@ -5,21 +5,39 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def logical_dockerfile_lines(dockerfile):
+    logical = []
+    buf = []
+    continuing = False
+    for raw in dockerfile.splitlines():
+        stripped = raw.strip()
+        if stripped.startswith('#') or not stripped:
+            continue
+        if stripped.endswith('\\'):
+            buf.append(stripped[:-1].rstrip())
+            continuing = True
+            continue
+        buf.append(stripped)
+        logical.append(' '.join(buf))
+        buf = []
+        continuing = False
+    if continuing and buf:
+        logical.append(' '.join(buf))
+    return logical
+
+
 def uncommented_from_stages(dockerfile):
     stages = []
     from_line = None
     body = []
-    for raw in dockerfile.splitlines():
-        stripped = raw.strip()
-        if not stripped or stripped.startswith('#'):
-            continue
-        if stripped.upper().startswith('FROM '):
+    for instruction in logical_dockerfile_lines(dockerfile):
+        if instruction.upper().startswith('FROM '):
             if from_line is not None:
                 stages.append((from_line, body))
-            from_line = stripped
+            from_line = instruction
             body = []
         elif from_line is not None:
-            body.append(stripped)
+            body.append(instruction)
     if from_line is not None:
         stages.append((from_line, body))
     return stages
@@ -41,6 +59,24 @@ class AuthorizationSmokeContractTests(unittest.TestCase):
         )
         self.assertEqual([frm for frm, _ in stages], ['FROM runtime AS authorization-smoke'])
 
+    def test_continued_line_does_not_create_a_from_stage(self):
+        stages = uncommented_from_stages(
+            'FROM runtime AS authorization-smoke\n'
+            'RUN true \\\n'
+            'FROM runtime AS production\n'
+        )
+        self.assertEqual([frm for frm, _ in stages], ['FROM runtime AS authorization-smoke'])
+        self.assertEqual(stages[0][1], ['RUN true FROM runtime AS production'])
+
+    def test_comment_between_continuation_does_not_create_a_from_stage(self):
+        stages = uncommented_from_stages(
+            'FROM runtime AS authorization-smoke\n'
+            'RUN echo smoke \\\n'
+            '# leftover after commenting a continued line\n'
+            'FROM runtime AS production\n'
+        )
+        self.assertEqual([frm for frm, _ in stages], ['FROM runtime AS authorization-smoke'])
+
     def test_fixture_artifact_is_separate_and_default_backend_stays_production(self):
         dockerfile = (ROOT / 'src/backend/sharewise/Dockerfile').read_text()
         stages = uncommented_from_stages(dockerfile)
@@ -59,19 +95,25 @@ class AuthorizationSmokeContractTests(unittest.TestCase):
         )
         self.assertTrue(not any('authorization-smoke' in line or '/app/bc' in line for line in runtime))
 
-        fixture_from, fixture_lines = stage_named(stages, 'authorization-smoke-fixture')
+        fixture_from, fixture = stage_named(stages, 'authorization-smoke-fixture')
         self.assertEqual(fixture_from, 'FROM builder AS authorization-smoke-fixture')
-        fixture = '\n'.join(fixture_lines)
-        self.assertIn(
-            'cp -a hosts/modulith/target/test-classes/sharewise /build/smoke-classes/ \\\n'
-            '&& cp -a test-support/target/classes/de /build/smoke-classes/ \\\n'
-            '&& jar --create --file /build/authorization-smoke.jar -C /build/smoke-classes .',
+        self.assertEqual(
             fixture,
+            [
+                'RUN mkdir -p /build/smoke-classes /build/bc '
+                '&& cp -a hosts/modulith/target/test-classes/sharewise /build/smoke-classes/ '
+                '&& cp -a test-support/target/classes/de /build/smoke-classes/ '
+                '&& jar --create --file /build/authorization-smoke.jar -C /build/smoke-classes . '
+                '&& for artifact in bcpkix-jdk18on bcprov-jdk18on bcutil-jdk18on; do '
+                'mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy '
+                '-Dartifact=org.bouncycastle:${artifact}:1.80 '
+                '-DoutputDirectory=/build/bc; '
+                'done '
+                "&& test \"$(find /build/bc -name '*.jar' | wc -l)\" -ge 3 "
+                '&& jar tf /build/app.jar > /tmp/production-entries '
+                "&& ! grep -q '^BOOT-INF/classes/sharewise/deploymentfixture/' /tmp/production-entries",
+            ],
         )
-        self.assertIn('for artifact in bcpkix-jdk18on bcprov-jdk18on bcutil-jdk18on', fixture)
-        self.assertIn('-Dartifact=org.bouncycastle:${artifact}:1.80', fixture)
-        self.assertIn("test \"$(find /build/bc -name '*.jar' | wc -l)\" -ge 3", fixture)
-        self.assertIn("! grep -q '^BOOT-INF/classes/sharewise/deploymentfixture/' /tmp/production-entries", fixture)
 
         smoke_from, smoke = stage_named(stages, 'authorization-smoke')
         self.assertEqual(smoke_from, 'FROM runtime AS authorization-smoke')
