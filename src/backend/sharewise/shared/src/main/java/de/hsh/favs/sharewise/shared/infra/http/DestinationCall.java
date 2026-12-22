@@ -9,8 +9,9 @@ public record DestinationCall(HttpMethod method, String path, DestinationCallSaf
         Objects.requireNonNull(method, "method");
         Objects.requireNonNull(path, "path");
         Objects.requireNonNull(safety, "safety");
-        if (!path.startsWith("/")) {
-            throw new IllegalArgumentException("path must be destination-relative");
+        if (!path.startsWith("/") || path.startsWith("//") || path.contains("\\")
+                || path.contains(":") || path.contains("?")) {
+            throw new IllegalArgumentException("path must be a destination-relative absolute path");
         }
         if (safety == DestinationCallSafety.REPLAY_SAFE && method != HttpMethod.GET) {
             throw new IllegalArgumentException("Only GET calls may be marked replay-safe");

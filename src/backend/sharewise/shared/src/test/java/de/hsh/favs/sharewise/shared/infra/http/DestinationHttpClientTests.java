@@ -2,11 +2,10 @@ package de.hsh.favs.sharewise.shared.infra.http;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import de.hsh.favs.sharewise.shared.infra.http.internal.DefaultDestinationHttpClient;
-import de.hsh.favs.sharewise.shared.infra.http.internal.ServiceAudienceSigner;
-import de.hsh.favs.sharewise.shared.infra.http.internal.TlsContexts;
+import com.nimbusds.jwt.SignedJWT;
 import de.hsh.favs.sharewise.shared.infra.security.JwtSignerName;
 import de.hsh.favs.sharewise.shared.infra.security.JwtSignerPolicy;
 import de.hsh.favs.sharewise.shared.infra.security.OpaqueCredential;
@@ -41,6 +40,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.BeansException;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpMethod;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 class DestinationHttpClientTests {
     private static final Instant NOW = Instant.parse("2026-11-20T12:00:00Z");
@@ -55,6 +55,7 @@ class DestinationHttpClientTests {
     private final AtomicReference<String> authorization = new AtomicReference<>();
     private final AtomicReference<String> delegated = new AtomicReference<>();
     private final AtomicInteger hits = new AtomicInteger();
+    private final AtomicInteger verifyHits = new AtomicInteger();
     private final AtomicInteger status = new AtomicInteger(200);
     private final AtomicInteger flakyRemaining = new AtomicInteger(0);
     private Path trustFile;
@@ -75,6 +76,7 @@ class DestinationHttpClientTests {
         server.setHttpsConfigurator(new HttpsConfigurator(serverTls));
         server.createContext("/v1/verify", exchange -> {
             hits.incrementAndGet();
+            verifyHits.incrementAndGet();
             authorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
             delegated.set(exchange.getRequestHeaders().getFirst("ShareWise-Delegated-Authorization"));
             byte[] body = "{\"ok\":\"true\"}".getBytes(StandardCharsets.UTF_8);
@@ -112,18 +114,22 @@ class DestinationHttpClientTests {
     }
 
     @Test
-    void httpsCallAttachesServiceJwtAndDirectUserTokenAndDoesNotFollowRedirects() {
+    void httpsCallAttachesServiceJwtAndDirectUserTokenAndDoesNotFollowRedirects() throws Exception {
         OpaqueCredential iam = new OpaqueCredential("iam.direct.token");
         DestinationHttpClient client = client(true, () -> Optional.of(iam));
         Result<Probe, DestinationHttpFailure> ok = client.execute(GROUPS, DestinationCall.get("/v1/verify"), Probe.class);
         assertEquals("true", ok.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
         assertTrue(authorization.get().startsWith("Bearer ey"));
+        SignedJWT jwt = SignedJWT.parse(authorization.get().substring(7));
+        assertEquals("urn:sharewise:api:groups", jwt.getJWTClaimsSet().getAudience().getFirst());
         assertEquals("Bearer iam.direct.token", delegated.get());
+        int verifyBeforeRedirect = verifyHits.get();
         Result<Probe, DestinationHttpFailure> redirect = client.execute(GROUPS,
             DestinationCall.uncertain(HttpMethod.POST, "/v1/gone"), Probe.class);
         assertInstanceOf(DestinationHttpFailure.Unavailable.class,
             redirect.fold(value -> { throw new AssertionError(value); }, failure -> failure));
-        assertEquals(2, hits.get());
+        assertEquals(verifyBeforeRedirect, verifyHits.get());
+        assertThrows(IllegalArgumentException.class, () -> DestinationCall.get("//evil.example/steal"));
     }
 
     @Test
@@ -161,6 +167,66 @@ class DestinationHttpClientTests {
     }
 
     @Test
+    void rateLimitIsUnavailableAndHostnameMismatchIsTls() {
+        status.set(429);
+        DestinationHttpClient client = client(false, Optional::empty);
+        Result<Probe, DestinationHttpFailure> limited = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
+            Probe.class);
+        assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+            limited.fold(value -> { throw new AssertionError(value); }, failure -> failure));
+        DestinationEndpoint loopback = new DestinationEndpoint(GROUPS,
+            URI.create("https://127.0.0.1:" + port()), "urn:sharewise:api:groups",
+            Duration.ofSeconds(2), Duration.ofSeconds(2), Duration.ofSeconds(5), false, Duration.ofMillis(50));
+        DestinationHttpClient mismatched = DestinationHttpClients.create(List.of(loopback), FINANCE,
+            serviceLeaf.signing(credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal()), Duration.ofSeconds(5)),
+                CLOCK),
+            trustFile, provider(() -> () -> Optional.empty()), CLOCK);
+        Result<Probe, DestinationHttpFailure> tls = mismatched.execute(GROUPS, DestinationCall.get("/v1/verify"),
+            Probe.class);
+        assertEquals("tls", ((DestinationHttpFailure.Unavailable) tls.fold(value -> {
+            throw new AssertionError(value);
+        }, failure -> failure)).reason());
+    }
+
+    @Test
+    void repeatedTransportFailuresOpenTheBreakerThenRecover() throws Exception {
+        status.set(503);
+        DestinationHttpClient client = client(false, Optional::empty);
+        for (int i = 0; i < 4; i++) {
+            Result<Probe, DestinationHttpFailure> failed = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
+                Probe.class);
+            assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+                failed.fold(value -> { throw new AssertionError(value); }, failure -> failure));
+        }
+        Result<Probe, DestinationHttpFailure> open = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
+            Probe.class);
+        assertEquals("circuit_open", ((DestinationHttpFailure.Unavailable) open.fold(value -> {
+            throw new AssertionError(value);
+        }, failure -> failure)).reason());
+        status.set(200);
+        Thread.sleep(80);
+        Result<Probe, DestinationHttpFailure> recovered = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
+            Probe.class);
+        assertEquals("true", recovered.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
+    }
+
+    @Test
+    void activeTransactionIsRejectedBeforeTheWire() {
+        DestinationHttpClient client = client(false, Optional::empty);
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        try {
+            Result<Probe, DestinationHttpFailure> blocked = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
+                Probe.class);
+            assertEquals("transaction_active", ((DestinationHttpFailure.Unavailable) blocked.fold(value -> {
+                throw new AssertionError(value);
+            }, failure -> failure)).reason());
+            assertEquals(0, hits.get());
+        } finally {
+            TransactionSynchronizationManager.setActualTransactionActive(false);
+        }
+    }
+
+    @Test
     void wrongTrustAndUnknownDestinationFailClosed() throws Exception {
         PkixTestCertificates.Authority other = PkixTestCertificates.ca(CERT_NBF, CERT_EXP);
         Path otherTrust = directory.resolve("other-ca.pem");
@@ -187,17 +253,10 @@ class DestinationHttpClientTests {
         DestinationEndpoint endpoint = new DestinationEndpoint(GROUPS, URI.create("https://localhost:" + port()),
             "urn:sharewise:api:groups", Duration.ofSeconds(2), Duration.ofSeconds(2), Duration.ofSeconds(5),
             delegate, Duration.ofMillis(50));
-        ServiceAudienceSigner signer = new ServiceAudienceSigner(FINANCE,
+        return DestinationHttpClients.create(List.of(endpoint), FINANCE,
             serviceLeaf.signing(credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal()), Duration.ofSeconds(5)),
                 CLOCK),
-            CLOCK);
-        return new DefaultDestinationHttpClient(List.of(endpoint), signer, TlsContexts.fromTrustAnchorPem(trust),
-            provider(() -> new DirectUserCredentialSource() {
-                @Override
-                public Optional<OpaqueCredential> directIamCredential() {
-                    return user.get();
-                }
-            }), CLOCK);
+            trust, provider(() -> user::get), CLOCK);
     }
 
     private static Path trustFile(Path path) {

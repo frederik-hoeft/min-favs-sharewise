@@ -23,8 +23,8 @@ public sealed interface DestinationHttpFailure {
     record Denied(DestinationId destination, int status) implements DestinationHttpFailure {
         public Denied {
             Objects.requireNonNull(destination, "destination");
-            if (status < 400 || status > 499) {
-                throw new IllegalArgumentException("Denied requires a 4xx status");
+            if (status != 401 && status != 403) {
+                throw new IllegalArgumentException("Denied requires 401 or 403");
             }
         }
     }

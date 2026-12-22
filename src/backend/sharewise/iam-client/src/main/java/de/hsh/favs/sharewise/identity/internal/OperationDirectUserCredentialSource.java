@@ -16,13 +16,16 @@ final class OperationDirectUserCredentialSource implements DirectUserCredentialS
     private final ObjectProvider<IdentityContext> identity;
     private final ObjectProvider<AuthorizationContext> authorization;
     private final ObjectProvider<AdmittedCredentialMaterial> material;
+    private final IamCredentialVerifier verifier;
 
     OperationDirectUserCredentialSource(ObjectProvider<IdentityContext> identity,
             ObjectProvider<AuthorizationContext> authorization,
-            ObjectProvider<AdmittedCredentialMaterial> material) {
+            ObjectProvider<AdmittedCredentialMaterial> material,
+            IamCredentialVerifier verifier) {
         this.identity = identity;
         this.authorization = authorization;
         this.material = material;
+        this.verifier = verifier;
     }
 
     @Override
@@ -36,9 +39,9 @@ final class OperationDirectUserCredentialSource implements DirectUserCredentialS
         if (evidence == null || tokens == null) {
             return Optional.empty();
         }
-        for (AuthorizationCredential credential : evidence.credentials()) {
-            if (credential.origin().mediator().isEmpty()
-                    && credential.claims().stream().anyMatch(claim -> "sid".equals(claim.type()))) {
+        de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile profile = verifier.requireCodec().profile();
+        for (AuthorizationCredential credential : evidence.credentialsFrom(profile.issuer(), profile.name())) {
+            if (credential.origin().mediator().isEmpty()) {
                 return tokens.find(credential.origin());
             }
         }

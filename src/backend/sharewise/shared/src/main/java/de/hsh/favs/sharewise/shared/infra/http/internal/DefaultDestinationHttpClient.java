@@ -12,6 +12,7 @@ import de.hsh.favs.sharewise.shared.result.Result;
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
+import java.net.URI;
 import java.net.http.HttpClient;
 import java.time.Clock;
 import java.time.Duration;
@@ -26,6 +27,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
 
@@ -63,12 +65,16 @@ public final class DefaultDestinationHttpClient implements DestinationHttpClient
         if (bound == null) {
             throw new IllegalArgumentException("Unknown HTTP destination: " + destination.name());
         }
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            return Result.err(DestinationHttpFailure.unavailable(destination, "transaction_active"));
+        }
         Instant deadline = clock.instant().plus(bound.endpoint.callTimeout());
         Result<T, DestinationHttpFailure> first = attempt(bound, call, type, deadline);
         if (call.safety() == DestinationCallSafety.REPLAY_SAFE
                 && first instanceof Result.Err<T, DestinationHttpFailure> err
-                && err.error() instanceof DestinationHttpFailure.Unavailable
-                && clock.instant().plus(Duration.ofMillis(20)).isBefore(deadline)) {
+                && err.error() instanceof DestinationHttpFailure.Unavailable unavailable
+                && !"circuit_open".equals(unavailable.reason())
+                && remainingCoversAttempt(bound.endpoint, deadline)) {
             return attempt(bound, call, type, deadline);
         }
         return first;
@@ -93,9 +99,19 @@ public final class DefaultDestinationHttpClient implements DestinationHttpClient
         }
     }
 
+    private boolean remainingCoversAttempt(DestinationEndpoint endpoint, Instant deadline) {
+        Duration remaining = Duration.between(clock.instant(), deadline);
+        Duration attempt = endpoint.connectTimeout().plus(endpoint.responseTimeout());
+        return remaining.compareTo(attempt) >= 0;
+    }
+
     private <T> T exchange(BoundDestination bound, DestinationCall call, Class<T> type) {
+        URI target = bound.endpoint.baseUri().resolve(call.path());
+        if (!sameOrigin(bound.endpoint.baseUri(), target)) {
+            throw new UnavailableException(DestinationHttpFailure.unavailable(bound.endpoint.id(), "retarget"));
+        }
         String serviceToken = signer.sign(bound.endpoint.audience());
-        RestClient.RequestHeadersSpec<?> request = bound.client.method(call.method()).uri(call.path())
+        RestClient.RequestHeadersSpec<?> request = bound.client.method(call.method()).uri(target)
             .header(HttpHeaders.AUTHORIZATION, "Bearer " + serviceToken);
         if (bound.endpoint.allowDirectUserDelegation()) {
             DirectUserCredentialSource source = userCredentials.getIfAvailable();
@@ -107,27 +123,20 @@ public final class DefaultDestinationHttpClient implements DestinationHttpClient
         }
         try {
             return request.retrieve()
-                .onStatus(HttpStatusCode::is4xxClientError, (req, response) -> {
-                    throw new DeniedException(DestinationHttpFailure.denied(bound.endpoint.id(),
-                        response.getStatusCode().value()));
+                .onStatus(HttpStatusCode::isError, (req, response) -> {
+                    throw statusFailure(bound.endpoint.id(), response.getStatusCode().value());
                 })
                 .body(type);
         } catch (DeniedException denied) {
             throw denied;
+        } catch (UnavailableException unavailable) {
+            throw unavailable;
         } catch (RestClientResponseException response) {
-            if (response.getStatusCode().is4xxClientError()) {
-                throw new DeniedException(DestinationHttpFailure.denied(bound.endpoint.id(),
-                    response.getStatusCode().value()));
-            }
-            throw new UnavailableException(DestinationHttpFailure.unavailable(bound.endpoint.id(), "http_error"));
+            throw statusFailure(bound.endpoint.id(), response.getStatusCode().value());
         } catch (RuntimeException failure) {
             Throwable cause = failure;
             while (cause.getCause() != null && cause.getCause() != cause) {
                 cause = cause.getCause();
-            }
-            String message = cause.getMessage() == null ? "" : cause.getMessage();
-            if (message.length() > 80) {
-                message = message.substring(0, 80);
             }
             String kind = cause.getClass().getSimpleName().contains("Cert")
                 || cause.getClass().getSimpleName().contains("SSL") ? "tls" : "transport";
@@ -155,6 +164,26 @@ public final class DefaultDestinationHttpClient implements DestinationHttpClient
             .ignoreException(DeniedException.class::isInstance)
             .build();
         return new BoundDestination(endpoint, client, CircuitBreaker.of(endpoint.id().name(), breakerConfig));
+    }
+
+    private static RuntimeException statusFailure(DestinationId destination, int status) {
+        if (status == 401 || status == 403) {
+            return new DeniedException(DestinationHttpFailure.denied(destination, status));
+        }
+        return new UnavailableException(DestinationHttpFailure.unavailable(destination, "http_error"));
+    }
+
+    private static boolean sameOrigin(URI base, URI target) {
+        return Objects.equals(base.getScheme(), target.getScheme())
+            && Objects.equals(base.getHost(), target.getHost())
+            && effectivePort(base) == effectivePort(target);
+    }
+
+    private static int effectivePort(URI uri) {
+        if (uri.getPort() >= 0) {
+            return uri.getPort();
+        }
+        return "https".equalsIgnoreCase(uri.getScheme()) ? 443 : -1;
     }
 
     private record BoundDestination(DestinationEndpoint endpoint, RestClient client, CircuitBreaker breaker) { }
