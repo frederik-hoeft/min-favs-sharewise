@@ -52,7 +52,7 @@ RUN mkdir -p /build/smoke-classes /build/bc \
            -Dartifact=org.bouncycastle:${artifact}:1.80 \
            -DoutputDirectory=/build/bc; \
        done \
-    && test "$(find /build/bc -name '*.jar' | wc -l)" -ge 2 \
+    && test "$(find /build/bc -name '*.jar' | wc -l)" -ge 3 \
     && jar tf /build/app.jar > /tmp/production-entries \
     && ! grep -q '^BOOT-INF/classes/sharewise/deploymentfixture/' /tmp/production-entries
 

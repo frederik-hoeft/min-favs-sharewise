@@ -5,37 +5,88 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def uncommented_from_stages(dockerfile):
+    stages = []
+    from_line = None
+    body = []
+    for raw in dockerfile.splitlines():
+        stripped = raw.strip()
+        if not stripped or stripped.startswith('#'):
+            continue
+        if stripped.upper().startswith('FROM '):
+            if from_line is not None:
+                stages.append((from_line, body))
+            from_line = stripped
+            body = []
+        elif from_line is not None:
+            body.append(stripped)
+    if from_line is not None:
+        stages.append((from_line, body))
+    return stages
+
+
+def stage_named(stages, name):
+    suffix = f' AS {name}'
+    matches = [(frm, body) for frm, body in stages if frm.endswith(suffix)]
+    if len(matches) != 1:
+        raise AssertionError(f'expected one stage named {name!r}, found {len(matches)}')
+    return matches[0]
+
+
 class AuthorizationSmokeContractTests(unittest.TestCase):
+    def test_commented_from_is_not_a_stage(self):
+        stages = uncommented_from_stages(
+            'FROM runtime AS authorization-smoke\n'
+            '# FROM runtime AS production\n'
+        )
+        self.assertEqual([frm for frm, _ in stages], ['FROM runtime AS authorization-smoke'])
+
     def test_fixture_artifact_is_separate_and_default_backend_stays_production(self):
         dockerfile = (ROOT / 'src/backend/sharewise/Dockerfile').read_text()
-        runtime, fixture_marker, rest = dockerfile.partition('FROM builder AS authorization-smoke-fixture')
-        self.assertTrue(fixture_marker)
-        fixture, smoke_marker, rest = rest.partition('FROM runtime AS authorization-smoke')
-        self.assertTrue(smoke_marker)
-        smoke, production_marker, production = rest.partition('FROM runtime AS production')
-        self.assertTrue(production_marker)
+        stages = uncommented_from_stages(dockerfile)
+        self.assertEqual(stages[-1][0], 'FROM runtime AS production')
+        self.assertEqual(stages[-1][1], [])
 
-        self.assertIn('COPY --from=builder --chown=10001:10001 /build/app.jar /app/app.jar', runtime)
-        self.assertIn('ENTRYPOINT ["java", "-jar", "/app/app.jar"]', runtime)
-        self.assertNotIn('authorization-smoke', runtime)
-        self.assertNotIn('/app/bc', runtime)
+        runtime_from, runtime = stage_named(stages, 'runtime')
+        self.assertTrue(runtime_from.startswith('FROM debian:'))
+        self.assertEqual(
+            [line for line in runtime if line.startswith('COPY ')],
+            ['COPY --from=builder --chown=10001:10001 /build/app.jar /app/app.jar'],
+        )
+        self.assertEqual(
+            [line for line in runtime if line.startswith('ENTRYPOINT ')],
+            ['ENTRYPOINT ["java", "-jar", "/app/app.jar"]'],
+        )
+        self.assertTrue(not any('authorization-smoke' in line or '/app/bc' in line for line in runtime))
 
-        self.assertIn('cp -a hosts/modulith/target/test-classes/sharewise /build/smoke-classes/', fixture)
-        self.assertIn('cp -a test-support/target/classes/de /build/smoke-classes/', fixture)
-        self.assertIn('jar --create --file /build/authorization-smoke.jar -C /build/smoke-classes .', fixture)
+        fixture_from, fixture_lines = stage_named(stages, 'authorization-smoke-fixture')
+        self.assertEqual(fixture_from, 'FROM builder AS authorization-smoke-fixture')
+        fixture = '\n'.join(fixture_lines)
+        self.assertIn(
+            'cp -a hosts/modulith/target/test-classes/sharewise /build/smoke-classes/ \\\n'
+            '&& cp -a test-support/target/classes/de /build/smoke-classes/ \\\n'
+            '&& jar --create --file /build/authorization-smoke.jar -C /build/smoke-classes .',
+            fixture,
+        )
         self.assertIn('for artifact in bcpkix-jdk18on bcprov-jdk18on bcutil-jdk18on', fixture)
         self.assertIn('-Dartifact=org.bouncycastle:${artifact}:1.80', fixture)
-        self.assertIn("test \"$(find /build/bc -name '*.jar' | wc -l)\" -ge 2", fixture)
+        self.assertIn("test \"$(find /build/bc -name '*.jar' | wc -l)\" -ge 3", fixture)
         self.assertIn("! grep -q '^BOOT-INF/classes/sharewise/deploymentfixture/' /tmp/production-entries", fixture)
 
-        self.assertIn('COPY --from=authorization-smoke-fixture --chown=10001:10001 /build/authorization-smoke.jar /app/authorization-smoke.jar', smoke)
-        self.assertIn('COPY --from=authorization-smoke-fixture --chown=10001:10001 /build/bc/ /app/bc/', smoke)
-        self.assertIn('-Dloader.path=/app/authorization-smoke.jar,/app/bc', smoke)
-        self.assertIn('-Dloader.main=sharewise.deploymentfixture.AuthorizationSmokeApplication', smoke)
-        self.assertIn('PropertiesLauncher', smoke)
+        smoke_from, smoke = stage_named(stages, 'authorization-smoke')
+        self.assertEqual(smoke_from, 'FROM runtime AS authorization-smoke')
+        self.assertEqual(
+            [line for line in smoke if line.startswith('COPY ')],
+            [
+                'COPY --from=authorization-smoke-fixture --chown=10001:10001 /build/authorization-smoke.jar /app/authorization-smoke.jar',
+                'COPY --from=authorization-smoke-fixture --chown=10001:10001 /build/bc/ /app/bc/',
+            ],
+        )
+        self.assertEqual(
+            [line for line in smoke if line.startswith('ENTRYPOINT ')],
+            ['ENTRYPOINT ["java", "-Dloader.path=/app/authorization-smoke.jar,/app/bc", "-Dloader.main=sharewise.deploymentfixture.AuthorizationSmokeApplication", "-cp", "/app/app.jar", "org.springframework.boot.loader.launch.PropertiesLauncher"]'],
+        )
 
-        self.assertEqual(production.strip(), '')
-        self.assertTrue(dockerfile.rstrip().endswith('FROM runtime AS production'))
         self.assertNotIn('authorization-smoke', (ROOT / 'deploy/compose.yaml').read_text())
         self.assertIn('sharewise-local-smoke', (ROOT / 'src/backend/sharewise/hosts/modulith/src/test/java/sharewise/deploymentfixture/AuthorizationSmokeApplication.java').read_text())
 
