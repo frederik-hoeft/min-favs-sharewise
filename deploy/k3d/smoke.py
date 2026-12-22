@@ -277,6 +277,7 @@ def pki_checks(plan: dict[str, object], tools: dict[str, str]) -> None:
     )
     if developer_ca == disposable_ca:
         raise ClusterError("Disposable Credential Signing CA matches the developer CA")
+    serial_before = _leaf_serial(plan, tools, "iam-signing")
     pod_uid = _kubectl(
         plan,
         tools,
@@ -359,7 +360,10 @@ def pki_checks(plan: dict[str, object], tools: dict[str, str]) -> None:
         ],
     )
     if not renewed:
-        raise ClusterError("IAM signing leaf did not renew after cert-manager renewBefore patch")
+        raise ClusterError("IAM signing leaf did not renew after cert-manager duration patch")
+    serial_after = _leaf_serial(plan, tools, "iam-signing")
+    if serial_after == serial_before:
+        raise ClusterError("IAM signing leaf serial did not change after cert-manager renewal")
     pod_uid_after = _kubectl(
         plan,
         tools,
@@ -419,6 +423,30 @@ def pki_checks(plan: dict[str, object], tools: dict[str, str]) -> None:
             raise ClusterError(f"Transport leaf is not anchored in the Transport CA: {verify.stderr}")
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
+
+
+def _leaf_serial(plan: dict[str, object], tools: dict[str, str], secret: str) -> str:
+    leaf_b64 = _kubectl(
+        plan,
+        tools,
+        execute,
+        [
+            "get",
+            "secret",
+            secret,
+            "-n",
+            DISPOSABLE_NAMESPACE,
+            "-o",
+            "jsonpath={.data.tls\\.crt}",
+        ],
+    )
+    decoded = subprocess.run(
+        ["openssl", "x509", "-noout", "-serial"],
+        input=base64.b64decode(leaf_b64),
+        check=True,
+        capture_output=True,
+    )
+    return decoded.stdout.decode("ascii").strip()
 
 
 def pki_replacement_checks(plan: dict[str, object], tools: dict[str, str], ca: Path) -> None:
@@ -504,6 +532,20 @@ def pki_replacement_checks(plan: dict[str, object], tools: dict[str, str], ca: P
     health = curl_https(f"{origin}/api/system/v1/health", ca=ca)
     if health.returncode != 0 or '"status":"UP"' not in health.stdout:
         raise ClusterError("Backend did not recover after Credential Signing CA replacement")
+    token_path = Path(str(plan["state_dir"])) / "smoke-iam-token"
+    old_token = token_path.read_text(encoding="utf-8").strip() if token_path.is_file() else ""
+    if not old_token:
+        raise ClusterError("Missing pre-replacement IAM token for C12 withdrawal")
+    withdrawn = curl_https(
+        f"{origin}/api/groups/v1/groups",
+        ca=ca,
+        extra=["-H", f"Authorization: Bearer {old_token}", "--output", "/dev/null", "--write-out", "%{http_code}"],
+    )
+    if withdrawn.stdout.strip() in {"200", "000"}:
+        raise ClusterError(
+            "Pre-replacement IAM JWT was still accepted after Credential Signing CA withdrawal "
+            f"(HTTP {withdrawn.stdout.strip()})"
+        )
 
 
 def postgres_sql(
@@ -664,6 +706,7 @@ def run_api_smoke(plan: dict[str, object], ca: Path, public_pem: Path) -> None:
         "SHAREWISE_SMOKE_CA": str(ca),
         "SHAREWISE_SMOKE_CONNECT": connect_to(DISPOSABLE_HTTPS_PORT),
         "SHAREWISE_SMOKE_IAM_PUBLIC_KEY": str(public_pem),
+        "SHAREWISE_SMOKE_TOKEN_FILE": str(Path(str(plan["state_dir"])) / "smoke-iam-token"),
         "KUBECONFIG": str(plan["kubeconfig"]),
     }
     completed = subprocess.run(

@@ -151,7 +151,8 @@ provision_keys() {
             "$deploy_dir/scripts/credential-ca.sh" init; then
         printf 'Existing installation is missing the retained Credential Signing CA.\n' >&2
         printf 'Explicit cutover: SHAREWISE_CREDENTIAL_CA_MODE=generate-if-absent %s/scripts/credential-ca.sh init\n' "$deploy_dir" >&2
-        printf 'then SHAREWISE_IAM_KEY_MODE=reissue %s/scripts/jwt-keys.sh iam init and the same for groups.\n' "$deploy_dir" >&2
+        printf 'then SHAREWISE_IAM_KEY_MODE=reissue %s/scripts/jwt-keys.sh iam init\n' "$deploy_dir" >&2
+        printf 'and SHAREWISE_GROUPS_KEY_MODE=reissue %s/scripts/jwt-keys.sh groups init.\n' "$deploy_dir" >&2
         return 1
     fi
     for authority in iam groups; do

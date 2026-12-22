@@ -566,6 +566,10 @@ def finance_lifecycle(host: str, port: str, owner: str, owner_id: str,
     # Fresh evidence, so the remaining steps never depend on how long the projection took.
     owner_evidence = attest(owner, group_id)
     guest_evidence = attest(guest, group_id)
+    if os.environ.get("SHAREWISE_SMOKE_TRANSPORT") == "host":
+        five = ",".join([owner_evidence] * 5)
+        over_count, _ = call(owner, "GET", finance + "/balances", attestation=five)
+        require(over_count not in (0, 200, 431), "Max-count attestation combination was not rejected at the live edge")
 
     expect(owner, "GET", finance + "/balances", 401, attestation=guest_evidence, code="invalid_attestation")
     created_expense = expect(guest, "POST", finance + "/expenses", 201, attestation=guest_evidence, payload={
@@ -734,6 +738,16 @@ def main() -> None:
             raise RuntimeError("IAM refresh succeeded or returned an unexpected result after logout")
         if refresh_cookie(cookie_file) is not None:
             raise RuntimeError("IAM refresh unexpectedly restored a cookie after logout")
+        token_file = os.environ.get("SHAREWISE_SMOKE_TOKEN_FILE")
+        if token_file:
+            extra_email = f"pki-{secrets.token_hex(12)}@example.invalid"
+            extra_password = secrets.token_urlsafe(32)
+            extra_payload = {"email": extra_email, "password": extra_password, "displayName": SMOKE_DISPLAY_NAME}
+            status, extra_registered = mutate(args.host, args.port, cookie_file, "register", origin, extra_payload)
+            if status != 201:
+                raise RuntimeError("PKI cutover account registration was unsuccessful")
+            extra_token, _, _ = authenticated_response(extra_registered, public, args.issuer, args.audience)
+            Path(token_file).write_text(extra_token, encoding="utf-8")
     finally:
         remove_cookie_jars(retained_cookie_file, cookie_file)
     print("IAM HTTPS registration, login, refresh rotation, logout and ES256 verification passed.")
