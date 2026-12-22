@@ -239,7 +239,7 @@ class IamAccountHttpTests {
 
     private String bearer(JwtCredentialProfile profile) {
         JwtCredentialCodec alternative = new JwtCredentialCodec(profile, Fixture.ISSUED.signer(
-                Fixture.CA.trust(JwtSignerPolicy.iamAccess(), Duration.ofSeconds(30)), Clock.fixed(NOW, ZoneOffset.UTC)),
+                Fixture.CA.trust(CredentialCertificates.iamPolicy()), Clock.fixed(NOW, ZoneOffset.UTC)),
                 Clock.fixed(NOW, ZoneOffset.UTC));
         return alternative.sign(new JwtIssueRequest(ALICE, SESSION.toString(), "test-token", NOW.minusSeconds(1),
                 NOW.minusSeconds(1), NOW.plusSeconds(180), Optional.empty(), Map.of()));
@@ -251,7 +251,7 @@ class IamAccountHttpTests {
         private static final Instant CERT_EXP = NOW.plus(Duration.ofDays(30));
         static final CredentialCertificates.Authority CA = CredentialCertificates.credentialCa(CERT_NBF, CERT_EXP);
         static final CredentialCertificates.Issued ISSUED = CredentialCertificates.issue(CA,
-                JwtSignerName.iamAccess("iam-main"), CERT_NBF, CERT_EXP);
+                CredentialCertificates.iamSigner("iam-main"), CERT_NBF, CERT_EXP);
 
         @Bean
         IamAccountController accountController(OperationIngressDispatcher ingress) {
@@ -269,7 +269,7 @@ class IamAccountHttpTests {
                     "sw-iam-access+jwt", Set.of("sw-api-v1"), JwtCredentialProfile.Kind.PRIMARY,
                     Set.of(), Duration.ofMinutes(5), Duration.ofSeconds(30), 8192);
             return new JwtCredentialCodec(profile,
-                    ISSUED.signer(CA.trust(JwtSignerPolicy.iamAccess(), Duration.ofSeconds(30)),
+                    ISSUED.signer(CA.trust(CredentialCertificates.iamPolicy()),
                         Clock.fixed(NOW, ZoneOffset.UTC)),
                     Clock.fixed(NOW, ZoneOffset.UTC));
         }

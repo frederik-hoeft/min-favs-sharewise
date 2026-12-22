@@ -37,14 +37,13 @@ class ServiceCredentialVerifierTests {
     private static JwtCredentialCodec codec(ServiceIdentity identity) {
         PkixJwtSignatureService signature = PkixTestCertificates.issue(CA,
             JwtSignerName.service(identity.principal(), identity.deployment()), CERT_NBF, CERT_EXP)
-            .signing(CA.trust(JwtSignerPolicy.service(identity.principal()), Duration.ofSeconds(5)), CLOCK);
+            .signing(CA.trust(JwtSignerPolicy.service(identity.principal())), CLOCK);
         return new JwtCredentialCodec(profile(identity), signature, CLOCK);
     }
 
     private static JwtCredentialCodec trust(ServiceIdentity identity) {
         return new JwtCredentialCodec(profile(identity),
-            new PkixJwtSignatureService(CA.trust(JwtSignerPolicy.service(identity.principal()), Duration.ofSeconds(5)),
-                CLOCK),
+            new PkixJwtSignatureService(CA.trust(JwtSignerPolicy.service(identity.principal())), CLOCK),
             CLOCK);
     }
 

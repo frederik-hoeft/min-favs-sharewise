@@ -67,9 +67,9 @@ class JwtCredentialCodecTests {
     @BeforeAll
     static void certificates() {
         CA = PkixTestCertificates.ca(CERT_NBF, CERT_EXP);
-        IAM_LEAF = PkixTestCertificates.issue(CA, JwtSignerName.iamAccess("iam-main"), CERT_NBF, CERT_EXP);
-        IAM_ROTATED = PkixTestCertificates.issue(CA, JwtSignerName.iamAccess("iam-main"), CERT_NBF, CERT_EXP);
-        GROUP_LEAF = PkixTestCertificates.issue(CA, JwtSignerName.groupsMembership("groups-main"), CERT_NBF, CERT_EXP);
+        IAM_LEAF = PkixTestCertificates.issue(CA, PkixTestCertificates.iamSigner("iam-main"), CERT_NBF, CERT_EXP);
+        IAM_ROTATED = PkixTestCertificates.issue(CA, PkixTestCertificates.iamSigner("iam-main"), CERT_NBF, CERT_EXP);
+        GROUP_LEAF = PkixTestCertificates.issue(CA, PkixTestCertificates.groupsSigner("groups-main"), CERT_NBF, CERT_EXP);
         FINANCE_A = PkixTestCertificates.issue(CA, JwtSignerName.service("finance", "finance-shard-0"), CERT_NBF, CERT_EXP);
         FINANCE_B = PkixTestCertificates.issue(CA, JwtSignerName.service("finance", "finance-shard-1"), CERT_NBF, CERT_EXP);
     }
@@ -107,10 +107,9 @@ class JwtCredentialCodecTests {
         assertEquals(ALICE, verifier.verifyPrimary(oldToken).userId());
         assertEquals(ALICE, verifier.verifyPrimary(newToken).userId());
         PkixTestCertificates.Authority otherCa = PkixTestCertificates.ca(CERT_NBF, CERT_EXP);
-        PkixTestCertificates.Issued foreign = PkixTestCertificates.issue(otherCa, JwtSignerName.iamAccess("iam-main"),
+        PkixTestCertificates.Issued foreign = PkixTestCertificates.issue(otherCa, PkixTestCertificates.iamSigner("iam-main"),
             CERT_NBF, CERT_EXP);
-        String foreignToken = new JwtCredentialCodec(IAM, foreign.signing(otherCa.trust(JwtSignerPolicy.iamAccess(),
-            Duration.ofSeconds(30)), CLOCK), CLOCK).sign(issue(ALICE, SESSION));
+        String foreignToken = new JwtCredentialCodec(IAM, foreign.signing(otherCa.trust(PkixTestCertificates.iamPolicy()), CLOCK), CLOCK).sign(issue(ALICE, SESSION));
         assertRejected(() -> verifier.verifyPrimary(foreignToken));
     }
 
@@ -126,7 +125,7 @@ class JwtCredentialCodecTests {
         assertEquals("finance-shard-1", shard1.verify(b).serviceIdentity().orElseThrow().deployment());
         assertEquals("finance", shard0.verify(a).serviceIdentity().orElseThrow().principal());
         JwtCredentialCodec financeVerifier = new JwtCredentialCodec(FINANCE_SERVICE,
-            FINANCE_A.verifying(CA.trust(JwtSignerPolicy.service("finance"), Duration.ofSeconds(5)), CLOCK), CLOCK);
+            FINANCE_A.verifying(CA.trust(JwtSignerPolicy.service("finance")), CLOCK), CLOCK);
         assertEquals("finance-shard-0", financeVerifier.verify(a).serviceIdentity().orElseThrow().deployment());
         assertEquals("finance-shard-1", financeVerifier.verify(b).serviceIdentity().orElseThrow().deployment());
         PkixTestCertificates.Issued groupsService = PkixTestCertificates.issue(CA,
@@ -135,7 +134,7 @@ class JwtCredentialCodecTests {
             "sw-service+jwt", Set.of("urn:sharewise:api:groups"), JwtCredentialProfile.Kind.SERVICE, Set.of(),
             Duration.ofSeconds(60), Duration.ofSeconds(5), 4096);
         String groupsToken = new JwtCredentialCodec(groupsProfile, groupsService.signing(
-            CA.trust(JwtSignerPolicy.service("groups"), Duration.ofSeconds(5)), CLOCK), CLOCK)
+            CA.trust(JwtSignerPolicy.service("groups")), CLOCK), CLOCK)
             .sign(JwtIssueRequest.service(new ServiceIdentity("groups", "groups-main"), "g",
                 NOW.minusSeconds(1), NOW.minusSeconds(1), NOW.plusSeconds(30)));
         assertRejected(() -> shard0.verify(groupsToken));
@@ -156,9 +155,9 @@ class JwtCredentialCodecTests {
             + (pieces[2].charAt(0) == 'A' ? 'B' : 'A') + pieces[2].substring(1)));
         String noneHeader = b64("{\"alg\":\"none\",\"typ\":\"sw-iam-access+jwt\"}");
         assertRejected(() -> codec.verifyPrimary(noneHeader + "." + pieces[1] + "."));
-        PkixTestCertificates.Issued tls = PkixTestCertificates.tls(CA, JwtSignerName.iamAccess("iam-main"), CERT_NBF, CERT_EXP);
+        PkixTestCertificates.Issued tls = PkixTestCertificates.tls(CA, PkixTestCertificates.iamSigner("iam-main"), CERT_NBF, CERT_EXP);
         assertRejected(() -> new JwtCredentialCodec(IAM, tls.signing(iamTrust(), CLOCK), CLOCK).sign(issue(ALICE, SESSION)));
-        PkixTestCertificates.Issued asCa = PkixTestCertificates.asCa(CA, JwtSignerName.iamAccess("iam-main"), CERT_NBF, CERT_EXP);
+        PkixTestCertificates.Issued asCa = PkixTestCertificates.asCa(CA, PkixTestCertificates.iamSigner("iam-main"), CERT_NBF, CERT_EXP);
         assertThrows(JwtCredentialException.class, () -> asCa.verifying(iamTrust(), CLOCK)
             .verify(manual(x5cHeader(asCa.chain(), IAM.tokenType()), validPayload().build(), asCa), IAM.tokenType()));
         PkixTestCertificates.Issued noSan = PkixTestCertificates.noSan(CA, CERT_NBF, CERT_EXP);
@@ -278,7 +277,7 @@ class JwtCredentialCodecTests {
         assertTrue(attestation.length() <= 4096, () -> "attestation " + attestation.length());
         assertTrue(service.length() <= 4096, () -> "service " + service.length());
         PkixTestCertificates.Issued chained = PkixTestCertificates.withIntermediate(CA,
-            JwtSignerName.iamAccess("iam-main"), CERT_NBF, CERT_EXP);
+            PkixTestCertificates.iamSigner("iam-main"), CERT_NBF, CERT_EXP);
         String withIntermediate = new JwtCredentialCodec(IAM, chained.signing(iamTrust(), CLOCK), CLOCK)
             .sign(issue(ALICE, SESSION));
         assertTrue(withIntermediate.length() <= 8192, () -> "intermediate " + withIntermediate.length());
@@ -290,7 +289,7 @@ class JwtCredentialCodecTests {
     void unusedExpiredTrustAnchorDoesNotRejectALiveCaPath() {
         PkixTestCertificates.Authority expired = PkixTestCertificates.ca(CERT_NBF, NOW.minus(Duration.ofMinutes(1)));
         PkixTrust dual = new PkixTrust(List.of(expired.certificate(), CA.certificate()),
-            JwtSignerPolicy.iamAccess(), Duration.ofSeconds(30));
+            PkixTestCertificates.iamPolicy());
         JwtCredentialCodec verifier = new JwtCredentialCodec(IAM, IAM_LEAF.verifying(dual, CLOCK), CLOCK);
         assertEquals(ALICE, verifier.verifyPrimary(iam().sign(issue(ALICE, SESSION))).userId());
     }
@@ -299,9 +298,9 @@ class JwtCredentialCodecTests {
     void usedTrustAnchorExpiryDoesNotUseJwtSkew() throws Exception {
         Instant caExpiry = NOW;
         PkixTestCertificates.Authority expiring = PkixTestCertificates.ca(CERT_NBF, caExpiry);
-        PkixTestCertificates.Issued leaf = PkixTestCertificates.issue(expiring, JwtSignerName.iamAccess("iam-main"),
+        PkixTestCertificates.Issued leaf = PkixTestCertificates.issue(expiring, PkixTestCertificates.iamSigner("iam-main"),
             CERT_NBF, CERT_EXP);
-        PkixTrust trust = expiring.trust(JwtSignerPolicy.iamAccess(), Duration.ofSeconds(30));
+        PkixTrust trust = expiring.trust(PkixTestCertificates.iamPolicy());
         String token = manual(x5cHeader(leaf.chain(), IAM.tokenType()), validPayload().build(), leaf);
         Clock before = Clock.fixed(NOW.minusSeconds(1), ZoneOffset.UTC);
         assertEquals(ALICE, new JwtCredentialCodec(IAM, leaf.verifying(trust, before), before).verifyPrimary(token)
@@ -316,17 +315,65 @@ class JwtCredentialCodecTests {
     }
 
     @Test
+    void leafExpiryAtNotAfterIsRejectedWithoutJwtSkew() throws Exception {
+        Instant leafExpiry = NOW;
+        PkixTestCertificates.Issued leaf = PkixTestCertificates.issue(CA, PkixTestCertificates.iamSigner("iam-main"),
+            CERT_NBF, leafExpiry);
+        PkixTrust trust = iamTrust();
+        Clock before = Clock.fixed(NOW.minusSeconds(1), ZoneOffset.UTC);
+        String token = manual(x5cHeader(leaf.chain(), IAM.tokenType()), validPayload().build(), leaf);
+        assertEquals(ALICE, new JwtCredentialCodec(IAM, leaf.verifying(trust, before), before).verifyPrimary(token)
+            .userId());
+        JwtCredentialCodec atExpiry = new JwtCredentialCodec(IAM, leaf.verifying(trust, CLOCK), CLOCK);
+        assertRejected(() -> atExpiry.verifyPrimary(token));
+    }
+
+    @Test
+    void warmedPathCacheRejectsWhenClockMovesBeforeNotBefore() throws Exception {
+        Instant leafNbf = NOW;
+        PkixTestCertificates.Issued leaf = PkixTestCertificates.issue(CA, PkixTestCertificates.iamSigner("iam-main"),
+            leafNbf, CERT_EXP);
+        MutableClock clock = new MutableClock(NOW);
+        JwtCredentialCodec verifier = new JwtCredentialCodec(IAM, leaf.verifying(iamTrust(), clock), clock);
+        String token = manual(x5cHeader(leaf.chain(), IAM.tokenType()), validPayload().build(), leaf);
+        assertEquals(ALICE, verifier.verifyPrimary(token).userId());
+        clock.now = NOW.minusSeconds(1);
+        assertRejected(() -> verifier.verifyPrimary(token));
+    }
+
+    @Test
+    void signerNameParsesIamPurposeWithoutConstructorPolicy() {
+        JwtSignerName refresh = JwtSignerName.parse(URI.create("urn:sharewise:signer:iam:refresh:iam-main"));
+        assertEquals("iam", refresh.category());
+        assertEquals("refresh", refresh.purpose());
+        assertFalse(PkixTestCertificates.iamPolicy().matches(refresh));
+        assertTrue(PkixTestCertificates.iamPolicy().matches(PkixTestCertificates.iamSigner("iam-main")));
+    }
+
+    @Test
+    void chainCountAndDerLimitsRejectOversizedInputs() throws Exception {
+        String der = java.util.Base64.getEncoder().encodeToString(IAM_LEAF.chain().getFirst().getEncoded());
+        assertThrows(JwtCredentialException.class, () -> PkixCertificates.parseX5c(List.of(der, der, der, der)));
+        assertThrows(JwtCredentialException.class, () -> PkixCertificates.parseDer(new byte[PkixTrust.MAX_CERTIFICATE_DER_BYTES + 1]));
+        PkixTestCertificates.Issued chained = PkixTestCertificates.withIntermediate(CA,
+            PkixTestCertificates.iamSigner("iam-main"), CERT_NBF, CERT_EXP);
+        assertEquals(ALICE, new JwtCredentialCodec(IAM, chained.verifying(iamTrust(), CLOCK), CLOCK)
+            .verifyPrimary(new JwtCredentialCodec(IAM, chained.signing(iamTrust(), CLOCK), CLOCK)
+                .sign(issue(ALICE, SESSION))).userId());
+    }
+
+    @Test
     void expiredUsedTrustAnchorRejectsAStillValidLeaf() throws Exception {
         Instant caExpiry = NOW.minus(Duration.ofMinutes(1));
         PkixTestCertificates.Authority expired = PkixTestCertificates.ca(CERT_NBF, caExpiry);
-        PkixTestCertificates.Issued leaf = PkixTestCertificates.issue(expired, JwtSignerName.iamAccess("iam-main"),
+        PkixTestCertificates.Issued leaf = PkixTestCertificates.issue(expired, PkixTestCertificates.iamSigner("iam-main"),
             CERT_NBF, CERT_EXP);
-        PkixTrust trust = expired.trust(JwtSignerPolicy.iamAccess(), Duration.ofSeconds(30));
+        PkixTrust trust = expired.trust(PkixTestCertificates.iamPolicy());
         String token = manual(x5cHeader(leaf.chain(), IAM.tokenType()), validPayload().build(), leaf);
         JwtCredentialCodec verifier = new JwtCredentialCodec(IAM, leaf.verifying(trust, CLOCK), CLOCK);
         assertRejected(() -> verifier.verifyPrimary(token));
         PkixTrust dual = new PkixTrust(List.of(expired.certificate(), CA.certificate()),
-            JwtSignerPolicy.iamAccess(), Duration.ofSeconds(30));
+            PkixTestCertificates.iamPolicy());
         assertRejected(() -> new JwtCredentialCodec(IAM, leaf.verifying(dual, CLOCK), CLOCK).verifyPrimary(token));
         assertThrows(IllegalStateException.class, () -> new JwtCredentialCodec(IAM, leaf.signing(trust, CLOCK), CLOCK)
             .sign(issue(ALICE, SESSION)));
@@ -336,8 +383,7 @@ class JwtCredentialCodecTests {
     void invalidInputsAndConfigurationFailBeforeSigningOrTrustPublication() {
         assertThrows(IllegalArgumentException.class, () -> new JwtCredentialProfile("x", IAM_ISSUER,
             "x+jwt", Set.of(), JwtCredentialProfile.Kind.PRIMARY, Set.of(), Duration.ofMinutes(5), Duration.ZERO, 4096));
-        assertThrows(IllegalArgumentException.class, () -> new PkixTrust(List.of(), JwtSignerPolicy.iamAccess(),
-            Duration.ofSeconds(30)));
+        assertThrows(IllegalArgumentException.class, () -> new PkixTrust(List.of(), PkixTestCertificates.iamPolicy()));
         assertThrows(IllegalArgumentException.class, () -> new JwtIssueRequest(ALICE, SESSION, "id",
             NOW, NOW, NOW.plusSeconds(60), Optional.empty(), Map.of("iss", "forged")));
         assertThrows(IllegalArgumentException.class, () -> group().sign(issue(ALICE, SESSION)));
@@ -356,6 +402,10 @@ class JwtCredentialCodecTests {
             new ServiceIdentity("finance", "finance-shard-0"), "s", NOW.minusSeconds(1), NOW.minusSeconds(1),
             NOW.plusSeconds(30)));
         assertRejected(() -> service(FINANCE_A).verify(service + "="));
+        assertRejected(() -> iam().verifyPrimary(unusedBitMutation(token)));
+        assertRejected(() -> group().verify(unusedBitMutation(
+            group().sign(subordinateIssue(ALICE, SESSION, IAM_ISSUER)))));
+        assertRejected(() -> service(FINANCE_A).verify(unusedBitMutation(service)));
     }
 
     @Test
@@ -382,17 +432,16 @@ class JwtCredentialCodecTests {
     }
 
     private static JwtCredentialCodec group() {
-        return new JwtCredentialCodec(GROUP, GROUP_LEAF.signing(CA.trust(JwtSignerPolicy.groupsMembership(),
-            Duration.ofSeconds(15)), CLOCK), CLOCK);
+        return new JwtCredentialCodec(GROUP, GROUP_LEAF.signing(CA.trust(PkixTestCertificates.groupsPolicy()), CLOCK), CLOCK);
     }
 
     private static JwtCredentialCodec service(PkixTestCertificates.Issued issued) {
         return new JwtCredentialCodec(FINANCE_SERVICE, issued.signing(
-            CA.trust(JwtSignerPolicy.service("finance"), Duration.ofSeconds(5)), CLOCK), CLOCK);
+            CA.trust(JwtSignerPolicy.service("finance")), CLOCK), CLOCK);
     }
 
     private static PkixTrust iamTrust() {
-        return CA.trust(JwtSignerPolicy.iamAccess(), Duration.ofSeconds(30));
+        return CA.trust(PkixTestCertificates.iamPolicy());
     }
 
     private static String claim(AuthorizationCredential credential, String name) {
@@ -454,6 +503,51 @@ class JwtCredentialCodecTests {
     private static String b64(String value) {
         return java.util.Base64.getUrlEncoder().withoutPadding()
             .encodeToString(value.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+    }
+
+    private static String unusedBitMutation(String token) {
+        int dot = token.lastIndexOf('.');
+        String prefix = token.substring(0, dot + 1);
+        String signature = token.substring(dot + 1);
+        byte[] canonical = java.util.Base64.getUrlDecoder().decode(signature);
+        String alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        for (int index = 0; index < alphabet.length(); index++) {
+            String candidate = signature.substring(0, signature.length() - 1) + alphabet.charAt(index);
+            if (candidate.equals(signature)) {
+                continue;
+            }
+            try {
+                if (java.util.Arrays.equals(canonical, java.util.Base64.getUrlDecoder().decode(candidate))) {
+                    return prefix + candidate;
+                }
+            } catch (IllegalArgumentException ignored) {
+                // not a same-bytes mutation
+            }
+        }
+        throw new AssertionError("unused-bit signature mutation");
+    }
+
+    private static final class MutableClock extends Clock {
+        private Instant now;
+
+        private MutableClock(Instant now) {
+            this.now = now;
+        }
+
+        @Override
+        public ZoneOffset getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(java.time.ZoneId zone) {
+            return Clock.fixed(now, zone);
+        }
+
+        @Override
+        public Instant instant() {
+            return now;
+        }
     }
 
     private static void assertRejected(org.junit.jupiter.api.function.Executable executable) {

@@ -47,10 +47,26 @@ public final class CredentialCertificates {
     private CredentialCertificates() {
     }
 
+    public static JwtSignerName iamSigner(String deployment) {
+        return new JwtSignerName(JwtSignerName.CATEGORY_IAM, JwtSignerName.PURPOSE_ACCESS, deployment);
+    }
+
+    public static JwtSignerName groupsSigner(String deployment) {
+        return new JwtSignerName(JwtSignerName.CATEGORY_GROUPS, JwtSignerName.PURPOSE_MEMBERSHIP, deployment);
+    }
+
+    public static JwtSignerPolicy iamPolicy() {
+        return new JwtSignerPolicy(JwtSignerName.CATEGORY_IAM, JwtSignerName.PURPOSE_ACCESS);
+    }
+
+    public static JwtSignerPolicy groupsPolicy() {
+        return new JwtSignerPolicy(JwtSignerName.CATEGORY_GROUPS, JwtSignerName.PURPOSE_MEMBERSHIP);
+    }
+
     /** A Credential Signing CA and the clock used for its validity window. */
     public record Authority(X509Certificate certificate, KeyPair keyPair, Instant notBefore, Instant notAfter) {
-        public PkixTrust trust(JwtSignerPolicy policy, Duration skew) {
-            return new PkixTrust(List.of(certificate), policy, skew);
+        public PkixTrust trust(JwtSignerPolicy policy) {
+            return new PkixTrust(List.of(certificate), policy);
         }
 
         public String pem() {
@@ -120,7 +136,7 @@ public final class CredentialCertificates {
             builder.addExtension(Extension.extendedKeyUsage, true,
                 new org.bouncycastle.asn1.x509.ExtendedKeyUsage(KeyPurposeId.id_kp_serverAuth));
             X509Certificate leaf = sign(builder, ca.keyPair());
-            return new Issued(JwtSignerName.iamAccess("transport"), leaf, List.of(leaf), pair, notBefore, notAfter);
+            return new Issued(CredentialCertificates.iamSigner("transport"), leaf, List.of(leaf), pair, notBefore, notAfter);
         } catch (Exception failure) {
             throw new IllegalStateException("Test DNS server certificate failed", failure);
         }
@@ -174,7 +190,7 @@ public final class CredentialCertificates {
     }
 
     public static Issued missingSan(Authority ca, Instant notBefore, Instant notAfter) {
-        return issue(ca, JwtSignerName.iamAccess("iam-main"), notBefore, notAfter, false, false, true);
+        return issue(ca, CredentialCertificates.iamSigner("iam-main"), notBefore, notAfter, false, false, true);
     }
 
     private static Issued issue(Authority ca, JwtSignerName signer, Instant notBefore, Instant notAfter,

@@ -34,10 +34,14 @@ public final class PkixJwtSignatureService implements JwtSignatureService {
     private static final Set<String> REJECTED_HEADERS = Set.of("jku", "jwk", "x5u", "crit");
     private static final int MAX_TOKEN_LENGTH = JwtCredentialProfile.ABSOLUTE_MAXIMUM_TOKEN_LENGTH;
 
+    private static final Set<String> REGISTERED_CLAIM_NAMES = Set.copyOf(JWTClaimsSet.getRegisteredNames());
+
     private final PkixTrust trust;
     private final Optional<SigningMaterial> signing;
     private final Clock clock;
     private final CertificateValidationCache cache;
+    private final Instant signingPathNotBefore;
+    private final Instant signingPathNotAfter;
 
     public PkixJwtSignatureService(PkixTrust trust, Clock clock) {
         this(trust, Optional.empty(), clock);
@@ -52,11 +56,23 @@ public final class PkixJwtSignatureService implements JwtSignatureService {
         this.signing = Objects.requireNonNull(signing, "signing");
         this.clock = Objects.requireNonNull(clock, "clock");
         this.cache = new CertificateValidationCache();
-        signing.ifPresent(material -> {
+        if (signing.isPresent()) {
+            SigningMaterial material = signing.get();
             if (!trust.policy().matches(material.signer())) {
                 throw new IllegalArgumentException("Signing material does not match the verification policy");
             }
-        });
+            CertificateValidationCache.Validated validated;
+            try {
+                validated = PkixPathValidator.validate(material.chain(), trust, clock.instant());
+            } catch (JwtCredentialException invalid) {
+                throw new IllegalStateException("JWT signing material is unavailable", invalid);
+            }
+            this.signingPathNotBefore = validated.notBefore();
+            this.signingPathNotAfter = validated.notAfter();
+        } else {
+            this.signingPathNotBefore = null;
+            this.signingPathNotAfter = null;
+        }
     }
 
     /** Certified signer of the active signing snapshot, if this service can sign. */
@@ -73,13 +89,8 @@ public final class PkixJwtSignatureService implements JwtSignatureService {
         bindIssuedServiceIdentity(material.signer(), claims);
         Instant now = clock.instant();
         Instant expires = Objects.requireNonNull(claims.getExpiresAt(), "expiresAt");
-        Instant pathExpiry;
-        try {
-            pathExpiry = PkixPathValidator.validate(material.chain(), trust, now).notAfter();
-        } catch (JwtCredentialException invalid) {
-            throw new IllegalStateException("Signing certificate cannot cover the requested JWT lifetime");
-        }
-        if (now.isBefore(material.notBefore()) || !expires.isBefore(pathExpiry.plusNanos(1))) {
+        if (now.isBefore(signingPathNotBefore) || !now.isBefore(signingPathNotAfter)
+            || !expires.isBefore(signingPathNotAfter.plusNanos(1))) {
             throw new IllegalStateException("Signing certificate cannot cover the requested JWT lifetime");
         }
         try {
@@ -188,7 +199,7 @@ public final class PkixJwtSignatureService implements JwtSignatureService {
             .expirationTime(Date.from(Objects.requireNonNull(claims.getExpiresAt(), "expiresAt")))
             .jwtID(claims.getId());
         for (Map.Entry<String, Object> entry : claims.getClaims().entrySet()) {
-            if (Set.of("iss", "sub", "aud", "iat", "nbf", "exp", "jti").contains(entry.getKey())) {
+            if (REGISTERED_CLAIM_NAMES.contains(entry.getKey())) {
                 continue;
             }
             builder.claim(entry.getKey(), entry.getValue());

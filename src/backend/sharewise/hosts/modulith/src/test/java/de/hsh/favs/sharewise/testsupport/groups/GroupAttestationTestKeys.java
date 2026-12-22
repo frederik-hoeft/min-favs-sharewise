@@ -25,7 +25,7 @@ public final class GroupAttestationTestKeys {
     private static final Instant CERT_EXP = Instant.parse("2027-12-20T12:00:00Z");
     public static final CredentialCertificates.Authority CA = CredentialCertificates.credentialCa(CERT_NBF, CERT_EXP);
     public static final CredentialCertificates.Issued ISSUED = CredentialCertificates.issue(CA,
-        JwtSignerName.groupsMembership("groups-main"), CERT_NBF, CERT_EXP);
+        CredentialCertificates.groupsSigner("groups-main"), CERT_NBF, CERT_EXP);
     public static final KeyPair KEY = ISSUED.keyPair();
 
     private static final Path CA_FILE = write("group-ca-", CA.pem());
@@ -49,7 +49,7 @@ public final class GroupAttestationTestKeys {
 
     /** A fresh purpose-specific leaf under {@link #CA}. */
     public static KeyPair newKey() {
-        return CredentialCertificates.issue(CA, JwtSignerName.groupsMembership("groups-main"), CERT_NBF, CERT_EXP)
+        return CredentialCertificates.issue(CA, CredentialCertificates.groupsSigner("groups-main"), CERT_NBF, CERT_EXP)
             .keyPair();
     }
 

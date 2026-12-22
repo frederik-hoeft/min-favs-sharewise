@@ -238,8 +238,7 @@ class DestinationHttpClientTests {
             URI.create("https://127.0.0.1:" + port()), "urn:sharewise:api:groups",
             Duration.ofSeconds(2), Duration.ofSeconds(2), Duration.ofSeconds(5), false, Duration.ofMillis(50));
         DestinationHttpClient mismatched = DestinationHttpClients.create(List.of(loopback), FINANCE,
-            serviceLeaf.signing(credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal()), Duration.ofSeconds(5)),
-                CLOCK),
+            serviceLeaf.signing(credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
             trustFile, provider(() -> () -> Optional.empty()), CLOCK);
         Result<Probe, DestinationHttpFailure> tls = mismatched.execute(GROUPS, DestinationCall.get("/v1/verify"),
             Probe.class);
@@ -314,8 +313,7 @@ class DestinationHttpClientTests {
             "urn:sharewise:api:groups", Duration.ofSeconds(2), Duration.ofSeconds(2), Duration.ofSeconds(5),
             delegate, Duration.ofMillis(50));
         return DestinationHttpClients.create(List.of(endpoint), FINANCE,
-            serviceLeaf.signing(credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal()), Duration.ofSeconds(5)),
-                CLOCK),
+            serviceLeaf.signing(credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
             trust, provider(() -> user::get), CLOCK);
     }
 

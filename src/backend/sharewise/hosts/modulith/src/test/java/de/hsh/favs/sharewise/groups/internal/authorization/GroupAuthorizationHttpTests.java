@@ -19,6 +19,7 @@ import de.hsh.favs.sharewise.groups.VerifiedGroupMembership;
 import de.hsh.favs.sharewise.identity.IdentityContext;
 import de.hsh.favs.sharewise.testsupport.configuration.DatabaseFreeContext;
 import de.hsh.favs.sharewise.testsupport.groups.GroupAttestationTestKeys;
+import de.hsh.favs.sharewise.testsupport.security.CredentialCertificates;
 import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
 import com.jayway.jsonpath.JsonPath;
@@ -216,10 +217,10 @@ class GroupAuthorizationHttpTests {
             de.hsh.favs.sharewise.testsupport.security.CredentialCertificates.credentialCa(certNbf, certExp);
         de.hsh.favs.sharewise.testsupport.security.CredentialCertificates.Issued foreign =
             de.hsh.favs.sharewise.testsupport.security.CredentialCertificates.issue(foreignCa,
-                de.hsh.favs.sharewise.shared.infra.security.JwtSignerName.groupsMembership("groups-main"),
+                de.hsh.favs.sharewise.testsupport.security.CredentialCertificates.groupsSigner("groups-main"),
                 certNbf, certExp);
         JwtCredentialCodec foreignSigner = new JwtCredentialCodec(PROFILE, foreign.signer(
-            foreignCa.trust(JwtSignerPolicy.groupsMembership(), Duration.ofSeconds(15)), Clock.systemUTC()),
+            foreignCa.trust(CredentialCertificates.groupsPolicy()), Clock.systemUTC()),
             Clock.systemUTC());
         List<String> rejected = List.of(signed(signer(wrongAudience), USER, SESSION, claims),
             signed(signer(wrongIssuer), USER, SESSION, claims), signed(signer(wrongType), USER, SESSION, claims),
@@ -272,7 +273,7 @@ class GroupAuthorizationHttpTests {
     /** Sign malformed source-owned assertions deliberately, bypassing the typed issuance request. */
     private static String rawSigned(Object group, Object role, String primaryIssuer, Instant issuedAt) {
         PkixJwtSignatureService signature = GroupAttestationTestKeys.ISSUED.signer(
-            GroupAttestationTestKeys.CA.trust(JwtSignerPolicy.groupsMembership(), Duration.ofSeconds(15)),
+            GroupAttestationTestKeys.CA.trust(CredentialCertificates.groupsPolicy()),
             Clock.systemUTC());
         return signature.sign(PROFILE.tokenType(), JwtClaimsSet.builder().issuer(ISSUER).audience(List.of(AUDIENCE))
             .subject(USER.toString()).id(UUID.randomUUID().toString()).issuedAt(issuedAt).notBefore(issuedAt)
@@ -282,7 +283,7 @@ class GroupAuthorizationHttpTests {
 
     private static JwtCredentialCodec signer(JwtCredentialProfile profile) {
         return new JwtCredentialCodec(profile, GroupAttestationTestKeys.ISSUED.signer(
-            GroupAttestationTestKeys.CA.trust(JwtSignerPolicy.groupsMembership(), profile.clockSkew()),
+            GroupAttestationTestKeys.CA.trust(CredentialCertificates.groupsPolicy()),
             Clock.systemUTC()), Clock.systemUTC());
     }
 

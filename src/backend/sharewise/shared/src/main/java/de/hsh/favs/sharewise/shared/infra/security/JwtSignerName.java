@@ -27,20 +27,6 @@ public record JwtSignerName(String category, String purpose, String deployment) 
         category = requireIdentifier(category, "category");
         purpose = requireIdentifier(purpose, "purpose");
         deployment = requireIdentifier(deployment, "deployment");
-        if (CATEGORY_IAM.equals(category) && !PURPOSE_ACCESS.equals(purpose)) {
-            throw new IllegalArgumentException("IAM signing purpose must be access");
-        }
-        if (CATEGORY_GROUPS.equals(category) && !PURPOSE_MEMBERSHIP.equals(purpose)) {
-            throw new IllegalArgumentException("Group signing purpose must be membership");
-        }
-    }
-
-    public static JwtSignerName iamAccess(String deployment) {
-        return new JwtSignerName(CATEGORY_IAM, PURPOSE_ACCESS, deployment);
-    }
-
-    public static JwtSignerName groupsMembership(String deployment) {
-        return new JwtSignerName(CATEGORY_GROUPS, PURPOSE_MEMBERSHIP, deployment);
     }
 
     public static JwtSignerName service(String principal, String deployment) {

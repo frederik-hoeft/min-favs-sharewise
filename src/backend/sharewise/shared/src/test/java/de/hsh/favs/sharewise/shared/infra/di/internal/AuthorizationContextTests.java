@@ -374,18 +374,18 @@ class AuthorizationContextTests {
     private static final Instant CERT_EXP = NOW.plus(Duration.ofDays(7));
     private static final PkixTestCertificates.Authority CA = PkixTestCertificates.ca(CERT_NBF, CERT_EXP);
     private static final PkixJwtSignatureService PRIMARY_SIGNATURE = PkixTestCertificates.issue(CA,
-        JwtSignerName.iamAccess("iam-main"), CERT_NBF, CERT_EXP)
-        .signing(CA.trust(JwtSignerPolicy.iamAccess(), Duration.ZERO), Clock.fixed(NOW, ZoneOffset.UTC));
+        PkixTestCertificates.iamSigner("iam-main"), CERT_NBF, CERT_EXP)
+        .signing(CA.trust(PkixTestCertificates.iamPolicy()), Clock.fixed(NOW, ZoneOffset.UTC));
     private static final PkixJwtSignatureService GROUP_SIGNATURE = PkixTestCertificates.issue(CA,
-        JwtSignerName.groupsMembership("groups-main"), CERT_NBF, CERT_EXP)
-        .signing(CA.trust(JwtSignerPolicy.groupsMembership(), Duration.ZERO), Clock.fixed(NOW, ZoneOffset.UTC));
+        PkixTestCertificates.groupsSigner("groups-main"), CERT_NBF, CERT_EXP)
+        .signing(CA.trust(PkixTestCertificates.groupsPolicy()), Clock.fixed(NOW, ZoneOffset.UTC));
     private static final ServiceIdentity FINANCE = new ServiceIdentity("finance", "finance-shard-0");
     private static final JwtCredentialProfile SERVICE = new JwtCredentialProfile("service", FINANCE.issuer(),
         "sw-service+jwt", Set.of("sharewise"), JwtCredentialProfile.Kind.SERVICE, Set.of(), Duration.ofSeconds(60),
         Duration.ZERO, 4096);
     private static final PkixJwtSignatureService SERVICE_SIGNATURE = PkixTestCertificates.issue(CA,
         JwtSignerName.service(FINANCE.principal(), FINANCE.deployment()), CERT_NBF, CERT_EXP)
-        .signing(CA.trust(JwtSignerPolicy.service(FINANCE.principal()), Duration.ZERO), Clock.fixed(NOW, ZoneOffset.UTC));
+        .signing(CA.trust(JwtSignerPolicy.service(FINANCE.principal())), Clock.fixed(NOW, ZoneOffset.UTC));
     private static final JwtCredentialProfile MEMBERSHIP = profile("https://groups.sharewise.test", "groups-membership",
         false);
 

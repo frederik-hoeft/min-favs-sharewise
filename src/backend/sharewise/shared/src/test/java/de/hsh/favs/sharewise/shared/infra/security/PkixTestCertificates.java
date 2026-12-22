@@ -27,9 +27,25 @@ import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 public final class PkixTestCertificates {
     private static final JcaX509CertificateConverter CERTIFICATES = new JcaX509CertificateConverter();
 
+    public static JwtSignerName iamSigner(String deployment) {
+        return new JwtSignerName(JwtSignerName.CATEGORY_IAM, JwtSignerName.PURPOSE_ACCESS, deployment);
+    }
+
+    public static JwtSignerName groupsSigner(String deployment) {
+        return new JwtSignerName(JwtSignerName.CATEGORY_GROUPS, JwtSignerName.PURPOSE_MEMBERSHIP, deployment);
+    }
+
+    public static JwtSignerPolicy iamPolicy() {
+        return new JwtSignerPolicy(JwtSignerName.CATEGORY_IAM, JwtSignerName.PURPOSE_ACCESS);
+    }
+
+    public static JwtSignerPolicy groupsPolicy() {
+        return new JwtSignerPolicy(JwtSignerName.CATEGORY_GROUPS, JwtSignerName.PURPOSE_MEMBERSHIP);
+    }
+
     public record Authority(X509Certificate certificate, KeyPair keyPair) {
-        public PkixTrust trust(JwtSignerPolicy policy, Duration skew) {
-            return new PkixTrust(List.of(certificate), policy, skew);
+        public PkixTrust trust(JwtSignerPolicy policy) {
+            return new PkixTrust(List.of(certificate), policy);
         }
 
         public String pem() {
@@ -96,7 +112,7 @@ public final class PkixTestCertificates {
                 new GeneralNames(new GeneralName(GeneralName.dNSName, dnsName)));
             builder.addExtension(Extension.extendedKeyUsage, true,
                 new org.bouncycastle.asn1.x509.ExtendedKeyUsage(KeyPurposeId.id_kp_serverAuth));
-            return new Issued(JwtSignerName.iamAccess("transport"), List.of(sign(builder, ca.keyPair())), pair);
+            return new Issued(PkixTestCertificates.iamSigner("transport"), List.of(sign(builder, ca.keyPair())), pair);
         } catch (Exception failure) {
             throw new IllegalStateException(failure);
         }
@@ -107,7 +123,7 @@ public final class PkixTestCertificates {
     }
 
     static Issued noSan(Authority ca, Instant notBefore, Instant notAfter) {
-        return issue(ca, JwtSignerName.iamAccess("iam-main"), notBefore, notAfter, false, false, false);
+        return issue(ca, PkixTestCertificates.iamSigner("iam-main"), notBefore, notAfter, false, false, false);
     }
 
     static Issued withIntermediate(Authority root, JwtSignerName signer, Instant notBefore, Instant notAfter) {

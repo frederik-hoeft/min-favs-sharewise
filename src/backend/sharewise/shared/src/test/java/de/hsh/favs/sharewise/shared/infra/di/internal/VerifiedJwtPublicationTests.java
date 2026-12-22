@@ -198,13 +198,13 @@ class VerifiedJwtPublicationTests {
             iam = new JwtCredentialCodec(new JwtCredentialProfile("iam-access", IAM_ISSUER,
                 "sw-iam-access+jwt", Set.of("api"), JwtCredentialProfile.Kind.PRIMARY, Set.of(),
                 Duration.ofMinutes(5), Duration.ofSeconds(30), 8192),
-                PkixTestCertificates.issue(ca, JwtSignerName.iamAccess("iam-main"), notBefore, notAfter)
-                    .signing(ca.trust(JwtSignerPolicy.iamAccess(), Duration.ofSeconds(30)), clock), clock);
+                PkixTestCertificates.issue(ca, PkixTestCertificates.iamSigner("iam-main"), notBefore, notAfter)
+                    .signing(ca.trust(PkixTestCertificates.iamPolicy()), clock), clock);
             group = new JwtCredentialCodec(new JwtCredentialProfile("group-attestation",
                 "https://groups.sharewise.test", "sw-group+jwt", Set.of("api"),
                 JwtCredentialProfile.Kind.SUBORDINATE, Set.of(iam.profile().id()), Duration.ofMinutes(5), Duration.ofSeconds(30), 16_384),
-                PkixTestCertificates.issue(ca, JwtSignerName.groupsMembership("groups-main"), notBefore, notAfter)
-                    .signing(ca.trust(JwtSignerPolicy.groupsMembership(), Duration.ofSeconds(30)), clock), clock);
+                PkixTestCertificates.issue(ca, PkixTestCertificates.groupsSigner("groups-main"), notBefore, notAfter)
+                    .signing(ca.trust(PkixTestCertificates.groupsPolicy()), clock), clock);
             primaryToken = iam.sign(new JwtIssueRequest(USER, SESSION, "primary-token",
                 NOW.minusSeconds(1), NOW.minusSeconds(1), NOW.plusSeconds(120),
                 Optional.empty(), Map.of()));

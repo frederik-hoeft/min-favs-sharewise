@@ -1,5 +1,6 @@
 package de.hsh.favs.sharewise.shared.infra.security;
 
+import java.nio.charset.StandardCharsets;
 import java.security.cert.X509Certificate;
 import java.security.interfaces.ECPrivateKey;
 import java.security.interfaces.ECPublicKey;
@@ -15,6 +16,11 @@ import java.util.Objects;
  * the private key, and the leaf SAN must equal {@link #signer()}.
  */
 public record SigningMaterial(ECPrivateKey privateKey, List<X509Certificate> chain, JwtSignerName signer) {
+    /**
+     * Fixed non-secret challenge signed and verified to prove key correspondence.
+     * These bytes are an internal test message, not credential material.
+     */
+    private static final byte[] KEY_CORRESPONDENCE_CHALLENGE = "SW-JWT".getBytes(StandardCharsets.US_ASCII);
 
     /** Copies the chain and checks key correspondence and signer identity. */
     public SigningMaterial {
@@ -73,10 +79,10 @@ public record SigningMaterial(ECPrivateKey privateKey, List<X509Certificate> cha
         try {
             java.security.Signature proof = java.security.Signature.getInstance("SHA256withECDSA");
             proof.initSign(privateKey);
-            proof.update(new byte[] {0x53, 0x57, 0x2d, 0x4a, 0x57, 0x54});
+            proof.update(KEY_CORRESPONDENCE_CHALLENGE);
             byte[] signed = proof.sign();
             proof.initVerify(publicKey);
-            proof.update(new byte[] {0x53, 0x57, 0x2d, 0x4a, 0x57, 0x54});
+            proof.update(KEY_CORRESPONDENCE_CHALLENGE);
             return proof.verify(signed);
         } catch (java.security.GeneralSecurityException failure) {
             return false;

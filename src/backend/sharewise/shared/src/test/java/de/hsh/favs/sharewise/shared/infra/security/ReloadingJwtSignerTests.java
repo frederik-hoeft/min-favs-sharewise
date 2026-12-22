@@ -34,8 +34,7 @@ class ReloadingJwtSignerTests {
     @Test
     void missingMaterialFailsClosedAtConstruction() {
         MutableClock clock = new MutableClock(NOW);
-        PkixTrust trust = PkixTestCertificates.ca(CERT_NBF, CERT_EXP).trust(JwtSignerPolicy.iamAccess(),
-            Duration.ofSeconds(30));
+        PkixTrust trust = PkixTestCertificates.ca(CERT_NBF, CERT_EXP).trust(PkixTestCertificates.iamPolicy());
         assertThrows(IllegalStateException.class, () -> new ReloadingJwtSigner(trust,
             directory.resolve("missing-leaf.pem"), directory.resolve("missing-key.pem"),
             Duration.ofMinutes(1), clock));
@@ -44,8 +43,8 @@ class ReloadingJwtSignerTests {
     @Test
     void rotatedLeafIsUsedAfterRefreshWhilePreviousStillVerifies() throws Exception {
         PkixTestCertificates.Authority ca = PkixTestCertificates.ca(CERT_NBF, CERT_EXP);
-        PkixTrust trust = ca.trust(JwtSignerPolicy.iamAccess(), Duration.ofSeconds(30));
-        PkixTestCertificates.Issued first = PkixTestCertificates.issue(ca, JwtSignerName.iamAccess("iam-main"),
+        PkixTrust trust = ca.trust(PkixTestCertificates.iamPolicy());
+        PkixTestCertificates.Issued first = PkixTestCertificates.issue(ca, PkixTestCertificates.iamSigner("iam-main"),
             CERT_NBF, CERT_EXP);
         Path certificate = directory.resolve("leaf.pem");
         Path key = directory.resolve("key.pem");
@@ -55,7 +54,7 @@ class ReloadingJwtSignerTests {
         ReloadingJwtSigner signer = new ReloadingJwtSigner(trust, certificate, key, Duration.ofMinutes(1), clock);
         JwtCredentialCodec codec = new JwtCredentialCodec(PROFILE, signer, clock);
         String previous = codec.sign(issue(NOW.plusSeconds(180)));
-        PkixTestCertificates.Issued rotated = PkixTestCertificates.issue(ca, JwtSignerName.iamAccess("iam-main"),
+        PkixTestCertificates.Issued rotated = PkixTestCertificates.issue(ca, PkixTestCertificates.iamSigner("iam-main"),
             CERT_NBF, CERT_EXP);
         write(certificate, rotated.certificatePem());
         write(key, rotated.privateKeyPem());
@@ -70,8 +69,8 @@ class ReloadingJwtSignerTests {
     @Test
     void malformedReplacementKeepsThePreviousSnapshot() throws Exception {
         PkixTestCertificates.Authority ca = PkixTestCertificates.ca(CERT_NBF, CERT_EXP);
-        PkixTrust trust = ca.trust(JwtSignerPolicy.iamAccess(), Duration.ofSeconds(30));
-        PkixTestCertificates.Issued issued = PkixTestCertificates.issue(ca, JwtSignerName.iamAccess("iam-main"),
+        PkixTrust trust = ca.trust(PkixTestCertificates.iamPolicy());
+        PkixTestCertificates.Issued issued = PkixTestCertificates.issue(ca, PkixTestCertificates.iamSigner("iam-main"),
             CERT_NBF, CERT_EXP);
         Path certificate = directory.resolve("leaf.pem");
         Path key = directory.resolve("key.pem");
@@ -91,9 +90,9 @@ class ReloadingJwtSignerTests {
     @Test
     void foreignCaLeafIsNotLoadedAndExpiredMaterialCannotSign() throws Exception {
         PkixTestCertificates.Authority ca = PkixTestCertificates.ca(CERT_NBF, CERT_EXP);
-        PkixTrust trust = ca.trust(JwtSignerPolicy.iamAccess(), Duration.ofSeconds(30));
+        PkixTrust trust = ca.trust(PkixTestCertificates.iamPolicy());
         Instant shortExp = NOW.plus(Duration.ofMinutes(3));
-        PkixTestCertificates.Issued issued = PkixTestCertificates.issue(ca, JwtSignerName.iamAccess("iam-main"),
+        PkixTestCertificates.Issued issued = PkixTestCertificates.issue(ca, PkixTestCertificates.iamSigner("iam-main"),
             CERT_NBF, shortExp);
         Path certificate = directory.resolve("leaf.pem");
         Path key = directory.resolve("key.pem");
@@ -103,7 +102,7 @@ class ReloadingJwtSignerTests {
         ReloadingJwtSigner signer = new ReloadingJwtSigner(trust, certificate, key, Duration.ofMinutes(1), clock);
         JwtCredentialCodec codec = new JwtCredentialCodec(PROFILE, signer, clock);
         PkixTestCertificates.Authority other = PkixTestCertificates.ca(CERT_NBF, CERT_EXP);
-        PkixTestCertificates.Issued foreign = PkixTestCertificates.issue(other, JwtSignerName.iamAccess("iam-main"),
+        PkixTestCertificates.Issued foreign = PkixTestCertificates.issue(other, PkixTestCertificates.iamSigner("iam-main"),
             CERT_NBF, CERT_EXP);
         write(certificate, foreign.certificatePem());
         write(key, foreign.privateKeyPem());
@@ -111,20 +110,22 @@ class ReloadingJwtSignerTests {
         assertEquals(USER, codec.verifyPrimary(codec.sign(issue(clock.now.plusSeconds(60)))).userId());
         clock.now = shortExp;
         assertThrows(IllegalStateException.class, () -> codec.sign(issue(clock.now.plusSeconds(30))));
-        PkixTestCertificates.Issued recovered = PkixTestCertificates.issue(ca, JwtSignerName.iamAccess("iam-main"),
+        PkixTestCertificates.Issued recovered = PkixTestCertificates.issue(ca, PkixTestCertificates.iamSigner("iam-main"),
             CERT_NBF, CERT_EXP);
         write(certificate, recovered.certificatePem());
         write(key, recovered.privateKeyPem());
+        assertThrows(IllegalStateException.class, () -> codec.sign(issue(clock.now.plusSeconds(30))));
+        clock.now = shortExp.plusSeconds(30);
         assertEquals(USER, codec.verifyPrimary(codec.sign(issue(clock.now.plusSeconds(180)))).userId());
     }
 
     @Test
     void mixedGenerationFilesKeepThePreviousSnapshot() throws Exception {
         PkixTestCertificates.Authority ca = PkixTestCertificates.ca(CERT_NBF, CERT_EXP);
-        PkixTrust trust = ca.trust(JwtSignerPolicy.iamAccess(), Duration.ofSeconds(30));
-        PkixTestCertificates.Issued first = PkixTestCertificates.issue(ca, JwtSignerName.iamAccess("iam-main"),
+        PkixTrust trust = ca.trust(PkixTestCertificates.iamPolicy());
+        PkixTestCertificates.Issued first = PkixTestCertificates.issue(ca, PkixTestCertificates.iamSigner("iam-main"),
             CERT_NBF, CERT_EXP);
-        PkixTestCertificates.Issued second = PkixTestCertificates.issue(ca, JwtSignerName.iamAccess("iam-main"),
+        PkixTestCertificates.Issued second = PkixTestCertificates.issue(ca, PkixTestCertificates.iamSigner("iam-main"),
             CERT_NBF, CERT_EXP);
         Path certificate = directory.resolve("leaf.pem");
         Path key = directory.resolve("key.pem");
@@ -145,8 +146,8 @@ class ReloadingJwtSignerTests {
     @Test
     void concurrentSignAndVerifySurviveAMatchingReload() throws Exception {
         PkixTestCertificates.Authority ca = PkixTestCertificates.ca(CERT_NBF, CERT_EXP);
-        PkixTrust trust = ca.trust(JwtSignerPolicy.iamAccess(), Duration.ofSeconds(30));
-        PkixTestCertificates.Issued first = PkixTestCertificates.issue(ca, JwtSignerName.iamAccess("iam-main"),
+        PkixTrust trust = ca.trust(PkixTestCertificates.iamPolicy());
+        PkixTestCertificates.Issued first = PkixTestCertificates.issue(ca, PkixTestCertificates.iamSigner("iam-main"),
             CERT_NBF, CERT_EXP);
         Path certificate = directory.resolve("leaf.pem");
         Path key = directory.resolve("key.pem");
@@ -155,7 +156,7 @@ class ReloadingJwtSignerTests {
         MutableClock clock = new MutableClock(NOW);
         ReloadingJwtSigner signer = new ReloadingJwtSigner(trust, certificate, key, Duration.ofMinutes(1), clock);
         JwtCredentialCodec codec = new JwtCredentialCodec(PROFILE, signer, clock);
-        PkixTestCertificates.Issued rotated = PkixTestCertificates.issue(ca, JwtSignerName.iamAccess("iam-main"),
+        PkixTestCertificates.Issued rotated = PkixTestCertificates.issue(ca, PkixTestCertificates.iamSigner("iam-main"),
             CERT_NBF, CERT_EXP);
         write(certificate, rotated.certificatePem());
         write(key, rotated.privateKeyPem());
@@ -179,6 +180,32 @@ class ReloadingJwtSignerTests {
         }
         assertTrue(done.await(10, TimeUnit.SECONDS));
         assertEquals(0, failures.get());
+    }
+
+    @Test
+    void failedReloadWithoutUsableSnapshotWaitsForRetryBeforeReadingAgain() throws Exception {
+        PkixTestCertificates.Authority ca = PkixTestCertificates.ca(CERT_NBF, CERT_EXP);
+        PkixTrust trust = ca.trust(PkixTestCertificates.iamPolicy());
+        Instant shortExp = NOW.plus(Duration.ofMinutes(3));
+        PkixTestCertificates.Issued issued = PkixTestCertificates.issue(ca, PkixTestCertificates.iamSigner("iam-main"),
+            CERT_NBF, shortExp);
+        Path certificate = directory.resolve("leaf.pem");
+        Path key = directory.resolve("key.pem");
+        write(certificate, issued.certificatePem());
+        write(key, issued.privateKeyPem());
+        MutableClock clock = new MutableClock(NOW);
+        ReloadingJwtSigner signer = new ReloadingJwtSigner(trust, certificate, key, Duration.ofMinutes(1), clock);
+        JwtCredentialCodec codec = new JwtCredentialCodec(PROFILE, signer, clock);
+        write(certificate, "-----BEGIN CERTIFICATE-----\nbad\n-----END CERTIFICATE-----\n");
+        clock.now = shortExp;
+        assertThrows(IllegalStateException.class, () -> codec.sign(issue(clock.now.plusSeconds(30))));
+        PkixTestCertificates.Issued recovered = PkixTestCertificates.issue(ca, PkixTestCertificates.iamSigner("iam-main"),
+            CERT_NBF, CERT_EXP);
+        write(certificate, recovered.certificatePem());
+        write(key, recovered.privateKeyPem());
+        assertThrows(IllegalStateException.class, () -> codec.sign(issue(clock.now.plusSeconds(30))));
+        clock.now = shortExp.plusSeconds(30);
+        assertEquals(USER, codec.verifyPrimary(codec.sign(issue(clock.now.plusSeconds(180)))).userId());
     }
 
     private static JwtIssueRequest issue(Instant expires) {

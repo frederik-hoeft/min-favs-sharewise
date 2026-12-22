@@ -51,7 +51,7 @@ class GroupAttestationConfigurationTests {
         Instant notBefore = Instant.now().minus(Duration.ofDays(1));
         Instant notAfter = Instant.now().plus(Duration.ofDays(7));
         CredentialCertificates.Authority ca = CredentialCertificates.credentialCa(notBefore, notAfter);
-        CredentialCertificates.Issued issued = CredentialCertificates.issue(ca, JwtSignerName.groupsMembership("groups-main"),
+        CredentialCertificates.Issued issued = CredentialCertificates.issue(ca, CredentialCertificates.groupsSigner("groups-main"),
             notBefore, notAfter);
         List<String> properties = new ArrayList<>(CredentialCertificates.trustProperties(directory, "sharewise.groups.attestation",
             ca, issued, false));
@@ -64,7 +64,7 @@ class GroupAttestationConfigurationTests {
             assertEquals(Duration.ofSeconds(120), profile.maximumLifetime());
             JwtIssueRequest request = request();
             JwtCredentialCodec signer = new JwtCredentialCodec(profile, issued.signer(
-                ca.trust(JwtSignerPolicy.groupsMembership(), Duration.ofSeconds(15)), Clock.systemUTC()), Clock.systemUTC());
+                ca.trust(CredentialCertificates.groupsPolicy()), Clock.systemUTC()), Clock.systemUTC());
             assertEquals(UUID.fromString(request.subject()), verifier.verify(signer.sign(request)).userId());
             assertThrows(IllegalStateException.class, () -> context.getBean(GroupMembershipTrust.class).codec().sign(request));
             assertTrue(context.getBean(GroupAttestationSigning.class).codec().isEmpty());
@@ -76,18 +76,18 @@ class GroupAttestationConfigurationTests {
         Instant notBefore = Instant.now().minus(Duration.ofDays(1));
         Instant notAfter = Instant.now().plus(Duration.ofDays(7));
         CredentialCertificates.Authority ca = CredentialCertificates.credentialCa(notBefore, notAfter);
-        CredentialCertificates.Issued first = CredentialCertificates.issue(ca, JwtSignerName.groupsMembership("groups-main"),
+        CredentialCertificates.Issued first = CredentialCertificates.issue(ca, CredentialCertificates.groupsSigner("groups-main"),
             notBefore, notAfter);
-        CredentialCertificates.Issued second = CredentialCertificates.issue(ca, JwtSignerName.groupsMembership("groups-main"),
+        CredentialCertificates.Issued second = CredentialCertificates.issue(ca, CredentialCertificates.groupsSigner("groups-main"),
             notBefore, notAfter);
         JwtIssueRequest request = request();
         JwtCredentialProfile profile = GroupMembershipTrust.profile(GROUP_ISSUER, "sw-api-v1",
             PRIMARY_ISSUER, Duration.ofSeconds(15));
         String firstToken = new JwtCredentialCodec(profile, first.signer(
-            ca.trust(JwtSignerPolicy.groupsMembership(), Duration.ofSeconds(15)), Clock.systemUTC()), Clock.systemUTC())
+            ca.trust(CredentialCertificates.groupsPolicy()), Clock.systemUTC()), Clock.systemUTC())
             .sign(request);
         String secondToken = new JwtCredentialCodec(profile, second.signer(
-            ca.trust(JwtSignerPolicy.groupsMembership(), Duration.ofSeconds(15)), Clock.systemUTC()), Clock.systemUTC())
+            ca.trust(CredentialCertificates.groupsPolicy()), Clock.systemUTC()), Clock.systemUTC())
             .sign(request);
         List<String> properties = new ArrayList<>(CredentialCertificates.trustProperties(directory, "sharewise.groups.attestation",
             ca, first, false));
@@ -97,10 +97,10 @@ class GroupAttestationConfigurationTests {
             assertEquals(UUID.fromString(request.subject()), verifier.verify(secondToken).userId());
         });
         CredentialCertificates.Authority other = CredentialCertificates.credentialCa(notBefore, notAfter);
-        CredentialCertificates.Issued foreign = CredentialCertificates.issue(other, JwtSignerName.groupsMembership("groups-main"),
+        CredentialCertificates.Issued foreign = CredentialCertificates.issue(other, CredentialCertificates.groupsSigner("groups-main"),
             notBefore, notAfter);
         String foreignToken = new JwtCredentialCodec(profile, foreign.signer(
-            other.trust(JwtSignerPolicy.groupsMembership(), Duration.ofSeconds(15)), Clock.systemUTC()), Clock.systemUTC())
+            other.trust(CredentialCertificates.groupsPolicy()), Clock.systemUTC()), Clock.systemUTC())
             .sign(request);
         configured().withPropertyValues(properties.toArray(String[]::new)).run(context ->
             assertThrows(JwtCredentialException.class, () -> context.getBean(SupplementaryCredentialVerifier.class)
@@ -112,7 +112,7 @@ class GroupAttestationConfigurationTests {
         Instant notBefore = Instant.now().minus(Duration.ofDays(1));
         Instant notAfter = Instant.now().plus(Duration.ofDays(7));
         CredentialCertificates.Authority ca = CredentialCertificates.credentialCa(notBefore, notAfter);
-        CredentialCertificates.Issued issued = CredentialCertificates.issue(ca, JwtSignerName.groupsMembership("groups-main"),
+        CredentialCertificates.Issued issued = CredentialCertificates.issue(ca, CredentialCertificates.groupsSigner("groups-main"),
             notBefore, notAfter);
         List<String> properties = new ArrayList<>(CredentialCertificates.trustProperties(directory, "sharewise.groups.attestation",
             ca, issued, true));

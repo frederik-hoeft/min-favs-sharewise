@@ -17,14 +17,6 @@ public record JwtSignerPolicy(String category, String purpose) {
         purpose = JwtSignerName.requireIdentifier(purpose, "purpose");
     }
 
-    public static JwtSignerPolicy iamAccess() {
-        return new JwtSignerPolicy(JwtSignerName.CATEGORY_IAM, JwtSignerName.PURPOSE_ACCESS);
-    }
-
-    public static JwtSignerPolicy groupsMembership() {
-        return new JwtSignerPolicy(JwtSignerName.CATEGORY_GROUPS, JwtSignerName.PURPOSE_MEMBERSHIP);
-    }
-
     public static JwtSignerPolicy service(String principal) {
         return new JwtSignerPolicy(JwtSignerName.CATEGORY_SERVICE, principal);
     }

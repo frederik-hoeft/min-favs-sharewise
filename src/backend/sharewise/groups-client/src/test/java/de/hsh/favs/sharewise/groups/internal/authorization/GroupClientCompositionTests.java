@@ -153,11 +153,11 @@ class GroupClientCompositionTests {
     }
 
     private static FixtureKeys iamKeys() {
-        return keys(JwtSignerName.iamAccess("iam-main"));
+        return keys(CredentialCertificates.iamSigner("iam-main"));
     }
 
     private static FixtureKeys groupKeys() {
-        return keys(JwtSignerName.groupsMembership("groups-main"));
+        return keys(CredentialCertificates.groupsSigner("groups-main"));
     }
 
     private static FixtureKeys keys(JwtSignerName signer) {
@@ -169,8 +169,8 @@ class GroupClientCompositionTests {
 
     private static JwtCredentialCodec signer(JwtCredentialProfile profile, FixtureKeys keys) {
         JwtSignerPolicy policy = profile.kind() == JwtCredentialProfile.Kind.PRIMARY
-            ? JwtSignerPolicy.iamAccess() : JwtSignerPolicy.groupsMembership();
-        return new JwtCredentialCodec(profile, keys.issued.signer(keys.ca.trust(policy, Duration.ofSeconds(30)),
+            ? CredentialCertificates.iamPolicy() : CredentialCertificates.groupsPolicy();
+        return new JwtCredentialCodec(profile, keys.issued.signer(keys.ca.trust(policy),
             Clock.systemUTC()), Clock.systemUTC());
     }
 

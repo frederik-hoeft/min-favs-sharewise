@@ -93,7 +93,7 @@ class IamAuthenticationConfigurationTests {
         Instant notBefore = Instant.now().minus(Duration.ofDays(1));
         Instant notAfter = Instant.now().plus(Duration.ofDays(7));
         CredentialCertificates.Authority other = CredentialCertificates.credentialCa(notBefore, notAfter);
-        CredentialCertificates.Issued wrong = CredentialCertificates.issue(other, JwtSignerName.iamAccess("iam-main"),
+        CredentialCertificates.Issued wrong = CredentialCertificates.issue(other, CredentialCertificates.iamSigner("iam-main"),
             notBefore, notAfter);
         Path wrongKey = CredentialCertificates.writePem(directory, "wrong-key.pem", wrong.privateKeyPem());
         configured.withPropertyValues("sharewise.iam.auth.signing-key-file=" + wrongKey)
@@ -104,7 +104,7 @@ class IamAuthenticationConfigurationTests {
         Instant notBefore = Instant.now().minus(Duration.ofDays(1));
         Instant notAfter = Instant.now().plus(Duration.ofDays(7));
         CredentialCertificates.Authority ca = CredentialCertificates.credentialCa(notBefore, notAfter);
-        CredentialCertificates.Issued issued = CredentialCertificates.issue(ca, JwtSignerName.iamAccess("iam-main"),
+        CredentialCertificates.Issued issued = CredentialCertificates.issue(ca, CredentialCertificates.iamSigner("iam-main"),
             notBefore, notAfter);
         List<String> properties = new java.util.ArrayList<>(List.of(
             "sharewise.iam.auth.enabled=true",

@@ -42,7 +42,7 @@ public class ServiceInboundVerificationConfiguration {
                 "service", issuer, ServiceCredentialVerifier.TOKEN_TYPE, Set.of(settings.audience()),
                 JwtCredentialProfile.Kind.SERVICE, Set.of(), Duration.ofSeconds(60), Duration.ofSeconds(5),
                 ServiceCredentialVerifier.MAX_HTTP_SERVICE_TOKEN_LENGTH);
-            PkixTrust trust = new PkixTrust(anchors, policy, Duration.ofSeconds(5));
+            PkixTrust trust = new PkixTrust(anchors, policy);
             codecs.add(new JwtCredentialCodec(profile, new PkixJwtSignatureService(trust, clock), clock));
         }
         return new ServiceCredentialVerifier(codecs);

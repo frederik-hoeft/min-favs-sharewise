@@ -41,7 +41,7 @@ public final class TestAccessTokens {
     private static final Instant CERT_EXP = NOW.plus(Duration.ofDays(400));
     private static final CredentialCertificates.Authority CA = CredentialCertificates.credentialCa(CERT_NBF, CERT_EXP);
     private static final CredentialCertificates.Issued ISSUED = CredentialCertificates.issue(CA,
-        JwtSignerName.iamAccess("iam-main"), CERT_NBF, CERT_EXP);
+        CredentialCertificates.iamSigner("iam-main"), CERT_NBF, CERT_EXP);
     private static final JwtCredentialCodec PRIMARY = codec(PROFILE, CLOCK);
 
     private TestAccessTokens() {
@@ -62,7 +62,7 @@ public final class TestAccessTokens {
         Objects.requireNonNull(profile, "profile");
         Objects.requireNonNull(keyId, "keyId");
         Objects.requireNonNull(clock, "clock");
-        return new JwtCredentialCodec(profile, ISSUED.signer(CA.trust(JwtSignerPolicy.iamAccess(), profile.clockSkew()), clock),
+        return new JwtCredentialCodec(profile, ISSUED.signer(CA.trust(CredentialCertificates.iamPolicy()), clock),
             clock);
     }
 

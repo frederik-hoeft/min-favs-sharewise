@@ -67,27 +67,36 @@ public final class ReloadingJwtSigner implements JwtSignatureService {
     private Snapshot current() {
         Instant now = clock.instant();
         Snapshot present = snapshot.get();
-        if (present != null && usable(present, now) && now.isBefore(present.refreshAt)) {
-            return present;
+        if (present != null && now.isBefore(present.refreshAt)) {
+            if (usable(present, now)) {
+                return present;
+            }
+            throw new IllegalStateException("JWT signing material is expired");
         }
         synchronized (refreshLock) {
             now = clock.instant();
             present = snapshot.get();
-            if (present != null && usable(present, now) && now.isBefore(present.refreshAt)) {
-                return present;
+            if (present != null && now.isBefore(present.refreshAt)) {
+                if (usable(present, now)) {
+                    return present;
+                }
+                throw new IllegalStateException("JWT signing material is expired");
             }
             Optional<Snapshot> reloaded = load(now);
             if (reloaded.isPresent()) {
                 snapshot.set(reloaded.get());
                 return reloaded.get();
             }
+            Instant retryAt = now.plus(retryDelay());
             if (present != null && usable(present, now)) {
                 LOG.warn("JWT signing material reload failed; retaining the previous snapshot");
-                snapshot.set(new Snapshot(present.service(), present.material(), now.plus(retryDelay()),
+                snapshot.set(new Snapshot(present.service(), present.material(), retryAt, present.notBefore(),
                     present.notAfter()));
                 return present;
             }
             if (present != null) {
+                snapshot.set(new Snapshot(present.service(), present.material(), retryAt, present.notBefore(),
+                    present.notAfter()));
                 throw new IllegalStateException("JWT signing material is expired");
             }
             throw new IllegalStateException("JWT signing material is unavailable");
@@ -100,7 +109,7 @@ public final class ReloadingJwtSigner implements JwtSignatureService {
     }
 
     private static boolean usable(Snapshot present, Instant now) {
-        return !now.isBefore(present.material.notBefore()) && now.isBefore(present.notAfter);
+        return !now.isBefore(present.notBefore) && now.isBefore(present.notAfter);
     }
 
     private Optional<Snapshot> load(Instant now) {
@@ -119,7 +128,8 @@ public final class ReloadingJwtSigner implements JwtSignatureService {
             }
             CertificateValidationCache.Validated validated = PkixPathValidator.validate(material.chain(), trust, now);
             PkixJwtSignatureService service = new PkixJwtSignatureService(trust, material, clock);
-            return Optional.of(new Snapshot(service, material, now.plus(refresh), validated.notAfter()));
+            return Optional.of(new Snapshot(service, material, now.plus(refresh), validated.notBefore(),
+                validated.notAfter()));
         } catch (RuntimeException failure) {
             LOG.warn("JWT signing material could not be loaded ({})", failure.getClass().getSimpleName());
             return Optional.empty();
@@ -127,5 +137,5 @@ public final class ReloadingJwtSigner implements JwtSignatureService {
     }
 
     private record Snapshot(PkixJwtSignatureService service, SigningMaterial material, Instant refreshAt,
-            Instant notAfter) { }
+            Instant notBefore, Instant notAfter) { }
 }

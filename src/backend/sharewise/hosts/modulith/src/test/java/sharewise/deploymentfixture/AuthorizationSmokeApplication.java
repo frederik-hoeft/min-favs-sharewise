@@ -69,12 +69,12 @@ public class AuthorizationSmokeApplication {
         Instant notAfter = now.plus(Duration.ofDays(7));
         CredentialCertificates.Authority ca = CredentialCertificates.credentialCa(notBefore, notAfter);
         CredentialCertificates.Issued issued = CredentialCertificates.issue(ca,
-            JwtSignerName.groupsMembership("smoke-main"), notBefore, notAfter);
+            CredentialCertificates.groupsSigner("smoke-main"), notBefore, notAfter);
         JwtCredentialProfile profile = new JwtCredentialProfile(PROFILE, issuer + ROOT + "/domain-principal", "sw-smoke+jwt",
             Set.of(audience), JwtCredentialProfile.Kind.SUBORDINATE,
             Set.of(new JwtCredentialProfile.Id(issuer, "iam-access")), Duration.ofSeconds(120), Duration.ofSeconds(15), 4096);
         JwtCredentialCodec codec = new JwtCredentialCodec(profile, issued.signer(
-            ca.trust(JwtSignerPolicy.groupsMembership(), Duration.ofSeconds(15)), Clock.systemUTC()), Clock.systemUTC());
+            ca.trust(CredentialCertificates.groupsPolicy()), Clock.systemUTC()), Clock.systemUTC());
         return new FixtureAuthority(codec, issuer);
     }
 

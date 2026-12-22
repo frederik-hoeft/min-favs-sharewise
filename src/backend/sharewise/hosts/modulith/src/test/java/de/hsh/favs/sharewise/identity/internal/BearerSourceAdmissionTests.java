@@ -28,6 +28,7 @@ import de.hsh.favs.sharewise.shared.infra.web.DelegatedAuthorizationTransport;
 import de.hsh.favs.sharewise.shared.test.ComponentTest;
 import de.hsh.favs.sharewise.testsupport.configuration.DatabaseFreeContext;
 import de.hsh.favs.sharewise.testsupport.groups.GroupAttestationTestKeys;
+import de.hsh.favs.sharewise.testsupport.security.CredentialCertificates;
 import de.hsh.favs.sharewise.testsupport.identity.TestAccessTokenConfiguration;
 import de.hsh.favs.sharewise.testsupport.identity.TestAccessTokens;
 import de.hsh.favs.sharewise.testsupport.identity.TestServiceTokenConfiguration;
@@ -276,7 +277,7 @@ class BearerSourceAdmissionTests {
             JwtCredentialProfile.Kind.SUBORDINATE, Set.of(TestAccessTokens.PROFILE.id()), Duration.ofSeconds(120),
             Duration.ofSeconds(15), 4096);
         JwtCredentialCodec codec = new JwtCredentialCodec(profile, GroupAttestationTestKeys.ISSUED.signer(
-            GroupAttestationTestKeys.CA.trust(JwtSignerPolicy.groupsMembership(), profile.clockSkew()),
+            GroupAttestationTestKeys.CA.trust(CredentialCertificates.groupsPolicy()),
             Clock.systemUTC()), Clock.systemUTC());
         Instant now = Instant.now().minusSeconds(1);
         return codec.sign(new JwtIssueRequest(user, session.toString(), UUID.randomUUID().toString(), now, now,

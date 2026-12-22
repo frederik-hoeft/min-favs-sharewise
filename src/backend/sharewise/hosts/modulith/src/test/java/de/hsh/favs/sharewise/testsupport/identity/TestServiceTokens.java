@@ -70,12 +70,12 @@ public final class TestServiceTokens {
     public static JwtCredentialCodec signer(String principal) {
         CredentialCertificates.Issued issued = leaf(principal);
         PkixJwtSignatureService signature = issued.signer(
-            CA.trust(JwtSignerPolicy.service(principal), Duration.ofSeconds(5)), TestAccessTokens.CLOCK);
+            CA.trust(JwtSignerPolicy.service(principal)), TestAccessTokens.CLOCK);
         return new JwtCredentialCodec(profile(principal), signature, TestAccessTokens.CLOCK);
     }
 
     private static PkixJwtSignatureService trustOnly(String principal) {
-        return new PkixJwtSignatureService(CA.trust(JwtSignerPolicy.service(principal), Duration.ofSeconds(5)),
+        return new PkixJwtSignatureService(CA.trust(JwtSignerPolicy.service(principal)),
             TestAccessTokens.CLOCK);
     }
 

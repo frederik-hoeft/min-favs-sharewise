@@ -27,7 +27,7 @@ class PrimaryAccessTokenIssuerTests {
     @Test
     void issuedJwtRoundTripsThroughProductionVerifierAndCarriesCorrectPrimaryClaims() {
         CredentialCertificates.Issued leaf = leaf();
-        JwtCredentialCodec codec = codec(leaf, CA.trust(JwtSignerPolicy.iamAccess(), Duration.ofSeconds(30)),
+        JwtCredentialCodec codec = codec(leaf, CA.trust(CredentialCertificates.iamPolicy()),
                 "https://iam.sharewise.example", "sw-api-v1");
         PrimaryAccessTokenIssuer issuer = new PrimaryAccessTokenIssuer(codec);
         IssuedAccessToken issued = issuer.issue(USER, SESSION, NOW, NOW.plusSeconds(300));
@@ -38,27 +38,26 @@ class PrimaryAccessTokenIssuerTests {
         assertEquals(Set.of("sw-api-v1"), verified.evidence().origin().audiences());
         assertEquals(NOW.plusSeconds(300), issued.expiresAt());
         assertThrows(JwtCredentialException.class,
-                () -> codec(leaf, CA.trust(JwtSignerPolicy.iamAccess(), Duration.ofSeconds(30)),
+                () -> codec(leaf, CA.trust(CredentialCertificates.iamPolicy()),
                     "https://wrong.example", "sw-api-v1").verifyPrimary(issued.value()));
         assertThrows(JwtCredentialException.class,
-                () -> codec(leaf, CA.trust(JwtSignerPolicy.iamAccess(), Duration.ofSeconds(30)),
+                () -> codec(leaf, CA.trust(CredentialCertificates.iamPolicy()),
                     "https://iam.sharewise.example", "wrong-audience").verifyPrimary(issued.value()));
         CredentialCertificates.Authority other = CredentialCertificates.credentialCa(CERT_NBF, CERT_EXP);
-        assertThrows(JwtCredentialException.class, () -> codec(leaf, other.trust(JwtSignerPolicy.iamAccess(),
-                Duration.ofSeconds(30)), "https://iam.sharewise.example", "sw-api-v1").verifyPrimary(issued.value()));
+        assertThrows(JwtCredentialException.class, () -> codec(leaf, other.trust(CredentialCertificates.iamPolicy()), "https://iam.sharewise.example", "sw-api-v1").verifyPrimary(issued.value()));
     }
 
     @Test
     void productionSignerFailuresDoNotReturnUnsignedOrFakeTokens() {
         JwtCredentialProfile profile = profile("https://iam.sharewise.example", "sw-api-v1");
         JwtCredentialCodec verifyOnly = new JwtCredentialCodec(profile,
-                leaf().verifier(CA.trust(JwtSignerPolicy.iamAccess(), Duration.ofSeconds(30)),
+                leaf().verifier(CA.trust(CredentialCertificates.iamPolicy()),
                     Clock.fixed(NOW, ZoneOffset.UTC)),
                 Clock.fixed(NOW, ZoneOffset.UTC));
         PrimaryAccessTokenIssuer issuer = new PrimaryAccessTokenIssuer(verifyOnly);
         assertThrows(IllegalStateException.class,
                 () -> issuer.issue(USER, SESSION, NOW, NOW.plusSeconds(300)));
-        JwtCredentialCodec signing = codec(leaf(), CA.trust(JwtSignerPolicy.iamAccess(), Duration.ofSeconds(30)),
+        JwtCredentialCodec signing = codec(leaf(), CA.trust(CredentialCertificates.iamPolicy()),
                 "https://iam.sharewise.example", "sw-api-v1");
         assertThrows(IllegalArgumentException.class,
                 () -> new PrimaryAccessTokenIssuer(signing).issue(USER, SESSION, NOW, NOW.plusSeconds(301)));
@@ -69,7 +68,7 @@ class PrimaryAccessTokenIssuerTests {
     private static final CredentialCertificates.Authority CA = CredentialCertificates.credentialCa(CERT_NBF, CERT_EXP);
 
     private static CredentialCertificates.Issued leaf() {
-        return CredentialCertificates.issue(CA, JwtSignerName.iamAccess("iam-main"), CERT_NBF, CERT_EXP);
+        return CredentialCertificates.issue(CA, CredentialCertificates.iamSigner("iam-main"), CERT_NBF, CERT_EXP);
     }
 
     private static JwtCredentialCodec codec(CredentialCertificates.Issued issued, PkixTrust trust, String issuer,

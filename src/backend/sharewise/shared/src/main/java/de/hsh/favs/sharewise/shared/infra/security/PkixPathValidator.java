@@ -28,7 +28,7 @@ final class PkixPathValidator {
         if (!trust.policy().matches(signer)) {
             throw new JwtCredentialException();
         }
-        requireValidity(chain, now, trust.clockSkew());
+        requireValidity(chain, now);
         X509Certificate usedAnchor;
         try {
             CertificateFactory factory = CertificateFactory.getInstance("X.509");
@@ -49,9 +49,30 @@ final class PkixPathValidator {
         if (usedAnchor == null) {
             throw new JwtCredentialException();
         }
-        requireValidity(usedAnchor, now, java.time.Duration.ZERO);
+        requireValidity(usedAnchor, now);
+        Instant notBefore = latestNotBefore(chain, List.of(usedAnchor));
         Instant notAfter = earliestNotAfter(chain, List.of(usedAnchor));
-        return new CertificateValidationCache.Validated(leaf, signer, notAfter);
+        if (now.isBefore(notBefore) || !now.isBefore(notAfter)) {
+            throw new JwtCredentialException();
+        }
+        return new CertificateValidationCache.Validated(leaf, signer, notBefore, notAfter);
+    }
+
+    static Instant latestNotBefore(List<X509Certificate> chain, List<X509Certificate> anchors) {
+        Instant start = chain.getFirst().getNotBefore().toInstant();
+        for (X509Certificate certificate : chain) {
+            Instant candidate = certificate.getNotBefore().toInstant();
+            if (candidate.isAfter(start)) {
+                start = candidate;
+            }
+        }
+        for (X509Certificate anchor : anchors) {
+            Instant candidate = anchor.getNotBefore().toInstant();
+            if (candidate.isAfter(start)) {
+                start = candidate;
+            }
+        }
+        return start;
     }
 
     static Instant earliestNotAfter(List<X509Certificate> chain, List<X509Certificate> anchors) {
@@ -89,16 +110,16 @@ final class PkixPathValidator {
         }
     }
 
-    private static void requireValidity(List<X509Certificate> chain, Instant now, java.time.Duration skew) {
+    private static void requireValidity(List<X509Certificate> chain, Instant now) {
         for (X509Certificate certificate : chain) {
-            requireValidity(certificate, now, skew);
+            requireValidity(certificate, now);
         }
     }
 
-    private static void requireValidity(X509Certificate certificate, Instant now, java.time.Duration skew) {
+    private static void requireValidity(X509Certificate certificate, Instant now) {
         Instant notBefore = certificate.getNotBefore().toInstant();
         Instant notAfter = certificate.getNotAfter().toInstant();
-        if (now.plus(skew).isBefore(notBefore) || !now.minus(skew).isBefore(notAfter)) {
+        if (now.isBefore(notBefore) || !now.isBefore(notAfter)) {
             throw new JwtCredentialException();
         }
     }

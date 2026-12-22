@@ -2,6 +2,7 @@ package de.hsh.favs.sharewise.groups.internal.authorization;
 
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
+import de.hsh.favs.sharewise.shared.infra.security.JwtSignerName;
 import de.hsh.favs.sharewise.shared.infra.security.JwtSignerPolicy;
 import de.hsh.favs.sharewise.shared.infra.security.PkixCertificates;
 import de.hsh.favs.sharewise.shared.infra.security.PkixJwtSignatureService;
@@ -30,7 +31,7 @@ class GroupMembershipVerificationConfiguration {
         JwtCredentialProfile profile = GroupMembershipTrust.profile(
             settings.issuer(), settings.audience(), settings.trustedPrimaryIssuer(), settings.clockSkew());
         PkixTrust trust = new PkixTrust(PkixCertificates.readPem(Path.of(settings.trustAnchorFile())),
-            JwtSignerPolicy.groupsMembership(), settings.clockSkew());
+            new JwtSignerPolicy(JwtSignerName.CATEGORY_GROUPS, JwtSignerName.PURPOSE_MEMBERSHIP));
         return new GroupMembershipTrust(new JwtCredentialCodec(profile,
             new PkixJwtSignatureService(trust, clock), clock), trust);
     }

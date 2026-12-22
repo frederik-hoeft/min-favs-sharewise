@@ -143,14 +143,13 @@ class IamClientCompositionTests {
         Instant notBefore = Instant.now().minus(Duration.ofDays(1));
         Instant notAfter = Instant.now().plus(Duration.ofDays(7));
         CredentialCertificates.Authority ca = CredentialCertificates.credentialCa(notBefore, notAfter);
-        CredentialCertificates.Issued issued = CredentialCertificates.issue(ca, JwtSignerName.iamAccess("iam-main"),
+        CredentialCertificates.Issued issued = CredentialCertificates.issue(ca, CredentialCertificates.iamSigner("iam-main"),
             notBefore, notAfter);
         return new FixtureKeys(ca, issued);
     }
 
     private static JwtCredentialCodec signing(JwtCredentialProfile profile, FixtureKeys keys) {
-        return new JwtCredentialCodec(profile, keys.issued.signer(keys.ca.trust(JwtSignerPolicy.iamAccess(),
-            Duration.ofSeconds(30)), Clock.systemUTC()), Clock.systemUTC());
+        return new JwtCredentialCodec(profile, keys.issued.signer(keys.ca.trust(CredentialCertificates.iamPolicy()), Clock.systemUTC()), Clock.systemUTC());
     }
 
     private record FixtureKeys(CredentialCertificates.Authority ca, CredentialCertificates.Issued issued) { }

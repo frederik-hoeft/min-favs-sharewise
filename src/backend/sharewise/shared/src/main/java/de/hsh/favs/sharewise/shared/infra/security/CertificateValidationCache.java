@@ -20,7 +20,7 @@ final class CertificateValidationCache {
 
     private final ConcurrentHashMap<String, Entry> entries = new ConcurrentHashMap<>();
 
-    record Validated(X509Certificate leaf, JwtSignerName signer, Instant notAfter) { }
+    record Validated(X509Certificate leaf, JwtSignerName signer, Instant notBefore, Instant notAfter) { }
 
     Optional<Validated> get(String key, Instant now) {
         Objects.requireNonNull(key, "key");
@@ -29,7 +29,7 @@ final class CertificateValidationCache {
         if (entry == null) {
             return Optional.empty();
         }
-        if (!now.isBefore(entry.validated.notAfter())) {
+        if (now.isBefore(entry.validated.notBefore()) || !now.isBefore(entry.validated.notAfter())) {
             entries.remove(key, entry);
             return Optional.empty();
         }
@@ -40,7 +40,7 @@ final class CertificateValidationCache {
         Objects.requireNonNull(key, "key");
         Objects.requireNonNull(validated, "validated");
         Objects.requireNonNull(now, "now");
-        if (!now.isBefore(validated.notAfter())) {
+        if (now.isBefore(validated.notBefore()) || !now.isBefore(validated.notAfter())) {
             return;
         }
         if (entries.size() >= MAX_ENTRIES) {

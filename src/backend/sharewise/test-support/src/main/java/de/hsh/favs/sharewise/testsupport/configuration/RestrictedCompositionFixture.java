@@ -93,7 +93,7 @@ public class RestrictedCompositionFixture {
         Instant notAfter = Instant.now().plus(Duration.ofDays(7));
         CredentialCertificates.Authority ca = CredentialCertificates.credentialCa(notBefore, notAfter);
         JwtSignerName signer = prefix.contains("groups")
-            ? JwtSignerName.groupsMembership("groups-main") : JwtSignerName.iamAccess("iam-main");
+            ? CredentialCertificates.groupsSigner("groups-main") : CredentialCertificates.iamSigner("iam-main");
         CredentialCertificates.Issued issued = CredentialCertificates.issue(ca, signer, notBefore, notAfter);
         List<String> values = new ArrayList<>(List.of(prefix + ".issuer=" + issuer, prefix + ".audience=sw-api-v1"));
         values.addAll(CredentialCertificates.trustProperties(directory, prefix, ca, issued, signing));

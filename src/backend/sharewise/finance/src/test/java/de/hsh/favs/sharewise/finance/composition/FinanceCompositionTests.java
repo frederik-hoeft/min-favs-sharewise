@@ -118,9 +118,9 @@ class FinanceCompositionTests {
     private static JwtCredentialCodec signer(JwtCredentialProfile profile, TrustMaterial material) {
         de.hsh.favs.sharewise.shared.infra.security.JwtSignerPolicy policy =
             profile.kind() == JwtCredentialProfile.Kind.PRIMARY
-                ? de.hsh.favs.sharewise.shared.infra.security.JwtSignerPolicy.iamAccess()
-                : de.hsh.favs.sharewise.shared.infra.security.JwtSignerPolicy.groupsMembership();
-        return new JwtCredentialCodec(profile, material.issued().signer(material.ca().trust(policy, profile.clockSkew()),
+                ? de.hsh.favs.sharewise.testsupport.security.CredentialCertificates.iamPolicy()
+                : de.hsh.favs.sharewise.testsupport.security.CredentialCertificates.groupsPolicy();
+        return new JwtCredentialCodec(profile, material.issued().signer(material.ca().trust(policy),
             Clock.systemUTC()), Clock.systemUTC());
     }
 

@@ -62,8 +62,8 @@ class GroupAttestationIssuerTests {
         Instant notAfter = OBSERVED.plus(Duration.ofDays(7));
         CredentialCertificates.Authority ca = CredentialCertificates.credentialCa(notBefore, notAfter);
         CredentialCertificates.Issued issued = CredentialCertificates.issue(ca,
-            JwtSignerName.groupsMembership("groups-main"), notBefore, notAfter);
-        signer = new SigningFixture(issued.signer(ca.trust(JwtSignerPolicy.groupsMembership(), Duration.ofSeconds(15)),
+            CredentialCertificates.groupsSigner("groups-main"), notBefore, notAfter);
+        signer = new SigningFixture(issued.signer(ca.trust(CredentialCertificates.groupsPolicy()),
             clock));
         JwtCredentialProfile profile = GroupMembershipTrust.profile("https://groups.example", "sw-api-v1", IAM, Duration.ofSeconds(15));
         codec = new JwtCredentialCodec(profile, signer, clock);
@@ -119,15 +119,15 @@ class GroupAttestationIssuerTests {
         Instant notAfter = OBSERVED.plus(Duration.ofDays(7));
         CredentialCertificates.Authority ca = CredentialCertificates.credentialCa(notBefore, notAfter);
         CredentialCertificates.Issued first = CredentialCertificates.issue(ca,
-            JwtSignerName.groupsMembership("groups-main"), notBefore, notAfter);
+            CredentialCertificates.groupsSigner("groups-main"), notBefore, notAfter);
         CredentialCertificates.Issued rotated = CredentialCertificates.issue(ca,
-            JwtSignerName.groupsMembership("groups-main"), notBefore, notAfter);
+            CredentialCertificates.groupsSigner("groups-main"), notBefore, notAfter);
         Path certificate = directory.resolve("leaf.pem");
         Path key = directory.resolve("key.pem");
         Files.writeString(certificate, first.certificatePem());
         Files.writeString(key, first.privateKeyPem());
         ReloadingJwtSigner reloading = new ReloadingJwtSigner(
-            ca.trust(JwtSignerPolicy.groupsMembership(), Duration.ofSeconds(15)),
+            ca.trust(CredentialCertificates.groupsPolicy()),
             certificate, key, Duration.ofMinutes(1), clock);
         JwtCredentialProfile profile = GroupMembershipTrust.profile("https://groups.example", "sw-api-v1", IAM,
             Duration.ofSeconds(15));
@@ -151,12 +151,12 @@ class GroupAttestationIssuerTests {
         assertEquals(java.util.Base64.getEncoder().encodeToString(rotated.chain().getFirst().getEncoded()),
             SignedJWT.parse(renewed.attestation()).getHeader().getX509CertChain().getFirst().toString());
         CredentialCertificates.Issued shortLived = CredentialCertificates.issue(ca,
-            JwtSignerName.groupsMembership("groups-main"), notBefore, OBSERVED.plusSeconds(30));
+            CredentialCertificates.groupsSigner("groups-main"), notBefore, OBSERVED.plusSeconds(30));
         Files.writeString(directory.resolve("short-leaf.pem"), shortLived.certificatePem());
         Files.writeString(directory.resolve("short-key.pem"), shortLived.privateKeyPem());
         clock.now = OBSERVED;
         ReloadingJwtSigner shortSigner = new ReloadingJwtSigner(
-            ca.trust(JwtSignerPolicy.groupsMembership(), Duration.ofSeconds(15)),
+            ca.trust(CredentialCertificates.groupsPolicy()),
             directory.resolve("short-leaf.pem"), directory.resolve("short-key.pem"), Duration.ofMinutes(1), clock);
         codec = new JwtCredentialCodec(profile, shortSigner, clock);
         StaticListableBeanFactory shortBeans = new StaticListableBeanFactory();

@@ -221,7 +221,7 @@ class IamPasswordHttpTests {
 
     private static String bearer(JwtCredentialProfile profile) {
         JwtCredentialCodec codec = new JwtCredentialCodec(profile, Fixture.ISSUED.signer(
-                Fixture.CA.trust(JwtSignerPolicy.iamAccess(), Duration.ofSeconds(30)), Clock.fixed(NOW, ZoneOffset.UTC)),
+                Fixture.CA.trust(CredentialCertificates.iamPolicy()), Clock.fixed(NOW, ZoneOffset.UTC)),
                 Clock.fixed(NOW, ZoneOffset.UTC));
         return codec.sign(new JwtIssueRequest(USER, SESSION.toString(), "password-http-test",
                 NOW.minusSeconds(1), NOW.minusSeconds(1), NOW.plusSeconds(180), Optional.empty(), Map.of()));
@@ -239,7 +239,7 @@ class IamPasswordHttpTests {
         private static final Instant CERT_EXP = NOW.plus(Duration.ofDays(30));
         static final CredentialCertificates.Authority CA = CredentialCertificates.credentialCa(CERT_NBF, CERT_EXP);
         static final CredentialCertificates.Issued ISSUED = CredentialCertificates.issue(CA,
-                JwtSignerName.iamAccess("iam-main"), CERT_NBF, CERT_EXP);
+                CredentialCertificates.iamSigner("iam-main"), CERT_NBF, CERT_EXP);
 
         @Bean
         IamPasswordController passwordController(OperationIngressDispatcher ingress) {
@@ -251,7 +251,7 @@ class IamPasswordHttpTests {
         JwtCredentialCodec codec() {
             return new JwtCredentialCodec(profile("https://iam.sharewise.test",
                     "sw-iam-access+jwt", "sw-api-v1"),
-                    ISSUED.signer(CA.trust(JwtSignerPolicy.iamAccess(), Duration.ofSeconds(30)),
+                    ISSUED.signer(CA.trust(CredentialCertificates.iamPolicy()),
                         Clock.fixed(NOW, ZoneOffset.UTC)),
                     Clock.fixed(NOW, ZoneOffset.UTC));
         }
