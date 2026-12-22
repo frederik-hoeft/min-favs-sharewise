@@ -169,6 +169,22 @@ Residual P3s: C10 does not assert `len(set(distinct))==5` or pin `invalid_attest
 
 ## H1 - Aggregate implementation acceptance
 
+Phases A–D and the `429186b2` follow-up are on the branch. Close the 38 unresolved [PR #67](https://github.com/frederik-hoeft/min-favs-sharewise/pull/67) threads in the H1-F batches below before the aggregate checks. Original review wording, including later maintainer replies, is in [h1-acceptance-review.md](h1-acceptance-review.md). Each implementation batch requires the two-agent adversarial gate.
+
+### H1 follow-up batches (PR #67)
+
+- [x] **H1-F0 Archive:** Capture all unresolved PR #67 threads and the four review-summary bodies in [h1-acceptance-review.md](h1-acceptance-review.md). Record this grouping. No product code.
+- [ ] **H1-F1 Contract and backlog ownership:** T09, T11, T21, and the D5/C12 Compose exception from T01. Update `specification.md`, this plan, `docs/internal/tasks/backlog.md`, and `discussion-backlog.md` so b1/b4 vs b2/b3 HTTP/resilience ownership is explicit. Do not claim deferred guarantees as implemented.
+- [ ] **H1-F2 PKIX / JWT correctness:** T02, T05, T07, T26, T28, T33, and T31 tests. Remove JWT skew from PKIX (`[notBefore, notAfter)` on the full used path), finish signer snapshot/retry, enforce canonical compact JWS, move IAM/Groups signer factories out of shared, hoist registered-claim names, name the correspondence-challenge bytes, and tie chain/DER limits to rejection tests.
+- [ ] **H1-F3 Admission and claims structure:** T04, T16, T19, T20, T24. One authoritative retained-material dictionary; conflicting supplementary evidence uses the existing pre-entry recovery API; uniqueness-aware credential lookup; required JWT `jti` for retained material; decompose `JwtCredentialClaims.accept` without an open CoR.
+- [ ] **H1-F4 Destination HTTP outcomes:** T03, T22. Shared client does not infer authoritative denial from 403; parse problem `code` with the project JSON mapper; bound body consumption; malformed responses are Unavailable.
+- [ ] **H1-F5 Deploy, k3d smoke, Compose cleanup:** T06, T38, T01 code, T08. Two commits: (A) verify replacement-CA leaf material and remaining C9–C12 smoke; (B) remove the cross-format Compose rollback guard and modularize `api-http-smoke.py`. Keep fresh PKIX Compose provisioning; no new compatibility layer.
+- [ ] **H1-F6 Maintainability:** T10, T12–T15, T17, T18, T23, T25, T27, T29–T32, T34–T37, and T14 as the umbrella comment rule. Two commits after F2–F4: (A) FQCN → imports without `sed`; (B) useful JavaDoc/inline comments on security-relevant code plus per-layer header-budget SSOT and shared host header-size configuration.
+
+Thread-to-batch map: [H1 follow-up grouping](h1-acceptance-review.md#h1-follow-up-grouping).
+
+### Aggregate checks
+
 - [ ] Review the complete branch against all D1–D5 decisions and C1–C13 acceptance cases, including all changes, unused/obsolete paths, and regressions through existing entry points. Run the full applicable suites with the configured worker count, client type/lint/tests/build/export as appropriate, CI, module/architecture checks, deployment and real PKI/TLS smoke. Use actual PostgreSQL E2E and real Kubernetes/Compose where required; record results separately from static/mock evidence.
 - [ ] Obtain two independent adversarial reviews of the complete integrated implementation as well as per-phase reports. Apply the same review/correction/re-review protocol until no unresolved substantive defect remains. The aggregate reviewers must trace whole-system call paths across phases, not rely on each phase's result.
 - [ ] Publish integrated diff and reproducible acceptance evidence. Human runs applicable external integration/CI, local deployment smoke and manual acceptance, reviews the integrated behavioral result and approves it (or directs corrections). Any new implementation follow-up requires the two-agent gate. Do not move to steady-state reconciliation until the implementation is accepted.
