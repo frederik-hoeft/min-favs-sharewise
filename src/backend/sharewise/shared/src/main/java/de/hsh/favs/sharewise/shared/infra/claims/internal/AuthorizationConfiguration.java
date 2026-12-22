@@ -4,6 +4,7 @@ import de.hsh.favs.sharewise.shared.infra.claims.AdmittedCredentialMaterial;
 import de.hsh.favs.sharewise.shared.infra.claims.AuthorizationContext;
 import de.hsh.favs.sharewise.shared.infra.claims.AuthorizationCredentialProvider;
 import de.hsh.favs.sharewise.shared.infra.claims.AuthorizationCredentialValidator;
+import de.hsh.favs.sharewise.shared.infra.claims.AdmittedServicePrincipal;
 import de.hsh.favs.sharewise.shared.infra.security.VerifiedJwtCredentialCandidate;
 import java.util.ArrayList;
 import java.util.List;
@@ -66,5 +67,11 @@ public class AuthorizationConfiguration {
     @Scope("operation")
     AdmittedCredentialMaterial admittedCredentialMaterial(AdmissionSnapshot snapshot) {
         return snapshot.material();
+    }
+
+    @Bean
+    @Scope("operation")
+    AdmittedServicePrincipal admittedServicePrincipal(AdmissionSnapshot snapshot) {
+        return new AdmittedServicePrincipal(snapshot.service());
     }
 }

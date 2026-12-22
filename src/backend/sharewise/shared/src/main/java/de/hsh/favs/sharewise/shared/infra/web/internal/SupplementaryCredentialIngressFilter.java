@@ -22,14 +22,13 @@ import java.util.List;
 import java.util.Objects;
 import java.util.OptionalInt;
 import java.util.Set;
+import de.hsh.favs.sharewise.shared.infra.security.CompactJws;
 import java.util.function.Predicate;
-import java.util.regex.Pattern;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /** Verifies supplementary sources exactly once, before the application operation. */
 final class SupplementaryCredentialIngressFilter extends OncePerRequestFilter {
     private static final String INPUT_ATTRIBUTE = SupplementaryCredentialIngressFilter.class.getName() + ".verified";
-    private static final Pattern COMPACT_JWS = Pattern.compile("[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+");
     private final SupplementaryCredentialRouter router;
     private final HttpProblemWriter problems;
     private final Predicate<HttpServletRequest> hasVerifiedPrimary;
@@ -89,7 +88,7 @@ final class SupplementaryCredentialIngressFilter extends OncePerRequestFilter {
             for (String element : field.split(",", -1)) {
                 String token = trimOws(element);
                 if (tokens.size() >= AttestationTransport.MAX_COUNT || token.length() > SupplementaryCredentialRouter.MAX_TOKEN_LENGTH
-                        || !COMPACT_JWS.matcher(token).matches() || !seen.add(token)) {
+                        || !CompactJws.isCanonical(token) || !seen.add(token)) {
                     throw new JwtCredentialException();
                 }
                 tokens.add(token);

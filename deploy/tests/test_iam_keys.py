@@ -265,6 +265,20 @@ class IamKeyInitializationTests(unittest.TestCase):
         self.assertIn("credential-ca-init:", COMPOSE)
         self.assertIn("credential_signing_ca_private:/keys/ca:ro", COMPOSE)
 
+    def test_leaf_issuance_does_not_write_into_a_read_only_ca_directory(self) -> None:
+        self.assertEqual(self.run_ca().returncode, 0)
+        ca_listing = {path.name: path.stat().st_mtime_ns for path in self.ca_private.iterdir()}
+        self.ca_private.chmod(0o555)
+        self.addCleanup(self.ca_private.chmod, 0o755)
+        generated = self.run_init()
+        self.assertEqual(generated.returncode, 0, generated.stderr)
+        reissued = self.run_init(mode="reissue")
+        self.assertEqual(reissued.returncode, 0, reissued.stderr)
+        self.assertFalse((self.ca_private / "ca.srl").exists())
+        self.assertEqual({path.name: path.stat().st_mtime_ns for path in self.ca_private.iterdir()}, ca_listing)
+        subprocess.run(["openssl", "verify", "-CAfile", str(self.public / "ca.pem"),
+                        str(self.private / "leaf.pem")], check=True, stdout=subprocess.DEVNULL)
+
     def test_reissue_replaces_the_leaf_and_keeps_the_ca(self) -> None:
         self.assertEqual(self.run_ca().returncode, 0)
         self.assertEqual(self.run_init().returncode, 0)

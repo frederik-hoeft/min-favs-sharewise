@@ -15,47 +15,38 @@ import java.util.UUID;
 public final class VerifiedJwtCredentialCandidate {
     private final AuthorizationCredential evidence;
     private final JwtCredentialProfile profile;
-    private final UUID userId;
-    private final String sessionId;
+    private final CredentialSubject subject;
     private final Optional<String> principalIssuer;
-    private final Optional<ServiceIdentity> service;
     private final Set<String> scalarClaims;
     private final Optional<OpaqueCredential> material;
 
     VerifiedJwtCredentialCandidate(AuthorizationCredential evidence, JwtCredentialProfile profile,
-                                   UUID userId, String sessionId, Optional<String> principalIssuer,
-                                   Optional<ServiceIdentity> service, Set<String> scalarClaims) {
-        this(evidence, profile, userId, sessionId, principalIssuer, service, scalarClaims, Optional.empty());
+                                   CredentialSubject subject, Optional<String> principalIssuer,
+                                   Set<String> scalarClaims) {
+        this(evidence, profile, subject, principalIssuer, scalarClaims, Optional.empty());
     }
 
     private VerifiedJwtCredentialCandidate(AuthorizationCredential evidence, JwtCredentialProfile profile,
-                                           UUID userId, String sessionId, Optional<String> principalIssuer,
-                                           Optional<ServiceIdentity> service, Set<String> scalarClaims,
-                                           Optional<OpaqueCredential> material) {
+                                           CredentialSubject subject, Optional<String> principalIssuer,
+                                           Set<String> scalarClaims, Optional<OpaqueCredential> material) {
         this.evidence = Objects.requireNonNull(evidence, "evidence");
         this.profile = Objects.requireNonNull(profile, "profile");
+        this.subject = Objects.requireNonNull(subject, "subject");
         this.principalIssuer = Objects.requireNonNull(principalIssuer, "principalIssuer");
-        this.service = Objects.requireNonNull(service, "service");
         this.scalarClaims = Set.copyOf(scalarClaims);
         this.material = Objects.requireNonNull(material, "material");
         if (profile.kind() == JwtCredentialProfile.Kind.SERVICE) {
-            if (userId != null || sessionId == null || !sessionId.isEmpty() || service.isEmpty()) {
+            if (!(subject instanceof CredentialSubject.Service) || principalIssuer.isPresent()) {
                 throw new IllegalStateException("Service credential identity is inconsistent");
             }
-            this.userId = null;
-            this.sessionId = "";
-        } else {
-            if (userId == null || sessionId == null || sessionId.isEmpty() || service.isPresent()) {
-                throw new IllegalStateException("User credential identity is inconsistent");
-            }
-            this.userId = userId;
-            this.sessionId = sessionId;
+        } else if (!(subject instanceof CredentialSubject.User) || (profile.kind() == JwtCredentialProfile.Kind.SUBORDINATE) != principalIssuer.isPresent()) {
+            throw new IllegalStateException("User credential identity is inconsistent");
         }
     }
 
     /** Same verified evidence with the compact bearer retained from HTTP presentation. */
     public VerifiedJwtCredentialCandidate withMaterial(OpaqueCredential compact) {
-        return new VerifiedJwtCredentialCandidate(evidence, profile, userId, sessionId, principalIssuer, service,
+        return new VerifiedJwtCredentialCandidate(evidence, profile, subject, principalIssuer,
             scalarClaims, Optional.of(Objects.requireNonNull(compact, "compact")));
     }
 
@@ -70,24 +61,33 @@ public final class VerifiedJwtCredentialCandidate {
     /** Trusted verification configuration, never supplied by the token. */
     public JwtCredentialProfile profile() { return profile; }
 
+    public CredentialSubject subject() {
+        return subject;
+    }
+
     public UUID userId() {
-        if (userId == null) {
-            throw new IllegalStateException("Service credentials do not identify an IAM user");
+        if (subject instanceof CredentialSubject.User user) {
+            return user.userId();
         }
-        return userId;
+        throw new IllegalStateException("Service credentials do not identify an IAM user");
     }
 
     public String sessionId() {
-        if (userId == null) {
-            throw new IllegalStateException("Service credentials do not identify an IAM session");
+        if (subject instanceof CredentialSubject.User user) {
+            return user.sessionId();
         }
-        return sessionId;
+        throw new IllegalStateException("Service credentials do not identify an IAM session");
     }
 
     public Optional<String> principalIssuer() { return principalIssuer; }
 
     /** Certified service identity, empty for user and membership credentials. */
-    public Optional<ServiceIdentity> serviceIdentity() { return service; }
+    public Optional<ServiceIdentity> serviceIdentity() {
+        if (subject instanceof CredentialSubject.Service service) {
+            return Optional.of(service.identity());
+        }
+        return Optional.empty();
+    }
 
     /** Distinguishes a verified textual JSON scalar from even a single-element array. */
     public boolean hasScalarClaim(String type) { return scalarClaims.contains(type); }

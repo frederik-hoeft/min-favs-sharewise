@@ -296,6 +296,26 @@ class JwtCredentialCodecTests {
     }
 
     @Test
+    void usedTrustAnchorExpiryDoesNotUseJwtSkew() throws Exception {
+        Instant caExpiry = NOW;
+        PkixTestCertificates.Authority expiring = PkixTestCertificates.ca(CERT_NBF, caExpiry);
+        PkixTestCertificates.Issued leaf = PkixTestCertificates.issue(expiring, JwtSignerName.iamAccess("iam-main"),
+            CERT_NBF, CERT_EXP);
+        PkixTrust trust = expiring.trust(JwtSignerPolicy.iamAccess(), Duration.ofSeconds(30));
+        String token = manual(x5cHeader(leaf.chain(), IAM.tokenType()), validPayload().build(), leaf);
+        Clock before = Clock.fixed(NOW.minusSeconds(1), ZoneOffset.UTC);
+        assertEquals(ALICE, new JwtCredentialCodec(IAM, leaf.verifying(trust, before), before).verifyPrimary(token)
+            .userId());
+        Clock atExpiry = Clock.fixed(NOW, ZoneOffset.UTC);
+        JwtCredentialCodec at = new JwtCredentialCodec(IAM, leaf.verifying(trust, atExpiry), atExpiry);
+        assertRejected(() -> at.verifyPrimary(token));
+        Clock after = Clock.fixed(NOW.plusSeconds(1), ZoneOffset.UTC);
+        JwtCredentialCodec later = new JwtCredentialCodec(IAM, leaf.verifying(trust, after), after);
+        assertRejected(() -> later.verifyPrimary(token));
+        assertRejected(() -> later.verifyPrimary(token));
+    }
+
+    @Test
     void expiredUsedTrustAnchorRejectsAStillValidLeaf() throws Exception {
         Instant caExpiry = NOW.minus(Duration.ofMinutes(1));
         PkixTestCertificates.Authority expired = PkixTestCertificates.ca(CERT_NBF, caExpiry);
@@ -323,6 +343,19 @@ class JwtCredentialCodecTests {
         assertThrows(IllegalArgumentException.class, () -> group().sign(issue(ALICE, SESSION)));
         assertThrows(IllegalArgumentException.class, () -> iam().sign(subordinateIssue(ALICE, SESSION, IAM_ISSUER)));
         assertFalse(IAM_LEAF.material().toString().contains("PRIVATE KEY"));
+    }
+
+    @Test
+    void rejectsNonCanonicalCompactSignatureAlphabet() {
+        String token = iam().sign(issue(ALICE, SESSION));
+        assertRejected(() -> iam().verifyPrimary(token + "!"));
+        assertRejected(() -> iam().verifyPrimary(token + "$"));
+        assertRejected(() -> iam().verifyPrimary(token + "="));
+        assertRejected(() -> group().verify(group().sign(subordinateIssue(ALICE, SESSION, IAM_ISSUER)) + "!"));
+        String service = service(FINANCE_A).sign(JwtIssueRequest.service(
+            new ServiceIdentity("finance", "finance-shard-0"), "s", NOW.minusSeconds(1), NOW.minusSeconds(1),
+            NOW.plusSeconds(30)));
+        assertRejected(() -> service(FINANCE_A).verify(service + "="));
     }
 
     @Test

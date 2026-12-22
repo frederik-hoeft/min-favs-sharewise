@@ -79,9 +79,13 @@ final class CredentialCorrelation {
             recordMaterial(candidate.material(), credential.origin(), byOrigin, byReference,
                 ambiguousOrigins, ambiguousReferences);
         }
+        if (!ambiguousOrigins.isEmpty() || !ambiguousReferences.isEmpty()) {
+            throw new JwtCredentialException();
+        }
         return new AdmissionSnapshot(
             new DefaultAuthorizationContext(List.copyOf(evidence)),
-            new DefaultAdmittedCredentialMaterial(byOrigin, byReference, ambiguousOrigins, ambiguousReferences));
+            new DefaultAdmittedCredentialMaterial(byOrigin, byReference, ambiguousOrigins, ambiguousReferences),
+            mediator);
     }
 
     private static void recordMaterial(

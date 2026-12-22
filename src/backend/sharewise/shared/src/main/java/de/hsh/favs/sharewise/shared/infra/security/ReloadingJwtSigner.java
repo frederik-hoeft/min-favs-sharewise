@@ -36,6 +36,7 @@ public final class ReloadingJwtSigner implements JwtSignatureService {
     private final Clock clock;
     private final PkixJwtSignatureService verifier;
     private final AtomicReference<Snapshot> snapshot = new AtomicReference<>();
+    private final Object refreshLock = new Object();
 
     public ReloadingJwtSigner(PkixTrust trust, Path certificateFile, Path privateKeyFile,
             Duration refresh, Clock clock) {
@@ -66,23 +67,36 @@ public final class ReloadingJwtSigner implements JwtSignatureService {
     private Snapshot current() {
         Instant now = clock.instant();
         Snapshot present = snapshot.get();
-        boolean usable = present != null && usable(present, now);
-        if (usable && now.isBefore(present.refreshAt)) {
+        if (present != null && usable(present, now) && now.isBefore(present.refreshAt)) {
             return present;
         }
-        Optional<Snapshot> reloaded = load(now);
-        if (reloaded.isPresent()) {
-            snapshot.set(reloaded.get());
-            return reloaded.get();
+        synchronized (refreshLock) {
+            now = clock.instant();
+            present = snapshot.get();
+            if (present != null && usable(present, now) && now.isBefore(present.refreshAt)) {
+                return present;
+            }
+            Optional<Snapshot> reloaded = load(now);
+            if (reloaded.isPresent()) {
+                snapshot.set(reloaded.get());
+                return reloaded.get();
+            }
+            if (present != null && usable(present, now)) {
+                LOG.warn("JWT signing material reload failed; retaining the previous snapshot");
+                snapshot.set(new Snapshot(present.service(), present.material(), now.plus(retryDelay()),
+                    present.notAfter()));
+                return present;
+            }
+            if (present != null) {
+                throw new IllegalStateException("JWT signing material is expired");
+            }
+            throw new IllegalStateException("JWT signing material is unavailable");
         }
-        if (usable) {
-            LOG.warn("JWT signing material reload failed; retaining the previous snapshot");
-            return present;
-        }
-        if (present != null) {
-            throw new IllegalStateException("JWT signing material is expired");
-        }
-        throw new IllegalStateException("JWT signing material is unavailable");
+    }
+
+    private Duration retryDelay() {
+        Duration delay = Duration.ofSeconds(30);
+        return delay.compareTo(refresh) < 0 ? delay : refresh;
     }
 
     private static boolean usable(Snapshot present, Instant now) {

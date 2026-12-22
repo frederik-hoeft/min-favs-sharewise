@@ -82,6 +82,8 @@ elif args[:1] == ["compose"]:
         sys.stdout.write("PGDMP-fake")
     elif sub == "exec" and "pg_restore" in args:
         sys.stdin.read()
+    elif sub == "exec" and "test" in args:
+        sys.exit(0 if os.environ.get("FAKE_PKIX_VOLUMES") and args[-1].endswith("/ca.pem") else 1)
     elif sub == "exec" and "curl" in args:
         if args[-1].endswith("/api/system/v1/health"):
             if listed("FAKE_UNHEALTHY"):
@@ -105,7 +107,7 @@ elif "fetch" in args:
     sys.exit(int(os.environ.get("FAKE_FETCH_EXIT", "0")))
 elif "archive" in args:
     with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as archive:
-        for name, body in (("deploy/compose.yaml", b"services: {}\n"), ("deploy/postgres/Dockerfile", b"FROM x\n")):
+        for name, body in (("deploy/compose.yaml", b"services: {}\n        SHAREWISE_IAM_AUTH_TRUST_ANCHOR_FILE: /run/iam/public/active.pem\n"), ("deploy/postgres/Dockerfile", b"FROM x\n")):
             info = tarfile.TarInfo(name)
             info.size = len(body)
             archive.addfile(info, io.BytesIO(body))
@@ -275,6 +277,18 @@ class DeployScriptTests(unittest.TestCase):
                           ["automatic-rollback", "0.1.1", "0.1.2", "succeeded"]])
         self.assertIn("fake logs output for 0.1.2", completed.stderr)
         self.assertIn("0.1.1 is running again", completed.stderr)
+
+    def test_pkix_volume_cutover_skips_automatic_rollback_to_a_legacy_release(self):
+        self.publish("0.1.1")
+        self.publish("0.1.2")
+        self.deploy_ok("0.1.1")
+        self.reset_calls()
+        completed = self.run_deploy("deploy", "0.1.2", FAKE_UNHEALTHY="0.1.2", FAKE_PKIX_VOLUMES="1")
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertEqual([record["version"] for record in self.compose("up")], ["0.1.2"])
+        self.assertIn("automatic rollback is not possible", completed.stderr)
+        self.assertEqual(self.log_lines()[-1][2:4] + self.log_lines()[-1][6:],
+                         ["automatic-rollback", "0.1.1", "0.1.2", "skipped"])
 
     def test_a_failed_first_deployment_has_nothing_to_return_to(self):
         self.publish("0.1.1")

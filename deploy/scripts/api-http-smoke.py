@@ -747,7 +747,10 @@ def main() -> None:
             if status != 201:
                 raise RuntimeError("PKI cutover account registration was unsuccessful")
             extra_token, _, _ = authenticated_response(extra_registered, public, args.issuer, args.audience)
-            Path(token_file).write_text(extra_token, encoding="utf-8")
+            token_path = Path(token_file)
+            fd = os.open(token_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as out:
+                out.write(extra_token)
     finally:
         remove_cookie_jars(retained_cookie_file, cookie_file)
     print("IAM HTTPS registration, login, refresh rotation, logout and ES256 verification passed.")

@@ -1,6 +1,7 @@
 package de.hsh.favs.sharewise.shared.infra.http;
 
 import java.util.Objects;
+import java.util.Optional;
 
 /**
  * Typed outbound HTTP outcome that is not a successful mapped body.
@@ -13,26 +14,39 @@ public sealed interface DestinationHttpFailure {
     DestinationId destination();
 
     static Denied denied(DestinationId destination, int status) {
-        return new Denied(destination, status);
+        return new Denied(destination, status, Optional.empty());
+    }
+
+    static Denied denied(DestinationId destination, int status, String problemCode) {
+        return new Denied(destination, status, Optional.of(problemCode));
     }
 
     static Unavailable unavailable(DestinationId destination, String reason) {
-        return new Unavailable(destination, reason);
+        return new Unavailable(destination, reason, Optional.empty(), Optional.empty());
     }
 
-    record Denied(DestinationId destination, int status) implements DestinationHttpFailure {
+    static Unavailable unavailable(DestinationId destination, String reason, int status, String problemCode) {
+        return new Unavailable(destination, reason, Optional.of(status), Optional.of(problemCode));
+    }
+
+    record Denied(DestinationId destination, int status, Optional<String> problemCode)
+            implements DestinationHttpFailure {
         public Denied {
             Objects.requireNonNull(destination, "destination");
-            if (status != 401 && status != 403) {
-                throw new IllegalArgumentException("Denied requires 401 or 403");
+            Objects.requireNonNull(problemCode, "problemCode");
+            if (status != 403) {
+                throw new IllegalArgumentException("Denied requires 403");
             }
         }
     }
 
-    record Unavailable(DestinationId destination, String reason) implements DestinationHttpFailure {
+    record Unavailable(DestinationId destination, String reason, Optional<Integer> status,
+            Optional<String> problemCode) implements DestinationHttpFailure {
         public Unavailable {
             Objects.requireNonNull(destination, "destination");
             Objects.requireNonNull(reason, "reason");
+            Objects.requireNonNull(status, "status");
+            Objects.requireNonNull(problemCode, "problemCode");
             if (reason.isBlank()) {
                 throw new IllegalArgumentException("reason must not be blank");
             }

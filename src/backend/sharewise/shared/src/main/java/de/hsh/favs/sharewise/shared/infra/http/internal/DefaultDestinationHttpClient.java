@@ -1,6 +1,7 @@
 package de.hsh.favs.sharewise.shared.infra.http.internal;
 
 import de.hsh.favs.sharewise.shared.infra.http.DestinationCall;
+import de.hsh.favs.sharewise.shared.infra.http.DestinationCallAuth;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationCallSafety;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationEndpoint;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpClient;
@@ -25,7 +26,8 @@ import java.util.Optional;
 import javax.net.ssl.SSLContext;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
+import org.springframework.http.client.ClientHttpResponse;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.client.RestClient;
@@ -111,20 +113,29 @@ public final class DefaultDestinationHttpClient implements DestinationHttpClient
             throw new UnavailableException(DestinationHttpFailure.unavailable(bound.endpoint.id(), "retarget"));
         }
         String serviceToken = signer.sign(bound.endpoint.audience());
-        RestClient.RequestHeadersSpec<?> request = bound.client.method(call.method()).uri(target)
+        RestClient.RequestBodySpec request = bound.client.method(call.method()).uri(target)
             .header(HttpHeaders.AUTHORIZATION, "Bearer " + serviceToken);
-        if (bound.endpoint.allowDirectUserDelegation()) {
+        if (call.body().isPresent()) {
+            request = request.contentType(MediaType.APPLICATION_JSON).body(call.body().get());
+        }
+        if (call.auth() == DestinationCallAuth.DELEGATED) {
+            if (!bound.endpoint.allowDirectUserDelegation()) {
+                throw new UnavailableException(
+                    DestinationHttpFailure.unavailable(bound.endpoint.id(), "delegation_forbidden"));
+            }
             DirectUserCredentialSource source = userCredentials.getIfAvailable();
             Optional<de.hsh.favs.sharewise.shared.infra.security.OpaqueCredential> user =
                 source == null ? Optional.empty() : source.directIamCredential();
-            if (user.isPresent()) {
-                request = request.header(DelegatedAuthorizationTransport.HEADER, "Bearer " + user.get().compact());
+            if (user.isEmpty()) {
+                throw new UnavailableException(
+                    DestinationHttpFailure.unavailable(bound.endpoint.id(), "delegation_missing"));
             }
+            request = request.header(DelegatedAuthorizationTransport.HEADER, "Bearer " + user.get().compact());
         }
         try {
             T body = request.retrieve()
                 .onStatus(status -> !status.is2xxSuccessful(), (req, response) -> {
-                    throw statusFailure(bound.endpoint.id(), response.getStatusCode().value());
+                    throw statusFailure(bound.endpoint.id(), response);
                 })
                 .body(type);
             if (body == null) {
@@ -137,7 +148,7 @@ public final class DefaultDestinationHttpClient implements DestinationHttpClient
         } catch (UnavailableException unavailable) {
             throw unavailable;
         } catch (RestClientResponseException response) {
-            throw statusFailure(bound.endpoint.id(), response.getStatusCode().value());
+            throw statusFailure(bound.endpoint.id(), response.getStatusCode().value(), problemCode(response.getResponseBodyAsString()));
         } catch (RuntimeException failure) {
             Throwable cause = failure;
             while (cause.getCause() != null && cause.getCause() != cause) {
@@ -171,14 +182,47 @@ public final class DefaultDestinationHttpClient implements DestinationHttpClient
         return new BoundDestination(endpoint, client, CircuitBreaker.of(endpoint.id().name(), breakerConfig));
     }
 
-    private static RuntimeException statusFailure(DestinationId destination, int status) {
-        if (status == 401 || status == 403) {
-            return new DeniedException(DestinationHttpFailure.denied(destination, status));
+    private static RuntimeException statusFailure(DestinationId destination, ClientHttpResponse response)
+            throws java.io.IOException {
+        String code = problemCode(new String(response.getBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+        return statusFailure(destination, response.getStatusCode().value(), code);
+    }
+
+    private static RuntimeException statusFailure(DestinationId destination, int status, String problemCode) {
+        if (status == 401 || "invalid_credential".equals(problemCode)) {
+            if (problemCode == null || problemCode.isBlank()) {
+                return new UnavailableException(DestinationHttpFailure.unavailable(destination, "unauthorized"));
+            }
+            return new UnavailableException(
+                DestinationHttpFailure.unavailable(destination, "unauthorized", status, problemCode));
+        }
+        if (status == 403) {
+            if (problemCode == null || problemCode.isBlank()) {
+                return new DeniedException(DestinationHttpFailure.denied(destination, status));
+            }
+            return new DeniedException(DestinationHttpFailure.denied(destination, status, problemCode));
         }
         if (status >= 300 && status < 400) {
             return new UnavailableException(DestinationHttpFailure.unavailable(destination, "redirect"));
         }
         return new UnavailableException(DestinationHttpFailure.unavailable(destination, "http_error"));
+    }
+
+    private static String problemCode(String body) {
+        if (body == null || body.isBlank()) {
+            return "";
+        }
+        int key = body.indexOf("\"code\"");
+        if (key < 0) {
+            return "";
+        }
+        int colon = body.indexOf(':', key);
+        int firstQuote = body.indexOf('"', colon + 1);
+        int secondQuote = firstQuote < 0 ? -1 : body.indexOf('"', firstQuote + 1);
+        if (firstQuote < 0 || secondQuote < 0) {
+            return "";
+        }
+        return body.substring(firstQuote + 1, secondQuote);
     }
 
     private static boolean sameOrigin(URI base, URI target) {

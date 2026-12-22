@@ -18,6 +18,7 @@ import de.hsh.favs.sharewise.shared.infra.claims.internal.AuthorizationConfigura
 import de.hsh.favs.sharewise.shared.infra.di.OperationDispatcher;
 import de.hsh.favs.sharewise.shared.infra.di.ServiceScopeFactory;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
+import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialException;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
 import de.hsh.favs.sharewise.shared.infra.security.JwtIssueRequest;
 import de.hsh.favs.sharewise.shared.infra.security.JwtSignerName;
@@ -304,30 +305,13 @@ class AuthorizationContextTests {
     void materialLookupIsIssuerQualifiedAndFailsClosedOnAmbiguity() {
         try (AnnotationConfigApplicationContext spring = newContext(MaterialAmbiguity.class)) {
             OperationDispatcher dispatcher = spring.getBean(OperationDispatcher.class);
-            MaterialAmbiguity.Holder holder = spring.getBean(MaterialAmbiguity.Holder.class);
-            dispatcher.dispatch(inputs -> { }, AdmissionInspection.class, inspection -> {
-                ClaimOrigin iamOrigin = inspection.authorization.credentialsFrom(PRIMARY.issuer(), PRIMARY.name())
-                    .getFirst().origin();
-                ClaimOrigin serviceOrigin = inspection.authorization.credentials().stream()
-                    .map(AuthorizationCredential::origin)
-                    .filter(origin -> origin.issuer().startsWith(ServiceIdentity.ISSUER_PREFIX))
-                    .findFirst().orElseThrow();
-                assertEquals("shared-id", iamOrigin.credentialId().orElseThrow());
-                assertEquals("shared-id", serviceOrigin.credentialId().orElseThrow());
-                assertEquals(holder.iamCompact, inspection.material.find(iamOrigin).orElseThrow().compact());
-                assertEquals(holder.serviceCompact, inspection.material.find(serviceOrigin).orElseThrow().compact());
-                assertEquals(holder.iamCompact,
-                    inspection.material.find(CredentialReference.of(iamOrigin)).orElseThrow().compact());
-                assertEquals(holder.serviceCompact,
-                    inspection.material.find(CredentialReference.of(serviceOrigin)).orElseThrow().compact());
-                ClaimOrigin bare = inspection.authorization.credentialsFrom(MEMBERSHIP.issuer(), MEMBERSHIP.name())
-                    .stream().filter(credential -> credential.origin().credentialId().filter("bare"::equals).isPresent())
-                    .findFirst().orElseThrow().origin();
-                assertEquals(Optional.empty(), inspection.material.find(bare));
-                CredentialReference duplicate = new CredentialReference(MEMBERSHIP.issuer(), MEMBERSHIP.name(), "dup");
-                assertThrows(IllegalStateException.class, () -> inspection.material.find(duplicate));
-                return null;
-            });
+            Exception thrown = assertThrows(Exception.class, () -> dispatcher.dispatch(inputs -> { },
+                AdmissionInspection.class, inspection -> null));
+            Throwable current = thrown;
+            while (current != null && !(current instanceof JwtCredentialException)) {
+                current = current.getCause();
+            }
+            assertTrue(current instanceof JwtCredentialException);
         }
     }
 

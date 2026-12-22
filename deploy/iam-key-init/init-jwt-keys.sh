@@ -110,8 +110,11 @@ issue_leaf() {
         "subjectAltName=${san}" > "$stage/leaf.ext"
     openssl req -new -key "$key" -subj "/CN=ShareWise ${label} JWT signer" \
         -out "$stage/leaf.csr" >/dev/null 2>&1
+    # Serial lives in the writable staging directory. The CA volume is mounted
+    # read-only and must not receive ca.srl.
     openssl x509 -req -in "$stage/leaf.csr" -CA "$ca_cert" -CAkey "$ca_key" \
-        -CAcreateserial -out "$out" -days 7 -extfile "$stage/leaf.ext" >/dev/null 2>&1
+        -CAserial "$stage/ca.srl" -CAcreateserial -out "$out" -days 7 \
+        -extfile "$stage/leaf.ext" >/dev/null 2>&1
 }
 
 if [ "$present_new" -eq 0 ] && [ "$present_legacy" -eq 0 ]; then

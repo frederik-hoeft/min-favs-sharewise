@@ -108,7 +108,7 @@ public final class PkixJwtSignatureService implements JwtSignatureService {
     @Override
     public Jwt verify(String token, String expectedType) {
         try {
-            if (token == null || token.length() > MAX_TOKEN_LENGTH) {
+            if (token == null || token.length() > MAX_TOKEN_LENGTH || !CompactJws.isCanonical(token)) {
                 throw new JwtCredentialException();
             }
             SignedJWT parsed = SignedJWT.parse(token);

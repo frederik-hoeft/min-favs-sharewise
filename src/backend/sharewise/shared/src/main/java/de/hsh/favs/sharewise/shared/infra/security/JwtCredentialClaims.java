@@ -88,10 +88,8 @@ final class JwtCredentialClaims {
             || !new HashSet<>(audienceList).equals(profile.audiences())) {
             throw new JwtCredentialException();
         }
-        String session = "";
         Optional<String> principalIssuer = Optional.empty();
-        Optional<ServiceIdentity> service = Optional.empty();
-        UUID userId = null;
+        CredentialSubject subject;
         if (profile.kind() == JwtCredentialProfile.Kind.SERVICE) {
             if (claims.containsKey("sid") || claims.containsKey("principal_iss")
                 || claims.containsKey("principal_sid")) {
@@ -100,12 +98,13 @@ final class JwtCredentialClaims {
             try {
                 String principal = ServiceIdentity.principalFromIssuer(profile.issuer());
                 String deployment = JwtSignerName.requireIdentifier(requiredString(claims.get("sub")), "deployment");
-                service = Optional.of(new ServiceIdentity(principal, deployment));
+                subject = new CredentialSubject.Service(new ServiceIdentity(principal, deployment));
             } catch (IllegalArgumentException invalid) {
                 throw new JwtCredentialException();
             }
         } else {
-            userId = parseUuid(claims.get("sub"));
+            UUID userId = parseUuid(claims.get("sub"));
+            String session;
             if (profile.kind() == JwtCredentialProfile.Kind.PRIMARY) {
                 if (claims.containsKey("principal_iss") || claims.containsKey("principal_sid")) {
                     throw new JwtCredentialException();
@@ -118,6 +117,7 @@ final class JwtCredentialClaims {
                 session = requiredString(claims.get("principal_sid"));
                 principalIssuer = Optional.of(requiredString(claims.get("principal_iss")));
             }
+            subject = new CredentialSubject.User(userId, session);
         }
         String tokenId = requiredString(claims.get("jti"));
         Instant issuedAt = Objects.requireNonNull(jwt.getIssuedAt());
@@ -130,10 +130,12 @@ final class JwtCredentialClaims {
             || !now.isBefore(expiresAt.plus(skew))) {
             throw new JwtCredentialException();
         }
-        String subject = profile.kind() == JwtCredentialProfile.Kind.SERVICE
-            ? service.orElseThrow().deployment() : userId.toString();
+        String originSubject = switch (subject) {
+            case CredentialSubject.Service service -> service.identity().deployment();
+            case CredentialSubject.User user -> user.userId().toString();
+        };
         ClaimOrigin origin = new ClaimOrigin(profile.issuer(), profile.name(),
-            profile.audiences(), Optional.of(subject), Optional.of(tokenId),
+            profile.audiences(), Optional.of(originSubject), Optional.of(tokenId),
             Optional.of(issuedAt), Optional.of(notBefore), Optional.of(expiresAt));
         List<Claim> translated = new ArrayList<>();
         Set<String> scalarClaims = new HashSet<>();
@@ -155,7 +157,7 @@ final class JwtCredentialClaims {
             }
         });
         return new VerifiedJwtCredentialCandidate(new AuthorizationCredential(origin, translated),
-            profile, userId, session, principalIssuer, service, scalarClaims);
+            profile, subject, principalIssuer, scalarClaims);
     }
 
     private void validateLifetime(Instant issuedAt, Instant notBefore, Instant expiresAt) {

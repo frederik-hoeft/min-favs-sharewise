@@ -47,3 +47,9 @@ Certificate-bearing token budgets are currently stated in several places that mu
 Phase A coordinated those values from generated certificates. There is still no single published constant or table that every layer imports.
 
 H1 should decide whether budgets stay as reviewed duplicated constants with tests at each boundary, or whether a generated/shared manifest becomes the source of truth across Java, TypeScript and proxy config.
+
+## Outbound HTTP resilience for b2/b3
+
+The shared destination client now carries per-call authentication intent, an optional JSON body and a split between Unauthorized (`401` / `invalid_credential`) and authoritative `403` denial. Circuit breaking and GET-only retry stay as they are.
+
+Per-destination concurrency (bulkhead), a monotonic end-to-end call budget across signing and transport, and retry of only classified transients belong to the first real authority adapters in **b2/b3**. Those tasks should size the limits against `IdentityPort.verifyCurrent` and `GroupAuthorizationPort.verifyCurrent` rather than extending this client in isolation.

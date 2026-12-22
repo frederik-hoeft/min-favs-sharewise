@@ -58,6 +58,7 @@ class DestinationHttpClientTests {
     private final AtomicInteger verifyHits = new AtomicInteger();
     private final AtomicInteger status = new AtomicInteger(200);
     private final AtomicInteger flakyRemaining = new AtomicInteger(0);
+    private final AtomicReference<String> posted = new AtomicReference<>();
     private Path trustFile;
     private PkixTestCertificates.Issued serviceLeaf;
     private PkixTestCertificates.Authority credentialCa;
@@ -96,6 +97,25 @@ class DestinationHttpClientTests {
                 output.write(body);
             }
         });
+        server.createContext("/v1/echo", exchange -> {
+            hits.incrementAndGet();
+            posted.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            byte[] body = "{\"ok\":\"true\"}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, body.length);
+            try (OutputStream output = exchange.getResponseBody()) {
+                output.write(body);
+            }
+        });
+        server.createContext("/v1/unauth", exchange -> {
+            hits.incrementAndGet();
+            byte[] body = "{\"code\":\"invalid_credential\"}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/problem+json");
+            exchange.sendResponseHeaders(401, body.length);
+            try (OutputStream output = exchange.getResponseBody()) {
+                output.write(body);
+            }
+        });
         server.createContext("/v1/flaky", exchange -> {
             hits.incrementAndGet();
             int remaining = flakyRemaining.getAndUpdate(value -> value > 0 ? value - 1 : 0);
@@ -121,7 +141,7 @@ class DestinationHttpClientTests {
     void httpsCallAttachesServiceJwtAndDirectUserTokenAndDoesNotFollowRedirects() throws Exception {
         OpaqueCredential iam = new OpaqueCredential("iam.direct.token");
         DestinationHttpClient client = client(true, () -> Optional.of(iam));
-        Result<Probe, DestinationHttpFailure> ok = client.execute(GROUPS, DestinationCall.get("/v1/verify"), Probe.class);
+        Result<Probe, DestinationHttpFailure> ok = client.execute(GROUPS, DestinationCall.delegatedGet("/v1/verify"), Probe.class);
         assertEquals("true", ok.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
         assertTrue(authorization.get().startsWith("Bearer ey"));
         SignedJWT jwt = SignedJWT.parse(authorization.get().substring(7));
@@ -154,6 +174,39 @@ class DestinationHttpClientTests {
         Result<Probe, DestinationHttpFailure> recovered = denying.execute(GROUPS, DestinationCall.get("/v1/verify"),
             Probe.class);
         assertEquals("true", recovered.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
+    }
+
+    @Test
+    void requiredDelegationWithoutMaterialDoesNotCallTheNetwork() {
+        hits.set(0);
+        DestinationHttpClient client = client(true, Optional::empty);
+        Result<Probe, DestinationHttpFailure> missing = client.execute(GROUPS,
+            DestinationCall.delegatedGet("/v1/verify"), Probe.class);
+        DestinationHttpFailure failure = missing.fold(value -> {
+            throw new AssertionError(value);
+        }, err -> err);
+        assertInstanceOf(DestinationHttpFailure.Unavailable.class, failure);
+        assertEquals("delegation_missing", ((DestinationHttpFailure.Unavailable) failure).reason());
+        assertEquals(0, hits.get());
+    }
+
+    @Test
+    void invalidCredentialIsUnavailableAndPostSerializesTheBody() {
+        DestinationHttpClient client = client(false, Optional::empty);
+        Result<Probe, DestinationHttpFailure> unauthorized = client.execute(GROUPS,
+            DestinationCall.get("/v1/unauth"), Probe.class);
+        DestinationHttpFailure failure = unauthorized.fold(value -> {
+            throw new AssertionError(value);
+        }, err -> err);
+        assertInstanceOf(DestinationHttpFailure.Unavailable.class, failure);
+        assertEquals("unauthorized", ((DestinationHttpFailure.Unavailable) failure).reason());
+        assertEquals(Optional.of("invalid_credential"),
+            ((DestinationHttpFailure.Unavailable) failure).problemCode());
+        Result<Probe, DestinationHttpFailure> postedCall = client.execute(GROUPS,
+            DestinationCall.post("/v1/echo", java.util.Map.of("kind", "membership"), DestinationCallAuth.SERVICE_ONLY),
+            Probe.class);
+        assertEquals("true", postedCall.fold(Probe::ok, err -> { throw new AssertionError(err); }));
+        assertTrue(posted.get().contains("membership"));
     }
 
     @Test

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import json
 import os
 import shutil
 import subprocess
@@ -89,6 +90,7 @@ def curl_https(
     ca: Path,
     extra: list[str] | None = None,
     port: int | None = None,
+    config: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     argv = [
         "curl", "-q", "--silent", "--show-error", "--max-time", "20",
@@ -97,7 +99,7 @@ def curl_https(
         *(extra or []),
         url,
     ]
-    return subprocess.run(argv, text=True, capture_output=True, check=False)
+    return subprocess.run(argv, text=True, capture_output=True, check=False, input=config)
 
 
 def origin_checks(ca: Path) -> None:
@@ -364,6 +366,9 @@ def pki_checks(plan: dict[str, object], tools: dict[str, str]) -> None:
     serial_after = _leaf_serial(plan, tools, "iam-signing")
     if serial_after == serial_before:
         raise ClusterError("IAM signing leaf serial did not change after cert-manager renewal")
+    # ReloadingJwtSigner refreshes at most every two minutes. Wait so the next
+    # issued IAM JWT can carry the renewed leaf rather than the previous snapshot.
+    time.sleep(130)
     pod_uid_after = _kubectl(
         plan,
         tools,
@@ -447,6 +452,34 @@ def _leaf_serial(plan: dict[str, object], tools: dict[str, str], secret: str) ->
         capture_output=True,
     )
     return decoded.stdout.decode("ascii").strip()
+
+
+def _jwt_leaf_serial(token: str) -> str:
+    header_segment = token.split(".", 1)[0]
+    padded = header_segment + "=" * (-len(header_segment) % 4)
+    header = json.loads(base64.urlsafe_b64decode(padded))
+    der = base64.b64decode(header["x5c"][0])
+    decoded = subprocess.run(
+        ["openssl", "x509", "-inform", "DER", "-noout", "-serial"],
+        input=der,
+        check=True,
+        capture_output=True,
+    )
+    return decoded.stdout.decode("ascii").strip()
+
+
+def require_reloaded_iam_jwt(plan: dict[str, object], tools: dict[str, str]) -> None:
+    token_path = Path(str(plan["state_dir"])) / "smoke-iam-token"
+    token = token_path.read_text(encoding="utf-8").strip() if token_path.is_file() else ""
+    if not token:
+        raise ClusterError("Missing IAM token after API smoke for x5c reload proof")
+    jwt_serial = _jwt_leaf_serial(token)
+    secret_serial = _leaf_serial(plan, tools, "iam-signing")
+    if jwt_serial != secret_serial:
+        raise ClusterError(
+            "IAM JWT x5c serial does not match the renewed signing Secret "
+            f"({jwt_serial} vs {secret_serial})"
+        )
 
 
 def pki_replacement_checks(plan: dict[str, object], tools: dict[str, str], ca: Path) -> None:
@@ -533,19 +566,23 @@ def pki_replacement_checks(plan: dict[str, object], tools: dict[str, str], ca: P
     if health.returncode != 0 or '"status":"UP"' not in health.stdout:
         raise ClusterError("Backend did not recover after Credential Signing CA replacement")
     token_path = Path(str(plan["state_dir"])) / "smoke-iam-token"
-    old_token = token_path.read_text(encoding="utf-8").strip() if token_path.is_file() else ""
-    if not old_token:
-        raise ClusterError("Missing pre-replacement IAM token for C12 withdrawal")
-    withdrawn = curl_https(
-        f"{origin}/api/groups/v1/groups",
-        ca=ca,
-        extra=["-H", f"Authorization: Bearer {old_token}", "--output", "/dev/null", "--write-out", "%{http_code}"],
-    )
-    if withdrawn.stdout.strip() != "401":
-        raise ClusterError(
-            "Pre-replacement IAM JWT was not unauthorized after Credential Signing CA withdrawal "
-            f"(HTTP {withdrawn.stdout.strip()})"
+    try:
+        old_token = token_path.read_text(encoding="utf-8").strip() if token_path.is_file() else ""
+        if not old_token:
+            raise ClusterError("Missing pre-replacement IAM token for C12 withdrawal")
+        withdrawn = curl_https(
+            f"{origin}/api/groups/v1/groups",
+            ca=ca,
+            extra=["--config", "-", "--output", "/dev/null", "--write-out", "%{http_code}"],
+            config=f'header = "Authorization: Bearer {old_token}"\n',
         )
+        if withdrawn.stdout.strip() != "401":
+            raise ClusterError(
+                "Pre-replacement IAM JWT was not unauthorized after Credential Signing CA withdrawal "
+                f"(HTTP {withdrawn.stdout.strip()})"
+            )
+    finally:
+        token_path.unlink(missing_ok=True)
 
 
 def postgres_sql(
@@ -758,6 +795,7 @@ def main(argv: list[str] | None = None) -> int:
         public_file.write_text(pem, encoding="utf-8")
         progress("Running API HTTPS smoke")
         run_api_smoke(document, ca, public_file)
+        require_reloaded_iam_jwt(document, tools)
         progress("Replacing disposable CAs and proving old trust is withdrawn")
         pki_replacement_checks(document, tools, ca)
         progress("Checking PostgreSQL persistence")
