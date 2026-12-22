@@ -119,10 +119,27 @@ Re-review of `a51a2e6c`: both reviewers marked prior P2s fixed; no remaining P1/
 
 **Intent:** Future authority client adapters can perform a bounded, authenticated read or appropriate service-only call using one common transport foundation, without cross-context coupling or speculative retries.
 
-- [ ] Choose/configure the HTTP client implementation under Spring RestClient and a supported Resilience4j dependency; refresh or regenerate the offline handoff rather than implementing a home-grown circuit breaker to avoid a dependency. Build reusable destination-scoped signing, optional direct-user delegation, verified HTTPS, bounded deadlines/resources and dependency-specific failure policy. Ensure actual HTTP client behavior (including defaults, redirects, retries, pool acquisition and cancellation) respects the whole-call budget.
-- [ ] Preserve narrow domain adapter ownership and typed failure contracts; provide fixtures usable by b2/b3 without implementing their production DTOs/endpoints. Use current scope/transaction constraints, demonstrate no multi-hop delegation, no raw-token leakage, no automatic replay of uncertain writes and no availability coupling to unrelated destinations. Keep local authority paths and triggers unchanged.
+- [x] Choose/configure the HTTP client implementation under Spring RestClient and a supported Resilience4j dependency; refresh or regenerate the offline handoff rather than implementing a home-grown circuit breaker to avoid a dependency. Build reusable destination-scoped signing, optional direct-user delegation, verified HTTPS, bounded deadlines/resources and dependency-specific failure policy. Ensure actual HTTP client behavior (including defaults, redirects, retries, pool acquisition and cancellation) respects the whole-call budget.
+- [x] Preserve narrow domain adapter ownership and typed failure contracts; provide fixtures usable by b2/b3 without implementing their production DTOs/endpoints. Use current scope/transaction constraints, demonstrate no multi-hop delegation, no raw-token leakage, no automatic replay of uncertain writes and no availability coupling to unrelated destinations. Keep local authority paths and triggers unchanged.
 
 **Gate:** C9 real HTTPS and controlled failure evidence; dependency isolation/recovery and bounded timing (with nonflaky deterministic assertions where appropriate), safe retry/negative cases, architecture and build checks. Any unverified true deployment TLS aspects are assigned to D/b5 according to the specification. Two-agent adversarial gate.
+
+**Agent-verified C (2026-12-22):** Predecessor `a51a2e6c`. Candidates `bc2825e9`, follow-up `173d5465`, close `c42f89d0`. Destination-scoped RestClient (`DestinationHttpClients` host factory, Resilience4j 2.2.0) signs a destination-audience Service JWT, optionally attaches the admitted direct IAM compact, uses verified HTTPS and `Redirect.NEVER`, rejects active consumer transactions before the wire, retries only replay-safe GET Unavailable except `circuit_open`, and classifies 401/403 as Denied. Non-2xx is Unavailable (`redirect` for 3xx, otherwise `http_error`); a null mapped body is `http_error`. IAM client imports published `shared::http` and `ServiceCredentialComposition`, not `http.internal`. Local IAM/Group ports stay unchanged.
+
+Verification:
+- `./mvnw -B -ntp -Punit-tests -pl shared -Dtest=DestinationHttpClientTests test` on `c42f89d0` — BUILD SUCCESS (7 tests, including 302 JSON body + same-host `Location: /v1/verify` with `verifyHits` unchanged).
+- `./mvnw -B -ntp -Pe2e-tests -DtestParallelism=1 -Dit.test=IamHttpAuthenticationE2E,GroupHttpE2E,FinanceRouteAuthorizationE2E verify` on `173d5465` — BUILD SUCCESS (2+16+1). Parallel `testParallelism=24` hit a Tomcat bind race on `GroupHttpE2E`; serial is the recorded E2E evidence.
+- `git diff --check` — clean.
+
+PostgreSQL IT/E2E and local k3d (`deploy/scripts/k3d.sh`, `deploy/scripts/test-k3d.sh`) are available. Live proxy C10 and cert-manager PKI stay Phase D. Full-suite Unit remains the H1 aggregate.
+
+Self-review: 3xx with a parseable JSON body was success under `HttpStatusCode::isError`; `onStatus(status -> !status.is2xxSuccessful())` plus a null-body guard close that hole. Redirect fixture Location is on-host `/v1/verify`.
+
+Independent review of `bc2825e9`: no P1; P2s on path retarget, DI composition, deadline/retry budget, transaction guard, all-4xx-as-Denied, C9 redirect fixture. Follow-up `173d5465` closed those except 3xx-as-success. Re-review of `173d5465` still blocked C close on 3xx/mismatched-success. `c42f89d0` treats only 2xx as success. Both re-reviewers of `c42f89d0` marked the 3xx P2 fixed; no remaining P1/P2.
+
+Residual P3s: replay-safe GET retries every Unavailable except `circuit_open` (including `redirect`); C9 expired-user / hang-partial / empty-2xx fixtures; denial-vs-breaker test issues one 403 rather than filling `minimumNumberOfCalls`; unused `HttpStatusCode` import.
+
+**Phase C closed** on `c42f89d0`. Independent review: two adversarial passes on `bc2825e9`, two on `173d5465`, two on `c42f89d0`.
 
 ## D - Provisioning, cutover and real deployment integration
 
