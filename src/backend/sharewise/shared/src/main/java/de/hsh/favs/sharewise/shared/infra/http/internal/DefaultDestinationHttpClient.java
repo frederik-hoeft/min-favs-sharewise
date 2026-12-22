@@ -122,11 +122,16 @@ public final class DefaultDestinationHttpClient implements DestinationHttpClient
             }
         }
         try {
-            return request.retrieve()
-                .onStatus(HttpStatusCode::isError, (req, response) -> {
+            T body = request.retrieve()
+                .onStatus(status -> !status.is2xxSuccessful(), (req, response) -> {
                     throw statusFailure(bound.endpoint.id(), response.getStatusCode().value());
                 })
                 .body(type);
+            if (body == null) {
+                throw new UnavailableException(
+                    DestinationHttpFailure.unavailable(bound.endpoint.id(), "http_error"));
+            }
+            return body;
         } catch (DeniedException denied) {
             throw denied;
         } catch (UnavailableException unavailable) {
@@ -169,6 +174,9 @@ public final class DefaultDestinationHttpClient implements DestinationHttpClient
     private static RuntimeException statusFailure(DestinationId destination, int status) {
         if (status == 401 || status == 403) {
             return new DeniedException(DestinationHttpFailure.denied(destination, status));
+        }
+        if (status >= 300 && status < 400) {
+            return new UnavailableException(DestinationHttpFailure.unavailable(destination, "redirect"));
         }
         return new UnavailableException(DestinationHttpFailure.unavailable(destination, "http_error"));
     }

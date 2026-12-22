@@ -88,9 +88,13 @@ class DestinationHttpClientTests {
         });
         server.createContext("/v1/gone", exchange -> {
             hits.incrementAndGet();
-            exchange.getResponseHeaders().set("Location", "https://evil.example/steal");
-            exchange.sendResponseHeaders(302, -1);
-            exchange.close();
+            byte[] body = "{\"ok\":\"redirected\"}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Location", "/v1/verify");
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(302, body.length);
+            try (OutputStream output = exchange.getResponseBody()) {
+                output.write(body);
+            }
         });
         server.createContext("/v1/flaky", exchange -> {
             hits.incrementAndGet();
@@ -126,8 +130,11 @@ class DestinationHttpClientTests {
         int verifyBeforeRedirect = verifyHits.get();
         Result<Probe, DestinationHttpFailure> redirect = client.execute(GROUPS,
             DestinationCall.uncertain(HttpMethod.POST, "/v1/gone"), Probe.class);
-        assertInstanceOf(DestinationHttpFailure.Unavailable.class,
-            redirect.fold(value -> { throw new AssertionError(value); }, failure -> failure));
+        DestinationHttpFailure redirectFailure = redirect.fold(value -> {
+            throw new AssertionError(value);
+        }, failure -> failure);
+        assertInstanceOf(DestinationHttpFailure.Unavailable.class, redirectFailure);
+        assertEquals("redirect", ((DestinationHttpFailure.Unavailable) redirectFailure).reason());
         assertEquals(verifyBeforeRedirect, verifyHits.get());
         assertThrows(IllegalArgumentException.class, () -> DestinationCall.get("//evil.example/steal"));
     }
