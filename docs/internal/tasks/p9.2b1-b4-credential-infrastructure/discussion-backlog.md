@@ -1,55 +1,35 @@
-# P9.2b1/b4 - Deferred H1 discussion notes
+# P9.2b1/b4 - H1 discussion notes and decisions
 
-**Status:** data for the H1 aggregate gate. These items are not implementation work in Phases B–D. **Specification:** [Agreed architecture](specification.md). **Plan:** [Implementation plan](plan.md).
+**Status:** H1 follow-up record. **Specification:** [Agreed architecture](specification.md). **Plan:** [Implementation plan](plan.md). Original review wording: [h1-acceptance-review.md](h1-acceptance-review.md).
 
-The notes below record design questions that surfaced during Phase A and should be discussed with the maintainer at H1. They do not change the approved contract or authorize follow-up implementation on this branch.
+Decided items below are the contract for the remaining H1-F batches and for P9.2b2/b3. They do not claim deferred work is already implemented. Open items do not block H1-F2 through H1-F6.
 
-## Coupling in `JwtSignerName`
+## Outbound HTTP ownership (T09, T11, T21)
 
-`JwtSignerName` encodes category, purpose and deployment as one URI SAN, and its constructor already binds IAM and Groups to a single purpose each (`access`, `membership`). Service signers reuse the purpose segment for the logical principal (`JwtSignerName.service(principal, deployment)` / `JwtSignerPolicy.service(principal)`).
+The authoritative split lives in [specification D4 and C9](specification.md#d4---outbound-http-infrastructure-and-resilience) and in the P9.2b1/b2/b3 backlog entries. This task owns authentication, explicit delegation, bounded parsing, structured transport outcomes (capability/ingress 403 is unavailability), verified HTTPS, destination isolation, the current circuit breaker and GET-only replay-safe retry. P9.2b2/b3 own typed response interpretation and the remaining resilience composition (bulkhead, monotonic full-call budget, classified transient-only retry including replay-safe verification POST, independent circuit state). Keep execution policy, authentication and HTTPS as purposeful parts of the client; no generic interceptor framework. Do not treat the deferred properties as implemented here.
 
-That makes signer policy matching a structural property of the name: category+purpose identify the profile, and deployment is omitted from the verifier policy so any certified replica of that purpose is accepted. The coupling is convenient for the one-SAN model, but it also means a Service Principal cannot have a purpose distinct from its principal identifier, and IAM/Groups cannot grow a second signing purpose without changing the name type.
+## Compose cutover (T01)
 
-H1 should decide whether this identifier/policy overlay stays the long-term model or whether purpose and principal should become independent fields.
+The currently deployed Compose instance remains on its existing release until K3s replaces it. Playground data may move with an optional PostgreSQL dump/restore. Signing keys, certificates and JWT continuity across the raw-key-to-PKIX boundary are out of scope; users reauthenticate. There is no in-place Compose cutover and no automatic rollback across that format boundary. Fresh PKIX Compose provisioning and ordinary same-format behavior stay supported while Compose remains in the repository. Remove the unreliable cross-format rollback guard in H1-F5 rather than adding dual-key compatibility. k3d leaf renewal and CA replacement stay in this task (D5/C12).
 
-## `Set.of("iss", "sub", "aud", "iat", "nbf", "exp", "jti")` in `PkixJwtSignatureService`
+## `JwtSignerName` coupling
 
-`PkixJwtSignatureService.nimbusClaims` rebuilds a Nimbus claim set from Spring's `JwtClaimsSet` and skips registered JWT names with a freshly materialized `Set.of(...)`. `JwtCredentialClaims` already keeps `RESERVED_CLAIMS` (those names plus `sid` / `principal_iss` / `principal_sid`) and `METADATA_CLAIMS` (`iss`, `aud`, `iat`, `nbf`, `exp`, `jti` — no `sub`).
+Retain the canonical category/purpose/deployment URI SAN wire format. Move IAM- and Groups-specific purpose restrictions and convenience factories out of generic `JwtSignerName` / `JwtSignerPolicy` into the owning authority client or profile definitions (H1-F2). The shared parser validates canonical syntax; generic policy matches category and purpose exactly; the service protocol binds its certified logical principal and deployment. Composition supplies the authority-owned policy. Verification does not accept arbitrary caller-provided names.
 
-The PKIX skip set exists because Spring stores `iss` as a `URL`/`Instant` that Nimbus Gson cannot serialize, so those members are copied through typed Nimbus setters (including `sub`). The inline set is easy to drift from the claims helper, and the surrounding comments explain a Spring/Nimbus impedance mismatch rather than a credential invariant.
+## Registered JWT claim names in `PkixJwtSignatureService`
 
-H1 should decide whether registered-name handling becomes one shared constant with an explicit `sub` rule, and how much of that Spring/Nimbus detail belongs in comments.
+Investigate Nimbus `JWTClaimsSet.getRegisteredNames()` and reuse it where the semantics match the fields copied through typed setters. Otherwise hoist a single named immutable set out of the signing path (H1-F2). Distinguish serialization-reserved names from credential-specific prohibited or required claims. `JwtCredentialClaims` remains the home of profile claim rules.
 
-## Inline comments in `de.hsh.favs.sharewise.shared.infra.security`
+## Comment density in the PKIX JWT layer
 
-The PKIX JWT layer carries a high density of comments: Spring Instant/URL conversion, TrustAnchor date checking, cache key identity, SAN bind, and rejected JOSE headers. Some restate type names or library quirks; others document fail-closed rules that are not obvious from signatures.
+Document trust boundaries, accepted and forbidden states, fail-closed behavior, ordering and concurrency or lifecycle assumptions. High-risk non-trivial helpers and internal APIs get meaningful JavaDoc plus inline rationale where control flow is subtle (H1-F6). Do not restate each line. Trivial members need no boilerplate.
 
-H1 should set the expected comment density for this package so later phases neither strip load-bearing trust notes nor keep commentary that duplicates the specification.
+## Header and token budgets
+
+One canonical location per layer: backend protocol constants, frontend protocol constants, and infrastructure configuration. A single documentation section records purpose, values, units, relationships and pointers; each location comments a link back (H1-F6). Keep distinct per-token, count, aggregate and proxy/server limits, including separator overhead. Do not generate a cross-language manifest. Do not silently duplicate magic numbers within a layer. The server header-size limit is a shared host infrastructure setting, separate from credential-protocol limits.
 
 ## BouncyCastle inclusion
 
 `bcpkix-jdk18on` 1.80 is a test-scoped dependency of `shared` (`PkixTestCertificates`) and a main-scoped dependency of `test-support` (`CredentialCertificates`). Production code uses JCA/PKIX and Nimbus only. `shared` cannot depend on `test-support`, so the cert factory is duplicated.
 
-H1 should confirm that BouncyCastle remains test-only, whether the two factories should stay duplicated, and whether a future test-only helper module is worth the extra artifact.
-
-## Max header size tracking SSOT
-
-Certificate-bearing token budgets are currently stated in several places that must stay aligned:
-
-- IAM compact JWT: `IamCredentialVerifier.MAX_HTTP_ACCESS_TOKEN_LENGTH` (8192) and the IAM profile
-- Supplementary compact JWT: `SupplementaryCredentialRouter.MAX_TOKEN_LENGTH` (4096)
-- Attestation header: `AttestationTransport.MAX_HEADER_LENGTH` (16384) and `MAX_COUNT`
-- Absolute profile cap: `JwtCredentialProfile.ABSOLUTE_MAXIMUM_TOKEN_LENGTH` (16384)
-- Frontend: `src/frontend/lib/api/authorization-protocol.ts` (`MAX_ATTESTATION_LENGTH` / `MAX_ATTESTATION_HEADER_LENGTH`)
-- Server: `server.max-http-request-header-size=48KB`
-- Proxy: Compose nginx `large_client_header_buffers 4 32k`
-
-Phase A coordinated those values from generated certificates. There is still no single published constant or table that every layer imports.
-
-H1 should decide whether budgets stay as reviewed duplicated constants with tests at each boundary, or whether a generated/shared manifest becomes the source of truth across Java, TypeScript and proxy config.
-
-## Outbound HTTP resilience for b2/b3
-
-The shared destination client now carries per-call authentication intent, an optional JSON body and a split between Unauthorized (`401` / `invalid_credential`) and authoritative `403` denial. Circuit breaking and GET-only retry stay as they are.
-
-Per-destination concurrency (bulkhead), a monotonic end-to-end call budget across signing and transport, and retry of only classified transients belong to the first real authority adapters in **b2/b3**. Those tasks should size the limits against `IdentityPort.verifyCurrent` and `GroupAuthorizationPort.verifyCurrent` rather than extending this client in isolation.
+This remains an open H1 question: whether BouncyCastle stays test-only, whether the two factories stay duplicated, and whether a future test-only helper module is worth the extra artifact. It does not block H1-F2 through H1-F6.
