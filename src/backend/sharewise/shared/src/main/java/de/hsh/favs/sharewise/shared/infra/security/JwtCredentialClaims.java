@@ -81,44 +81,8 @@ final class JwtCredentialClaims {
 
     VerifiedJwtCredentialCandidate accept(Jwt jwt) {
         Map<String, Object> claims = jwt.getClaims();
-        if (!profile.issuer().equals(claims.get("iss"))
-            || !(claims.get("aud") instanceof List<?> audienceList)
-            || !audienceList.stream().allMatch(String.class::isInstance)
-            || audienceList.size() != profile.audiences().size()
-            || !new HashSet<>(audienceList).equals(profile.audiences())) {
-            throw new JwtCredentialException();
-        }
-        Optional<String> principalIssuer = Optional.empty();
-        CredentialSubject subject;
-        if (profile.kind() == JwtCredentialProfile.Kind.SERVICE) {
-            if (claims.containsKey("sid") || claims.containsKey("principal_iss")
-                || claims.containsKey("principal_sid")) {
-                throw new JwtCredentialException();
-            }
-            try {
-                String principal = ServiceIdentity.principalFromIssuer(profile.issuer());
-                String deployment = JwtSignerName.requireIdentifier(requiredString(claims.get("sub")), "deployment");
-                subject = new CredentialSubject.Service(new ServiceIdentity(principal, deployment));
-            } catch (IllegalArgumentException invalid) {
-                throw new JwtCredentialException();
-            }
-        } else {
-            UUID userId = parseUuid(claims.get("sub"));
-            String session;
-            if (profile.kind() == JwtCredentialProfile.Kind.PRIMARY) {
-                if (claims.containsKey("principal_iss") || claims.containsKey("principal_sid")) {
-                    throw new JwtCredentialException();
-                }
-                session = requiredString(claims.get("sid"));
-            } else {
-                if (claims.containsKey("sid")) {
-                    throw new JwtCredentialException();
-                }
-                session = requiredString(claims.get("principal_sid"));
-                principalIssuer = Optional.of(requiredString(claims.get("principal_iss")));
-            }
-            subject = new CredentialSubject.User(userId, session);
-        }
+        requireIssuerAndAudience(claims);
+        SubjectBinding binding = parseSubjectBinding(claims);
         String tokenId = requiredString(claims.get("jti"));
         Instant issuedAt = Objects.requireNonNull(jwt.getIssuedAt());
         Instant notBefore = Objects.requireNonNull(jwt.getNotBefore());
@@ -130,6 +94,8 @@ final class JwtCredentialClaims {
             || !now.isBefore(expiresAt.plus(skew))) {
             throw new JwtCredentialException();
         }
+        CredentialSubject subject = binding.subject();
+        Optional<String> principalIssuer = binding.principalIssuer();
         String originSubject = switch (subject) {
             case CredentialSubject.Service service -> service.identity().deployment();
             case CredentialSubject.User user -> user.userId().toString();
@@ -159,6 +125,48 @@ final class JwtCredentialClaims {
         return new VerifiedJwtCredentialCandidate(new AuthorizationCredential(origin, translated),
             profile, subject, principalIssuer, scalarClaims);
     }
+
+    private void requireIssuerAndAudience(Map<String, Object> claims) {
+        if (!profile.issuer().equals(claims.get("iss"))
+            || !(claims.get("aud") instanceof List<?> audienceList)
+            || !audienceList.stream().allMatch(String.class::isInstance)
+            || audienceList.size() != profile.audiences().size()
+            || !new HashSet<>(audienceList).equals(profile.audiences())) {
+            throw new JwtCredentialException();
+        }
+    }
+
+    private SubjectBinding parseSubjectBinding(Map<String, Object> claims) {
+        if (profile.kind() == JwtCredentialProfile.Kind.SERVICE) {
+            if (claims.containsKey("sid") || claims.containsKey("principal_iss")
+                || claims.containsKey("principal_sid")) {
+                throw new JwtCredentialException();
+            }
+            try {
+                String principal = ServiceIdentity.principalFromIssuer(profile.issuer());
+                String deployment = JwtSignerName.requireIdentifier(requiredString(claims.get("sub")), "deployment");
+                return new SubjectBinding(new CredentialSubject.Service(new ServiceIdentity(principal, deployment)),
+                    Optional.empty());
+            } catch (IllegalArgumentException invalid) {
+                throw new JwtCredentialException();
+            }
+        }
+        UUID userId = parseUuid(claims.get("sub"));
+        if (profile.kind() == JwtCredentialProfile.Kind.PRIMARY) {
+            if (claims.containsKey("principal_iss") || claims.containsKey("principal_sid")) {
+                throw new JwtCredentialException();
+            }
+            return new SubjectBinding(new CredentialSubject.User(userId, requiredString(claims.get("sid"))),
+                Optional.empty());
+        }
+        if (claims.containsKey("sid")) {
+            throw new JwtCredentialException();
+        }
+        return new SubjectBinding(new CredentialSubject.User(userId, requiredString(claims.get("principal_sid"))),
+            Optional.of(requiredString(claims.get("principal_iss"))));
+    }
+
+    private record SubjectBinding(CredentialSubject subject, Optional<String> principalIssuer) { }
 
     private void validateLifetime(Instant issuedAt, Instant notBefore, Instant expiresAt) {
         if (!expiresAt.isAfter(issuedAt) || !expiresAt.isAfter(notBefore)

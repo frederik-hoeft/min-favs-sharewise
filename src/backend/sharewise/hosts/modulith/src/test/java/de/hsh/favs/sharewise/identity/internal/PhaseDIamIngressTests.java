@@ -228,6 +228,13 @@ class PhaseDIamIngressTests {
                 return credentialsFrom(issuer, profile).stream()
                     .filter(c -> c.origin().credentialId().filter(id::equals).isPresent()).findFirst();
             }
+            @Override public Optional<AuthorizationCredential> findUniqueCredential(String issuer, String profile) {
+                List<AuthorizationCredential> matches = credentialsFrom(issuer, profile);
+                if (matches.size() > 1) {
+                    throw new IllegalStateException("Ambiguous credential");
+                }
+                return matches.stream().findFirst();
+            }
             @Override public List<Claim> find(String type) { throw new UnsupportedOperationException(); }
             @Override public List<Claim> find(String issuer, String profile, String type) {
                 throw new UnsupportedOperationException();

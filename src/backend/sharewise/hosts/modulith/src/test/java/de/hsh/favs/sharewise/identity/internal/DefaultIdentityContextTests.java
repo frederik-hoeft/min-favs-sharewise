@@ -96,6 +96,13 @@ class DefaultIdentityContextTests {
                 && PROFILE.name().equals(credential.origin().profile()))
             .toList();
         when(authorization.credentialsFrom(PROFILE.issuer(), PROFILE.name())).thenReturn(primaries);
+        if (primaries.size() > 1) {
+            when(authorization.findUniqueCredential(PROFILE.issuer(), PROFILE.name()))
+                .thenThrow(new IllegalStateException("Ambiguous credential"));
+        } else {
+            when(authorization.findUniqueCredential(PROFILE.issuer(), PROFILE.name()))
+                .thenReturn(primaries.stream().findFirst());
+        }
         when(authorization.credentials()).thenReturn(credentials);
         IamCredentialVerifier verifier = mock(IamCredentialVerifier.class);
         JwtCredentialCodec codec = mock(JwtCredentialCodec.class);

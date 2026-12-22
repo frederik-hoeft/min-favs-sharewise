@@ -40,11 +40,10 @@ final class OperationDirectUserCredentialSource implements DirectUserCredentialS
             return Optional.empty();
         }
         de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile profile = verifier.requireCodec().profile();
-        for (AuthorizationCredential credential : evidence.credentialsFrom(profile.issuer(), profile.name())) {
-            if (credential.origin().mediator().isEmpty()) {
-                return tokens.find(credential.origin());
-            }
+        Optional<AuthorizationCredential> credential = evidence.findUniqueCredential(profile.issuer(), profile.name());
+        if (credential.isEmpty() || credential.get().origin().mediator().isPresent()) {
+            return Optional.empty();
         }
-        return Optional.empty();
+        return tokens.find(credential.get().origin());
     }
 }

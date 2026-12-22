@@ -74,7 +74,8 @@ class GroupAttestationIssuerTests {
         when(identity.requireSessionId()).thenReturn(SESSION);
         ClaimOrigin origin = new ClaimOrigin(IAM, "iam-access", Set.of("sw-api-v1"), Optional.of(USER.toString()),
             Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
-        when(authorization.credentialsFrom(IAM, "iam-access")).thenReturn(List.of(new AuthorizationCredential(origin, List.of())));
+        when(authorization.findUniqueCredential(IAM, "iam-access"))
+            .thenReturn(Optional.of(new AuthorizationCredential(origin, List.of())));
         when(memberships.verifyCurrent(GROUP)).thenReturn(Result.ok(new VerifiedGroupMembership(USER, GROUP, GroupRole.MEMBER, OBSERVED)));
         issuer = new GroupAttestationIssuer(identity, authorization, memberships, signing, clock);
     }

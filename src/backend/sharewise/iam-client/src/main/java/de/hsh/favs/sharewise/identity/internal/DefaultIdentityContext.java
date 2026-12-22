@@ -26,13 +26,11 @@ final class DefaultIdentityContext implements IdentityContext {
         Objects.requireNonNull(authorization);
         JwtCredentialProfile profile = verifier.requireCodec().profile();
         Optional<Caller> selected = Optional.empty();
-        for (AuthorizationCredential credential : authorization.credentialsFrom(profile.issuer(), profile.name())) {
-            ClaimOrigin origin = credential.origin();
-            if (selected.isPresent()) {
-                throw new IllegalStateException("Ambiguous primary IAM identity");
-            }
+        Optional<AuthorizationCredential> primary = authorization.findUniqueCredential(profile.issuer(), profile.name());
+        if (primary.isPresent()) {
+            ClaimOrigin origin = primary.get().origin();
             UUID subject = parseSubject(origin);
-            List<Claim> sessions = credential.claims().stream()
+            List<Claim> sessions = primary.get().claims().stream()
                 .filter(claim -> "sid".equals(claim.type())).toList();
             if (sessions.size() != 1) {
                 throw new IllegalStateException("Invalid primary IAM session evidence");

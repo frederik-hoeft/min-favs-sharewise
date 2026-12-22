@@ -13,7 +13,6 @@ import de.hsh.favs.sharewise.shared.result.Result;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -54,8 +53,8 @@ public final class GroupAttestationIssuer {
         if (configured == null || configured.codec().isEmpty()) return unavailable();
         JwtCredentialCodec codec = configured.codec().orElseThrow();
         JwtCredentialProfile.Id primary = codec.profile().trustedPrimaryProfiles().iterator().next();
-        List<AuthorizationCredential> admitted = authorization.credentialsFrom(primary.issuer(), primary.name());
-        if (admitted.size() != 1 || !admitted.getFirst().origin().subject().equals(Optional.of(userId.toString()))) {
+        Optional<AuthorizationCredential> admitted = authorization.findUniqueCredential(primary.issuer(), primary.name());
+        if (admitted.isEmpty() || !admitted.get().origin().subject().equals(Optional.of(userId.toString()))) {
             // Incorrect authority trust configuration must not mint a credential claiming another primary issuer.
             return unavailable();
         }

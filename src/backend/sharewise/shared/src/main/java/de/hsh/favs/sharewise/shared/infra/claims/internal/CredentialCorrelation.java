@@ -1,7 +1,6 @@
 package de.hsh.favs.sharewise.shared.infra.claims.internal;
 
 import de.hsh.favs.sharewise.shared.infra.claims.AuthorizationCredential;
-import de.hsh.favs.sharewise.shared.infra.claims.CredentialReference;
 import de.hsh.favs.sharewise.shared.infra.claims.AuthorizationCredentialValidator;
 import de.hsh.favs.sharewise.shared.infra.claims.Claim;
 import de.hsh.favs.sharewise.shared.infra.claims.ClaimOrigin;
@@ -11,16 +10,11 @@ import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
 import de.hsh.favs.sharewise.shared.infra.security.JwtPrincipalBinding;
 import de.hsh.favs.sharewise.shared.infra.claims.CredentialValidationResult;
 import de.hsh.favs.sharewise.shared.infra.security.ServiceIdentity;
-import de.hsh.favs.sharewise.shared.infra.security.OpaqueCredential;
 import de.hsh.favs.sharewise.shared.infra.security.VerifiedJwtCredentialCandidate;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import org.springframework.beans.factory.ObjectProvider;
 
 /** Owns the indivisible transition from independent proofs to admitted evidence. */
@@ -66,57 +60,29 @@ final class CredentialCorrelation {
             }
         }
         List<AuthorizationCredential> evidence = new ArrayList<>();
-        Map<ClaimOrigin, OpaqueCredential> byOrigin = new LinkedHashMap<>();
-        Map<CredentialReference, OpaqueCredential> byReference = new LinkedHashMap<>();
-        Set<ClaimOrigin> ambiguousOrigins = new LinkedHashSet<>();
-        Set<CredentialReference> ambiguousReferences = new LinkedHashSet<>();
+        DefaultAdmittedCredentialMaterial.Builder material = DefaultAdmittedCredentialMaterial.builder();
         for (VerifiedJwtCredentialCandidate candidate : snapshot) {
             AuthorizationCredential credential = candidate.evidence();
             if (mediator.isPresent() && candidate.kind() != JwtCredentialProfile.Kind.SERVICE) {
                 credential = withMediator(credential, mediator.get());
             }
-            evidence.add(credential);
-            recordMaterial(candidate.material(), credential.origin(), byOrigin, byReference,
-                ambiguousOrigins, ambiguousReferences);
-        }
-        if (!ambiguousOrigins.isEmpty() || !ambiguousReferences.isEmpty()) {
-            throw new JwtCredentialException();
+            AuthorizationCredential admitted = credential;
+            evidence.add(admitted);
+            candidate.material().ifPresent(compact -> {
+                try {
+                    material.put(admitted.origin(), compact);
+                } catch (DefaultAdmittedCredentialMaterial.Collision collision) {
+                    if (candidate.kind() == JwtCredentialProfile.Kind.SUBORDINATE) {
+                        throw new SupplementaryCredentialRejected(candidate);
+                    }
+                    throw new JwtCredentialException();
+                }
+            });
         }
         return new AdmissionSnapshot(
             new DefaultAuthorizationContext(List.copyOf(evidence)),
-            new DefaultAdmittedCredentialMaterial(byOrigin, byReference, ambiguousOrigins, ambiguousReferences),
+            material.build(),
             mediator);
-    }
-
-    private static void recordMaterial(
-        Optional<OpaqueCredential> presented,
-        ClaimOrigin origin,
-        Map<ClaimOrigin, OpaqueCredential> byOrigin,
-        Map<CredentialReference, OpaqueCredential> byReference,
-        Set<ClaimOrigin> ambiguousOrigins,
-        Set<CredentialReference> ambiguousReferences
-    ) {
-        if (presented.isEmpty()) {
-            return;
-        }
-        OpaqueCredential compact = presented.get();
-        OpaqueCredential previousOrigin = byOrigin.putIfAbsent(origin, compact);
-        if (previousOrigin != null && !previousOrigin.equals(compact)) {
-            byOrigin.remove(origin);
-            ambiguousOrigins.add(origin);
-        }
-        if (origin.credentialId().isEmpty()) {
-            return;
-        }
-        CredentialReference reference = CredentialReference.of(origin);
-        if (ambiguousReferences.contains(reference)) {
-            return;
-        }
-        OpaqueCredential previousReference = byReference.putIfAbsent(reference, compact);
-        if (previousReference != null && !previousReference.equals(compact)) {
-            byReference.remove(reference);
-            ambiguousReferences.add(reference);
-        }
     }
 
     private static AuthorizationCredential withMediator(AuthorizationCredential credential, ServiceIdentity mediator) {

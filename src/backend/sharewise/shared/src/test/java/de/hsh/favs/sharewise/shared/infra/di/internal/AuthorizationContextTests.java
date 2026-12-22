@@ -104,6 +104,9 @@ class AuthorizationContextTests {
                     .orElseThrow().origin().subject().orElseThrow());
                 assertEquals(Optional.empty(), context.findCredential("other", "access", "unique"));
                 assertThrows(IllegalStateException.class,
+                    () -> context.findUniqueCredential("iam", "access"));
+                assertTrue(context.findUniqueCredential(PRIMARY.issuer(), PRIMARY.name()).isPresent());
+                assertThrows(IllegalStateException.class,
                     () -> context.findCredential("iam", "access", "duplicated"));
                 assertEquals(2, context.credentialsFrom(context.credentials().getFirst().origin()).size());
                 return null;
@@ -308,10 +311,10 @@ class AuthorizationContextTests {
             Exception thrown = assertThrows(Exception.class, () -> dispatcher.dispatch(inputs -> { },
                 AdmissionInspection.class, inspection -> null));
             Throwable current = thrown;
-            while (current != null && !(current instanceof JwtCredentialException)) {
+            while (current != null && !(current instanceof de.hsh.favs.sharewise.shared.infra.claims.internal.SupplementaryCredentialRejected)) {
                 current = current.getCause();
             }
-            assertTrue(current instanceof JwtCredentialException);
+            assertTrue(current instanceof de.hsh.favs.sharewise.shared.infra.claims.internal.SupplementaryCredentialRejected);
         }
     }
 
