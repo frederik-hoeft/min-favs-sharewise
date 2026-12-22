@@ -9,7 +9,10 @@ class AuthorizationSmokeContractTests(unittest.TestCase):
     def test_fixture_artifact_is_separate_and_default_backend_stays_production(self):
         dockerfile = (ROOT / 'src/backend/sharewise/Dockerfile').read_text()
         self.assertIn('FROM runtime AS authorization-smoke', dockerfile)
-        self.assertIn('hosts/modulith/target/test-classes sharewise/deploymentfixture', dockerfile)
+        self.assertIn('cp -a hosts/modulith/target/test-classes/sharewise /build/smoke-classes/', dockerfile)
+        self.assertIn('cp -a test-support/target/classes/de /build/smoke-classes/', dockerfile)
+        self.assertIn("! grep -q '^BOOT-INF/classes/sharewise/deploymentfixture/' /tmp/production-entries", dockerfile)
+        self.assertIn('-Dloader.path=/app/authorization-smoke.jar,/app/bc', dockerfile)
         self.assertIn('PropertiesLauncher', dockerfile)
         self.assertTrue(dockerfile.rstrip().endswith('FROM runtime AS production'))
         self.assertNotIn('authorization-smoke', (ROOT / 'deploy/compose.yaml').read_text())
