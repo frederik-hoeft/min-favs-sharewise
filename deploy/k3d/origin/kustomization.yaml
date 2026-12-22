@@ -6,9 +6,8 @@ resources:
   - ../../cluster/base/postgres.yaml
   - ../../cluster/base/backend.yaml
   - ../../cluster/base/frontend.yaml
-  - ../../cluster/base/iam-key-init.yaml
-  - ../../cluster/base/groups-key-init.yaml
-  - ../../cluster/base/key-init-networkpolicy.yaml
+  - ../../cluster/base/pki/issuers.yaml
+  - ../../cluster/base/pki/certificates.yaml
   - ingress.yaml
 configMapGenerator:
   - name: sharewise-origin
@@ -16,9 +15,6 @@ configMapGenerator:
       - SHAREWISE_IAM_AUTH_ISSUER=https://localhost:28445
       - SHAREWISE_GROUPS_ATTESTATION_ISSUER=https://localhost:28445/api/groups/v1/domain-principal
       - SHAREWISE_GROUPS_ATTESTATION_TRUSTED_PRIMARY_ISSUER=https://localhost:28445
-  - name: sharewise-init
-    literals:
-      - key-mode=generate-if-absent
 generatorOptions:
   disableNameSuffixHash: true
 images:
@@ -27,6 +23,4 @@ images:
   - name: dev.sharewise.local/backend
     newTag: dev
   - name: dev.sharewise.local/frontend
-    newTag: dev
-  - name: dev.sharewise.local/iam-key-init
     newTag: dev

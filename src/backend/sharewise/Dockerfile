@@ -43,13 +43,23 @@ ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 # Only the explicit disposable smoke target contains the test fixture. It uses
 # the same production app.jar and dependencies; no test framework is shipped.
 FROM builder AS authorization-smoke-fixture
-RUN jar --create --file /build/authorization-smoke.jar -C hosts/modulith/target/test-classes sharewise/deploymentfixture \
+RUN mkdir -p /build/smoke-classes /build/bc \
+    && cp -a hosts/modulith/target/test-classes/sharewise /build/smoke-classes/ \
+    && cp -a test-support/target/classes/de /build/smoke-classes/ \
+    && jar --create --file /build/authorization-smoke.jar -C /build/smoke-classes . \
+    && for artifact in bcpkix-jdk18on bcprov-jdk18on bcutil-jdk18on; do \
+         mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy \
+           -Dartifact=org.bouncycastle:${artifact}:1.80 \
+           -DoutputDirectory=/build/bc; \
+       done \
+    && test "$(find /build/bc -name '*.jar' | wc -l)" -ge 2 \
     && jar tf /build/app.jar > /tmp/production-entries \
     && ! grep -q '^BOOT-INF/classes/sharewise/deploymentfixture/' /tmp/production-entries
 
 FROM runtime AS authorization-smoke
 COPY --from=authorization-smoke-fixture --chown=10001:10001 /build/authorization-smoke.jar /app/authorization-smoke.jar
-ENTRYPOINT ["java", "-Dloader.path=/app/authorization-smoke.jar", "-Dloader.main=sharewise.deploymentfixture.AuthorizationSmokeApplication", "-cp", "/app/app.jar", "org.springframework.boot.loader.launch.PropertiesLauncher"]
+COPY --from=authorization-smoke-fixture --chown=10001:10001 /build/bc/ /app/bc/
+ENTRYPOINT ["java", "-Dloader.path=/app/authorization-smoke.jar,/app/bc", "-Dloader.main=sharewise.deploymentfixture.AuthorizationSmokeApplication", "-cp", "/app/app.jar", "org.springframework.boot.loader.launch.PropertiesLauncher"]
 
 # The normal/default image never copies the fixture jar or overrides its entrypoint.
 FROM runtime AS production

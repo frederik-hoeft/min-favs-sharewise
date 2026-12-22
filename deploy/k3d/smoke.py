@@ -4,9 +4,12 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -15,6 +18,8 @@ if str(_K3D) not in sys.path:
     sys.path.insert(0, str(_K3D))
 
 from cluster import ClusterError, execute, progress  # noqa: E402
+from pki import CERTIFICATE_NAMES  # noqa: E402
+from runtime import _kubectl  # noqa: E402
 from disposable import (  # noqa: E402
     DISPOSABLE_NAMESPACE,
     apply_fixture,
@@ -137,6 +142,115 @@ def origin_checks(ca: Path) -> None:
         )
     if forged_code in {"200", "301", "302", "308"}:
         raise ClusterError(f"Unrecognized host reached the application: {forged.stdout}")
+    budget = curl_https(
+        f"{origin}/api/system/v1/health",
+        ca=ca,
+        extra=[
+            "-H", f"X-ShareWise-Size-Probe: {'A' * 32768}",
+            "--output", "/dev/null",
+            "--write-out", "%{http_code}",
+        ],
+    )
+    if budget.stdout.strip() != "200":
+        raise ClusterError(
+            "Ingress or server rejected a 32KiB header inside the credential budget "
+            f"(HTTP {budget.stdout.strip() or budget.stderr})"
+        )
+    oversized = curl_https(
+        f"{origin}/api/system/v1/health",
+        ca=ca,
+        extra=[
+            "-H", f"X-ShareWise-Size-Probe: {'A' * 65536}",
+            "--output", "/dev/null",
+            "--write-out", "%{http_code}",
+        ],
+    )
+    oversized_code = oversized.stdout.strip()
+    if oversized.returncode == 0 and oversized_code == "200":
+        raise ClusterError("A 64KiB header was accepted beyond server.max-http-request-header-size")
+
+
+def pki_checks(plan: dict[str, object], tools: dict[str, str]) -> None:
+    for name in CERTIFICATE_NAMES:
+        ready = _kubectl(
+            plan,
+            tools,
+            execute,
+            [
+                "get",
+                "certificate",
+                name,
+                "-n",
+                DISPOSABLE_NAMESPACE,
+                "-o",
+                "jsonpath={.status.conditions[?(@.type==\"Ready\")].status}",
+            ],
+        ).strip()
+        if ready != "True":
+            raise ClusterError(f"Certificate {name} is not Ready ({ready})")
+    denied = subprocess.run(
+        [
+            tools["kubectl"],
+            "--kubeconfig",
+            str(plan["kubeconfig"]),
+            "auth",
+            "can-i",
+            "get",
+            "secret/credential-signing-ca",
+            "-n",
+            DISPOSABLE_NAMESPACE,
+            f"--as=system:serviceaccount:{DISPOSABLE_NAMESPACE}:default",
+        ],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if denied.stdout.strip() != "no":
+        raise ClusterError(
+            "The workload ServiceAccount can read the Credential Signing CA secret"
+        )
+    ca_pem = _kubectl(
+        plan,
+        tools,
+        execute,
+        [
+            "get",
+            "configmap",
+            "transport-ca",
+            "-n",
+            DISPOSABLE_NAMESPACE,
+            "-o",
+            "jsonpath={.data.ca\\.pem}",
+        ],
+    )
+    leaf_b64 = _kubectl(
+        plan,
+        tools,
+        execute,
+        [
+            "get",
+            "secret",
+            "transport-backend",
+            "-n",
+            DISPOSABLE_NAMESPACE,
+            "-o",
+            "jsonpath={.data.tls\\.crt}",
+        ],
+    )
+    scratch = Path(tempfile.mkdtemp(prefix="sharewise-transport-"))
+    try:
+        (scratch / "ca.pem").write_text(ca_pem, encoding="utf-8")
+        (scratch / "leaf.pem").write_bytes(base64.b64decode(leaf_b64))
+        verify = subprocess.run(
+            ["openssl", "verify", "-CAfile", str(scratch / "ca.pem"), str(scratch / "leaf.pem")],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        if verify.returncode != 0:
+            raise ClusterError(f"Transport leaf is not anchored in the Transport CA: {verify.stderr}")
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
 
 
 def postgres_sql(
@@ -253,12 +367,12 @@ def persistence_checks(plan: dict[str, object], tools: dict[str, str], ca: Path)
         "SELECT * FROM flyway.flyway_schema_history",
     ) == 0:
         raise ClusterError("The application role unexpectedly has Flyway-history access")
-    kubectl(plan, tools, execute, ["rollout", "restart", "deployment/postgres", "-n", DISPOSABLE_NAMESPACE])
-    kubectl(
+    _kubectl(plan, tools, execute, ["rollout", "restart", "deployment/postgres", "-n", DISPOSABLE_NAMESPACE])
+    _kubectl(
         plan, tools, execute,
         ["rollout", "status", "deployment/postgres", "-n", DISPOSABLE_NAMESPACE, "--timeout=180s"],
     )
-    kubectl(
+    _kubectl(
         plan, tools, execute,
         ["rollout", "status", "deployment/backend", "-n", DISPOSABLE_NAMESPACE, "--timeout=180s"],
     )
@@ -341,6 +455,8 @@ def main(argv: list[str] | None = None) -> int:
         ca = Path(str(document["state_dir"])) / "assets" / "tls" / "fullchain.pem"
         progress("Checking the published HTTPS origin")
         origin_checks(ca)
+        progress("Checking cert-manager PKI mounts and isolation")
+        pki_checks(document, tools)
         pem = export_iam_public_key(document, tools, execute)
         public_file = Path(str(document["state_dir"])) / "smoke-iam-public.pem"
         public_file.write_text(pem, encoding="utf-8")

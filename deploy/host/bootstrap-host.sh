@@ -140,20 +140,24 @@ install_token() {
 provision_keys() {
     local marker="$state_dir/keys-provisioned" authority
     if [[ ! -e "$marker" ]]; then
+        SHAREWISE_CREDENTIAL_CA_MODE=generate-if-absent \
+            "$deploy_dir/scripts/credential-ca.sh" init
         for authority in iam groups; do
             SHAREWISE_IAM_KEY_MODE=generate-if-absent SHAREWISE_GROUPS_KEY_MODE=generate-if-absent \
                 "$deploy_dir/scripts/jwt-keys.sh" "$authority" init
         done
     fi
+    SHAREWISE_CREDENTIAL_CA_MODE=require-existing \
+        "$deploy_dir/scripts/credential-ca.sh" init
     for authority in iam groups; do
         SHAREWISE_IAM_KEY_MODE=require-existing SHAREWISE_GROUPS_KEY_MODE=require-existing \
             "$deploy_dir/scripts/jwt-keys.sh" "$authority" init
     done
     if [[ ! -e "$marker" ]]; then
         date -u '+%Y-%m-%dT%H:%M:%SZ' > "$marker"
-        printf 'Provisioned both signing keys.\n'
+        printf 'Provisioned the Credential Signing CA and both signing leaves.\n'
     else
-        printf 'Verified both signing keys.\n'
+        printf 'Verified the Credential Signing CA and both signing leaves.\n'
     fi
 }
 

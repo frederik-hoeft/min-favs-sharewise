@@ -15,6 +15,7 @@ _K3D = Path(__file__).resolve().parent
 if str(_K3D) not in sys.path:
     sys.path.insert(0, str(_K3D))
 
+from pki import ensure_namespace_cas, namespace_cas_present, wait_certificates  # noqa: E402
 from runtime import (  # noqa: E402
     ClusterError,
     Execute,
@@ -93,14 +94,6 @@ def _apply_tls_secret(
     _kubectl_apply_text(plan, tools, run, rendered, "apply sharewise-tls")
 
 
-KEY_CLAIMS = (
-    "iam-signing-private",
-    "iam-verification-public",
-    "groups-signing-private",
-    "groups-verification-public",
-)
-
-
 class PersistenceState:
     def __init__(
         self,
@@ -125,20 +118,16 @@ def persistence_state(
     run: Execute,
     namespace: str,
 ) -> PersistenceState:
-    key_present = [
-        inspect_namespaced(plan, tools, run, "pvc", name, namespace)
-        for name in KEY_CLAIMS
-    ]
+    keys = namespace_cas_present(plan, tools, run, namespace)
     state = PersistenceState(
         ready=inspect_namespaced(plan, tools, run, "configmap", "sharewise-ready", namespace),
         pvc=inspect_namespaced(plan, tools, run, "pvc", "postgres-data", namespace),
         postgres_secret=inspect_namespaced(plan, tools, run, "secret", "sharewise-db-postgres", namespace),
         backend_secret=inspect_namespaced(plan, tools, run, "secret", "sharewise-db-backend", namespace),
-        keys=all(key_present),
+        keys=keys,
     )
-    if any(key_present):
+    if keys:
         state.established = True
-        state.keys = all(key_present)
     return state
 
 
@@ -277,37 +266,12 @@ def _apply_modulith(
     kustomization = dest / "overlays" / "local" / "kustomization.yaml"
     text = kustomization.read_text(encoding="utf-8")
     text = text.replace("newTag: dev", f"newTag: {build_id}")
-    state = persistence_state(plan, tools, run, ns)
-    if state.established:
-        text = text.replace("key-mode=generate-if-absent", "key-mode=require-existing")
-        if not state.keys:
-            raise ClusterError(
-                "Established deployment is missing signing-key volumes; refusing to generate replacement keys. "
-                "Restore the volumes or run k3d.sh destroy --yes."
-            )
     kustomization.write_text(text, encoding="utf-8")
-    for job in ("iam-key-init", "groups-key-init"):
-        run([
-            tools["kubectl"],
-            "--kubeconfig",
-            str(plan["kubeconfig"]),
-            "delete",
-            "job",
-            job,
-            "-n",
-            ns,
-            "--ignore-not-found=true",
-            "--wait=true",
-        ])
+    state = persistence_state(plan, tools, run, ns)
+    ensure_namespace_cas(plan, tools, run, ns, established=state.established)
     progress("Deploying the modulith")
     _kubectl(plan, tools, run, ["apply", "-k", str(dest / "overlays" / "local")])
-    for job in ("iam-key-init", "groups-key-init"):
-        _kubectl(
-            plan,
-            tools,
-            run,
-            ["wait", "--for=condition=complete", f"job/{job}", "-n", ns, "--timeout=180s"],
-        )
+    wait_certificates(plan, tools, run, ns)
     for name in ("postgres", "backend", "frontend"):
         _kubectl(
             plan,
@@ -331,18 +295,3 @@ def _apply_modulith(
         raise ClusterError(
             f"create sharewise-ready failed: {(created.stderr or created.stdout).strip()}"
         )
-    _require_ok(
-        run([
-            tools["kubectl"],
-            "--kubeconfig",
-            str(plan["kubeconfig"]),
-            "patch",
-            "configmap",
-            "sharewise-init",
-            "-n",
-            ns,
-            "-p",
-            '{"data":{"key-mode":"require-existing"}}',
-        ]),
-        "patch sharewise-init to require-existing",
-    )

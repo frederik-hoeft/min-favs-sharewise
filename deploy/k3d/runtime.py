@@ -108,7 +108,6 @@ LAUNCHER_IMAGE_NAMES = (
     "probe-server",
     "probe-client",
     "postgres",
-    "iam-key-init",
     "backend",
     "frontend",
 )

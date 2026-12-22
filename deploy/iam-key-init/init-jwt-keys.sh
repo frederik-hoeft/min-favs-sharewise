@@ -22,6 +22,7 @@ private_dir="${JWT_PRIVATE_DIR:-/keys/private}"
 public_dir="${JWT_PUBLIC_DIR:-/keys/public}"
 key_id="${JWT_KEY_ID:?JWT_KEY_ID must be set explicitly}"
 mode="${JWT_KEY_MODE:-require-existing}"
+ca_dir="${JWT_CA_DIR:?JWT_CA_DIR must point at the Credential Signing CA private volume}"
 
 case "$key_id" in
     *[!a-z0-9-]* | '' | [!a-z]* | *--* | *- )
@@ -30,15 +31,24 @@ case "$key_id" in
 esac
 [ "${#key_id}" -le 63 ] || { echo "${label}_KEY_ID exceeds 63 characters" >&2; exit 1; }
 case "$mode" in
-    generate-if-absent | require-existing) ;;
-    *) echo "${label}_KEY_MODE must be generate-if-absent or require-existing" >&2; exit 1 ;;
+    generate-if-absent | require-existing | reissue) ;;
+    *) echo "${label}_KEY_MODE must be generate-if-absent, require-existing or reissue" >&2; exit 1 ;;
 esac
 [ "$private_dir" != "$public_dir" ] || {
     echo "${label} private and public key paths must be different" >&2; exit 1;
 }
-for dir in "$private_dir" "$public_dir"; do
+for dir in "$private_dir" "$public_dir" "$ca_dir"; do
     [ -d "$dir" ] && [ ! -L "$dir" ] || {
         echo "Missing or unsafe ${label} key volume: $dir" >&2; exit 1;
+    }
+done
+ca_key="$ca_dir/ca.key"
+ca_cert="$ca_dir/ca.pem"
+for path in "$ca_key" "$ca_cert"; do
+    [ ! -L "$path" ] || { echo "Refusing symlink at $path" >&2; exit 1; }
+    [ -f "$path" ] && [ -s "$path" ] || {
+        echo "${label} Credential Signing CA is missing $path; provision the CA first" >&2
+        exit 1
     }
 done
 # A volume-local atomic lock prevents concurrent bootstrap/up invocations from
@@ -104,16 +114,6 @@ issue_leaf() {
         -CAcreateserial -out "$out" -days 7 -extfile "$stage/leaf.ext" >/dev/null 2>&1
 }
 
-issue_ca() {
-    openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:prime256v1 \
-        -out "$stage/ca.key" >/dev/null 2>&1
-    openssl req -new -x509 -key "$stage/ca.key" -days 1825 \
-        -subj "/CN=ShareWise ${label} Credential Signing CA" \
-        -addext "basicConstraints=critical,CA:TRUE" \
-        -addext "keyUsage=critical,keyCertSign,cRLSign" \
-        -out "$stage/ca.pem" >/dev/null 2>&1
-}
-
 if [ "$present_new" -eq 0 ] && [ "$present_legacy" -eq 0 ]; then
     # A killed provisioning job can leave private material in a staging dir.
     # Refuse a new identity until the operator has inspected those artifacts.
@@ -130,11 +130,10 @@ if [ "$present_new" -eq 0 ] && [ "$present_legacy" -eq 0 ]; then
     stage="$(mktemp -d "$private_dir/.${authority}-init.XXXXXXXX")"
     openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:prime256v1 \
         -out "$stage/private.pem" >/dev/null 2>&1
-    issue_ca
-    issue_leaf "$stage/private.pem" "$stage/ca.key" "$stage/ca.pem" "$stage/leaf.pem"
+    issue_leaf "$stage/private.pem" "$ca_key" "$ca_cert" "$stage/leaf.pem"
     printf '%s' "$key_id" > "$stage/key-id"
     public_stage="$(mktemp -d "$public_dir/.${authority}-public.XXXXXXXX")"
-    cp "$stage/ca.pem" "$public_stage/ca.pem"
+    cp "$ca_cert" "$public_stage/ca.pem"
     cp "$stage/key-id" "$public_stage/key-id"
     mv "$stage/private.pem" "$private_key"
     mv "$stage/leaf.pem" "$private_cert"
@@ -145,6 +144,26 @@ if [ "$present_new" -eq 0 ] && [ "$present_legacy" -eq 0 ]; then
     stage=""
     public_stage=""
     echo "Generated a new certificate-backed ES256 ${label} signing identity in Docker volumes." >&2
+elif [ "$mode" = reissue ] && [ "$present_new" -eq 5 ]; then
+    [ "$(cat "$private_id")" = "$key_id" ] && [ "$(cat "$public_id")" = "$key_id" ] || {
+        echo "${label} key ID does not match persisted signing identity; refusing implicit rotation" >&2
+        exit 1
+    }
+    stage="$(mktemp -d "$private_dir/.${authority}-init.XXXXXXXX")"
+    openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:prime256v1 \
+        -out "$stage/private.pem" >/dev/null 2>&1
+    issue_leaf "$stage/private.pem" "$ca_key" "$ca_cert" "$stage/leaf.pem"
+    public_stage="$(mktemp -d "$public_dir/.${authority}-public.XXXXXXXX")"
+    cp "$ca_cert" "$public_stage/ca.pem"
+    printf '%s' "$key_id" > "$public_stage/key-id"
+    mv "$stage/private.pem" "$private_key"
+    mv "$stage/leaf.pem" "$private_cert"
+    mv "$public_stage/ca.pem" "$public_ca"
+    mv "$public_stage/key-id" "$public_id"
+    rm -rf -- "$stage" "$public_stage"
+    stage=""
+    public_stage=""
+    echo "Reissued the ${label} signing leaf from the established Credential Signing CA." >&2
 elif [ "$present_legacy" -eq 4 ] && [ ! -e "$private_cert" ] && [ ! -e "$public_ca" ]; then
     LC_ALL=C awk '
         NR == 1 { if ($0 != "-----BEGIN PRIVATE KEY-----") exit 1; next }
@@ -157,10 +176,9 @@ elif [ "$present_legacy" -eq 4 ] && [ ! -e "$private_cert" ] && [ ! -e "$public_
         exit 1
     }
     stage="$(mktemp -d "$private_dir/.${authority}-init.XXXXXXXX")"
-    issue_ca
-    issue_leaf "$private_key" "$stage/ca.key" "$stage/ca.pem" "$stage/leaf.pem"
+    issue_leaf "$private_key" "$ca_key" "$ca_cert" "$stage/leaf.pem"
     public_stage="$(mktemp -d "$public_dir/.${authority}-public.XXXXXXXX")"
-    cp "$stage/ca.pem" "$public_stage/ca.pem"
+    cp "$ca_cert" "$public_stage/ca.pem"
     mv "$stage/leaf.pem" "$private_cert"
     mv "$public_stage/ca.pem" "$public_ca"
     rm -f -- "$legacy_public"

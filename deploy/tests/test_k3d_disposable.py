@@ -176,7 +176,8 @@ class CompatibilityTests(unittest.TestCase):
             )
         self.assertIn("namespace: sharewise-smoke", rendered.stdout)
         self.assertIn("smokewebsecure", rendered.stdout)
-        self.assertNotIn("kind: Certificate", rendered.stdout)
+        self.assertIn("kind: Certificate", rendered.stdout)
+        self.assertIn("iam-signing", rendered.stdout)
 
 
 class BenchModuleTests(unittest.TestCase):

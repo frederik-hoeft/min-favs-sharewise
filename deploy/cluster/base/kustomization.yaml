@@ -6,6 +6,5 @@ resources:
   - postgres.yaml
   - backend.yaml
   - frontend.yaml
-  - iam-key-init.yaml
-  - groups-key-init.yaml
-  - key-init-networkpolicy.yaml
+  - pki/issuers.yaml
+  - pki/certificates.yaml

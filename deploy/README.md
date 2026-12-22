@@ -71,22 +71,23 @@ For stronger reproducibility, a reviewed follow-up should resolve **current, ver
 
 The public ingress is the request-body size enforcement point. Local Traefik and university Nginx both reject bodies larger than **1 MiB** with HTTP `413` before they reach Spring. The backend has no independently configured request-body limit. Keep the Spring Boot service private behind the ingress.
 
-## IAM JWT signing-key provisioning and distribution
+## Credential PKI and JWT signing material
 
-Local k3d and the university Compose host both provision IAM with the reusable **`iam-key-init` one-shot image**. It creates an ES256/NIST P-256 pair using OpenSSL. The backend starts only after that job completes successfully. Keys are **not** in the application image, repository, `.env`, or host fixtures.
+The application consumes ordinary PEM files: a Credential Signing CA trust anchor (`ca.pem`), a signing leaf (`leaf.pem`) and an unencrypted PKCS#8 private key (`active.pem`). Those paths are `/run/iam/public/ca.pem`, `/run/iam/private/leaf.pem` and `/run/iam/private/active.pem` (and the matching `/run/groups/...` mounts). IAM and Groups share one Credential Signing CA and use distinct purpose-specific leaves. Keys are **not** in the application image, repository, `.env`, or host fixtures.
 
-The signing identity has a stable `kid` (default `iam-local-1` on the local overlay, set by `SHAREWISE_IAM_ACTIVE_KEY_ID` on Compose). Two independent stores isolate private material from public verification material:
+**Local k3d** installs pinned cert-manager (`CERT_MANAGER_VERSION` in `deploy/k3d/versions.env`) and bootstraps two long-lived roots per namespace: the Credential Signing CA and the Transport CA. Ordinary `k3d.sh up` does not replace those roots. cert-manager `Certificate` objects issue seven-day IAM and Group signing leaves (`rotationPolicy: Always`, renew 48 hours before expiry) plus representative service and Transport leaves. The backend mounts the leaf Secrets and the public CA ConfigMap as directories; it does not mount CA private keys and does not call the Kubernetes API. Developer (`sharewise`) and disposable (`sharewise-smoke`) namespaces have independent CAs.
+
+**Compose** (university host and rehearsal) cannot run cert-manager. The same file contract is provisioned by the `iam-key-init` image: `credential-ca-init` retains the CA private key, then `iam-key-init` and `groups-key-init` issue leaves from that CA. `SHAREWISE_CREDENTIAL_CA_MODE` and `SHAREWISE_IAM_KEY_MODE` / `SHAREWISE_GROUPS_KEY_MODE` default to `require-existing`. First provisioning uses `generate-if-absent`. Privileged leaf renewal is `reissue`; privileged root replacement is `replace-ca` followed by `reissue` on every leaf. The [host bootstrap](host/README.md#the-bootstrap) runs that generate-then-require sequence once.
 
 | Store | Contents | Access |
 | --- | --- | --- |
-| IAM signing private | `active.pem` (unencrypted PKCS#8 private key), `leaf.pem` (signing certificate), `key-id` | Key-init writes; backend UID/GID `10001` reads through a read-only mount; no other service mounts it |
-| IAM verification public | `ca.pem` (Credential Signing CA), `key-id` | Key-init writes; backend and public-key export read; future verifiers may mount read-only |
+| Credential Signing CA private | `ca.key`, `ca.pem` | Compose CA job writes; cert-manager CA Issuer reads the Kubernetes Secret; ordinary workloads never mount it |
+| Credential Signing CA public | `ca.pem` | Backend and export read; IAM and Groups verifiers share this anchor |
+| IAM / Group signing private | `active.pem`, `leaf.pem` (Compose also `key-id`) | Authority signer only; backend UID/GID `10001` reads through a read-only mount |
 
-On k3d those stores are PersistentVolumeClaims in the workload namespace. On Compose they are named Docker volumes. The job runs with no network access, a read-only container filesystem, and temporary work within the private store. Its private key never passes through image layers, environment variables, logs, or host paths. **Cluster or Docker administrators who can read the private store can still extract the key**; a volume is not an HSM. Back up and protect the private store accordingly.
+**Cluster or Docker administrators who can read a private store can still extract the key**; a volume or Secret is not an HSM. Back up and protect private material. A partial fixture, changed `kid`, invalid key, symlink, or concurrent/interrupted initializer causes failure instead of an implicit rotation. Externally provisioned private keys must contain exactly one unencrypted PKCS#8 PEM block with **LF line endings**.
 
-The initializer and Compose fallback default to `require-existing`. The local k3d overlay uses `generate-if-absent` for the first `up` of a namespace. Once the launcher has recorded `sharewise-ready`, later `up` runs switch the job to `require-existing` so a missing or incomplete pair fails instead of minting a replacement signer. Copying a local template into a durable installation also opts into implicit regeneration if both stores are lost; set `SHAREWISE_IAM_KEY_MODE=require-existing` after the single authorized provisioning run. The key-init container drops all Linux capabilities except `CHOWN` (needed to grant backend GID `10001` read access).
-
-On subsequent runs, the job **verifies** the stored key ID, P-256 algorithm and public/private match without replacing the pair. A partial fixture, changed `kid`, invalid key, symlink, or concurrent/interrupted initializer causes failure instead of an implicit rotation. The store-local `.iam-lock` prevents two provisioning jobs from both creating a new identity; an orphaned lock or staging directory requires operator investigation before removal. The backend uses `sharewise.iam.auth.enabled=true` with `trust-anchor-file=/run/iam/public/ca.pem`, `signing-certificate-file=/run/iam/private/leaf.pem` and `signing-key-file=/run/iam/private/active.pem`. Externally provisioned private keys must contain exactly one unencrypted PKCS#8 PEM block with **LF line endings**; this initializer rejects CRLF-formatted PEMs even though the Java key loader accepts them. Convert line endings before placing such keys in the store.
+The backend uses `sharewise.iam.auth.enabled=true` with `trust-anchor-file=/run/iam/public/ca.pem`, `signing-certificate-file=/run/iam/private/leaf.pem` and `signing-key-file=/run/iam/private/active.pem`. Groups uses the matching `sharewise.groups.attestation.*` files against the same CA.
 
 The local overlay sets the IAM issuer to `https://localhost:28443`. When changing the public host or HTTPS port, set the issuer to that exact origin. Disposable k3d smoke uses `https://localhost:28445` so tests do not inherit the developer origin.
 
@@ -99,41 +100,11 @@ kubectl exec -n sharewise deploy/backend -- cat /run/iam/public/ca.pem
 
 On the university Compose host, `./scripts/iam-keys.sh export` mounts **only** the public volume. The PEM may be distributed through configuration management to future extracted microservices; each verifier must explicitly bind the trusted public key to the approved `kid`, issuer, audience, algorithm and token profile. There is no public JWKS endpoint or automated cross-host trust distribution yet. A future container can mount the public store read-only, but must never mount the private store.
 
-**Production reuse.** Orchestrators can build/publish `deploy/iam-key-init/Dockerfile` and run its entrypoint as a one-shot job using persistent, independent private/public stores, supplying `IAM_KEY_ID`, `IAM_KEY_MODE`, and the two mount paths (`/keys/private` and `/keys/public`). Gate signer startup on successful job completion, mount both keys read-only into the IAM signer and **only the public key** into other services. The provisioning interface is the same as the local container, so no key-generation shell script needs to be copied into the Spring image.
+**Production reuse.** Kubernetes deployments follow the cert-manager Issuers and Certificates in `deploy/cluster/base/pki/`. Compose-shaped hosts reuse `deploy/iam-key-init/Dockerfile`: run `init-credential-ca.sh` against protected CA volumes, then `init-jwt-keys.sh` with `JWT_CA_DIR` for each authority. Gate signer startup on successful CA and leaf jobs. Mount leaf material read-only into the signer and **only the public CA** into other services.
 
-For a Compose-shaped installation, the essential service wiring is:
+This is the **key-lifecycle portion**, not a standalone production stack. Apart from the single-host tooling in [`host/`](host/README.md), which runs the shipped `compose.yaml` itself, the project ships no other orchestration. cert-manager renews k3d leaves; Compose leaf renewal is the explicit `reissue` mode.
 
-```yaml
-services:
-  iam-key-init:
-    image: registry.example.invalid/sharewise/iam-key-init:<approved-version>
-    restart: "no"
-    network_mode: none
-    read_only: true
-    environment:
-      IAM_KEY_ID: ${SHAREWISE_IAM_ACTIVE_KEY_ID:?}
-      IAM_KEY_MODE: ${SHAREWISE_IAM_KEY_MODE:?}
-    volumes:
-      - iam_signing_private:/keys/private
-      - iam_verification_public:/keys/public
-    tmpfs: [/tmp]
-  backend:
-    depends_on:
-      iam-key-init:
-        condition: service_completed_successfully
-    volumes:
-      - iam_signing_private:/run/iam/private:ro
-      - iam_verification_public:/run/iam/public:ro
-    # Configure IAM issuer, audience, active kid and trusted key paths explicitly.
-  # A separate public-only export job or read-only verifier mount provides distribution.
-volumes:
-  iam_signing_private: {}
-  iam_verification_public: {}
-```
-
-This is the **key-lifecycle portion**, not a standalone production stack: connect it to the existing backend, network, secrets and ingress definitions, pin a reviewed image digest, and supply real issuer/trust settings. The source image and entrypoint are reusable. Apart from the single-host tooling in [`host/`](host/README.md), which runs the shipped `compose.yaml` itself, the project ships no other orchestration and no automated signing-key rotation.
-
-For a durable installation, keep **`SHAREWISE_IAM_KEY_MODE=require-existing`** after provisioning. This refuses startup if the signing stores disappear, rather than silently creating a different identity. On the *first* approved provisioning only, set `generate-if-absent` and run the key job. Then switch to `require-existing` and rerun the idempotent check. The [host bootstrap](host/README.md#the-bootstrap) applies this sequence to both signing authorities. Alternatively pre-provision the exact files and matching `key-id` metadata in the designated stores under an independently controlled secret-management procedure. Do not use the local sample issuer or `kid` for public deployments; configure a stable, explicit issuer and audience, and independently manage TLS, backups, access controls and service images.
+For a durable Compose installation, keep **`SHAREWISE_CREDENTIAL_CA_MODE=require-existing`** and **`SHAREWISE_IAM_KEY_MODE=require-existing`** after provisioning. This refuses startup if the CA or signing stores disappear, rather than silently creating a different identity. On the *first* approved provisioning only, set `generate-if-absent` and run the CA job then the leaf jobs. The [host bootstrap](host/README.md#the-bootstrap) applies that sequence. Do not use the local sample issuer or `kid` for public deployments.
 
 Changing `SHAREWISE_IAM_ACTIVE_KEY_ID` is **not rotation**: the job rejects it against a populated store. Rotation requires provisioning a new identity separately, distributing its public key to all verifiers **before cutover**, retaining the old public key during token-lifetime overlap, and updating the active signer plus `sharewise.iam.auth.keys[]` trust entries together. Back up the original private store and its `kid` alongside recoverable authentication state. **Do not destroy the private-key store while PostgreSQL/session data survives**; losing the signer can invalidate outstanding access tokens. Emergency revocation and staged rotation are separate operational procedures, not implemented by this bootstrapper.
 
@@ -143,7 +114,7 @@ Group Management uses an independent ES256 key pair, provisioned by the `groups-
 
 Independent signing material is a provisioning requirement for every credential authority, including verification-only keys retained during rotation. Never reuse an IAM key pair for Group or another authority, even under a different issuer, profile or `kid`: possession of the shared private key would permit signing credentials for every authority that trusts it. The default stack provisions separate key pairs; custom deployments must establish and audit that separation when provisioning trust material, including after service extraction. The application validates configured keys within their respective profiles, not deployment-wide key ownership.
 
-On k3d, the first `up` of a namespace generates Group keys the same way as IAM, then later runs require the existing pair. On Compose, authorize initial provisioning explicitly, then switch to `require-existing`:
+On k3d, cert-manager issues the Group leaf under the namespace Credential Signing CA. On Compose, authorize initial CA and leaf provisioning explicitly, then switch to `require-existing`:
 
 ```dotenv
 SHAREWISE_GROUPS_KEY_MODE=generate-if-absent

@@ -43,30 +43,6 @@ spec:
         runAsUser: 10001
         runAsGroup: 10001
         fsGroup: 10001
-      initContainers:
-        - name: wait-keys
-          image: dev.sharewise.local/iam-key-init:dev
-          imagePullPolicy: Always
-          command:
-            - /bin/sh
-            - -c
-            - |
-              for path in /run/iam/private/active.pem /run/iam/private/leaf.pem /run/iam/public/ca.pem /run/groups/private/active.pem /run/groups/private/leaf.pem /run/groups/public/ca.pem; do
-                until [ -s "$path" ]; do sleep 2; done
-              done
-          volumeMounts:
-            - name: iam-private
-              mountPath: /run/iam/private
-              readOnly: true
-            - name: iam-public
-              mountPath: /run/iam/public
-              readOnly: true
-            - name: groups-private
-              mountPath: /run/groups/private
-              readOnly: true
-            - name: groups-public
-              mountPath: /run/groups/public
-              readOnly: true
       containers:
         - name: backend
           image: dev.sharewise.local/backend:dev
@@ -132,14 +108,32 @@ spec:
           secret:
             secretName: sharewise-db-backend
         - name: iam-private
-          persistentVolumeClaim:
-            claimName: iam-signing-private
+          secret:
+            secretName: iam-signing
+            defaultMode: 0440
+            items:
+              - key: tls.key
+                path: active.pem
+              - key: tls.crt
+                path: leaf.pem
         - name: iam-public
-          persistentVolumeClaim:
-            claimName: iam-verification-public
+          configMap:
+            name: credential-signing-ca
+            items:
+              - key: ca.pem
+                path: ca.pem
         - name: groups-private
-          persistentVolumeClaim:
-            claimName: groups-signing-private
+          secret:
+            secretName: groups-signing
+            defaultMode: 0440
+            items:
+              - key: tls.key
+                path: active.pem
+              - key: tls.crt
+                path: leaf.pem
         - name: groups-public
-          persistentVolumeClaim:
-            claimName: groups-verification-public
+          configMap:
+            name: credential-signing-ca
+            items:
+              - key: ca.pem
+                path: ca.pem
