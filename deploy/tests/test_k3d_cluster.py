@@ -128,6 +128,8 @@ class OverlayContractTests(unittest.TestCase):
         self.assertIn("prod.invalid", production_render)
         self.assertIn("secretName: sharewise-tls", production_render)
         self.assertIn("urn:sharewise:signer:iam:access:iam-main", production_render)
+        self.assertNotIn("finance-service-signing", production_render)
+        self.assertNotIn("groups-service-signing", production_render)
         origin = (ROOT / "deploy/k3d/origin/kustomization.yaml").read_text(encoding="utf-8")
         origin_ingress = (ROOT / "deploy/k3d/origin/ingress.yaml").read_text(encoding="utf-8")
         self.assertIn("namespace: sharewise-smoke", origin)

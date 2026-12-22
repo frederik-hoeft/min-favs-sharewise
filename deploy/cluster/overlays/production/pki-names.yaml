@@ -13,3 +13,15 @@ metadata:
 spec:
   uris:
     - urn:sharewise:signer:groups:membership:groups-main
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: finance-service-signing
+$patch: delete
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: groups-service-signing
+$patch: delete

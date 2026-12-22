@@ -111,6 +111,43 @@ def ensure_namespace_cas(
             )
         progress(f"Cutting {namespace} over from key-init volumes to cert-manager CAs")
     progress(f"Bootstrapping deployment CAs in {namespace}")
+    _install_cas(plan, tools, run, namespace)
+    _retire_legacy_key_pvcs(plan, tools, run, namespace)
+
+
+def replace_namespace_cas(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+    namespace: str,
+) -> None:
+    """Privileged emergency root replacement. Reissues every leaf under new CAs."""
+    kube = ["--kubeconfig", str(plan["kubeconfig"])]
+    progress(f"Replacing Credential Signing and Transport CAs in {namespace}")
+    for name in CA_SECRETS:
+        run([
+            tools["kubectl"], *kube, "delete", "secret", name,
+            "-n", namespace, "--ignore-not-found=true", "--wait=true",
+        ])
+        run([
+            tools["kubectl"], *kube, "delete", "configmap", name,
+            "-n", namespace, "--ignore-not-found=true", "--wait=true",
+        ])
+    for name in CERTIFICATE_NAMES:
+        run([
+            tools["kubectl"], *kube, "delete", "secret", name,
+            "-n", namespace, "--ignore-not-found=true", "--wait=false",
+        ])
+    _install_cas(plan, tools, run, namespace)
+    wait_certificates(plan, tools, run, namespace)
+
+
+def _install_cas(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+    namespace: str,
+) -> None:
     scratch = Path(tempfile.mkdtemp(prefix="sharewise-pki-", dir=str(plan["state_dir"])))
     try:
         os.chmod(scratch, 0o700)
@@ -139,7 +176,6 @@ def ensure_namespace_cas(
             )
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
-    _retire_legacy_key_pvcs(plan, tools, run, namespace)
 
 
 def wait_certificates(

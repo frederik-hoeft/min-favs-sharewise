@@ -219,6 +219,10 @@ openssl x509 -in "$public_ca" -noout >/dev/null 2>&1 || {
 grep -q "BEGIN PRIVATE KEY" "$public_ca" && {
     echo "${label} trust anchor must not contain private material" >&2; exit 1;
 }
+cmp -s "$public_ca" "$ca_cert" || {
+    echo "${label} public trust anchor is not the shared Credential Signing CA; run reissue" >&2
+    exit 1
+}
 openssl verify -CAfile "$public_ca" "$private_cert" >/dev/null 2>&1 || {
     echo "${label} signing certificate is not anchored in the configured CA" >&2; exit 1;
 }

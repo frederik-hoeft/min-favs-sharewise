@@ -287,6 +287,31 @@ class IamKeyInitializationTests(unittest.TestCase):
         self.assertEqual(again.returncode, 0, again.stderr)
         self.assertEqual((self.ca_private / "ca.key").read_bytes(), ca_before)
         self.assertNotIn("PRIVATE KEY", (self.ca_public / "ca.pem").read_text())
+        self.assertEqual((self.ca_private / "ca.key").stat().st_mode & 0o777, 0o400)
+        self.assertEqual(self.run_init().returncode, 0)
+        other_private = self.root / "other-ca-private"
+        other_public = self.root / "other-ca-public"
+        other_private.mkdir()
+        other_public.mkdir()
+        other = subprocess.run(
+            ["sh", str(CA_INIT)],
+            env=self.environment | {
+                "JWT_CA_PURPOSE": "credential",
+                "JWT_CA_MODE": "generate-if-absent",
+                "JWT_CA_PRIVATE_DIR": str(other_private),
+                "JWT_CA_PUBLIC_DIR": str(other_public),
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(other.returncode, 0, other.stderr)
+        mismatched = self.public / "ca.pem"
+        mismatched.chmod(0o644)
+        mismatched.write_bytes((other_public / "ca.pem").read_bytes())
+        refused = self.run_init(mode="require-existing")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("shared Credential Signing CA", refused.stderr)
         replaced = self.run_ca(mode="replace-ca")
         self.assertEqual(replaced.returncode, 0, replaced.stderr)
         self.assertNotEqual((self.ca_private / "ca.key").read_bytes(), ca_before)

@@ -18,7 +18,7 @@ if str(_K3D) not in sys.path:
     sys.path.insert(0, str(_K3D))
 
 from cluster import ClusterError, execute, progress  # noqa: E402
-from pki import CERTIFICATE_NAMES  # noqa: E402
+from pki import CERTIFICATE_NAMES, replace_namespace_cas  # noqa: E402
 from runtime import _kubectl  # noqa: E402
 from disposable import (  # noqa: E402
     DISPOSABLE_NAMESPACE,
@@ -209,6 +209,174 @@ def pki_checks(plan: dict[str, object], tools: dict[str, str]) -> None:
         raise ClusterError(
             "The workload ServiceAccount can read the Credential Signing CA secret"
         )
+    create = subprocess.run(
+        [
+            tools["kubectl"],
+            "--kubeconfig",
+            str(plan["kubeconfig"]),
+            "auth",
+            "can-i",
+            "create",
+            "certificates.cert-manager.io",
+            "-n",
+            DISPOSABLE_NAMESPACE,
+            f"--as=system:serviceaccount:{DISPOSABLE_NAMESPACE}:default",
+        ],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if create.stdout.strip() != "no":
+        raise ClusterError("The workload ServiceAccount can create Certificate objects")
+    mounts = _kubectl(
+        plan,
+        tools,
+        execute,
+        [
+            "exec",
+            "deploy/backend",
+            "-n",
+            DISPOSABLE_NAMESPACE,
+            "--",
+            "sh",
+            "-c",
+            "test -s /run/iam/private/leaf.pem && test -s /run/iam/private/active.pem "
+            "&& test -s /run/iam/public/ca.pem && test ! -e /run/iam/private/ca.key "
+            "&& test ! -e /run/groups/private/ca.key && echo ok",
+        ],
+    ).strip()
+    if mounts != "ok":
+        raise ClusterError("Backend signing mounts are missing or include CA private material")
+    developer_ca = _kubectl(
+        plan,
+        tools,
+        execute,
+        [
+            "get",
+            "configmap",
+            "credential-signing-ca",
+            "-n",
+            str(plan["developer_namespace"]),
+            "-o",
+            "jsonpath={.data.ca\\.pem}",
+        ],
+    )
+    disposable_ca = _kubectl(
+        plan,
+        tools,
+        execute,
+        [
+            "get",
+            "configmap",
+            "credential-signing-ca",
+            "-n",
+            DISPOSABLE_NAMESPACE,
+            "-o",
+            "jsonpath={.data.ca\\.pem}",
+        ],
+    )
+    if developer_ca == disposable_ca:
+        raise ClusterError("Disposable Credential Signing CA matches the developer CA")
+    pod_uid = _kubectl(
+        plan,
+        tools,
+        execute,
+        [
+            "get",
+            "pod",
+            "-n",
+            DISPOSABLE_NAMESPACE,
+            "-l",
+            "app.kubernetes.io/name=backend",
+            "-o",
+            "jsonpath={.items[0].metadata.uid}",
+        ],
+    ).strip()
+    secret_before = _kubectl(
+        plan,
+        tools,
+        execute,
+        [
+            "get",
+            "secret",
+            "iam-signing",
+            "-n",
+            DISPOSABLE_NAMESPACE,
+            "-o",
+            "jsonpath={.metadata.resourceVersion}",
+        ],
+    ).strip()
+    _kubectl(
+        plan,
+        tools,
+        execute,
+        [
+            "patch",
+            "certificate",
+            "iam-signing",
+            "-n",
+            DISPOSABLE_NAMESPACE,
+            "--type",
+            "merge",
+            "-p",
+            '{"spec":{"duration":"2h","renewBefore":"1h"}}',
+        ],
+    )
+    renewed = False
+    for _ in range(30):
+        secret_after = _kubectl(
+            plan,
+            tools,
+            execute,
+            [
+                "get",
+                "secret",
+                "iam-signing",
+                "-n",
+                DISPOSABLE_NAMESPACE,
+                "-o",
+                "jsonpath={.metadata.resourceVersion}",
+            ],
+        ).strip()
+        if secret_after and secret_after != secret_before:
+            renewed = True
+            break
+        time.sleep(2)
+    _kubectl(
+        plan,
+        tools,
+        execute,
+        [
+            "patch",
+            "certificate",
+            "iam-signing",
+            "-n",
+            DISPOSABLE_NAMESPACE,
+            "--type",
+            "merge",
+            "-p",
+            '{"spec":{"duration":"168h","renewBefore":"48h"}}',
+        ],
+    )
+    if not renewed:
+        raise ClusterError("IAM signing leaf did not renew after cert-manager renewBefore patch")
+    pod_uid_after = _kubectl(
+        plan,
+        tools,
+        execute,
+        [
+            "get",
+            "pod",
+            "-n",
+            DISPOSABLE_NAMESPACE,
+            "-l",
+            "app.kubernetes.io/name=backend",
+            "-o",
+            "jsonpath={.items[0].metadata.uid}",
+        ],
+    ).strip()
+    if pod_uid_after != pod_uid:
+        raise ClusterError("IAM leaf renewal restarted the backend pod")
     ca_pem = _kubectl(
         plan,
         tools,
@@ -251,6 +419,91 @@ def pki_checks(plan: dict[str, object], tools: dict[str, str]) -> None:
             raise ClusterError(f"Transport leaf is not anchored in the Transport CA: {verify.stderr}")
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
+
+
+def pki_replacement_checks(plan: dict[str, object], tools: dict[str, str], ca: Path) -> None:
+    old_credential = _kubectl(
+        plan,
+        tools,
+        execute,
+        [
+            "get",
+            "configmap",
+            "credential-signing-ca",
+            "-n",
+            DISPOSABLE_NAMESPACE,
+            "-o",
+            "jsonpath={.data.ca\\.pem}",
+        ],
+    )
+    old_leaf_b64 = _kubectl(
+        plan,
+        tools,
+        execute,
+        [
+            "get",
+            "secret",
+            "iam-signing",
+            "-n",
+            DISPOSABLE_NAMESPACE,
+            "-o",
+            "jsonpath={.data.tls\\.crt}",
+        ],
+    )
+    replace_namespace_cas(plan, tools, execute, DISPOSABLE_NAMESPACE)
+    _kubectl(
+        plan,
+        tools,
+        execute,
+        ["rollout", "restart", "deployment/backend", "-n", DISPOSABLE_NAMESPACE],
+    )
+    _kubectl(
+        plan,
+        tools,
+        execute,
+        ["rollout", "status", "deployment/backend", "-n", DISPOSABLE_NAMESPACE, "--timeout=180s"],
+    )
+    new_credential = _kubectl(
+        plan,
+        tools,
+        execute,
+        [
+            "get",
+            "configmap",
+            "credential-signing-ca",
+            "-n",
+            DISPOSABLE_NAMESPACE,
+            "-o",
+            "jsonpath={.data.ca\\.pem}",
+        ],
+    )
+    if new_credential == old_credential:
+        raise ClusterError("Credential Signing CA was not replaced")
+    scratch = Path(tempfile.mkdtemp(prefix="sharewise-c12-"))
+    try:
+        (scratch / "old-ca.pem").write_text(old_credential, encoding="utf-8")
+        (scratch / "new-ca.pem").write_text(new_credential, encoding="utf-8")
+        (scratch / "old-leaf.pem").write_bytes(base64.b64decode(old_leaf_b64))
+        still_trusted = subprocess.run(
+            ["openssl", "verify", "-CAfile", str(scratch / "new-ca.pem"), str(scratch / "old-leaf.pem")],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        if still_trusted.returncode == 0:
+            raise ClusterError("Old IAM leaf still verifies against the replacement Credential Signing CA")
+        subprocess.run(
+            ["openssl", "verify", "-CAfile", str(scratch / "old-ca.pem"), str(scratch / "old-leaf.pem")],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    origin = DISPOSABLE_IAM_ISSUER
+    health = curl_https(f"{origin}/api/system/v1/health", ca=ca)
+    if health.returncode != 0 or '"status":"UP"' not in health.stdout:
+        raise ClusterError("Backend did not recover after Credential Signing CA replacement")
 
 
 def postgres_sql(
@@ -462,6 +715,8 @@ def main(argv: list[str] | None = None) -> int:
         public_file.write_text(pem, encoding="utf-8")
         progress("Running API HTTPS smoke")
         run_api_smoke(document, ca, public_file)
+        progress("Replacing disposable CAs and proving old trust is withdrawn")
+        pki_replacement_checks(document, tools, ca)
         progress("Checking PostgreSQL persistence")
         persistence_checks(document, tools, ca)
         apply_fixture(document, environ=environ, tag=tag)

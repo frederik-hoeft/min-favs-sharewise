@@ -151,9 +151,10 @@ from_key="$(openssl pkey -in "$ca_key" -pubout 2>/dev/null || true)"
     echo "${label} CA certificate does not match the private key" >&2
     exit 1
 }
-chown 0:10001 "$private_dir" "$ca_key" "$ca_cert"
+chown 0:0 "$private_dir" "$ca_key" "$ca_cert"
 chmod 0750 "$private_dir"
-chmod 0440 "$ca_key" "$ca_cert"
+chmod 0400 "$ca_key"
+chmod 0444 "$ca_cert"
 chown 0:0 "$public_dir" "$public_ca"
 chmod 0755 "$public_dir"
 chmod 0444 "$public_ca"

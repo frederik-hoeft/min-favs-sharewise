@@ -699,6 +699,22 @@ def main() -> None:
         if not replacement_cookie or replacement_cookie == original_cookie:
             raise RuntimeError("IAM refresh did not rotate the cookie")
 
+        if os.environ.get("SHAREWISE_SMOKE_TRANSPORT") == "host":
+            over_status, _ = api_request(
+                args.host, args.port, renewed_token, "GET", "/groups/v1/groups",
+                attestation="A" * 16385)
+            require(
+                over_status not in (0, 200, 431),
+                "Over-budget attestation header did not fail closed at the live edge",
+            )
+            budget_status, _ = api_request(
+                args.host, args.port, renewed_token, "GET", "/groups/v1/groups",
+                attestation="A" * 16384)
+            require(
+                budget_status not in (0, 431),
+                "A 16KiB attestation header was dropped by the live proxy",
+            )
+
         # A normal production artifact must not expose the disposable fixture, even to an authenticated caller.
         fixture_status, _ = json_request(edge_options(args.host, args.port) + ["--config", "-"],
             origin + "/api/smoke/v1/effects", f"header = {json.dumps('Authorization: Bearer ' + renewed_token)}\n")
