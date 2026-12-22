@@ -118,15 +118,12 @@ class AuthorizationSmokeContractTests(unittest.TestCase):
         smoke_from, smoke = stage_named(stages, 'authorization-smoke')
         self.assertEqual(smoke_from, 'FROM runtime AS authorization-smoke')
         self.assertEqual(
-            [line for line in smoke if line.startswith('COPY ')],
+            smoke,
             [
                 'COPY --from=authorization-smoke-fixture --chown=10001:10001 /build/authorization-smoke.jar /app/authorization-smoke.jar',
                 'COPY --from=authorization-smoke-fixture --chown=10001:10001 /build/bc/ /app/bc/',
+                'ENTRYPOINT ["java", "-Dloader.path=/app/authorization-smoke.jar,/app/bc", "-Dloader.main=sharewise.deploymentfixture.AuthorizationSmokeApplication", "-cp", "/app/app.jar", "org.springframework.boot.loader.launch.PropertiesLauncher"]',
             ],
-        )
-        self.assertEqual(
-            [line for line in smoke if line.startswith('ENTRYPOINT ')],
-            ['ENTRYPOINT ["java", "-Dloader.path=/app/authorization-smoke.jar,/app/bc", "-Dloader.main=sharewise.deploymentfixture.AuthorizationSmokeApplication", "-cp", "/app/app.jar", "org.springframework.boot.loader.launch.PropertiesLauncher"]'],
         )
 
         self.assertNotIn('authorization-smoke', (ROOT / 'deploy/compose.yaml').read_text())
