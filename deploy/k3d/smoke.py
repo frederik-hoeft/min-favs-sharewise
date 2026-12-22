@@ -541,9 +541,9 @@ def pki_replacement_checks(plan: dict[str, object], tools: dict[str, str], ca: P
         ca=ca,
         extra=["-H", f"Authorization: Bearer {old_token}", "--output", "/dev/null", "--write-out", "%{http_code}"],
     )
-    if withdrawn.stdout.strip() in {"200", "000"}:
+    if withdrawn.stdout.strip() != "401":
         raise ClusterError(
-            "Pre-replacement IAM JWT was still accepted after Credential Signing CA withdrawal "
+            "Pre-replacement IAM JWT was not unauthorized after Credential Signing CA withdrawal "
             f"(HTTP {withdrawn.stdout.strip()})"
         )
 

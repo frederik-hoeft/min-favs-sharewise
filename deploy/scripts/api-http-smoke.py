@@ -567,8 +567,8 @@ def finance_lifecycle(host: str, port: str, owner: str, owner_id: str,
     owner_evidence = attest(owner, group_id)
     guest_evidence = attest(guest, group_id)
     if os.environ.get("SHAREWISE_SMOKE_TRANSPORT") == "host":
-        five = ",".join([owner_evidence] * 5)
-        over_count, _ = call(owner, "GET", finance + "/balances", attestation=five)
+        distinct = [attest(owner, group_id) for _ in range(5)]
+        over_count, _ = call(owner, "GET", finance + "/balances", attestation=",".join(distinct))
         require(over_count not in (0, 200, 431), "Max-count attestation combination was not rejected at the live edge")
 
     expect(owner, "GET", finance + "/balances", 401, attestation=guest_evidence, code="invalid_attestation")
