@@ -8,6 +8,7 @@ import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpClient;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationId;
 import de.hsh.favs.sharewise.shared.infra.http.DirectUserCredentialSource;
+import de.hsh.favs.sharewise.shared.infra.web.ApiProblems;
 import de.hsh.favs.sharewise.shared.infra.web.DelegatedAuthorizationTransport;
 import de.hsh.favs.sharewise.shared.result.Result;
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
@@ -32,9 +33,17 @@ import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
+import tools.jackson.core.StreamReadFeature;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /** Destination-scoped RestClient calls with Service JWT, optional direct IAM, and a circuit breaker. */
 public final class DefaultDestinationHttpClient implements DestinationHttpClient {
+    static final int MAX_PROBLEM_BODY_BYTES = 8_192;
+    private static final JsonMapper PROBLEMS = JsonMapper.builder()
+        .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+        .build();
+
     private final Map<DestinationId, BoundDestination> destinations;
     private final ServiceAudienceSigner signer;
     private final ObjectProvider<DirectUserCredentialSource> userCredentials;
@@ -92,8 +101,6 @@ public final class DefaultDestinationHttpClient implements DestinationHttpClient
             return Result.ok(body);
         } catch (CallNotPermittedException open) {
             return Result.err(DestinationHttpFailure.unavailable(bound.endpoint.id(), "circuit_open"));
-        } catch (DeniedException denied) {
-            return Result.err(denied.failure);
         } catch (UnavailableException unavailable) {
             return Result.err(unavailable.failure);
         } catch (RuntimeException failure) {
@@ -143,12 +150,11 @@ public final class DefaultDestinationHttpClient implements DestinationHttpClient
                     DestinationHttpFailure.unavailable(bound.endpoint.id(), "http_error"));
             }
             return body;
-        } catch (DeniedException denied) {
-            throw denied;
         } catch (UnavailableException unavailable) {
             throw unavailable;
         } catch (RestClientResponseException response) {
-            throw statusFailure(bound.endpoint.id(), response.getStatusCode().value(), problemCode(response.getResponseBodyAsString()));
+            throw statusFailure(bound.endpoint.id(), response.getStatusCode().value(),
+                problemCode(boundedBody(response.getResponseBodyAsByteArray())));
         } catch (RuntimeException failure) {
             Throwable cause = failure;
             while (cause.getCause() != null && cause.getCause() != cause) {
@@ -177,52 +183,64 @@ public final class DefaultDestinationHttpClient implements DestinationHttpClient
             .slidingWindowSize(8)
             .minimumNumberOfCalls(4)
             .waitDurationInOpenState(endpoint.breakerWait())
-            .ignoreException(DeniedException.class::isInstance)
             .build();
         return new BoundDestination(endpoint, client, CircuitBreaker.of(endpoint.id().name(), breakerConfig));
     }
 
-    private static RuntimeException statusFailure(DestinationId destination, ClientHttpResponse response)
+    private static UnavailableException statusFailure(DestinationId destination, ClientHttpResponse response)
             throws java.io.IOException {
-        String code = problemCode(new String(response.getBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+        Optional<String> code = problemCode(boundedBody(response.getBody().readNBytes(MAX_PROBLEM_BODY_BYTES + 1)));
         return statusFailure(destination, response.getStatusCode().value(), code);
     }
 
-    private static RuntimeException statusFailure(DestinationId destination, int status, String problemCode) {
-        if (status == 401 || "invalid_credential".equals(problemCode)) {
-            if (problemCode == null || problemCode.isBlank()) {
-                return new UnavailableException(DestinationHttpFailure.unavailable(destination, "unauthorized"));
-            }
-            return new UnavailableException(
-                DestinationHttpFailure.unavailable(destination, "unauthorized", status, problemCode));
-        }
-        if (status == 403) {
-            if (problemCode == null || problemCode.isBlank()) {
-                return new DeniedException(DestinationHttpFailure.denied(destination, status));
-            }
-            return new DeniedException(DestinationHttpFailure.denied(destination, status, problemCode));
-        }
+    private static UnavailableException statusFailure(DestinationId destination, int status,
+            Optional<String> problemCode) {
+        String reason;
         if (status >= 300 && status < 400) {
-            return new UnavailableException(DestinationHttpFailure.unavailable(destination, "redirect"));
+            reason = "redirect";
+        } else if (status == 401 || problemCode.filter("invalid_credential"::equals).isPresent()) {
+            reason = "unauthorized";
+        } else {
+            reason = "http_error";
         }
-        return new UnavailableException(DestinationHttpFailure.unavailable(destination, "http_error"));
+        if (problemCode.isPresent()) {
+            return new UnavailableException(
+                DestinationHttpFailure.unavailable(destination, reason, status, problemCode.get()));
+        }
+        if (status > 0) {
+            return new UnavailableException(DestinationHttpFailure.unavailable(destination, reason, status));
+        }
+        return new UnavailableException(DestinationHttpFailure.unavailable(destination, reason));
     }
 
-    private static String problemCode(String body) {
-        if (body == null || body.isBlank()) {
-            return "";
+    private static byte[] boundedBody(byte[] body) {
+        if (body == null || body.length > MAX_PROBLEM_BODY_BYTES) {
+            return new byte[0];
         }
-        int key = body.indexOf("\"code\"");
-        if (key < 0) {
-            return "";
+        return body;
+    }
+
+    private static Optional<String> problemCode(byte[] body) {
+        if (body.length == 0) {
+            return Optional.empty();
         }
-        int colon = body.indexOf(':', key);
-        int firstQuote = body.indexOf('"', colon + 1);
-        int secondQuote = firstQuote < 0 ? -1 : body.indexOf('"', firstQuote + 1);
-        if (firstQuote < 0 || secondQuote < 0) {
-            return "";
+        try {
+            JsonNode root = PROBLEMS.readTree(body);
+            if (root == null || !root.isObject()) {
+                return Optional.empty();
+            }
+            JsonNode code = root.get(ApiProblems.CODE_PROPERTY);
+            if (code == null || !code.isString()) {
+                return Optional.empty();
+            }
+            String value = code.asString();
+            if (value == null || value.isBlank()) {
+                return Optional.empty();
+            }
+            return Optional.of(value);
+        } catch (RuntimeException invalid) {
+            return Optional.empty();
         }
-        return body.substring(firstQuote + 1, secondQuote);
     }
 
     private static boolean sameOrigin(URI base, URI target) {
@@ -239,14 +257,6 @@ public final class DefaultDestinationHttpClient implements DestinationHttpClient
     }
 
     private record BoundDestination(DestinationEndpoint endpoint, RestClient client, CircuitBreaker breaker) { }
-
-    static final class DeniedException extends RuntimeException {
-        private final DestinationHttpFailure.Denied failure;
-
-        DeniedException(DestinationHttpFailure.Denied failure) {
-            this.failure = failure;
-        }
-    }
 
     static final class UnavailableException extends RuntimeException {
         private final DestinationHttpFailure.Unavailable failure;

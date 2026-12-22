@@ -25,6 +25,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -58,6 +59,9 @@ class DestinationHttpClientTests {
     private final AtomicInteger verifyHits = new AtomicInteger();
     private final AtomicInteger status = new AtomicInteger(200);
     private final AtomicInteger flakyRemaining = new AtomicInteger(0);
+    private final AtomicInteger problemStatus = new AtomicInteger(403);
+    private final AtomicReference<byte[]> problemBody = new AtomicReference<>(
+        "{\"code\":\"access_denied\"}".getBytes(StandardCharsets.UTF_8));
     private final AtomicReference<String> posted = new AtomicReference<>();
     private Path trustFile;
     private PkixTestCertificates.Issued serviceLeaf;
@@ -116,6 +120,15 @@ class DestinationHttpClientTests {
                 output.write(body);
             }
         });
+        server.createContext("/v1/problem", exchange -> {
+            hits.incrementAndGet();
+            byte[] body = problemBody.get();
+            exchange.getResponseHeaders().set("Content-Type", "application/problem+json");
+            exchange.sendResponseHeaders(problemStatus.get(), body.length);
+            try (OutputStream output = exchange.getResponseBody()) {
+                output.write(body);
+            }
+        });
         server.createContext("/v1/flaky", exchange -> {
             hits.incrementAndGet();
             int remaining = flakyRemaining.getAndUpdate(value -> value > 0 ? value - 1 : 0);
@@ -160,18 +173,22 @@ class DestinationHttpClientTests {
     }
 
     @Test
-    void mediatedOrDisabledDelegationOmitsUserTokenAndDenialDoesNotOpenTheBreaker() {
+    void mediatedOrDisabledDelegationOmitsUserTokenAndForbiddenIsUnavailable() {
         DestinationHttpClient withoutDelegation = client(false, () -> Optional.of(new OpaqueCredential("secret")));
         withoutDelegation.execute(GROUPS, DestinationCall.get("/v1/verify"), Probe.class);
         assertEquals(null, delegated.get());
         status.set(403);
-        DestinationHttpClient denying = client(true, Optional::empty);
-        Result<Probe, DestinationHttpFailure> denied = denying.execute(GROUPS, DestinationCall.get("/v1/verify"),
+        hits.set(0);
+        DestinationHttpClient forbidden = client(true, Optional::empty);
+        Result<Probe, DestinationHttpFailure> refused = forbidden.execute(GROUPS, DestinationCall.get("/v1/verify"),
             Probe.class);
-        assertInstanceOf(DestinationHttpFailure.Denied.class,
-            denied.fold(value -> { throw new AssertionError(value); }, failure -> failure));
+        DestinationHttpFailure.Unavailable unavailable = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+            refused.fold(value -> { throw new AssertionError(value); }, failure -> failure));
+        assertEquals("http_error", unavailable.reason());
+        assertEquals(Optional.of(403), unavailable.status());
+        assertEquals(2, hits.get());
         status.set(200);
-        Result<Probe, DestinationHttpFailure> recovered = denying.execute(GROUPS, DestinationCall.get("/v1/verify"),
+        Result<Probe, DestinationHttpFailure> recovered = forbidden.execute(GROUPS, DestinationCall.get("/v1/verify"),
             Probe.class);
         assertEquals("true", recovered.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
     }
@@ -198,15 +215,51 @@ class DestinationHttpClientTests {
         DestinationHttpFailure failure = unauthorized.fold(value -> {
             throw new AssertionError(value);
         }, err -> err);
-        assertInstanceOf(DestinationHttpFailure.Unavailable.class, failure);
-        assertEquals("unauthorized", ((DestinationHttpFailure.Unavailable) failure).reason());
-        assertEquals(Optional.of("invalid_credential"),
-            ((DestinationHttpFailure.Unavailable) failure).problemCode());
+        DestinationHttpFailure.Unavailable unavailable = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+            failure);
+        assertEquals("unauthorized", unavailable.reason());
+        assertEquals(Optional.of(401), unavailable.status());
+        assertEquals(Optional.of("invalid_credential"), unavailable.problemCode());
         Result<Probe, DestinationHttpFailure> postedCall = client.execute(GROUPS,
             DestinationCall.post("/v1/echo", java.util.Map.of("kind", "membership"), DestinationCallAuth.SERVICE_ONLY),
             Probe.class);
         assertEquals("true", postedCall.fold(Probe::ok, err -> { throw new AssertionError(err); }));
         assertTrue(posted.get().contains("membership"));
+    }
+
+    @Test
+    void problemDocumentsPreserveStatusWithoutInferringDenial() {
+        DestinationHttpFailure.Unavailable forbidden = problem(403, utf8("{\"code\":\"access_denied\"}"));
+        assertEquals("http_error", forbidden.reason());
+        assertEquals(Optional.of(403), forbidden.status());
+        assertEquals(Optional.of("access_denied"), forbidden.problemCode());
+
+        DestinationHttpFailure.Unavailable nested = problem(403,
+            utf8("{\"error\":{\"code\":\"invalid_credential\"},\"detail\":\"nested\"}"));
+        assertEquals("http_error", nested.reason());
+        assertEquals(Optional.of(403), nested.status());
+        assertEquals(Optional.empty(), nested.problemCode());
+
+        DestinationHttpFailure.Unavailable duplicate = problem(403,
+            utf8("{\"code\":\"access_denied\",\"code\":\"invalid_credential\"}"));
+        assertEquals("http_error", duplicate.reason());
+        assertEquals(Optional.empty(), duplicate.problemCode());
+
+        DestinationHttpFailure.Unavailable malformed = problem(500, utf8("{not json"));
+        assertEquals("http_error", malformed.reason());
+        assertEquals(Optional.of(500), malformed.status());
+        assertEquals(Optional.empty(), malformed.problemCode());
+
+        DestinationHttpFailure.Unavailable numeric = problem(403, utf8("{\"code\":123}"));
+        assertEquals(Optional.empty(), numeric.problemCode());
+
+        DestinationHttpFailure.Unavailable oversize = problem(403, oversizeInvalidCredential());
+        assertEquals("http_error", oversize.reason());
+        assertEquals(Optional.of(403), oversize.status());
+        assertEquals(Optional.empty(), oversize.problemCode());
+
+        DestinationHttpFailure.Unavailable exactLimit = problem(403, paddedProblem("access_denied", 8_192));
+        assertEquals(Optional.of("access_denied"), exactLimit.problemCode());
     }
 
     @Test
@@ -301,6 +354,40 @@ class DestinationHttpClientTests {
         } catch (IllegalArgumentException unknown) {
             assertTrue(unknown.getMessage().contains("Unknown HTTP destination"));
         }
+    }
+
+    private DestinationHttpFailure.Unavailable problem(int status, byte[] body) {
+        problemStatus.set(status);
+        problemBody.set(body);
+        DestinationHttpClient client = client(false, Optional::empty);
+        Result<Probe, DestinationHttpFailure> result = client.execute(GROUPS, DestinationCall.get("/v1/problem"),
+            Probe.class);
+        DestinationHttpFailure failure = result.fold(value -> {
+            throw new AssertionError(value);
+        }, err -> err);
+        return assertInstanceOf(DestinationHttpFailure.Unavailable.class, failure);
+    }
+
+    private static byte[] utf8(String json) {
+        return json.getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static byte[] paddedProblem(String code, int size) {
+        String prefix = "{\"code\":\"" + code + "\",\"pad\":\"";
+        String suffix = "\"}";
+        int pad = size - prefix.length() - suffix.length();
+        if (pad < 0) {
+            throw new IllegalArgumentException("problem JSON exceeds requested size");
+        }
+        return utf8(prefix + "x".repeat(pad) + suffix);
+    }
+
+    private static byte[] oversizeInvalidCredential() {
+        byte[] json = utf8("{\"code\":\"invalid_credential\"}");
+        byte[] oversize = new byte[8_193];
+        System.arraycopy(json, 0, oversize, 0, json.length);
+        Arrays.fill(oversize, json.length, oversize.length, (byte) 'x');
+        return oversize;
     }
 
     private DestinationHttpClient client(boolean delegate, java.util.function.Supplier<Optional<OpaqueCredential>> user) {

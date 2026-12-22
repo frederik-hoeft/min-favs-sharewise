@@ -6,8 +6,11 @@ import java.util.Optional;
 /**
  * Typed outbound HTTP outcome that is not a successful mapped body.
  *
- * <p>Authoritative denial is distinct from unavailability. Neither value
- * includes compact credentials or signing material.
+ * <p>The shared client reports {@link Unavailable} with the wire status and a
+ * validated problem {@code code} when present. Typed authority adapters
+ * construct {@link Denied} after they have established an authoritative user
+ * or membership decision. Neither value includes compact credentials or
+ * signing material.
  */
 public sealed interface DestinationHttpFailure {
 
@@ -23,6 +26,10 @@ public sealed interface DestinationHttpFailure {
 
     static Unavailable unavailable(DestinationId destination, String reason) {
         return new Unavailable(destination, reason, Optional.empty(), Optional.empty());
+    }
+
+    static Unavailable unavailable(DestinationId destination, String reason, int status) {
+        return new Unavailable(destination, reason, Optional.of(status), Optional.empty());
     }
 
     static Unavailable unavailable(DestinationId destination, String reason, int status, String problemCode) {
