@@ -2,6 +2,7 @@ package de.hsh.favs.sharewise.groups.internal.authorization;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -185,6 +186,24 @@ class GroupAuthorizationHttpTests {
     }
 
     @Test
+    void sameJtiDistinctCompactGroupJwtsAreUnattributedInvalidAttestation() throws Exception {
+        int before = effects.count.get();
+        Instant now = Instant.now();
+        String jti = UUID.randomUUID().toString();
+        String first = signed(SIGNER, USER, SESSION, jti, now, Map.of("group_id", X.toString(), "role", GroupRole.ADMIN.name()));
+        String second = signed(SIGNER, USER, SESSION, jti, now, Map.of("group_id", X.toString(), "role", GroupRole.ADMIN.name()));
+        String destination = token(Y, GroupRole.MEMBER);
+        assertNotEquals(first, second);
+        mvc.perform(transfer().header(HEADER, first, second, destination))
+            .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("invalid_attestation"))
+            .andExpect(jsonPath("$.authorization").doesNotExist());
+        mvc.perform(transfer().header(HEADER, second, first, destination))
+            .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("invalid_attestation"))
+            .andExpect(jsonPath("$.authorization").doesNotExist());
+        assertEquals(before, effects.count.get());
+    }
+
+    @Test
     void malformedAndDuplicateHeaderListsAreTerminalBeforeEffects() throws Exception {
         int before = effects.count.get();
         String good = token(X, GroupRole.ADMIN);
@@ -266,7 +285,12 @@ class GroupAuthorizationHttpTests {
 
     private static String signed(JwtCredentialCodec codec, UUID user, UUID session, Map<String, String> claims) {
         Instant now = Instant.now();
-        return codec.sign(new JwtIssueRequest(user, session.toString(), UUID.randomUUID().toString(), now,
+        return signed(codec, user, session, UUID.randomUUID().toString(), now, claims);
+    }
+
+    private static String signed(JwtCredentialCodec codec, UUID user, UUID session, String tokenId, Instant now,
+            Map<String, String> claims) {
+        return codec.sign(new JwtIssueRequest(user, session.toString(), tokenId, now,
             now, now.plusSeconds(120), Optional.of(TestAccessTokens.PROFILE.issuer()), claims));
     }
 

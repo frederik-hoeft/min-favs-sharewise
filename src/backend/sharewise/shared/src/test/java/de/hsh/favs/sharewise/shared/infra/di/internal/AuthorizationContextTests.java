@@ -15,6 +15,7 @@ import de.hsh.favs.sharewise.shared.infra.claims.Claim;
 import de.hsh.favs.sharewise.shared.infra.claims.ClaimOrigin;
 import de.hsh.favs.sharewise.shared.infra.claims.CredentialReference;
 import de.hsh.favs.sharewise.shared.infra.claims.internal.AuthorizationConfiguration;
+import de.hsh.favs.sharewise.shared.infra.claims.internal.SupplementaryCredentialRejected;
 import de.hsh.favs.sharewise.shared.infra.di.OperationDispatcher;
 import de.hsh.favs.sharewise.shared.infra.di.ServiceScopeFactory;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
@@ -311,10 +312,12 @@ class AuthorizationContextTests {
             Exception thrown = assertThrows(Exception.class, () -> dispatcher.dispatch(inputs -> { },
                 AdmissionInspection.class, inspection -> null));
             Throwable current = thrown;
-            while (current != null && !(current instanceof de.hsh.favs.sharewise.shared.infra.claims.internal.SupplementaryCredentialRejected)) {
+            while (current != null && !(current instanceof SupplementaryCredentialRejected)) {
                 current = current.getCause();
             }
-            assertTrue(current instanceof de.hsh.favs.sharewise.shared.infra.claims.internal.SupplementaryCredentialRejected);
+            assertTrue(current instanceof SupplementaryCredentialRejected);
+            SupplementaryCredentialRejected rejected = (SupplementaryCredentialRejected) current;
+            assertTrue(rejected.candidate().isEmpty());
         }
     }
 

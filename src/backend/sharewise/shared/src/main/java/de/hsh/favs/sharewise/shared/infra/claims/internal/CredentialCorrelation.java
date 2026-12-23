@@ -82,7 +82,8 @@ final class CredentialCorrelation {
                 } catch (DefaultAdmittedCredentialMaterial.Collision collision) {
                     // Conflicting supplementary references recover; other collisions fail closed.
                     if (candidate.kind() == JwtCredentialProfile.Kind.SUBORDINATE) {
-                        throw new SupplementaryCredentialRejected(candidate);
+                        // Same issuer/profile/jti with distinct compact values is ambiguous in either order.
+                        throw SupplementaryCredentialRejected.unattributed();
                     }
                     throw new JwtCredentialException();
                 }
