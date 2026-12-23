@@ -1,4 +1,4 @@
-package de.hsh.favs.sharewise.identity;
+package de.hsh.favs.sharewise.identity.internal;
 
 import de.hsh.favs.sharewise.shared.infra.security.JwtSignerName;
 import de.hsh.favs.sharewise.shared.infra.security.JwtSignerPolicy;
