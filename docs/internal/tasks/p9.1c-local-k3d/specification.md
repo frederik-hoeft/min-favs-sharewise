@@ -2,6 +2,8 @@
 
 **Status:** approved. **Plan:** [Implementation plan](plan.md). **Scope:** [P9.1c](../backlog.md#p91---transition-foundation-and-behavioral-baseline).
 
+This is the historical local-cluster contract. The proposed [P9.1c production specification](../p9.1c-production/specification.md) extends it with released-image staging, a nested infrastructure checkout, Flux and native K3s cutover; the production transition supersedes the deferred choices about the final manifest location and continuing Compose support.
+
 P9.1c establishes a Kubernetes development environment for the transition from the modulith to independently deployed services. Developers build application images from their working tree, deploy them on a local k3d cluster and exercise communication between workloads. The existing modulith is the first application deployment on that cluster. Once its smoke and benchmark run successfully on k3d, local Compose is retired as a supported development environment.
 
 The [Phase 9 foundation](../../integration/phase-9-foundation.md#deployment-platform-and-gitops) defines the separate production target: host K3s, Flux and a GitLab-backed release workflow. P9.1c establishes local feasibility only. The suitability of the university host, production networking, certificate management and GitOps deployment still needs to be established before that platform is adopted.
