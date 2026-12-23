@@ -2,7 +2,7 @@
 
 **Status:** approved. **Specification:** [Agreed architecture and acceptance cases](specification.md). **Workflow:** [AI-assisted development and quality assurance](../../../development/ai-development-workflow.md) [autonomous implementation extension](../../../development/ai-development-workflow.md#autonomous-implementation-extension).
 
-Implement on `task/p9.2b1+4-cluster-local-pkix-jwts`. Each phase produces a focused commit. On 2026-12-21 the maintainer approved the specification and plan, marked H0 complete, and authorized autonomous execution of Phases A–D, with agent self-review and two independent adversarial review subagents after each phase. After A–D closed, the maintainer authorized H1-F0 through H1-F6 against the 38 unresolved PR #67 threads; those batches closed at `dd8dce64`. Local H1 aggregate suites, two-agent review and live disposable k3d smoke are agent-verified. A 2026-12-23 re-review of `bab039c0` left **18 unresolved** threads, grouped as H1-G0 through H1-G6. **Baseline:** `f60904a2`. **Delegated scope closed:** Phases A–D and H1-F0–F6. **Human gates remaining:** H1-G product batches, then H1 aggregate re-run, E documentation reconciliation, H2 final review and merge. Do not start H1-G1 until the maintainer accepts G0. Do not start Phase E until the maintainer accepts the implementation.
+Implement on `task/p9.2b1+4-cluster-local-pkix-jwts`. Each phase produces a focused commit. On 2026-12-21 the maintainer approved the specification and plan, marked H0 complete, and authorized autonomous execution of Phases A–D, with agent self-review and two independent adversarial review subagents after each phase. After A–D closed, the maintainer authorized H1-F0 through H1-F6 against the 38 unresolved PR #67 threads; those batches closed at `dd8dce64`. A 2026-12-23 re-review of `bab039c0` left **18 unresolved** threads, grouped as H1-G0 through H1-G6; those product batches closed at `6a0cc902` with residual `58f51a3b`. Local H1 aggregate suites after G, two-agent review and live disposable k3d smoke are agent-verified. **Baseline:** `f60904a2`. **Delegated scope closed:** Phases A–D, H1-F0–F6, and H1-G0–G6. **Human gates remaining:** H1 aggregate (human CI, local smoke/manual acceptance), E documentation reconciliation, H2 final review and merge. Do not start Phase E until the maintainer accepts the implementation.
 
 Dependencies (including Resilience4j and cert-manager) are installed in the phase that first needs them. k3d tooling and the workload tree live under `deploy/`.
 
@@ -23,7 +23,7 @@ The task changes the common trust boundary, so system-wide coherence takes prior
 
 ### Review workflow and mandatory two-agent adversarial gate
 
-The maintainer authorized autonomous execution of Phases A–D on 2026-12-21 after approving the specification, plan and H0 baseline, and later authorized the H1-F batches under the same workflow. Follow the autonomous extension's self-review, two-agent adversarial gate, and reproducible phase handoffs. Human gates remain H1-G then H1 aggregate, E and H2. The requirement for two independent adversarial agents applies to every implementation phase and is not waived by autonomous authorization.
+The maintainer authorized autonomous execution of Phases A–D on 2026-12-21 after approving the specification, plan and H0 baseline, and later authorized the H1-F and H1-G batches under the same workflow. Follow the autonomous extension's self-review, two-agent adversarial gate, and reproducible phase handoffs. Human gates remain H1 aggregate, E and H2. The requirement for two independent adversarial agents applies to every implementation phase and is not waived by autonomous authorization.
 
 **Every implementation phase (including any implementation follow-up) must be reviewed by two independent adversarial subagents before that phase can be closed.** This is in addition to the implementation agent's own review and the final independent merge-request review. The reviewers must review the changes *and their integration into the rest of the system*, not just the diff or the tests written by the implementer.
 
@@ -171,9 +171,9 @@ H1-F later authorized and closed at `dd8dce64`. F5 closed the C10 `invalid_attes
 
 ## H1 - Aggregate implementation acceptance
 
-Phases A–D, the `429186b2` follow-up, and H1-F0 through H1-F6 are on the branch. Product F6 close is `dd8dce64`. The 38 [PR #67](https://github.com/frederik-hoeft/min-favs-sharewise/pull/67) threads that were unresolved at H1-F0 are grouped into the H1-F batches below; those batches are closed on the branch. Original round-1 wording is in [h1-acceptance-review.md](h1-acceptance-review.md). The 18 threads still unresolved after the `bab039c0` re-review are in [h1-rereview.md](h1-rereview.md) and grouped as H1-G below. Each implementation batch uses the two-agent adversarial gate.
+Phases A–D, the `429186b2` follow-up, H1-F0 through H1-F6, and H1-G0 through H1-G6 are on the branch. Product F6 close is `dd8dce64`; G6-B product close is `6a0cc902` with residual `58f51a3b`. The 38 [PR #67](https://github.com/frederik-hoeft/min-favs-sharewise/pull/67) threads that were unresolved at H1-F0 are grouped into the H1-F batches below; those batches are closed on the branch. Original round-1 wording is in [h1-acceptance-review.md](h1-acceptance-review.md). The 18 threads still unresolved after the `bab039c0` re-review are in [h1-rereview.md](h1-rereview.md) and grouped as H1-G below; those product batches are closed. Each implementation batch uses the two-agent adversarial gate.
 
-Local H1 aggregate suites, two-agent review and live disposable k3d smoke are agent-verified. Close H1-G1 through H1-G6 before repeating the aggregate checks. Human CI and acceptance remain. Do not start H1-G1 until the maintainer accepts G0. Do not start Phase E until the maintainer accepts the implementation.
+Local H1 aggregate suites after G, two-agent review and live disposable k3d smoke are agent-verified. Human CI and acceptance remain. Do not start Phase E until the maintainer accepts the implementation.
 
 ### H1 follow-up batches (PR #67)
 
@@ -187,7 +187,7 @@ Local H1 aggregate suites, two-agent review and live disposable k3d smoke are ag
 
 **H1-F closed** on `dd8dce64`. Independent review: two adversarial passes, and re-review where required, on each F1–F6 increment. F0 had no product code.
 
-Open residuals after F6 that the `bab039c0` re-review kept open are H1-G1 (same-`jti` HTTP 401), H1-G2 (bounded HTTP reads), H1-G4 (C9/C10/C11/C12 remainder and false-positive guards), and Phase E (README rollback, proxy header buffers, stale 4 KiB docs). F4 GET-retry of 403 Unavailable and adapter-only `Denied` stay b2/b3. Full transport stays b5.
+Open residuals after F6 that the `bab039c0` re-review kept open were grouped as H1-G (closed below). Phase E (README rollback, proxy header buffers, stale 4 KiB docs), F4 GET-retry of 403 Unavailable and adapter-only `Denied` (b2/b3), and full transport (b5) remain.
 
 Thread-to-batch map: [H1 follow-up grouping](h1-acceptance-review.md#h1-follow-up-grouping). Round-2 map: [H1-G follow-up grouping](h1-rereview.md#h1-g-follow-up-grouping).
 
@@ -196,11 +196,15 @@ Thread-to-batch map: [H1 follow-up grouping](h1-acceptance-review.md#h1-follow-u
 - [x] **H1-G0 Archive:** Capture the 18 unresolved PR #67 threads and the two round-2 review-summary bodies in [h1-rereview.md](h1-rereview.md). Record this grouping. T38 is covered by F5 `wait_reissued_leaves` / `assert_leaf_material`; resolve that GitHub thread. Closed `b5248060` (predecessor `bab039c0`). No product code.
 - [x] **H1-G1 Admission collision:** T04. Unattributed `SupplementaryCredentialRejected` for two valid Group JWTs that share issuer/profile/`jti` with different compact values. HTTP 401 `invalid_attestation` with no index, both header orders, no entry-service effect. Predecessor `b5248060`. `AuthorizationContextTests` 14 passed; `GroupAuthorizationHttpTests` 9 passed including both orders plus a destination membership token so a false admission would execute. Two adversarial reviews: no P1/P2.
 - [x] **H1-G2 Destination HTTP bounds:** T22. Finite bound on successful `.body()` deserialization. Abort oversized error streams instead of draining on close. Tests: oversized otherwise-valid success JSON; chunked oversized error. Distinct from the b2/b3 monotonic budget. Predecessor `3e1563eb`. `DestinationHttpClientTests` 12 passed. Two adversarial reviews: no P1/P2.
-- [x] **H1-G3 Signer names and JWT headers:** T26, T47. Move `CATEGORY_IAM`/`GROUPS` and `PURPOSE_ACCESS`/`MEMBERSHIP` to IAM/Groups. Shared keeps wire-format parse and Service protocol identity. Prefer an explicit supported-header allowlist if it preserves ES256 + typed header + leaf-first `x5c`. Predecessor `923afa2e`. `JwtCredentialCodecTests` 20, IAM/Groups client composition tests passed. Two adversarial reviews: no P1/P2.
+- [x] **H1-G3 Signer names and JWT headers:** T26, T47. Move `CATEGORY_IAM`/`GROUPS` and `PURPOSE_ACCESS`/`MEMBERSHIP` to IAM/Groups. Shared keeps wire-format parse and Service protocol identity. Prefer an explicit supported-header allowlist if it preserves ES256 + typed header + leaf-first `x5c`. Predecessor `923afa2e`. Closed `0757abae`. `JwtCredentialCodecTests` 20, IAM/Groups client composition tests passed. Two adversarial reviews: no P1/P2. Follow-up `58f51a3b` moved `IamSignerNames`/`GroupSignerNames` into `identity.internal` and `groups.internal.authorization` so unnamed published-API inventories stay unchanged.
 - [x] **H1-G4-A Smoke false-positive guards:** T39. Backend pod UID, container ID and restart count around C11 renewal; IAM/Group expiry immediately before and after each C12 negative request. Predecessor `0757abae`. `BackendIdentityTests` passed. Two adversarial reviews: no P1/P2.
 - [x] **H1-G4-B Smoke acceptance remainder:** T06. C9 real admitted IAM through the real outbound client/service signer and recipient admission; C10 four distinct valid supplementary JWTs plus relevant primary/service/delegated proofs; C11/C12 representative Service JWT renewal and old-trust withdrawal via a cohesive test-only composition. No production verify endpoints and no b5 transport rollout. Predecessor `69c7f8e2`. `DestinationHttpClientTests` 15, `ReloadingServiceJwtCompositionTests` 2, `IamClientCompositionTests` 4, `BearerSourceAdmissionTests` 7, `GroupAuthorizationHttpTests` 10, `test_api_http_smoke` 37 passed. Two adversarial reviews then re-review: no remaining P1/P2. Residual P3: the two mediator guards are not independently pinned.
 - [x] **H1-G5 Smoke tooling:** T40, T41. After G4. Outer private workspace for exported credentials, cleaned on failure even with `--keep`. Extract PKI lifecycle from `smoke.py`; keep `test-k3d.sh` as the entry; reuse `http_smoke` helpers. Preserve daemon-free tests. Predecessor `041cc878`. `test_k3d_disposable`, `test_k3d_pki`, `test_api_http_smoke` passed (87). Two adversarial reviews: no P1/P2. Residual P3: daemon-free `--keep` cleanup pin is a source grep.
-- [x] **H1-G6 Maintainability:** T12, T42–T46, T48. Two commits after G2. **G6-A** closed `0afbdf72` (predecessor `cb7c520c`): remaining FQCNs in touched security/test code; `AGENTS.md` rule next to no-`var`; rename `PROBLEMS` to `JSON`. Focused tests passed. Two adversarial reviews: no P1/P2. **G6-B:** inline rationale on `DefaultDestinationHttpClient` (including the 8192-byte body cap), `JwtCredentialClaims`, and `OperationDirectUserCredentialSource`. Predecessor `0afbdf72`. Two adversarial reviews then re-review: no remaining P1/P2.
+- [x] **H1-G6 Maintainability:** T12, T42–T46, T48. Two commits after G2. **G6-A** closed `0afbdf72` (predecessor `cb7c520c`): remaining FQCNs in touched security/test code; `AGENTS.md` rule next to no-`var`; rename `PROBLEMS` to `JSON`. Focused tests passed. Two adversarial reviews: no P1/P2. **G6-B** closed `6a0cc902` (predecessor `0afbdf72`): inline rationale on `DefaultDestinationHttpClient` (including the 8192-byte body cap), `JwtCredentialClaims`, and `OperationDirectUserCredentialSource`. Two adversarial reviews then re-review: no remaining P1/P2.
+
+**H1-G closed** on `58f51a3b` (G6-B product `6a0cc902`). Independent review: two adversarial passes, and re-review where required, on each G1–G6 increment. G0 had no product code.
+
+Open residuals after G: Phase E (README rollback, proxy header buffers, stale 4 KiB docs). GET-retry of 403 Unavailable and adapter-only `Denied` stay b2/b3. Full transport stays b5. Recorded P3s: two mediator guards not independently pinned; daemon-free `--keep` cleanup is a source grep; Compose leftover raw-key volume wrap; `DefaultIdentityContext` service evidence via issuer prefix; C12 live IAM withdrawal does not pin `invalid_credential`.
 
 ### Aggregate checks
 
@@ -231,6 +235,26 @@ Self-review: No product trust bypass. The Unit failure was a test constructing a
 Independent review: two adversarial passes on `ce21957b..2ace9919`, two re-reviews of `32569865`. Both: NO BLOCKING DEFECT.
 
 Human H1 acceptance, CI and Phase E remain. Live disposable k3d smoke is agent-verified.
+
+**Agent-verified H1 aggregate after H1-G (2026-12-23):** Predecessor `bab039c0`. Candidate `58f51a3b` (G6-B `6a0cc902`, G3 residual keeping signer names internal). Merge-base with `origin/main`: `ce21957b`. The maintainer authorized remaining H1-G batches and the post-G aggregate re-run.
+
+Verification (`testParallelism=24`):
+- `./mvnw -B -ntp -Punit-tests -DtestParallelism=24 clean verify` from `src/backend/sharewise` — BUILD SUCCESS (shared 168, iam-client 4, iam 35, groups-client 8, groups 53, finance 214, modulith 497; 979 tests).
+- `./mvnw -B -ntp -Pintegration-tests -DtestParallelism=24 clean verify` — BUILD SUCCESS (152 tests, PostgreSQL at `postgres:5432`).
+- `./mvnw -B -ntp -Pe2e-tests -DtestParallelism=24 clean verify` — BUILD SUCCESS (325 tests, including `GroupHttpE2E` 16).
+- `cd src/frontend && npm run lint && npm run typecheck && npm run test:typecheck && npm run test` — 0 eslint errors (4 pre-existing unused-var warnings in `finance-pages.test.tsx`); typecheck passed; 742 tests passed.
+- `python3 -m unittest discover -s deploy/tests -p 'test_*.py'` — 303 tests OK, 7 skipped.
+- Existing developer cluster `sharewise-local-k3d` Ready at `https://localhost:28443` (cert-manager v1.21.4); `k3d.sh up` was not repeated.
+- `./deploy/scripts/test-k3d.sh` — passed: HTTPS origin, PKI mounts/isolation, IAM/Groups/Finance API, C12 CA replace with old IAM/Group withdrawal and recovery, persistence, private fixture, in-cluster e2e job, developer namespace unchanged, disposable namespaces removed.
+- `git diff --check` — clean.
+
+CI and manual browser/deployment acceptance remain the human gate. Frontend `build` / `build:static` were not re-run (no UI/routing/export change in this increment).
+
+Self-review: No product trust bypass. Unattributed same-`jti` collisions certify pre-entry and map to HTTP 401 `invalid_attestation` with no index. Destination HTTP caps success and error bodies at 8 KiB independently of inbound JWT budgets and does not retry `circuit_open`. IAM/Groups signer names stay in `*.internal`.
+
+Independent review: two adversarial passes on `ce21957b..58f51a3b`. Both: NO BLOCKING DEFECT. No product follow-up; recorded P3s stay deferred.
+
+Human H1 acceptance, CI and Phase E remain. Live disposable k3d smoke after G is agent-verified.
 
 ## E - Documentation reconciliation
 
