@@ -2,7 +2,7 @@
 
 **Status:** approved. **Specification:** [Agreed architecture and acceptance cases](specification.md). **Workflow:** [AI-assisted development and quality assurance](../../../development/ai-development-workflow.md) [autonomous implementation extension](../../../development/ai-development-workflow.md#autonomous-implementation-extension).
 
-Implement on `task/p9.2b1+4-cluster-local-pkix-jwts`. Each phase produces a focused commit. On 2026-12-21 the maintainer approved the specification and plan, marked H0 complete, and authorized autonomous execution of Phases A–D, with agent self-review and two independent adversarial review subagents after each phase. After A–D closed, the maintainer authorized H1-F0 through H1-F6 against the 38 unresolved PR #67 threads; those batches are closed at HEAD `dd8dce64`. **Baseline:** `f60904a2`. **Delegated scope closed:** Phases A–D and H1-F0–F6. **Human gates remaining:** H1 aggregate implementation acceptance, E documentation reconciliation, H2 final review and merge. Do not start the H1 aggregate checks or Phase E until the maintainer accepts F0–F6.
+Implement on `task/p9.2b1+4-cluster-local-pkix-jwts`. Each phase produces a focused commit. On 2026-12-21 the maintainer approved the specification and plan, marked H0 complete, and authorized autonomous execution of Phases A–D, with agent self-review and two independent adversarial review subagents after each phase. After A–D closed, the maintainer authorized H1-F0 through H1-F6 against the 38 unresolved PR #67 threads; those batches closed at `dd8dce64`. The maintainer then authorized H1 aggregate local checks in parallel with PR re-review and CI. **Baseline:** `f60904a2`. **Delegated scope closed:** Phases A–D and H1-F0–F6. Local H1 aggregate suites and two-agent review are agent-verified at `32569865`. **Human gates remaining:** H1 aggregate implementation acceptance (CI, live k3d smoke, manual), E documentation reconciliation, H2 final review and merge. Do not start Phase E until the maintainer accepts the implementation.
 
 Dependencies (including Resilience4j and cert-manager) are installed in the phase that first needs them. k3d tooling and the workload tree live under `deploy/`.
 
@@ -171,9 +171,9 @@ H1-F later authorized and closed at `dd8dce64`. F5 closed the C10 `invalid_attes
 
 ## H1 - Aggregate implementation acceptance
 
-Phases A–D, the `429186b2` follow-up, and H1-F0 through H1-F6 are on the branch at HEAD `dd8dce64`. The 38 [PR #67](https://github.com/frederik-hoeft/min-favs-sharewise/pull/67) threads that were unresolved at H1-F0 are grouped into the H1-F batches below; those batches are closed on the branch. Original review wording, including later maintainer replies, is in [h1-acceptance-review.md](h1-acceptance-review.md). Each implementation batch used the two-agent adversarial gate.
+Phases A–D, the `429186b2` follow-up, and H1-F0 through H1-F6 are on the branch. Product F6 close is `dd8dce64`. The 38 [PR #67](https://github.com/frederik-hoeft/min-favs-sharewise/pull/67) threads that were unresolved at H1-F0 are grouped into the H1-F batches below; those batches are closed on the branch. Original review wording, including later maintainer replies, is in [h1-acceptance-review.md](h1-acceptance-review.md). Each implementation batch used the two-agent adversarial gate.
 
-Do not start the aggregate checks or Phase E until the maintainer accepts this F0–F6 increment.
+Local H1 aggregate suites and two-agent review are agent-verified at `32569865`. Human CI, live k3d smoke and acceptance remain. Do not start Phase E until the maintainer accepts the implementation.
 
 ### H1 follow-up batches (PR #67)
 
@@ -196,6 +196,26 @@ Thread-to-batch map: [H1 follow-up grouping](h1-acceptance-review.md#h1-follow-u
 - [ ] Review the complete branch against all D1–D5 decisions and C1–C13 acceptance cases, including all changes, unused/obsolete paths, and regressions through existing entry points. Run the full applicable suites with the configured worker count, client type/lint/tests/build/export as appropriate, CI, module/architecture checks, deployment and real PKI/TLS smoke. Use actual PostgreSQL E2E and real Kubernetes/Compose where required; record results separately from static/mock evidence.
 - [ ] Obtain two independent adversarial reviews of the complete integrated implementation as well as per-phase reports. Apply the same review/correction/re-review protocol until no unresolved substantive defect remains. The aggregate reviewers must trace whole-system call paths across phases, not rely on each phase's result.
 - [ ] Publish integrated diff and reproducible acceptance evidence. Human runs applicable external integration/CI, local deployment smoke and manual acceptance, reviews the integrated behavioral result and approves it (or directs corrections). Any new implementation follow-up requires the two-agent gate. Do not move to steady-state reconciliation until the implementation is accepted.
+
+**Agent-verified H1 aggregate (2026-12-23):** Predecessor `2ace9919` (plan-status commit after F6-B `dd8dce64`). Candidate `32569865`. Merge-base with `origin/main`: `ce21957b`. The maintainer authorized local aggregate checks while re-reviewing PR #67 and CI.
+
+Full Unit on `2ace9919` failed `PrimaryAccessTokenIssuerTests.issuedJwtRoundTripsThroughProductionVerifierAndCarriesCorrectPrimaryClaims`: the wrong-CA case constructed a signer (`Issued.signer`) so `PkixJwtSignatureService` threw `IllegalStateException` before `verifyPrimary`. `32569865` verifies the already-issued JWT with `Issued.verifier` against the foreign CA. Product signing/verification code is unchanged.
+
+Verification (`testParallelism=24`):
+- `./mvnw -B -ntp -Punit-tests -DtestParallelism=24 clean verify` from `src/backend/sharewise` — BUILD SUCCESS (shared 161, iam-client 3, iam 35, groups-client 8, groups 53, finance 214, modulith 494; 968 tests).
+- `./mvnw -B -ntp -Pintegration-tests -DtestParallelism=24 clean verify` — BUILD SUCCESS (152 tests, PostgreSQL at `postgres:5432`).
+- `./mvnw -B -ntp -Pe2e-tests -DtestParallelism=24 clean verify` — BUILD SUCCESS (325 tests, including `GroupHttpE2E` 16).
+- `cd src/frontend && npm run lint && npm run typecheck && npm run test:typecheck && npm run test` — 0 eslint errors (4 pre-existing unused-var warnings in `finance-pages.test.tsx`); typecheck passed; 742 tests passed.
+- `python3 -m unittest discover -s deploy/tests -p 'test_*.py'` — 290 tests OK, 7 skipped.
+- `git diff --check` — clean.
+
+Unavailable in this checkpoint: live `./deploy/scripts/test-k3d.sh` (cluster `sharewise-local-k3d` listed 0/1 servers; API `host.docker.internal:16443` connection refused). CI and manual browser/deployment acceptance are the human gate. Frontend `build` / `build:static` were not re-run (no UI/routing/export change in this increment).
+
+Self-review: No product trust bypass. The Unit failure was a test constructing a signer against withdrawn trust; the product correctly refuses that construction. Reviewers A and B independently traced D1–D5 / C1–C13 on `ce21957b..2ace9919` and reported no blocking defect. Re-review of `32569865`: both marked the issuer-test correction as test-layer only; no remaining P1/P2. Residual P2/P3s after F6 are unchanged. Optional P3s from aggregate review (Compose leftover raw-key volume wrap in `init-jwt-keys.sh`; `DefaultIdentityContext` service evidence via issuer prefix) stay deferred.
+
+Independent review: two adversarial passes on `ce21957b..2ace9919`, two re-reviews of `32569865`. Both: NO BLOCKING DEFECT.
+
+Human H1 acceptance, live k3d smoke, CI and Phase E remain.
 
 ## E - Documentation reconciliation
 

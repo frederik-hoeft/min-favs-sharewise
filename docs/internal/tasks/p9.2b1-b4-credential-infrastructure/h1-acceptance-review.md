@@ -1,6 +1,6 @@
 # P9.2b1/b4 - H1 acceptance review threads
 
-**Status:** working review log for the H1 aggregate gate. H1-F0 through H1-F6 are closed at HEAD `dd8dce64`; the remaining gate is the H1 aggregate checks after maintainer acceptance of that increment. **Specification:** [Agreed architecture](specification.md). **Plan:** [Implementation plan](plan.md).
+**Status:** working review log for the H1 aggregate gate. H1-F0 through H1-F6 are closed; local H1 aggregate suites and two-agent review are agent-verified at `32569865`. Human CI, live k3d smoke and acceptance remain. **Specification:** [Agreed architecture](specification.md). **Plan:** [Implementation plan](plan.md).
 
 This file keeps the original GitHub wording of the unresolved [PR #67](https://github.com/frederik-hoeft/min-favs-sharewise/pull/67) review threads, including later maintainer decisions posted as replies. It is not architecture documentation. Steady-state contracts stay in the specification and in `docs/`. Implementation follow-up is grouped in [H1 follow-up batches](plan.md#h1-follow-up-batches-pr-67).
 
