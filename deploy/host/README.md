@@ -1,6 +1,6 @@
 # Operating the ShareWise host
 
-This runbook is the operator's guide to the ShareWise installation on the eduDScloud VM `docker-01` and to its local rehearsal. It covers access, the one-time host preparation, deployments, rollbacks, backups and the manual procedures that the tooling deliberately leaves to a person. The [university Compose stack](../../docs/development/production-compose.md) describes that topology. The [deployment README](../README.md) is the local k3d developer runbook and the shared signing-key contract.
+This runbook is the operator's guide to the ShareWise installation on the eduDScloud VM `docker-01` and to its local rehearsal. It covers access, the one-time host preparation, deployments, rollbacks, backups and the manual procedures that the tooling deliberately leaves to a person. The [university Compose stack](../../docs/development/production-compose.md) describes that topology. The [deployment README](../README.md) is the local k3d developer runbook and the shared credential PEM contract.
 
 Two scripts from a checkout of this repository operate the host. [`bootstrap-host.sh`](bootstrap-host.sh) prepares it once and verifies that preparation on every later run. [`deploy.sh`](../scripts/deploy.sh) deploys a release that CI has published, rolls back to the previous release, and takes and checks backups. Both run as `root` through `sudo`. All team members share the VM's `student` account, so a lock admits only one bootstrap or deployment at a time, and every deployment records the operator's name in a log.
 
@@ -11,7 +11,7 @@ Everything ShareWise keeps on a host lives under `/opt/sharewise`, which belongs
 | Path | Contents |
 | --- | --- |
 | `tooling/` | The checkout of this repository that provides the scripts. Deployments never update it. |
-| `config/production.env` | The host configuration rendered by the bootstrap: Compose project, hostname, bind address, ports, issuers and signing-key settings. It holds no secrets. |
+| `config/production.env` | The host configuration rendered by the bootstrap: Compose project, hostname, bind address, ports, issuers and credential-file settings. It holds no secrets. |
 | `credentials/gitlab-token` | The installation's GitLab project access token, mode `0600` |
 | `assets/` | The generated database passwords and the self-signed certificate, the only copies outside Docker's volumes |
 | `repo.git/` | A Git cache of the fetched release commits |
@@ -22,7 +22,7 @@ Everything ShareWise keeps on a host lives under `/opt/sharewise`, which belongs
 
 A **release** is what one CI pipeline published: a backend and a frontend image, pinned by digest, and the commit they were built from. The pipeline's `release-images` job describes it in a `release.json` artifact. `deploy.sh` reads that descriptor through the GitLab API, and accepts it only when its version, pipeline, commit and image references are consistent and point to this project's registry. After pulling the images, it checks that their labels name the same version and commit. The release's own `deploy/` directory, exported from that commit, supplies the Compose file. The script writes the release's `.env` from the host configuration and the two digests, so plain `docker compose` commands in `/opt/sharewise/current/deploy` run exactly the deployed images. Never edit that file.
 
-All releases use the same Compose project, so the database, credentials, certificate and signing keys live in named volumes that persist across releases. The token reaches `curl`, `git` and `docker login` only on standard input or through a credential helper. It never appears in command arguments, output or the log.
+All releases use the same Compose project, so the database, TLS certificate and Credential Signing CA and leaf files live in named volumes that persist across same-format releases. The token reaches `curl`, `git` and `docker login` only on standard input or through a credential helper. It never appears in command arguments, output or the log.
 
 ## Access
 
@@ -90,9 +90,9 @@ sudo /opt/sharewise/tooling/deploy/host/bootstrap-host.sh app \
     --installation production --public-host sharewise.internal --bind-address 192.168.180.2
 ```
 
-It checks Docker, the free space and the connection to GitLab, then asks for the token, verifies it against the API and the registry, and stores it. It renders the host configuration, generates the database passwords and the certificate, imports them into Docker volumes, and provisions the IAM and Group signing keys. Finally it prints the certificate fingerprint, the hosts-file line for team members and the deployment command.
+It checks Docker, the free space and the connection to GitLab, then asks for the token, verifies it against the API and the registry, and stores it. It renders the host configuration, generates the database passwords and the certificate, imports them into Docker volumes, and provisions the Credential Signing CA plus IAM and Group signing leaves. Finally it prints the certificate fingerprint, the hosts-file line for team members and the deployment command.
 
-The keys are generated only by the first successful run. After that, the bootstrap and every deployment require them to exist, so a lost key volume stops the installation instead of silently giving it a new identity that would invalidate every session. The configuration is equally fixed: a later run with a different hostname, address or ports is refused and lists the differing settings (see [changing the host configuration](#changing-the-host-configuration)).
+The CA and leaves are generated only by the first successful run. After that, the bootstrap and every deployment require them to exist, so a lost credential volume stops the installation instead of silently creating a different identity that would invalidate every outstanding JWT. PostgreSQL session rows survive; users sign in again after replacement trust is in place. The configuration is equally fixed: a later run with a different hostname, address or ports is refused and lists the differing settings (see [changing the host configuration](#changing-the-host-configuration)).
 
 Never delete or edit `/opt/sharewise/assets`. Every bootstrap run compares its files with the copies in Docker's volumes, and refuses to continue when they differ. The installation keeps no other copy of these secrets; if the files are damaged, [copy them back from the volumes](#recovering-the-credential-files).
 
@@ -138,7 +138,9 @@ Each line of `/opt/sharewise/state/deployments.log` is tab-separated: UTC time, 
 sudo /opt/sharewise/tooling/deploy/scripts/deploy.sh rollback --operator "Dana"
 ```
 
-Database migrations run forward only. If the newer release migrated the schema in a way the older release cannot read, the older release fails its smoke check, and the script starts the newer one again. The data is then intact, and the way back to the older release is to [restore](#restoring-a-backup-into-the-live-database) the backup taken before the newer release was deployed.
+This ordinary rollback is same-format: both releases must consume the current Credential Signing CA and leaf PEM files (`ca.pem`, `leaf.pem`, `active.pem`). Database migrations run forward only. If the newer release migrated the schema in a way the older release cannot read, the older release fails its smoke check, and the script starts the newer one again. The data is then intact, and the way back to the older release is to [restore](#restoring-a-backup-into-the-live-database) the backup taken before the newer release was deployed.
+
+The university Compose installation is playground data. K3s is the replacement platform for this host. There is no in-place conversion from earlier raw-key volumes to PKIX PEM, and `rollback` cannot start a pre-PKIX release against PKIX volumes. Signing keys, certificates and outstanding JWTs need not survive that replacement; users sign in again. Playground database contents may move with an optional dump and restore.
 
 ## Backups
 
@@ -314,7 +316,7 @@ The rehearsal and the VM run the same tooling against the same releases. When a 
 | `the database of … is not running, so it cannot be backed up` | Start it with `docker compose up -d` in `/opt/sharewise/current/deploy` as `root`, then repeat the command. |
 | `the current release directory … is missing` | Someone removed it by hand. Deploy the current version again, or restore the directory from a copy. |
 | `the signing keys are not provisioned`, `missing …/production.env` | Run the bootstrap application stage. |
-| A signing-key error in the bootstrap after the first run | The key volume was lost. Do not delete the provisioning marker: a new key invalidates every session and token. Ask the team. |
+| A signing-key or CA error in the bootstrap after the first run | A credential volume was lost. Do not delete the provisioning marker: a replacement CA or leaf invalidates outstanding JWTs. Ask the team. |
 | `Partial database credentials …`, `Partial TLS material …`, `Existing deployment asset differs; refusing implicit rotation` | The files in `/opt/sharewise/assets` no longer match the volumes: [recover them](#recovering-the-credential-files). |
 | `the existing host configuration … differs in:` | See [changing the host configuration](#changing-the-host-configuration). |
 | `TLS certificate … has expired`, or the expiry warning | See [replacing the certificate](#replacing-the-certificate). |

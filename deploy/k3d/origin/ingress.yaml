@@ -23,6 +23,8 @@ spec:
       X-Forwarded-Prefix: ""
       Forwarded: ""
 ---
+# Request-body cap (1 MiB). Header admission is the backend 48 KB ceiling
+# and protocol constants; docs/stack/security.md#http-header-budgets
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata:
