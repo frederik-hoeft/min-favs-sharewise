@@ -7,6 +7,7 @@ import argparse
 import base64
 import json
 import os
+import secrets
 import shutil
 import subprocess
 import sys
@@ -19,7 +20,14 @@ if str(_K3D) not in sys.path:
     sys.path.insert(0, str(_K3D))
 
 from cluster import ClusterError, execute, progress  # noqa: E402
-from pki import CERTIFICATE_NAMES, replace_namespace_cas  # noqa: E402
+from pki import (  # noqa: E402
+    CERTIFICATE_NAMES,
+    MOUNTED_LEAVES,
+    SIGNING_CERTIFICATE_NAMES,
+    assert_hostname_verified_https,
+    replace_namespace_cas,
+    wait_reissued_leaves,
+)
 from runtime import _kubectl  # noqa: E402
 from disposable import (  # noqa: E402
     DISPOSABLE_NAMESPACE,
@@ -172,24 +180,8 @@ def origin_checks(ca: Path) -> None:
         raise ClusterError("A 64KiB header was accepted beyond server.max-http-request-header-size")
 
 
-def pki_checks(plan: dict[str, object], tools: dict[str, str]) -> None:
-    for name in CERTIFICATE_NAMES:
-        ready = _kubectl(
-            plan,
-            tools,
-            execute,
-            [
-                "get",
-                "certificate",
-                name,
-                "-n",
-                DISPOSABLE_NAMESPACE,
-                "-o",
-                "jsonpath={.status.conditions[?(@.type==\"Ready\")].status}",
-            ],
-        ).strip()
-        if ready != "True":
-            raise ClusterError(f"Certificate {name} is not Ready ({ready})")
+def pki_checks(plan: dict[str, object], tools: dict[str, str], ca: Path) -> None:
+    wait_reissued_leaves(plan, tools, execute, DISPOSABLE_NAMESPACE)
     denied = subprocess.run(
         [
             tools["kubectl"],
@@ -279,7 +271,7 @@ def pki_checks(plan: dict[str, object], tools: dict[str, str]) -> None:
     )
     if developer_ca == disposable_ca:
         raise ClusterError("Disposable Credential Signing CA matches the developer CA")
-    serial_before = _leaf_serial(plan, tools, "iam-signing")
+    serial_before = {name: _leaf_serial(plan, tools, name) for name in SIGNING_CERTIFICATE_NAMES}
     pod_uid = _kubectl(
         plan,
         tools,
@@ -295,80 +287,55 @@ def pki_checks(plan: dict[str, object], tools: dict[str, str]) -> None:
             "jsonpath={.items[0].metadata.uid}",
         ],
     ).strip()
-    secret_before = _kubectl(
-        plan,
-        tools,
-        execute,
-        [
-            "get",
-            "secret",
-            "iam-signing",
-            "-n",
-            DISPOSABLE_NAMESPACE,
-            "-o",
-            "jsonpath={.metadata.resourceVersion}",
-        ],
-    ).strip()
-    _kubectl(
-        plan,
-        tools,
-        execute,
-        [
-            "patch",
-            "certificate",
-            "iam-signing",
-            "-n",
-            DISPOSABLE_NAMESPACE,
-            "--type",
-            "merge",
-            "-p",
-            '{"spec":{"duration":"2h","renewBefore":"1h"}}',
-        ],
-    )
-    renewed = False
-    for _ in range(30):
-        secret_after = _kubectl(
+    for name in SIGNING_CERTIFICATE_NAMES:
+        _kubectl(
             plan,
             tools,
             execute,
             [
-                "get",
-                "secret",
-                "iam-signing",
+                "patch",
+                "certificate",
+                name,
                 "-n",
                 DISPOSABLE_NAMESPACE,
-                "-o",
-                "jsonpath={.metadata.resourceVersion}",
+                "--type",
+                "merge",
+                "-p",
+                '{"spec":{"duration":"2h","renewBefore":"1h"}}',
             ],
-        ).strip()
-        if secret_after and secret_after != secret_before:
-            renewed = True
+        )
+    deadline = time.monotonic() + 180
+    while time.monotonic() < deadline:
+        if all(_leaf_serial(plan, tools, name) != serial_before[name] for name in SIGNING_CERTIFICATE_NAMES):
             break
         time.sleep(2)
-    _kubectl(
-        plan,
-        tools,
-        execute,
-        [
-            "patch",
-            "certificate",
-            "iam-signing",
-            "-n",
-            DISPOSABLE_NAMESPACE,
-            "--type",
-            "merge",
-            "-p",
-            '{"spec":{"duration":"168h","renewBefore":"48h"}}',
-        ],
-    )
-    if not renewed:
-        raise ClusterError("IAM signing leaf did not renew after cert-manager duration patch")
-    serial_after = _leaf_serial(plan, tools, "iam-signing")
-    if serial_after == serial_before:
-        raise ClusterError("IAM signing leaf serial did not change after cert-manager renewal")
-    # ReloadingJwtSigner refreshes at most every two minutes. Wait so the next
-    # issued IAM JWT can carry the renewed leaf rather than the previous snapshot.
-    time.sleep(130)
+    else:
+        raise ClusterError("Signing leaves did not renew after cert-manager duration patch")
+    for name in SIGNING_CERTIFICATE_NAMES:
+        _kubectl(
+            plan,
+            tools,
+            execute,
+            [
+                "patch",
+                "certificate",
+                name,
+                "-n",
+                DISPOSABLE_NAMESPACE,
+                "--type",
+                "merge",
+                "-p",
+                '{"spec":{"duration":"168h","renewBefore":"48h"}}',
+            ],
+        )
+    wait_reissued_leaves(plan, tools, execute, DISPOSABLE_NAMESPACE, previous_serials=serial_before,
+                         names=SIGNING_CERTIFICATE_NAMES)
+    for name, path in MOUNTED_LEAVES.items():
+        mounted = _mounted_leaf_serial(plan, tools, path)
+        secret = _leaf_serial(plan, tools, name)
+        if mounted != secret:
+            raise ClusterError(f"Backend mount {path} serial {mounted} does not match Secret {name} {secret}")
+    wait_issued_iam_leaf(plan, tools, ca, "iam-signing")
     pod_uid_after = _kubectl(
         plan,
         tools,
@@ -386,48 +353,7 @@ def pki_checks(plan: dict[str, object], tools: dict[str, str]) -> None:
     ).strip()
     if pod_uid_after != pod_uid:
         raise ClusterError("IAM leaf renewal restarted the backend pod")
-    ca_pem = _kubectl(
-        plan,
-        tools,
-        execute,
-        [
-            "get",
-            "configmap",
-            "transport-ca",
-            "-n",
-            DISPOSABLE_NAMESPACE,
-            "-o",
-            "jsonpath={.data.ca\\.pem}",
-        ],
-    )
-    leaf_b64 = _kubectl(
-        plan,
-        tools,
-        execute,
-        [
-            "get",
-            "secret",
-            "transport-backend",
-            "-n",
-            DISPOSABLE_NAMESPACE,
-            "-o",
-            "jsonpath={.data.tls\\.crt}",
-        ],
-    )
-    scratch = Path(tempfile.mkdtemp(prefix="sharewise-transport-"))
-    try:
-        (scratch / "ca.pem").write_text(ca_pem, encoding="utf-8")
-        (scratch / "leaf.pem").write_bytes(base64.b64decode(leaf_b64))
-        verify = subprocess.run(
-            ["openssl", "verify", "-CAfile", str(scratch / "ca.pem"), str(scratch / "leaf.pem")],
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-        if verify.returncode != 0:
-            raise ClusterError(f"Transport leaf is not anchored in the Transport CA: {verify.stderr}")
-    finally:
-        shutil.rmtree(scratch, ignore_errors=True)
+    _transport_https_fixture(plan, tools)
 
 
 def _leaf_serial(plan: dict[str, object], tools: dict[str, str], secret: str) -> str:
@@ -454,6 +380,143 @@ def _leaf_serial(plan: dict[str, object], tools: dict[str, str], secret: str) ->
     return decoded.stdout.decode("ascii").strip()
 
 
+def _mounted_leaf_serial(plan: dict[str, object], tools: dict[str, str], path: str) -> str:
+    pem = _kubectl(
+        plan,
+        tools,
+        execute,
+        ["exec", "deploy/backend", "-n", DISPOSABLE_NAMESPACE, "--", "cat", path],
+    )
+    decoded = subprocess.run(
+        ["openssl", "x509", "-noout", "-serial"],
+        input=pem.encode("utf-8"),
+        check=True,
+        capture_output=True,
+    )
+    return decoded.stdout.decode("ascii").strip()
+
+
+def _secret_pem(plan: dict[str, object], tools: dict[str, str], secret: str, key: str) -> str:
+    b64 = _kubectl(
+        plan,
+        tools,
+        execute,
+        [
+            "get",
+            "secret",
+            secret,
+            "-n",
+            DISPOSABLE_NAMESPACE,
+            "-o",
+            f"jsonpath={{.data.{key}}}",
+        ],
+    )
+    return base64.b64decode(b64).decode("utf-8")
+
+
+def _configmap_pem(plan: dict[str, object], tools: dict[str, str], name: str) -> str:
+    return _kubectl(
+        plan,
+        tools,
+        execute,
+        [
+            "get",
+            "configmap",
+            name,
+            "-n",
+            DISPOSABLE_NAMESPACE,
+            "-o",
+            "jsonpath={.data.ca\\.pem}",
+        ],
+    )
+
+
+def _transport_https_fixture(plan: dict[str, object], tools: dict[str, str], ca_pem: str | None = None) -> None:
+    trust = ca_pem if ca_pem is not None else _configmap_pem(plan, tools, "transport-ca")
+    cert = _secret_pem(plan, tools, "transport-backend", "tls\\.crt")
+    key = _secret_pem(plan, tools, "transport-backend", "tls\\.key")
+    assert_hostname_verified_https(trust, cert, key, "backend")
+
+
+def _jwt_unexpired(token: str, label: str) -> None:
+    payload = token.split(".")[1]
+    padded = payload + "=" * (-len(payload) % 4)
+    claims = json.loads(base64.urlsafe_b64decode(padded))
+    exp = claims.get("exp")
+    if not isinstance(exp, int) or exp <= time.time():
+        raise ClusterError(f"{label} expired before the C12 withdrawal assertion")
+
+
+def _probe_iam_access_token(ca: Path, *, email: str | None = None, password: str | None = None) -> str:
+    origin = DISPOSABLE_IAM_ISSUER
+    cookie_fd, cookie_path = tempfile.mkstemp(prefix="sharewise-probe-cookie-")
+    body_fd, body_path = tempfile.mkstemp(prefix="sharewise-probe-body-")
+    os.close(cookie_fd)
+    os.close(body_fd)
+    jar = Path(cookie_path)
+    body_file = Path(body_path)
+    try:
+        os.chmod(jar, 0o600)
+        os.chmod(body_file, 0o600)
+        csrf = curl_https(
+            f"{origin}/api/iam/v1/auth/csrf",
+            ca=ca,
+            extra=["-c", str(jar), "-b", str(jar)],
+        )
+        if csrf.returncode != 0:
+            raise ClusterError(f"IAM CSRF probe failed: {csrf.stderr.strip()}")
+        token = json.loads(csrf.stdout)["token"]
+        if email is None or password is None:
+            path = "register"
+            payload = {
+                "email": f"probe-{secrets.token_hex(8)}@example.invalid",
+                "password": secrets.token_urlsafe(24),
+                "displayName": "PKI probe",
+            }
+        else:
+            path = "login"
+            payload = {"email": email, "password": password}
+        body_file.write_text(json.dumps(payload), encoding="utf-8")
+        response = curl_https(
+            f"{origin}/api/iam/v1/auth/{path}",
+            ca=ca,
+            extra=[
+                "-c", str(jar), "-b", str(jar),
+                "-X", "POST",
+                "-H", "Content-Type: application/json",
+                "-H", f"Origin: {origin}",
+                "-H", f"X-XSRF-TOKEN: {token}",
+                "--data-binary", f"@{body_file}",
+            ],
+        )
+        if response.returncode != 0:
+            raise ClusterError(f"IAM {path} probe failed: {response.stderr.strip()}")
+        access = json.loads(response.stdout).get("accessToken")
+        if not isinstance(access, str):
+            raise ClusterError(f"IAM {path} probe returned no access token")
+        return access
+    finally:
+        jar.unlink(missing_ok=True)
+        body_file.unlink(missing_ok=True)
+
+
+def wait_issued_iam_leaf(plan: dict[str, object], tools: dict[str, str], ca: Path, secret: str) -> None:
+    deadline = time.monotonic() + 180
+    last = ""
+    expected = ""
+    while time.monotonic() < deadline:
+        expected = _leaf_serial(plan, tools, secret)
+        try:
+            token = _probe_iam_access_token(ca)
+            last = _jwt_leaf_serial(token)
+            if last == expected:
+                return
+        except (ClusterError, json.JSONDecodeError, KeyError, ValueError, IndexError):
+            last = last or "unavailable"
+        time.sleep(5)
+    raise ClusterError(f"IAM signer did not issue a JWT for the renewed leaf ({last} vs {expected})")
+
+
 def _jwt_leaf_serial(token: str) -> str:
     header_segment = token.split(".", 1)[0]
     padded = header_segment + "=" * (-len(header_segment) % 4)
@@ -466,6 +529,96 @@ def _jwt_leaf_serial(token: str) -> str:
         capture_output=True,
     )
     return decoded.stdout.decode("ascii").strip()
+
+
+def _api_json(
+    ca: Path,
+    method: str,
+    path: str,
+    token: str,
+    *,
+    payload: dict[str, object] | None = None,
+    attestation: str | None = None,
+) -> tuple[int, dict[str, object] | None]:
+    origin = DISPOSABLE_IAM_ISSUER
+    body_fd, body_path = tempfile.mkstemp(prefix="sharewise-api-body-")
+    os.close(body_fd)
+    body_file = Path(body_path)
+    try:
+        os.chmod(body_file, 0o600)
+        config = f'header = "Authorization: Bearer {token}"\n'
+        extra = ["--config", "-", "--write-out", "\n%{http_code}", "-X", method]
+        if attestation is not None:
+            config += f'header = "ShareWise-Attestation: {attestation}"\n'
+        if payload is not None:
+            body_file.write_text(json.dumps(payload), encoding="utf-8")
+            extra += [
+                "-H", "Content-Type: application/json",
+                "--data-binary", f"@{body_file}",
+            ]
+        result = curl_https(f"{origin}{path}", ca=ca, extra=extra, config=config)
+        if result.returncode != 0:
+            raise ClusterError(f"{method} {path} failed: {result.stderr.strip()}")
+        raw, separator, status = result.stdout.rpartition("\n")
+        if not separator or not status.isdigit():
+            raise ClusterError(f"{method} {path} returned no HTTP status")
+        if not raw.strip():
+            return int(status), None
+        parsed = json.loads(raw)
+        if not isinstance(parsed, dict):
+            raise ClusterError(f"{method} {path} returned a non-object JSON body")
+        return int(status), parsed
+    finally:
+        body_file.unlink(missing_ok=True)
+
+
+def _refresh_iam_access_token(ca: Path, cookie_file: Path, session_id: str) -> str:
+    origin = DISPOSABLE_IAM_ISSUER
+    body_fd, body_path = tempfile.mkstemp(prefix="sharewise-refresh-body-")
+    os.close(body_fd)
+    body_file = Path(body_path)
+    try:
+        os.chmod(body_file, 0o600)
+        csrf = curl_https(
+            f"{origin}/api/iam/v1/auth/csrf",
+            ca=ca,
+            extra=["-c", str(cookie_file), "-b", str(cookie_file)],
+        )
+        if csrf.returncode != 0:
+            raise ClusterError(f"IAM CSRF refresh probe failed: {csrf.stderr.strip()}")
+        token = json.loads(csrf.stdout)["token"]
+        body_file.write_text(json.dumps({"expectedSessionId": session_id}), encoding="utf-8")
+        refreshed = curl_https(
+            f"{origin}/api/iam/v1/auth/refresh",
+            ca=ca,
+            extra=[
+                "-c", str(cookie_file), "-b", str(cookie_file),
+                "-X", "POST",
+                "-H", "Content-Type: application/json",
+                "-H", f"Origin: {origin}",
+                "-H", f"X-XSRF-TOKEN: {token}",
+                "--data-binary", f"@{body_file}",
+            ],
+        )
+        if refreshed.returncode != 0:
+            raise ClusterError(f"IAM session refresh failed: {refreshed.stderr.strip()}")
+        access = json.loads(refreshed.stdout).get("accessToken")
+        if not isinstance(access, str):
+            raise ClusterError("IAM session refresh returned no access token")
+        return access
+    finally:
+        body_file.unlink(missing_ok=True)
+
+
+def _issue_group_attestation(ca: Path, access_token: str, group_id: str) -> str:
+    status, body = _api_json(
+        ca, "POST", "/api/groups/v1/domain-principal/attestations", access_token,
+        payload={"kind": "membership", "scope": group_id},
+    )
+    attestation = body.get("attestation") if isinstance(body, dict) else None
+    if status != 200 or not isinstance(attestation, str) or attestation.count(".") != 2:
+        raise ClusterError(f"Group attestation issuance failed (HTTP {status})")
+    return attestation
 
 
 def require_reloaded_iam_jwt(plan: dict[str, object], tools: dict[str, str]) -> None:
@@ -482,21 +635,23 @@ def require_reloaded_iam_jwt(plan: dict[str, object], tools: dict[str, str]) -> 
         )
 
 
+def require_reloaded_groups_jwt(plan: dict[str, object], tools: dict[str, str]) -> None:
+    token_path = Path(str(plan["state_dir"])) / "smoke-groups-attestation"
+    token = token_path.read_text(encoding="utf-8").strip() if token_path.is_file() else ""
+    if not token:
+        raise ClusterError("Missing Group attestation after API smoke for x5c reload proof")
+    jwt_serial = _jwt_leaf_serial(token)
+    secret_serial = _leaf_serial(plan, tools, "groups-signing")
+    if jwt_serial != secret_serial:
+        raise ClusterError(
+            "Group attestation x5c serial does not match the renewed signing Secret "
+            f"({jwt_serial} vs {secret_serial})"
+        )
+
+
 def pki_replacement_checks(plan: dict[str, object], tools: dict[str, str], ca: Path) -> None:
-    old_credential = _kubectl(
-        plan,
-        tools,
-        execute,
-        [
-            "get",
-            "configmap",
-            "credential-signing-ca",
-            "-n",
-            DISPOSABLE_NAMESPACE,
-            "-o",
-            "jsonpath={.data.ca\\.pem}",
-        ],
-    )
+    old_credential = _configmap_pem(plan, tools, "credential-signing-ca")
+    old_transport = _configmap_pem(plan, tools, "transport-ca")
     old_leaf_b64 = _kubectl(
         plan,
         tools,
@@ -511,78 +666,129 @@ def pki_replacement_checks(plan: dict[str, object], tools: dict[str, str], ca: P
             "jsonpath={.data.tls\\.crt}",
         ],
     )
-    replace_namespace_cas(plan, tools, execute, DISPOSABLE_NAMESPACE)
-    _kubectl(
-        plan,
-        tools,
-        execute,
-        ["rollout", "restart", "deployment/backend", "-n", DISPOSABLE_NAMESPACE],
-    )
-    _kubectl(
-        plan,
-        tools,
-        execute,
-        ["rollout", "status", "deployment/backend", "-n", DISPOSABLE_NAMESPACE, "--timeout=180s"],
-    )
-    new_credential = _kubectl(
-        plan,
-        tools,
-        execute,
-        [
-            "get",
-            "configmap",
-            "credential-signing-ca",
-            "-n",
-            DISPOSABLE_NAMESPACE,
-            "-o",
-            "jsonpath={.data.ca\\.pem}",
-        ],
-    )
-    if new_credential == old_credential:
-        raise ClusterError("Credential Signing CA was not replaced")
-    scratch = Path(tempfile.mkdtemp(prefix="sharewise-c12-"))
-    try:
-        (scratch / "old-ca.pem").write_text(old_credential, encoding="utf-8")
-        (scratch / "new-ca.pem").write_text(new_credential, encoding="utf-8")
-        (scratch / "old-leaf.pem").write_bytes(base64.b64decode(old_leaf_b64))
-        still_trusted = subprocess.run(
-            ["openssl", "verify", "-CAfile", str(scratch / "new-ca.pem"), str(scratch / "old-leaf.pem")],
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-        if still_trusted.returncode == 0:
-            raise ClusterError("Old IAM leaf still verifies against the replacement Credential Signing CA")
-        subprocess.run(
-            ["openssl", "verify", "-CAfile", str(scratch / "old-ca.pem"), str(scratch / "old-leaf.pem")],
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-    finally:
-        shutil.rmtree(scratch, ignore_errors=True)
-    origin = DISPOSABLE_IAM_ISSUER
-    health = curl_https(f"{origin}/api/system/v1/health", ca=ca)
-    if health.returncode != 0 or '"status":"UP"' not in health.stdout:
-        raise ClusterError("Backend did not recover after Credential Signing CA replacement")
-    token_path = Path(str(plan["state_dir"])) / "smoke-iam-token"
+    state = Path(str(plan["state_dir"]))
+    token_path = state / "smoke-iam-token"
+    account_path = state / "smoke-iam-account.json"
+    attestation_path = state / "smoke-groups-attestation"
+    cookie_path = state / "smoke-iam-cookie"
     try:
         old_token = token_path.read_text(encoding="utf-8").strip() if token_path.is_file() else ""
         if not old_token:
             raise ClusterError("Missing pre-replacement IAM token for C12 withdrawal")
-        withdrawn = curl_https(
-            f"{origin}/api/groups/v1/groups",
-            ca=ca,
-            extra=["--config", "-", "--output", "/dev/null", "--write-out", "%{http_code}"],
-            config=f'header = "Authorization: Bearer {old_token}"\n',
+        if not account_path.is_file() or not cookie_path.is_file() or not attestation_path.is_file():
+            raise ClusterError("Missing pre-replacement session, account or Group attestation for C12")
+        account = json.loads(account_path.read_text(encoding="utf-8"))
+        group_id = account.get("groupId")
+        session_id = account.get("sessionId")
+        if not isinstance(group_id, str) or not group_id or not isinstance(session_id, str):
+            raise ClusterError("Pre-replacement account file is missing groupId or sessionId")
+        current = _refresh_iam_access_token(ca, cookie_path, session_id)
+        fresh_attestation = _issue_group_attestation(ca, current, group_id)
+        attestation_path.write_text(fresh_attestation, encoding="utf-8")
+        _jwt_unexpired(old_token, "Pre-replacement IAM JWT")
+        _jwt_unexpired(fresh_attestation, "Pre-replacement Group attestation")
+        replace_namespace_cas(plan, tools, execute, DISPOSABLE_NAMESPACE)
+        _kubectl(
+            plan,
+            tools,
+            execute,
+            ["rollout", "restart", "deployment/backend", "-n", DISPOSABLE_NAMESPACE],
         )
-        if withdrawn.stdout.strip() != "401":
+        _kubectl(
+            plan,
+            tools,
+            execute,
+            ["rollout", "status", "deployment/backend", "-n", DISPOSABLE_NAMESPACE, "--timeout=180s"],
+        )
+        new_credential = _configmap_pem(plan, tools, "credential-signing-ca")
+        if new_credential == old_credential:
+            raise ClusterError("Credential Signing CA was not replaced")
+        scratch = Path(tempfile.mkdtemp(prefix="sharewise-c12-"))
+        try:
+            (scratch / "old-ca.pem").write_text(old_credential, encoding="utf-8")
+            (scratch / "new-ca.pem").write_text(new_credential, encoding="utf-8")
+            (scratch / "old-leaf.pem").write_bytes(base64.b64decode(old_leaf_b64))
+            still_trusted = subprocess.run(
+                ["openssl", "verify", "-CAfile", str(scratch / "new-ca.pem"), str(scratch / "old-leaf.pem")],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            if still_trusted.returncode == 0:
+                raise ClusterError("Old IAM leaf still verifies against the replacement Credential Signing CA")
+            subprocess.run(
+                ["openssl", "verify", "-CAfile", str(scratch / "old-ca.pem"), str(scratch / "old-leaf.pem")],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+        health = curl_https(f"{DISPOSABLE_IAM_ISSUER}/api/system/v1/health", ca=ca)
+        if health.returncode != 0 or '"status":"UP"' not in health.stdout:
+            raise ClusterError("Backend did not recover after Credential Signing CA replacement")
+        _jwt_unexpired(old_token, "Pre-replacement IAM JWT")
+        _jwt_unexpired(fresh_attestation, "Pre-replacement Group attestation")
+        withdrawn_status, withdrawn_body = _api_json(ca, "GET", "/api/groups/v1/groups", old_token)
+        if withdrawn_status != 401:
             raise ClusterError(
                 "Pre-replacement IAM JWT was not unauthorized after Credential Signing CA withdrawal "
-                f"(HTTP {withdrawn.stdout.strip()})"
+                f"(HTTP {withdrawn_status})"
             )
+        recovered = _refresh_iam_access_token(ca, cookie_path, session_id)
+        listing_status, listing = _api_json(ca, "GET", "/api/groups/v1/groups", recovered)
+        items = listing.get("items") if isinstance(listing, dict) else None
+        if listing_status != 200 or not isinstance(items, list) or not any(
+            isinstance(item, dict) and item.get("id") == group_id for item in items
+        ):
+            raise ClusterError("Pre-replacement group did not survive Credential Signing CA replacement")
+        stale_status, stale_body = _api_json(
+            ca, "GET", f"/api/finance/v1/groups/{group_id}/balances", recovered,
+            attestation=fresh_attestation,
+        )
+        stale_code = stale_body.get("code") if isinstance(stale_body, dict) else None
+        if stale_status != 401 or stale_code != "invalid_attestation":
+            raise ClusterError(
+                "Pre-replacement Group attestation was not unauthorized after Credential Signing CA withdrawal "
+                f"(HTTP {stale_status} {stale_code})"
+            )
+        new_attestation = _issue_group_attestation(ca, recovered, group_id)
+        deadline = time.monotonic() + 60
+        finance_status = 0
+        finance_code = None
+        while time.monotonic() < deadline:
+            finance_status, finance_body = _api_json(
+                ca, "GET", f"/api/finance/v1/groups/{group_id}/balances", recovered,
+                attestation=new_attestation,
+            )
+            finance_code = finance_body.get("code") if isinstance(finance_body, dict) else None
+            if finance_status == 200:
+                break
+            if finance_status == 409 and finance_code == "finance_group_not_ready":
+                time.sleep(1)
+                continue
+            raise ClusterError(
+                "Finance did not recover with replacement Group material "
+                f"(HTTP {finance_status} {finance_code})"
+            )
+        else:
+            raise ClusterError(
+                "Finance did not recover with replacement Group material "
+                f"(HTTP {finance_status} {finance_code})"
+            )
+        _transport_https_fixture(plan, tools)
+        try:
+            _transport_https_fixture(plan, tools, ca_pem=old_transport)
+        except ClusterError as error:
+            if "Hostname-verified HTTPS fixture failed" not in str(error):
+                raise
+        else:
+            raise ClusterError("Old Transport CA still verified the replacement Transport leaf")
     finally:
         token_path.unlink(missing_ok=True)
+        account_path.unlink(missing_ok=True)
+        attestation_path.unlink(missing_ok=True)
+        cookie_path.unlink(missing_ok=True)
 
 
 def postgres_sql(
@@ -744,6 +950,9 @@ def run_api_smoke(plan: dict[str, object], ca: Path, public_pem: Path) -> None:
         "SHAREWISE_SMOKE_CONNECT": connect_to(DISPOSABLE_HTTPS_PORT),
         "SHAREWISE_SMOKE_IAM_PUBLIC_KEY": str(public_pem),
         "SHAREWISE_SMOKE_TOKEN_FILE": str(Path(str(plan["state_dir"])) / "smoke-iam-token"),
+        "SHAREWISE_SMOKE_ACCOUNT_FILE": str(Path(str(plan["state_dir"])) / "smoke-iam-account.json"),
+        "SHAREWISE_SMOKE_ATTESTATION_FILE": str(Path(str(plan["state_dir"])) / "smoke-groups-attestation"),
+        "SHAREWISE_SMOKE_COOKIE_FILE": str(Path(str(plan["state_dir"])) / "smoke-iam-cookie"),
         "KUBECONFIG": str(plan["kubeconfig"]),
     }
     completed = subprocess.run(
@@ -789,13 +998,14 @@ def main(argv: list[str] | None = None) -> int:
         progress("Checking the published HTTPS origin")
         origin_checks(ca)
         progress("Checking cert-manager PKI mounts and isolation")
-        pki_checks(document, tools)
+        pki_checks(document, tools, ca)
         pem = export_iam_public_key(document, tools, execute)
         public_file = Path(str(document["state_dir"])) / "smoke-iam-public.pem"
         public_file.write_text(pem, encoding="utf-8")
         progress("Running API HTTPS smoke")
         run_api_smoke(document, ca, public_file)
         require_reloaded_iam_jwt(document, tools)
+        require_reloaded_groups_jwt(document, tools)
         progress("Replacing disposable CAs and proving old trust is withdrawn")
         pki_replacement_checks(document, tools, ca)
         progress("Checking PostgreSQL persistence")

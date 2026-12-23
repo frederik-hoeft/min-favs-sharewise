@@ -568,8 +568,13 @@ def finance_lifecycle(host: str, port: str, owner: str, owner_id: str,
     guest_evidence = attest(guest, group_id)
     if os.environ.get("SHAREWISE_SMOKE_TRANSPORT") == "host":
         distinct = [attest(owner, group_id) for _ in range(5)]
-        over_count, _ = call(owner, "GET", finance + "/balances", attestation=",".join(distinct))
-        require(over_count not in (0, 200, 431), "Max-count attestation combination was not rejected at the live edge")
+        require(len(set(distinct)) == 5, "C10 attestations were not five distinct JWTs")
+        four_status, _ = call(owner, "GET", finance + "/balances", attestation=",".join(distinct[:4]))
+        require(four_status == 200, "Four valid supplementary credentials within the budget were rejected")
+        over_count, over_body = call(owner, "GET", finance + "/balances", attestation=",".join(distinct))
+        require(over_count == 401, "Max-count attestation combination was not rejected at the live edge")
+        require(isinstance(over_body, dict) and over_body.get("code") == "invalid_attestation",
+                "Max-count attestation combination did not fail as invalid_attestation")
 
     expect(owner, "GET", finance + "/balances", 401, attestation=guest_evidence, code="invalid_attestation")
     created_expense = expect(guest, "POST", finance + "/expenses", 201, attestation=guest_evidence, payload={
@@ -746,11 +751,43 @@ def main() -> None:
             status, extra_registered = mutate(args.host, args.port, cookie_file, "register", origin, extra_payload)
             if status != 201:
                 raise RuntimeError("PKI cutover account registration was unsuccessful")
-            extra_token, _, _ = authenticated_response(extra_registered, public, args.issuer, args.audience)
+            extra_token, extra_session_id, extra_user_id = authenticated_response(
+                extra_registered, public, args.issuer, args.audience)
             token_path = Path(token_file)
             fd = os.open(token_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as out:
                 out.write(extra_token)
+            provision_group_users(extra_user_id)
+            created_status, created = api_request(
+                args.host, args.port, extra_token, "POST", "/groups/v1/groups", {"name": "PKI cutover"})
+            require(created_status == 201 and isinstance(created, dict), "PKI cutover group was not created")
+            extra_group = canonical_uuid(created.get("id"), "PKI cutover group ID")
+            att_status, att_body = api_request(
+                args.host, args.port, extra_token, "POST", "/groups/v1/domain-principal/attestations",
+                {"kind": "membership", "scope": extra_group})
+            require(att_status == 200 and isinstance(att_body, dict), "PKI cutover attestation was not issued")
+            extra_attestation = att_body.get("attestation")
+            require(isinstance(extra_attestation, str) and extra_attestation.count(".") == 2,
+                    "PKI cutover attestation is not a compact JWT")
+            account_file = os.environ.get("SHAREWISE_SMOKE_ACCOUNT_FILE")
+            if account_file:
+                account_fd = os.open(account_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(account_fd, "w", encoding="utf-8") as out:
+                    json.dump({
+                        "email": extra_email,
+                        "password": extra_password,
+                        "groupId": extra_group,
+                        "sessionId": extra_session_id,
+                    }, out)
+            attestation_file = os.environ.get("SHAREWISE_SMOKE_ATTESTATION_FILE")
+            if attestation_file:
+                att_fd = os.open(attestation_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(att_fd, "w", encoding="utf-8") as out:
+                    out.write(extra_attestation)
+            cookie_out = os.environ.get("SHAREWISE_SMOKE_COOKIE_FILE")
+            if cookie_out:
+                compose_exec("cp", cookie_file, cookie_out)
+                os.chmod(cookie_out, 0o600)
     finally:
         remove_cookie_jars(retained_cookie_file, cookie_file)
     print("IAM HTTPS registration, login, refresh rotation, logout and ES256 verification passed.")
