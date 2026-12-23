@@ -11,6 +11,7 @@ import java.util.Optional;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpHeaders;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.web.csrf.CsrfFilter;
 
@@ -60,7 +61,7 @@ public class IamBearerSecurityConfiguration {
                             problems.write(response, HttpServletResponse.SC_FORBIDDEN,
                                 "access_denied", "Access Denied");
                         } else {
-                            response.setHeader(org.springframework.http.HttpHeaders.WWW_AUTHENTICATE, "Bearer");
+                            response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
                             problems.write(response, HttpServletResponse.SC_UNAUTHORIZED,
                                 "authentication_required", "IAM Authentication Required");
                         }

@@ -28,6 +28,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -188,7 +189,7 @@ class VerifiedJwtPublicationTests {
         boolean rejectByValidator;
         boolean rejectTyped;
         boolean rejectPrimary;
-        final java.util.ArrayList<String> validatorOrder = new java.util.ArrayList<>();
+        final ArrayList<String> validatorOrder = new ArrayList<>();
 
         State() {
             Instant notBefore = NOW.minus(Duration.ofDays(1));

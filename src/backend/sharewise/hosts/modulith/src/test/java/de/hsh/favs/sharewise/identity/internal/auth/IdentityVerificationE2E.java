@@ -33,6 +33,7 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Tag;
@@ -231,7 +232,7 @@ class IdentityVerificationE2E {
     }
 
     private static <T> T dispatch(IntegrationTestContext fixture, String token,
-            java.util.function.Function<Entry, T> call) {
+            Function<Entry, T> call) {
         return fixture.context().getBean(OperationDispatcher.class).dispatch(
                 inputs -> inputs.add(VerifiedJwtCredentialCandidate.class, evidence(fixture, token)), Entry.class, call);
     }

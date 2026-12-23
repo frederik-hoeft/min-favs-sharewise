@@ -8,14 +8,17 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import de.hsh.favs.sharewise.identity.internal.IamClockConfiguration;
+import de.hsh.favs.sharewise.identity.internal.auth.credential.CredentialEncoder;
 import de.hsh.favs.sharewise.identity.internal.auth.token.AccessTokenIssuer;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
 import de.hsh.favs.sharewise.shared.infra.security.JwtSignerName;
 import de.hsh.favs.sharewise.testsupport.security.CredentialCertificates;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.Clock;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -39,7 +42,7 @@ class IamAuthenticationConfigurationTests {
 
     @Test
     void authorityClockIsAvailableWithoutIssuanceAndDoesNotCompeteWithDefaultClock() {
-        Clock other = Clock.fixed(Instant.EPOCH, java.time.ZoneOffset.UTC);
+        Clock other = Clock.fixed(Instant.EPOCH, ZoneOffset.UTC);
         new ApplicationContextRunner().withUserConfiguration(IamClockConfiguration.class, IamAuthenticationConfiguration.class)
                 .withBean("otherClock", Clock.class, () -> other)
                 .run(context -> {
@@ -77,8 +80,7 @@ class IamAuthenticationConfigurationTests {
                     assertEquals("https://iam.sharewise.example", codec.profile().issuer());
                     String dummy = context.getBean(IamAuthenticationConfiguration.DummyVerifier.class).encoded();
                     assertTrue(dummy.matches("[0-9a-f]{96}"));
-                    assertFalse(context.getBean(
-                            de.hsh.favs.sharewise.identity.internal.auth.credential.CredentialEncoder.class)
+                    assertFalse(context.getBean(CredentialEncoder.class)
                             .matches("unlikely-actual-password", dummy));
                 });
     }
@@ -106,7 +108,7 @@ class IamAuthenticationConfigurationTests {
         CredentialCertificates.Authority ca = CredentialCertificates.credentialCa(notBefore, notAfter);
         CredentialCertificates.Issued issued = CredentialCertificates.issue(ca, CredentialCertificates.iamSigner("iam-main"),
             notBefore, notAfter);
-        List<String> properties = new java.util.ArrayList<>(List.of(
+        List<String> properties = new ArrayList<>(List.of(
             "sharewise.iam.auth.enabled=true",
             "sharewise.iam.auth.issuer=https://iam.sharewise.example",
             "sharewise.iam.auth.audience=sw-api-v1"));

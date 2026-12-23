@@ -20,11 +20,13 @@ import de.hsh.favs.sharewise.shared.infra.di.OperationDispatcher;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
 import de.hsh.favs.sharewise.shared.infra.security.JwtIssueRequest;
+import de.hsh.favs.sharewise.shared.infra.security.JwtSignerPolicy;
 import de.hsh.favs.sharewise.shared.infra.security.SupplementaryCredentialVerifier;
 import de.hsh.favs.sharewise.shared.infra.security.VerifiedJwtCredentialCandidate;
 import de.hsh.favs.sharewise.shared.result.Result;
 import de.hsh.favs.sharewise.testsupport.configuration.RestrictedCompositionFixture;
 import de.hsh.favs.sharewise.testsupport.configuration.RestrictedCompositionFixture.TrustMaterial;
+import de.hsh.favs.sharewise.testsupport.security.CredentialCertificates;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
@@ -116,10 +118,9 @@ class FinanceCompositionTests {
     }
 
     private static JwtCredentialCodec signer(JwtCredentialProfile profile, TrustMaterial material) {
-        de.hsh.favs.sharewise.shared.infra.security.JwtSignerPolicy policy =
-            profile.kind() == JwtCredentialProfile.Kind.PRIMARY
-                ? de.hsh.favs.sharewise.testsupport.security.CredentialCertificates.iamPolicy()
-                : de.hsh.favs.sharewise.testsupport.security.CredentialCertificates.groupsPolicy();
+        JwtSignerPolicy policy = profile.kind() == JwtCredentialProfile.Kind.PRIMARY
+            ? CredentialCertificates.iamPolicy()
+            : CredentialCertificates.groupsPolicy();
         return new JwtCredentialCodec(profile, material.issued().signer(material.ca().trust(policy),
             Clock.systemUTC()), Clock.systemUTC());
     }

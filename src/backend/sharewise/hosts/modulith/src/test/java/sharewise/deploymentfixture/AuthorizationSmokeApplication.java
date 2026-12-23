@@ -24,9 +24,11 @@ import de.hsh.favs.sharewise.shared.infra.web.AttestationProblems;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -134,14 +136,14 @@ public class AuthorizationSmokeApplication {
         }
 
         ResponseEntity<?> issue(Issue request) {
-            if (evidence.credentials().size() != 1) return AttestationProblems.invalid(java.util.OptionalInt.empty());
+            if (evidence.credentials().size() != 1) return AttestationProblems.invalid(OptionalInt.empty());
             if (request.kind().equals("recursive")) return challenge("fixture", request.scope());
             if (request.kind().equals("unavailable")) return ApiProblems.response(HttpStatus.SERVICE_UNAVAILABLE,
                 "fixture_unavailable", "Authority Unavailable", "Fixture authority unavailable.");
             if (!Set.of("fixture", "repeat").contains(request.kind()) || !request.scope().matches("[a-zA-Z0-9-]{1,64}")) {
                 return ApiProblems.response(HttpStatus.BAD_REQUEST, "malformed_request", "Invalid Request", "Invalid fixture request.");
             }
-            Instant now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+            Instant now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
             Instant expiry = now.plusSeconds(120);
             String token = authority.codec().sign(new JwtIssueRequest(identity.requireUserId(), identity.requireSessionId().toString(),
                 UUID.randomUUID().toString(), now, now, expiry, Optional.of(authority.primaryIssuer()), Map.of("fixture_scope", request.scope())));

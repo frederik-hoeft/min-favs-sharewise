@@ -28,6 +28,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -149,7 +150,7 @@ class GroupAttestationIssuerTests {
         });
         assertEquals(EXPIRY, renewed.expiresAt());
         assertEquals(Optional.of(EXPIRY), codec.verify(renewed.attestation()).evidence().origin().expiresAt());
-        assertEquals(java.util.Base64.getEncoder().encodeToString(rotated.chain().getFirst().getEncoded()),
+        assertEquals(Base64.getEncoder().encodeToString(rotated.chain().getFirst().getEncoded()),
             SignedJWT.parse(renewed.attestation()).getHeader().getX509CertChain().getFirst().toString());
         CredentialCertificates.Issued shortLived = CredentialCertificates.issue(ca,
             CredentialCertificates.groupsSigner("groups-main"), notBefore, OBSERVED.plusSeconds(30));

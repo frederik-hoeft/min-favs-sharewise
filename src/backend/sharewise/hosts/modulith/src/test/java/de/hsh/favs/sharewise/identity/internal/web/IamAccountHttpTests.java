@@ -36,6 +36,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -216,13 +217,13 @@ class IamAccountHttpTests {
                 .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isUnauthorized());
         for (String invalid : List.of("{}", "{\"userIds\":null}", "{\"userIds\":[null]}", "{\"userIds\":[\"bad\"]}",
                 "{\"userIds\":[4]}", "{\"userIds\":[false]}", "{\"userIds\":[[]]}", "{\"userIds\":[{}]}",
-                "{\"userIds\":[" + String.join(",", java.util.Collections.nCopies(101, "\"" + ALICE + "\"")) + "]}")) {
+                "{\"userIds\":[" + String.join(",", Collections.nCopies(101, "\"" + ALICE + "\"")) + "]}")) {
             mvc.perform(post(path).header(HttpHeaders.AUTHORIZATION, "Bearer " + bearer())
                     .contentType(MediaType.APPLICATION_JSON).content(invalid)).andExpect(status().isBadRequest());
         }
         verifyNoInteractions(ingress);
         when(ingress.dispatch(eq(ProfileLookupService.class), any())).thenReturn(List.of(new PublicProfile(ALICE, "Alice")));
-        String boundary = "{\"userIds\":[" + String.join(",", java.util.Collections.nCopies(100, "\"" + ALICE + "\"")) + "]}";
+        String boundary = "{\"userIds\":[" + String.join(",", Collections.nCopies(100, "\"" + ALICE + "\"")) + "]}";
         mvc.perform(post(path).header(HttpHeaders.AUTHORIZATION, "Bearer " + bearer())
                 .contentType(MediaType.APPLICATION_JSON).content(boundary))
                 .andExpect(status().isOk()).andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
