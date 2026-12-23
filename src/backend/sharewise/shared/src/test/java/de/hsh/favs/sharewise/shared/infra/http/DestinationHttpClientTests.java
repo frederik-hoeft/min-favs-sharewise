@@ -29,6 +29,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
@@ -63,12 +64,17 @@ class DestinationHttpClientTests {
     private final AtomicReference<byte[]> problemBody = new AtomicReference<>(
         "{\"code\":\"access_denied\"}".getBytes(StandardCharsets.UTF_8));
     private final AtomicReference<String> posted = new AtomicReference<>();
+    private final AtomicLong chunkedBytesWritten = new AtomicLong();
+    private final AtomicReference<byte[]> successBody = new AtomicReference<>(
+        "{\"ok\":\"true\"}".getBytes(StandardCharsets.UTF_8));
     private Path trustFile;
     private PkixTestCertificates.Issued serviceLeaf;
     private PkixTestCertificates.Authority credentialCa;
 
     @BeforeEach
     void startServer() throws Exception {
+        successBody.set("{\"ok\":\"true\"}".getBytes(StandardCharsets.UTF_8));
+        chunkedBytesWritten.set(0);
         PkixTestCertificates.Authority transportCa = PkixTestCertificates.ca(CERT_NBF, CERT_EXP);
         PkixTestCertificates.Issued tls = PkixTestCertificates.dnsServer(transportCa, "localhost", CERT_NBF, CERT_EXP);
         trustFile = directory.resolve("transport-ca.pem");
@@ -84,7 +90,7 @@ class DestinationHttpClientTests {
             verifyHits.incrementAndGet();
             authorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
             delegated.set(exchange.getRequestHeaders().getFirst("ShareWise-Delegated-Authorization"));
-            byte[] body = "{\"ok\":\"true\"}".getBytes(StandardCharsets.UTF_8);
+            byte[] body = successBody.get();
             exchange.getResponseHeaders().set("Content-Type", "application/json");
             exchange.sendResponseHeaders(status.get(), body.length);
             try (OutputStream output = exchange.getResponseBody()) {
@@ -127,6 +133,22 @@ class DestinationHttpClientTests {
             exchange.sendResponseHeaders(problemStatus.get(), body.length);
             try (OutputStream output = exchange.getResponseBody()) {
                 output.write(body);
+            }
+        });
+        server.createContext("/v1/chunked-error", exchange -> {
+            hits.incrementAndGet();
+            chunkedBytesWritten.set(0);
+            exchange.getResponseHeaders().set("Content-Type", "application/problem+json");
+            exchange.sendResponseHeaders(403, 0);
+            byte[] chunk = "x".repeat(1024).getBytes(StandardCharsets.UTF_8);
+            try (OutputStream output = exchange.getResponseBody()) {
+                for (int i = 0; i < 1_024; i++) {
+                    output.write(chunk);
+                    chunkedBytesWritten.addAndGet(chunk.length);
+                    output.flush();
+                }
+            } catch (java.io.IOException ignored) {
+                // Client aborted the remaining chunks.
             }
         });
         server.createContext("/v1/flaky", exchange -> {
@@ -263,6 +285,30 @@ class DestinationHttpClientTests {
     }
 
     @Test
+    void oversizedSuccessJsonIsUnavailableWithoutPublishingTheBody() {
+        successBody.set(paddedOk(8_193));
+        DestinationHttpClient client = client(false, Optional::empty);
+        Result<Probe, DestinationHttpFailure> oversize = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
+            Probe.class);
+        DestinationHttpFailure.Unavailable failure = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+            oversize.fold(value -> { throw new AssertionError(value); }, err -> err));
+        assertEquals("http_error", failure.reason());
+    }
+
+    @Test
+    void chunkedOversizedErrorStopsReadingInsteadOfDraining() {
+        DestinationHttpClient client = client(false, Optional::empty);
+        Result<Probe, DestinationHttpFailure> oversize = client.execute(GROUPS, DestinationCall.get("/v1/chunked-error"),
+            Probe.class);
+        DestinationHttpFailure.Unavailable failure = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+            oversize.fold(value -> { throw new AssertionError(value); }, err -> err));
+        assertEquals("http_error", failure.reason());
+        assertEquals(Optional.of(403), failure.status());
+        assertTrue(chunkedBytesWritten.get() < 256_000, "client drained the chunked error body: "
+            + chunkedBytesWritten.get());
+    }
+
+    @Test
     void replaySafeGetRetriesTransientFailureAndUncertainCallsDoNot() {
         flakyRemaining.set(1);
         DestinationHttpClient client = client(false, Optional::empty);
@@ -378,6 +424,16 @@ class DestinationHttpClientTests {
         int pad = size - prefix.length() - suffix.length();
         if (pad < 0) {
             throw new IllegalArgumentException("problem JSON exceeds requested size");
+        }
+        return utf8(prefix + "x".repeat(pad) + suffix);
+    }
+
+    private static byte[] paddedOk(int size) {
+        String prefix = "{\"ok\":\"";
+        String suffix = "\"}";
+        int pad = size - prefix.length() - suffix.length();
+        if (pad < 0) {
+            throw new IllegalArgumentException("success JSON exceeds requested size");
         }
         return utf8(prefix + "x".repeat(pad) + suffix);
     }

@@ -16,6 +16,7 @@ import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.time.Clock;
@@ -34,7 +35,6 @@ import org.springframework.http.client.ClientHttpResponse;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.client.RestClient;
-import org.springframework.web.client.RestClientResponseException;
 import tools.jackson.core.StreamReadFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -42,6 +42,7 @@ import tools.jackson.databind.json.JsonMapper;
 /** Destination-scoped RestClient calls with Service JWT, optional direct IAM, and a circuit breaker. */
 public final class DefaultDestinationHttpClient implements DestinationHttpClient {
     static final int MAX_PROBLEM_BODY_BYTES = 8_192;
+    static final int MAX_SUCCESS_BODY_BYTES = 8_192;
     private static final JsonMapper PROBLEMS = JsonMapper.builder()
         .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
         .build();
@@ -142,11 +143,7 @@ public final class DefaultDestinationHttpClient implements DestinationHttpClient
             request = request.header(DelegatedAuthorizationTransport.HEADER, "Bearer " + user.get().compact());
         }
         try {
-            T body = request.retrieve()
-                .onStatus(status -> !status.is2xxSuccessful(), (req, response) -> {
-                    throw statusFailure(bound.endpoint.id(), response);
-                })
-                .body(type);
+            T body = request.exchange((req, response) -> readResponse(bound.endpoint.id(), response, type));
             if (body == null) {
                 throw new UnavailableException(
                     DestinationHttpFailure.unavailable(bound.endpoint.id(), "http_error"));
@@ -154,9 +151,6 @@ public final class DefaultDestinationHttpClient implements DestinationHttpClient
             return body;
         } catch (UnavailableException unavailable) {
             throw unavailable;
-        } catch (RestClientResponseException response) {
-            throw statusFailure(bound.endpoint.id(), response.getStatusCode().value(),
-                problemCode(boundedBody(response.getResponseBodyAsByteArray())));
         } catch (RuntimeException failure) {
             Throwable cause = failure;
             while (cause.getCause() != null && cause.getCause() != cause) {
@@ -189,10 +183,40 @@ public final class DefaultDestinationHttpClient implements DestinationHttpClient
         return new BoundDestination(endpoint, client, CircuitBreaker.of(endpoint.id().name(), breakerConfig));
     }
 
-    private static UnavailableException statusFailure(DestinationId destination, ClientHttpResponse response)
+    private <T> T readResponse(DestinationId destination, ClientHttpResponse response, Class<T> type)
             throws IOException {
-        Optional<String> code = problemCode(boundedBody(response.getBody().readNBytes(MAX_PROBLEM_BODY_BYTES + 1)));
-        return statusFailure(destination, response.getStatusCode().value(), code);
+        boolean success = response.getStatusCode().is2xxSuccessful();
+        int limit = success ? MAX_SUCCESS_BODY_BYTES : MAX_PROBLEM_BODY_BYTES;
+        byte[] bytes = readBounded(response.getBody(), limit);
+        if (!success) {
+            throw statusFailure(destination, response.getStatusCode().value(),
+                bytes == null ? Optional.empty() : problemCode(bytes));
+        }
+        if (bytes == null) {
+            throw new UnavailableException(DestinationHttpFailure.unavailable(destination, "http_error"));
+        }
+        try {
+            T parsed = PROBLEMS.readValue(bytes, type);
+            if (parsed == null) {
+                throw new UnavailableException(DestinationHttpFailure.unavailable(destination, "http_error"));
+            }
+            return parsed;
+        } catch (RuntimeException invalid) {
+            throw new UnavailableException(DestinationHttpFailure.unavailable(destination, "http_error"));
+        }
+    }
+
+    private static byte[] readBounded(InputStream body, int max) throws IOException {
+        byte[] data = body.readNBytes(max + 1);
+        if (data.length > max) {
+            try {
+                body.close();
+            } catch (IOException ignored) {
+                // Abort remaining chunks instead of draining them on ClientHttpResponse.close().
+            }
+            return null;
+        }
+        return data;
     }
 
     private static UnavailableException statusFailure(DestinationId destination, int status,
@@ -213,13 +237,6 @@ public final class DefaultDestinationHttpClient implements DestinationHttpClient
             return new UnavailableException(DestinationHttpFailure.unavailable(destination, reason, status));
         }
         return new UnavailableException(DestinationHttpFailure.unavailable(destination, reason));
-    }
-
-    private static byte[] boundedBody(byte[] body) {
-        if (body == null || body.length > MAX_PROBLEM_BODY_BYTES) {
-            return new byte[0];
-        }
-        return body;
     }
 
     private static Optional<String> problemCode(byte[] body) {
