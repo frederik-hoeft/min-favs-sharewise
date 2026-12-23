@@ -120,11 +120,13 @@ class ReloadingServiceJwtCompositionTests {
         PkixTestCertificates.Issued first = issueService(credentialCa);
         write(certificate, first.certificatePem());
         write(key, first.privateKeyPem());
-        MutableClock signerClock = new MutableClock(NOW);
+        MutableClock clock = new MutableClock(NOW);
+        inboundServices.set(verifier(credentialCa, clock));
         ReloadingJwtSigner signer = new ReloadingJwtSigner(
             credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())),
-            certificate, key, Duration.ofMinutes(1), signerClock);
-        DestinationHttpClient client = client(signer);
+            certificate, key, Duration.ofMinutes(1), clock);
+        DestinationHttpClient client = client(signer, clock);
+        clock.now = NOW.plusSeconds(59);
         Result<Probe, DestinationHttpFailure> original = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
             Probe.class);
         assertEquals("true", original.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
@@ -137,7 +139,7 @@ class ReloadingServiceJwtCompositionTests {
         PkixTestCertificates.Issued rotated = issueService(credentialCa);
         write(certificate, rotated.certificatePem());
         write(key, rotated.privateKeyPem());
-        signerClock.now = NOW.plus(Duration.ofMinutes(1));
+        clock.now = NOW.plus(Duration.ofMinutes(1));
         Result<Probe, DestinationHttpFailure> renewed = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
             Probe.class);
         assertEquals("true", renewed.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
@@ -145,6 +147,8 @@ class ReloadingServiceJwtCompositionTests {
         String currentCompact = compact(authorization.get());
         assertEquals(encoded(rotated), x5c(currentCompact));
         assertNotEquals(previousX5c, x5c(currentCompact));
+        assertTrue(SignedJWT.parse(previousCompact).getJWTClaimsSet().getExpirationTime().toInstant()
+            .isAfter(clock.instant()));
         inboundServices.get().verify(previousCompact);
         inboundServices.get().verify(currentCompact);
     }
@@ -156,11 +160,12 @@ class ReloadingServiceJwtCompositionTests {
         PkixTestCertificates.Issued first = issueService(credentialCa);
         write(certificate, first.certificatePem());
         write(key, first.privateKeyPem());
-        MutableClock signerClock = new MutableClock(NOW);
+        MutableClock clock = new MutableClock(NOW);
+        inboundServices.set(verifier(credentialCa, clock));
         ReloadingJwtSigner signer = new ReloadingJwtSigner(
             credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())),
-            certificate, key, Duration.ofMinutes(1), signerClock);
-        DestinationHttpClient client = client(signer);
+            certificate, key, Duration.ofMinutes(1), clock);
+        DestinationHttpClient client = client(signer, clock);
         Result<Probe, DestinationHttpFailure> original = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
             Probe.class);
         assertEquals("true", original.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
@@ -189,8 +194,8 @@ class ReloadingServiceJwtCompositionTests {
         write(key, replacement.privateKeyPem());
         ReloadingJwtSigner replacementSigner = new ReloadingJwtSigner(
             replacementCa.trust(JwtSignerPolicy.service(FINANCE.principal())),
-            certificate, key, Duration.ofMinutes(1), CLOCK);
-        Result<Probe, DestinationHttpFailure> recovered = client(replacementSigner)
+            certificate, key, Duration.ofMinutes(1), clock);
+        Result<Probe, DestinationHttpFailure> recovered = client(replacementSigner, clock)
             .execute(GROUPS, DestinationCall.get("/v1/verify"), Probe.class);
         assertEquals("true", recovered.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
         assertEquals("finance", admittedPrincipal.get());
@@ -198,22 +203,26 @@ class ReloadingServiceJwtCompositionTests {
         inboundServices.get().verify(compact(authorization.get()));
     }
 
-    private DestinationHttpClient client(ReloadingJwtSigner signer) {
+    private DestinationHttpClient client(ReloadingJwtSigner signer, Clock clock) {
         DestinationEndpoint endpoint = new DestinationEndpoint(GROUPS, URI.create("https://localhost:" + port()),
             "urn:sharewise:api:groups", Duration.ofSeconds(2), Duration.ofSeconds(2), Duration.ofSeconds(5),
             false, Duration.ofMillis(50));
         return DestinationHttpClients.create(List.of(endpoint), FINANCE, signer, trustFile,
-            provider(() -> Optional::empty), CLOCK);
+            provider(() -> Optional::empty), clock);
     }
 
     private ServiceCredentialVerifier verifier(PkixTestCertificates.Authority ca) {
+        return verifier(ca, CLOCK);
+    }
+
+    private ServiceCredentialVerifier verifier(PkixTestCertificates.Authority ca, Clock clock) {
         JwtCredentialProfile inboundService = new JwtCredentialProfile(
             "service", FINANCE.issuer(), ServiceCredentialVerifier.TOKEN_TYPE, Set.of("urn:sharewise:api:groups"),
             JwtCredentialProfile.Kind.SERVICE, Set.of(), Duration.ofSeconds(60), Duration.ofSeconds(5),
             ServiceCredentialVerifier.MAX_HTTP_SERVICE_TOKEN_LENGTH);
         PkixTrust trust = ca.trust(JwtSignerPolicy.service(FINANCE.principal()));
         return new ServiceCredentialVerifier(List.of(new JwtCredentialCodec(inboundService,
-            new PkixJwtSignatureService(trust, CLOCK), CLOCK)));
+            new PkixJwtSignatureService(trust, clock), clock)));
     }
 
     private static PkixTestCertificates.Issued issueService(PkixTestCertificates.Authority ca) {
