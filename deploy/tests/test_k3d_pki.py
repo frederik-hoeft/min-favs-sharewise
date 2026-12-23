@@ -206,3 +206,7 @@ class WaitReissuedLeavesTests(unittest.TestCase):
         self.assertIn("wait_issued_iam_leaf", smoke_source)
         self.assertIn("assert_hostname_verified_https", smoke_source)
         self.assertIn("_wait_mounted_leaves_match_secrets", smoke_source)
+        self.assertIn("_require_backend_container_unchanged", smoke_source)
+        self.assertIn("containerID", smoke_source)
+        self.assertIn("restartCount", smoke_source)
+        self.assertIn("after withdrawal", smoke_source)

@@ -202,7 +202,7 @@ def origin_checks(ca: Path) -> None:
         raise ClusterError("A 64KiB header was accepted beyond server.max-http-request-header-size")
 
 
-def pki_checks(plan: dict[str, object], tools: dict[str, str], ca: Path) -> None:
+def pki_checks(plan: dict[str, object], tools: dict[str, str], ca: Path) -> dict[str, str]:
     wait_reissued_leaves(plan, tools, execute, DISPOSABLE_NAMESPACE)
     denied = _kubectl_process(
         plan,
@@ -288,21 +288,7 @@ def pki_checks(plan: dict[str, object], tools: dict[str, str], ca: Path) -> None
     if developer_ca == disposable_ca:
         raise ClusterError("Disposable Credential Signing CA matches the developer CA")
     serial_before = _wait_leaf_serials_stable(plan, tools, SIGNING_CERTIFICATE_NAMES)
-    pod_uid = _kubectl(
-        plan,
-        tools,
-        execute,
-        [
-            "get",
-            "pod",
-            "-n",
-            DISPOSABLE_NAMESPACE,
-            "-l",
-            "app.kubernetes.io/name=backend",
-            "-o",
-            "jsonpath={.items[0].metadata.uid}",
-        ],
-    ).strip()
+    backend_before = _backend_container_identity(plan, tools)
     for name in SIGNING_CERTIFICATE_NAMES:
         _kubectl(
             plan,
@@ -348,24 +334,8 @@ def pki_checks(plan: dict[str, object], tools: dict[str, str], ca: Path) -> None
                          names=SIGNING_CERTIFICATE_NAMES)
     _wait_mounted_leaves_match_secrets(plan, tools)
     wait_issued_iam_leaf(plan, tools, ca, "iam-signing")
-    pod_uid_after = _kubectl(
-        plan,
-        tools,
-        execute,
-        [
-            "get",
-            "pod",
-            "-n",
-            DISPOSABLE_NAMESPACE,
-            "-l",
-            "app.kubernetes.io/name=backend",
-            "-o",
-            "jsonpath={.items[0].metadata.uid}",
-        ],
-    ).strip()
-    if pod_uid_after != pod_uid:
-        raise ClusterError("IAM leaf renewal restarted the backend pod")
     _transport_https_fixture(plan, tools)
+    return backend_before
 
 
 def _wait_leaf_serials_stable(
@@ -686,6 +656,56 @@ def _issue_group_attestation(ca: Path, access_token: str, group_id: str) -> str:
     return attestation
 
 
+def _backend_container_identity(plan: dict[str, object], tools: dict[str, str]) -> dict[str, str]:
+    raw = _kubectl(
+        plan,
+        tools,
+        execute,
+        [
+            "get",
+            "pod",
+            "-n",
+            DISPOSABLE_NAMESPACE,
+            "-l",
+            "app.kubernetes.io/name=backend",
+            "-o",
+            "json",
+        ],
+    )
+    document = json.loads(raw)
+    items = document.get("items") if isinstance(document, dict) else None
+    if not isinstance(items, list) or not items:
+        raise ClusterError("Backend pod was not found")
+    pod = items[0]
+    metadata = pod.get("metadata") if isinstance(pod, dict) else None
+    status = pod.get("status") if isinstance(pod, dict) else None
+    uid = metadata.get("uid") if isinstance(metadata, dict) else None
+    containers = status.get("containerStatuses") if isinstance(status, dict) else None
+    if not isinstance(uid, str) or not uid or not isinstance(containers, list) or not containers:
+        raise ClusterError("Backend pod identity is incomplete")
+    container = containers[0]
+    container_id = container.get("containerID") if isinstance(container, dict) else None
+    restart_count = container.get("restartCount") if isinstance(container, dict) else None
+    if not isinstance(container_id, str) or not container_id or not isinstance(restart_count, int):
+        raise ClusterError("Backend container identity is incomplete")
+    return {"uid": uid, "containerID": container_id, "restartCount": str(restart_count)}
+
+
+def _require_backend_container_unchanged(
+    plan: dict[str, object],
+    tools: dict[str, str],
+    before: dict[str, str],
+    *,
+    after_issuance: str,
+) -> None:
+    after = _backend_container_identity(plan, tools)
+    if after != before:
+        raise ClusterError(
+            f"Backend container changed during {after_issuance} "
+            f"({before} vs {after}); hot-reload proof requires the same container"
+        )
+
+
 def require_reloaded_iam_jwt(plan: dict[str, object], tools: dict[str, str]) -> None:
     token_path = Path(str(plan["state_dir"])) / "smoke-iam-token"
     token = token_path.read_text(encoding="utf-8").strip() if token_path.is_file() else ""
@@ -791,8 +811,8 @@ def pki_replacement_checks(plan: dict[str, object], tools: dict[str, str], ca: P
             shutil.rmtree(scratch, ignore_errors=True)
         _wait_origin_health(ca)
         _jwt_unexpired(old_token, "Pre-replacement IAM JWT")
-        _jwt_unexpired(fresh_attestation, "Pre-replacement Group attestation")
         withdrawn_status, withdrawn_body = _api_json(ca, "GET", "/api/groups/v1/groups", old_token)
+        _jwt_unexpired(old_token, "Pre-replacement IAM JWT after withdrawal")
         if withdrawn_status != 401:
             raise ClusterError(
                 "Pre-replacement IAM JWT was not unauthorized after Credential Signing CA withdrawal "
@@ -805,10 +825,12 @@ def pki_replacement_checks(plan: dict[str, object], tools: dict[str, str], ca: P
             isinstance(item, dict) and item.get("id") == group_id for item in items
         ):
             raise ClusterError("Pre-replacement group did not survive Credential Signing CA replacement")
+        _jwt_unexpired(fresh_attestation, "Pre-replacement Group attestation")
         stale_status, stale_body = _api_json(
             ca, "GET", f"/api/finance/v1/groups/{group_id}/balances", recovered,
             attestation=fresh_attestation,
         )
+        _jwt_unexpired(fresh_attestation, "Pre-replacement Group attestation after withdrawal")
         stale_code = stale_body.get("code") if isinstance(stale_body, dict) else None
         if stale_status != 401 or stale_code != "invalid_attestation":
             raise ClusterError(
@@ -1061,7 +1083,7 @@ def main(argv: list[str] | None = None) -> int:
         progress("Checking the published HTTPS origin")
         origin_checks(ca)
         progress("Checking cert-manager PKI mounts and isolation")
-        pki_checks(document, tools, ca)
+        backend_before = pki_checks(document, tools, ca)
         pem = export_iam_public_key(document, tools, execute)
         public_file = Path(str(document["state_dir"])) / "smoke-iam-public.pem"
         public_file.write_text(pem, encoding="utf-8")
@@ -1069,6 +1091,9 @@ def main(argv: list[str] | None = None) -> int:
         run_api_smoke(document, ca, public_file)
         require_reloaded_iam_jwt(document, tools)
         require_reloaded_groups_jwt(document, tools)
+        _require_backend_container_unchanged(
+            document, tools, backend_before, after_issuance="renewed IAM and Groups JWT issuance",
+        )
         progress("Replacing disposable CAs and proving old trust is withdrawn")
         pki_replacement_checks(document, tools, ca)
         progress("Checking PostgreSQL persistence")

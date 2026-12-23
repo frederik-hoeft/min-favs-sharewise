@@ -547,6 +547,21 @@ class SmokeCliTests(unittest.TestCase):
         self.assertIn("--keep", stdout.getvalue())
 
 
+class BackendIdentityTests(unittest.TestCase):
+    def test_unchanged_identity_passes(self) -> None:
+        identity = {"uid": "pod-a", "containerID": "ctr://1", "restartCount": "0"}
+        with patch.object(smoke, "_backend_container_identity", return_value=identity):
+            smoke._require_backend_container_unchanged({}, {}, identity, after_issuance="reload")
+
+    def test_restart_count_change_fails(self) -> None:
+        before = {"uid": "pod-a", "containerID": "ctr://1", "restartCount": "0"}
+        after = {"uid": "pod-a", "containerID": "ctr://1", "restartCount": "1"}
+        with patch.object(smoke, "_backend_container_identity", return_value=after):
+            with self.assertRaises(smoke.ClusterError) as raised:
+                smoke._require_backend_container_unchanged({}, {}, before, after_issuance="reload")
+        self.assertIn("same container", str(raised.exception))
+
+
 class KubectlRetryTests(unittest.TestCase):
     def test_retries_api_dial_timeout_then_succeeds(self) -> None:
         calls = {"n": 0}
