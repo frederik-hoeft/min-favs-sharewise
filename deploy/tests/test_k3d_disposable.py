@@ -547,6 +547,77 @@ class SmokeCliTests(unittest.TestCase):
         self.assertIn("--keep", stdout.getvalue())
 
 
+class KubectlRetryTests(unittest.TestCase):
+    def test_retries_api_dial_timeout_then_succeeds(self) -> None:
+        calls = {"n": 0}
+
+        def run(argv):
+            calls["n"] += 1
+            if calls["n"] < 3:
+                return subprocess.CompletedProcess(
+                    list(argv),
+                    1,
+                    "",
+                    "Unable to connect to the server: dial tcp 192.168.65.254:16443: i/o timeout\n",
+                )
+            return subprocess.CompletedProcess(list(argv), 0, "ok\n", "")
+
+        out = smoke._kubectl(
+            {"kubeconfig": "/tmp/kube"},
+            {"kubectl": "kubectl"},
+            run,
+            ["get", "ns"],
+            pause=lambda _delay: None,
+        )
+        self.assertEqual(out, "ok\n")
+        self.assertEqual(calls["n"], 3)
+
+    def test_does_not_retry_rollout_condition_timeout(self) -> None:
+        calls = {"n": 0}
+
+        def run(argv):
+            calls["n"] += 1
+            return subprocess.CompletedProcess(
+                list(argv), 1, "", "error: timed out waiting for the condition\n"
+            )
+
+        with self.assertRaises(smoke.ClusterError) as raised:
+            smoke._kubectl(
+                {"kubeconfig": "/tmp/kube"},
+                {"kubectl": "kubectl"},
+                run,
+                ["rollout", "status", "deployment/backend"],
+            )
+        self.assertEqual(calls["n"], 1)
+        self.assertIn("timed out waiting for the condition", str(raised.exception))
+
+
+class LeafSerialStabilityTests(unittest.TestCase):
+    def test_returns_after_serials_hold(self) -> None:
+        clock = SimpleNamespace(now=0.0)
+        samples = {"n": 0}
+
+        def leaf(_plan, _tools, name):
+            samples["n"] += 1
+            return "serial=A" if samples["n"] <= 2 else "serial=B"
+
+        def pause(_delay):
+            clock.now += 2
+
+        with patch.object(smoke, "_leaf_serial", leaf):
+            result = smoke._wait_leaf_serials_stable(
+                {},
+                {},
+                ("iam-signing",),
+                hold=4,
+                timeout=30,
+                pause=pause,
+                clock=lambda: clock.now,
+            )
+        self.assertEqual(result, {"iam-signing": "serial=B"})
+        self.assertGreaterEqual(clock.now, 4.0)
+
+
 class OriginHealthWaitTests(unittest.TestCase):
     def test_wait_succeeds_once_health_is_up(self) -> None:
         clock = SimpleNamespace(now=0.0)

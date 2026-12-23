@@ -7,6 +7,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
@@ -180,17 +181,10 @@ def inspect_namespaced(
     namespace: str | None,
 ) -> bool:
     """True if the object exists, False if it is NotFound. Other errors refuse."""
-    argv = [
-        tools["kubectl"],
-        "--kubeconfig",
-        str(plan["kubeconfig"]),
-        "get",
-        kind,
-        name,
-    ]
+    args = ["get", kind, name]
     if namespace is not None:
-        argv.extend(["-n", namespace])
-    result = run(argv)
+        args.extend(["-n", namespace])
+    result = _kubectl_process(plan, tools, run, args)
     if result.returncode == 0:
         return True
     detail = (result.stderr or result.stdout).strip()
@@ -200,14 +194,59 @@ def inspect_namespaced(
     raise ClusterError(f"Cannot inspect {kind}/{name} in {namespace}: {detail or f'exit {result.returncode}'}")
 
 
+def _transient_kubectl_error(detail: str) -> bool:
+    """True when the k3d API proxy dropped the client (Docker Desktop SAN hop)."""
+    text = detail.lower()
+    return any(
+        token in text
+        for token in (
+            "unable to connect to the server",
+            "i/o timeout",
+            "dial tcp",
+            "connection refused",
+            "connection reset by peer",
+            "tls handshake timeout",
+            "broken pipe",
+            "http2: client connection lost",
+        )
+    )
+
+
+def _kubectl_process(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+    args: Sequence[str],
+    *,
+    attempts: int = 4,
+    pause: Callable[[float], None] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Run kubectl, retrying dropped API connections through host.docker.internal."""
+    sleeper = time.sleep if pause is None else pause
+    argv = [tools["kubectl"], "--kubeconfig", str(plan["kubeconfig"]), *args]
+    last = subprocess.CompletedProcess(argv, 1, "", "kubectl was not invoked")
+    for attempt in range(attempts):
+        last = run(argv)
+        if last.returncode == 0:
+            return last
+        detail = (last.stderr or last.stdout).strip()
+        if attempt + 1 >= attempts or not _transient_kubectl_error(detail):
+            return last
+        sleeper(min(2 ** attempt, 8))
+    return last
+
+
 def _kubectl(
     plan: Mapping[str, object],
     tools: Mapping[str, str],
     run: Execute,
     args: Sequence[str],
+    *,
+    attempts: int = 4,
+    pause: Callable[[float], None] | None = None,
 ) -> str:
     return _require_ok(
-        run([tools["kubectl"], "--kubeconfig", str(plan["kubeconfig"]), *args]),
+        _kubectl_process(plan, tools, run, args, attempts=attempts, pause=pause),
         "kubectl",
     )
 

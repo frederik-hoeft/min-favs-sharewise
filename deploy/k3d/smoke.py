@@ -13,7 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 _K3D = Path(__file__).resolve().parent
@@ -29,7 +29,7 @@ from pki import (  # noqa: E402
     replace_namespace_cas,
     wait_reissued_leaves,
 )
-from runtime import _kubectl  # noqa: E402
+from runtime import _kubectl, _kubectl_process  # noqa: E402
 from disposable import (  # noqa: E402
     DISPOSABLE_NAMESPACE,
     apply_fixture,
@@ -204,11 +204,11 @@ def origin_checks(ca: Path) -> None:
 
 def pki_checks(plan: dict[str, object], tools: dict[str, str], ca: Path) -> None:
     wait_reissued_leaves(plan, tools, execute, DISPOSABLE_NAMESPACE)
-    denied = subprocess.run(
+    denied = _kubectl_process(
+        plan,
+        tools,
+        execute,
         [
-            tools["kubectl"],
-            "--kubeconfig",
-            str(plan["kubeconfig"]),
             "auth",
             "can-i",
             "get",
@@ -217,19 +217,16 @@ def pki_checks(plan: dict[str, object], tools: dict[str, str], ca: Path) -> None
             DISPOSABLE_NAMESPACE,
             f"--as=system:serviceaccount:{DISPOSABLE_NAMESPACE}:default",
         ],
-        text=True,
-        capture_output=True,
-        check=False,
     )
     if denied.stdout.strip() != "no":
         raise ClusterError(
             "The workload ServiceAccount can read the Credential Signing CA secret"
         )
-    create = subprocess.run(
+    create = _kubectl_process(
+        plan,
+        tools,
+        execute,
         [
-            tools["kubectl"],
-            "--kubeconfig",
-            str(plan["kubeconfig"]),
             "auth",
             "can-i",
             "create",
@@ -238,9 +235,6 @@ def pki_checks(plan: dict[str, object], tools: dict[str, str], ca: Path) -> None
             DISPOSABLE_NAMESPACE,
             f"--as=system:serviceaccount:{DISPOSABLE_NAMESPACE}:default",
         ],
-        text=True,
-        capture_output=True,
-        check=False,
     )
     if create.stdout.strip() != "no":
         raise ClusterError("The workload ServiceAccount can create Certificate objects")
@@ -293,7 +287,7 @@ def pki_checks(plan: dict[str, object], tools: dict[str, str], ca: Path) -> None
     )
     if developer_ca == disposable_ca:
         raise ClusterError("Disposable Credential Signing CA matches the developer CA")
-    serial_before = {name: _leaf_serial(plan, tools, name) for name in SIGNING_CERTIFICATE_NAMES}
+    serial_before = _wait_leaf_serials_stable(plan, tools, SIGNING_CERTIFICATE_NAMES)
     pod_uid = _kubectl(
         plan,
         tools,
@@ -372,6 +366,34 @@ def pki_checks(plan: dict[str, object], tools: dict[str, str], ca: Path) -> None
     if pod_uid_after != pod_uid:
         raise ClusterError("IAM leaf renewal restarted the backend pod")
     _transport_https_fixture(plan, tools)
+
+
+def _wait_leaf_serials_stable(
+    plan: dict[str, object],
+    tools: dict[str, str],
+    names: Sequence[str],
+    *,
+    hold: float = 8,
+    timeout: float = 60,
+    pause: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> dict[str, str]:
+    """Wait until cert-manager stops rewriting signing Secrets, then snapshot serials."""
+    deadline = clock() + timeout
+    last: dict[str, str] | None = None
+    stable_at: float | None = None
+    while clock() < deadline:
+        current = {name: _leaf_serial(plan, tools, name) for name in names}
+        if current == last:
+            if stable_at is not None and clock() - stable_at >= hold:
+                return current
+        else:
+            last = current
+            stable_at = clock()
+        pause(2)
+    if last is None:
+        raise ClusterError("Signing leaf Secrets were not readable")
+    return last
 
 
 def _wait_mounted_leaves_match_secrets(
