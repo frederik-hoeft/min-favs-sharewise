@@ -400,15 +400,25 @@ class DestinationHttpClientTests {
 
     @Test
     void malformedSuccessJsonIsUnavailableWithWireStatus() {
-        assertMalformedSuccess("{\"permitted\":\"true\",\"user\":42,\"revision\":1.5}");
-        assertMalformedSuccess("{\"permitted\":true,\"user\":\"alice\",\"revision\":1,\"extra\":0}");
-        assertMalformedSuccess("{\"permitted\":true,\"permitted\":false,\"user\":\"alice\",\"revision\":1}");
-        assertMalformedSuccess("{\"permitted\":null,\"user\":\"alice\",\"revision\":1}");
+        assertMalformedSuccess("{\"permitted\":\"true\",\"user\":\"alice\",\"revision\":1}", AuthorityResponse.class);
+        assertMalformedSuccess("{\"permitted\":true,\"user\":42,\"revision\":1}", AuthorityResponse.class);
+        assertMalformedSuccess("{\"permitted\":true,\"user\":\"alice\",\"revision\":1.5}", AuthorityResponse.class);
+        assertMalformedSuccess("{\"permitted\":true,\"user\":\"alice\",\"revision\":1,\"extra\":0}",
+            AuthorityResponse.class);
+        assertMalformedSuccess("{\"permitted\":true,\"permitted\":false,\"user\":\"alice\",\"revision\":1}",
+            AuthorityResponse.class);
+        assertMalformedSuccess("{\"permitted\":null,\"user\":\"alice\",\"revision\":1}", AuthorityResponse.class);
+        assertMalformedSuccess("{\"role\":1}", RoleResponse.class);
         successBody.set(utf8("{\"permitted\":true,\"user\":\"alice\",\"revision\":1}"));
         Result<AuthorityResponse, DestinationHttpFailure> ok = client(false, Optional::empty)
             .execute(GROUPS, DestinationCall.get("/v1/verify"), AuthorityResponse.class);
         assertEquals(new AuthorityResponse(true, "alice", 1),
             ok.fold(value -> value, failure -> { throw new AssertionError(failure); }));
+        successBody.set(utf8("{\"role\":\"ADMIN\"}"));
+        Result<RoleResponse, DestinationHttpFailure> role = client(false, Optional::empty)
+            .execute(GROUPS, DestinationCall.get("/v1/verify"), RoleResponse.class);
+        assertEquals(new RoleResponse(Role.ADMIN),
+            role.fold(value -> value, failure -> { throw new AssertionError(failure); }));
     }
 
     @Test
@@ -626,10 +636,10 @@ class DestinationHttpClientTests {
         };
     }
 
-    private void assertMalformedSuccess(String json) {
+    private <T> void assertMalformedSuccess(String json, Class<T> type) {
         successBody.set(utf8(json));
-        Result<AuthorityResponse, DestinationHttpFailure> result = client(false, Optional::empty)
-            .execute(GROUPS, DestinationCall.get("/v1/verify"), AuthorityResponse.class);
+        Result<T, DestinationHttpFailure> result = client(false, Optional::empty)
+            .execute(GROUPS, DestinationCall.get("/v1/verify"), type);
         DestinationHttpFailure.Unavailable failure = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
             result.fold(value -> { throw new AssertionError(value); }, err -> err));
         assertEquals("http_error", failure.reason());
@@ -639,4 +649,8 @@ class DestinationHttpClientTests {
     public record Probe(String ok) { }
 
     public record AuthorityResponse(boolean permitted, String user, int revision) { }
+
+    public enum Role { ADMIN, MEMBER }
+
+    public record RoleResponse(Role role) { }
 }

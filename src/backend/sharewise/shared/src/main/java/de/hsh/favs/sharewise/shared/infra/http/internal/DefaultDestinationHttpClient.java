@@ -46,8 +46,8 @@ import tools.jackson.databind.json.JsonMapper;
  * That is large enough for a problem document with a {@code code} or a small success DTO, and
  * is independent of inbound JWT character budgets. It is not a monotonic full-call budget
  * (P9.2b2/b3). Success DTOs and problem documents use {@link StrictJson} so outbound parsing
- * matches REST ingress: unknown properties, duplicates, null primitives and scalar coercions
- * are unavailability, and the wire status is preserved.
+ * matches REST ingress: unknown properties, duplicates, null primitives, numeric enum
+ * ordinals and scalar coercions are unavailability, and the wire status is preserved.
  */
 public final class DefaultDestinationHttpClient implements DestinationHttpClient {
     static final int MAX_PROBLEM_BODY_BYTES = 8_192;
