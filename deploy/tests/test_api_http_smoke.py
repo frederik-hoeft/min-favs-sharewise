@@ -362,6 +362,14 @@ class GroupHttpSmokeTests(unittest.TestCase):
                 group_scenarios.exercise_groups(args, args.issuer, "public.pem", "owner", OWNER_ID)
             self.assertEqual(compose.call_args_list[-1].args, ("rm", "-f", "/tmp/guest-jar"))
 
+    def test_c10_uses_four_distinct_group_scopes_on_the_groups_api(self):
+        source = (SCRIPTS / "http_smoke" / "finance.py").read_text(encoding="utf-8")
+        host = source.split("if os.environ.get(\"SHAREWISE_SMOKE_TRANSPORT\")", 1)[1]
+        self.assertIn('POST", "/groups/v1/groups"', host)
+        self.assertIn("C10 did not establish four group scopes", host)
+        self.assertIn("C10 attestations did not carry the four distinct group scopes", host)
+        self.assertIn("range(4)", host)
+
 
 LOSSY_DOCKER = r"""#!/bin/sh
 # `compose ps -q <service>` names a container; `exec [-i] <id> cmd...` runs cmd here, but drops

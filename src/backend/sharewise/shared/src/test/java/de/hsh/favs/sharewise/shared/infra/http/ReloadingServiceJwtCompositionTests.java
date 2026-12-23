@@ -1,0 +1,285 @@
+package de.hsh.favs.sharewise.shared.infra.http;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.nimbusds.jwt.SignedJWT;
+import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
+import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialException;
+import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
+import de.hsh.favs.sharewise.shared.infra.security.JwtSignerName;
+import de.hsh.favs.sharewise.shared.infra.security.JwtSignerPolicy;
+import de.hsh.favs.sharewise.shared.infra.security.PkixJwtSignatureService;
+import de.hsh.favs.sharewise.shared.infra.security.PkixTestCertificates;
+import de.hsh.favs.sharewise.shared.infra.security.PkixTrust;
+import de.hsh.favs.sharewise.shared.infra.security.ReloadingJwtSigner;
+import de.hsh.favs.sharewise.shared.infra.security.ServiceCredentialVerifier;
+import de.hsh.favs.sharewise.shared.infra.security.ServiceIdentity;
+import de.hsh.favs.sharewise.shared.result.Result;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.KeyStore;
+import java.security.cert.Certificate;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.Base64;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
+import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.SSLContext;
+import com.sun.net.httpserver.HttpsConfigurator;
+import com.sun.net.httpserver.HttpsServer;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.beans.BeansException;
+import org.springframework.beans.factory.ObjectProvider;
+
+/**
+ * C11/C12: file-backed Service JWT reload and old-trust withdrawal through the real
+ * outbound client and a verifying recipient. Test-only composition; no production route.
+ */
+class ReloadingServiceJwtCompositionTests {
+    private static final Instant NOW = Instant.parse("2026-11-20T12:00:00Z");
+    private static final Clock CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
+    private static final Instant CERT_NBF = Instant.parse("2026-11-01T00:00:00Z");
+    private static final Instant CERT_EXP = Instant.parse("2027-12-31T00:00:00Z");
+    private static final ServiceIdentity FINANCE = new ServiceIdentity("finance", "finance-shard-0");
+    private static final DestinationId GROUPS = new DestinationId("groups");
+
+    @TempDir Path directory;
+    private HttpsServer server;
+    private Path trustFile;
+    private PkixTestCertificates.Authority credentialCa;
+    private final AtomicReference<ServiceCredentialVerifier> inboundServices = new AtomicReference<>();
+    private final AtomicReference<String> authorization = new AtomicReference<>();
+    private final AtomicReference<String> admittedPrincipal = new AtomicReference<>();
+
+    @BeforeEach
+    void startServer() throws Exception {
+        PkixTestCertificates.Authority transportCa = PkixTestCertificates.ca(CERT_NBF, CERT_EXP);
+        PkixTestCertificates.Issued tls = PkixTestCertificates.dnsServer(transportCa, "localhost", CERT_NBF, CERT_EXP);
+        trustFile = directory.resolve("transport-ca.pem");
+        Files.writeString(trustFile, transportCa.pem());
+        credentialCa = PkixTestCertificates.ca(CERT_NBF, CERT_EXP);
+        inboundServices.set(verifier(credentialCa));
+        SSLContext serverTls = serverContext(tls);
+        server = HttpsServer.create(new InetSocketAddress("localhost", 0), 0);
+        server.setHttpsConfigurator(new HttpsConfigurator(serverTls));
+        server.createContext("/v1/verify", exchange -> {
+            authorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            int code = 401;
+            admittedPrincipal.set(null);
+            String header = exchange.getRequestHeaders().getFirst("Authorization");
+            if (header != null && header.startsWith("Bearer ")) {
+                try {
+                    admittedPrincipal.set(inboundServices.get().verify(header.substring(7))
+                        .serviceIdentity().orElseThrow().principal());
+                    code = 200;
+                } catch (RuntimeException rejected) {
+                    code = 401;
+                }
+            }
+            byte[] body = (code == 200 ? "{\"ok\":\"true\"}" : "{\"code\":\"invalid_credential\"}")
+                .getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type",
+                code == 200 ? "application/json" : "application/problem+json");
+            exchange.sendResponseHeaders(code, body.length);
+            try (OutputStream output = exchange.getResponseBody()) {
+                output.write(body);
+            }
+        });
+        server.start();
+    }
+
+    @AfterEach
+    void stopServer() {
+        if (server != null) {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void rotatedServiceLeafIssuesANewJwtThatTheSameCaStillAdmits() throws Exception {
+        Path certificate = directory.resolve("leaf.pem");
+        Path key = directory.resolve("key.pem");
+        PkixTestCertificates.Issued first = issueService(credentialCa);
+        write(certificate, first.certificatePem());
+        write(key, first.privateKeyPem());
+        MutableClock signerClock = new MutableClock(NOW);
+        ReloadingJwtSigner signer = new ReloadingJwtSigner(
+            credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())),
+            certificate, key, Duration.ofMinutes(1), signerClock);
+        DestinationHttpClient client = client(signer);
+        Result<Probe, DestinationHttpFailure> original = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
+            Probe.class);
+        assertEquals("true", original.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
+        assertEquals("finance", admittedPrincipal.get());
+        String previousCompact = compact(authorization.get());
+        String previousX5c = x5c(previousCompact);
+        assertEquals(encoded(first), previousX5c);
+        inboundServices.get().verify(previousCompact);
+
+        PkixTestCertificates.Issued rotated = issueService(credentialCa);
+        write(certificate, rotated.certificatePem());
+        write(key, rotated.privateKeyPem());
+        signerClock.now = NOW.plus(Duration.ofMinutes(1));
+        Result<Probe, DestinationHttpFailure> renewed = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
+            Probe.class);
+        assertEquals("true", renewed.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
+        assertEquals("finance", admittedPrincipal.get());
+        String currentCompact = compact(authorization.get());
+        assertEquals(encoded(rotated), x5c(currentCompact));
+        assertNotEquals(previousX5c, x5c(currentCompact));
+        inboundServices.get().verify(previousCompact);
+        inboundServices.get().verify(currentCompact);
+    }
+
+    @Test
+    void replacementCaRejectsTheUnexpiredPreviousServiceJwtThenAdmitsTheReissuedOne() throws Exception {
+        Path certificate = directory.resolve("leaf.pem");
+        Path key = directory.resolve("key.pem");
+        PkixTestCertificates.Issued first = issueService(credentialCa);
+        write(certificate, first.certificatePem());
+        write(key, first.privateKeyPem());
+        MutableClock signerClock = new MutableClock(NOW);
+        ReloadingJwtSigner signer = new ReloadingJwtSigner(
+            credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())),
+            certificate, key, Duration.ofMinutes(1), signerClock);
+        DestinationHttpClient client = client(signer);
+        Result<Probe, DestinationHttpFailure> original = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
+            Probe.class);
+        assertEquals("true", original.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
+        String previousCompact = compact(authorization.get());
+        assertTrue(SignedJWT.parse(previousCompact).getJWTClaimsSet().getExpirationTime().toInstant().isAfter(NOW));
+
+        PkixTestCertificates.Authority replacementCa = PkixTestCertificates.ca(CERT_NBF, CERT_EXP);
+        ServiceCredentialVerifier previousTrust = inboundServices.get();
+        inboundServices.set(verifier(replacementCa));
+        Result<Probe, DestinationHttpFailure> withdrawn = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
+            Probe.class);
+        DestinationHttpFailure.Unavailable unauthorized = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+            withdrawn.fold(value -> { throw new AssertionError(value); }, failure -> failure));
+        assertEquals("unauthorized", unauthorized.reason());
+        assertEquals(Optional.of(401), unauthorized.status());
+        String withdrawnCompact = compact(authorization.get());
+        assertEquals(encoded(first), x5c(withdrawnCompact));
+        assertTrue(SignedJWT.parse(withdrawnCompact).getJWTClaimsSet().getExpirationTime().toInstant().isAfter(NOW));
+        previousTrust.verify(withdrawnCompact);
+        assertThrows(JwtCredentialException.class, () -> inboundServices.get().verify(withdrawnCompact));
+        previousTrust.verify(previousCompact);
+        assertThrows(JwtCredentialException.class, () -> inboundServices.get().verify(previousCompact));
+
+        PkixTestCertificates.Issued replacement = issueService(replacementCa);
+        write(certificate, replacement.certificatePem());
+        write(key, replacement.privateKeyPem());
+        ReloadingJwtSigner replacementSigner = new ReloadingJwtSigner(
+            replacementCa.trust(JwtSignerPolicy.service(FINANCE.principal())),
+            certificate, key, Duration.ofMinutes(1), CLOCK);
+        Result<Probe, DestinationHttpFailure> recovered = client(replacementSigner)
+            .execute(GROUPS, DestinationCall.get("/v1/verify"), Probe.class);
+        assertEquals("true", recovered.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
+        assertEquals("finance", admittedPrincipal.get());
+        assertEquals(encoded(replacement), x5c(compact(authorization.get())));
+        inboundServices.get().verify(compact(authorization.get()));
+    }
+
+    private DestinationHttpClient client(ReloadingJwtSigner signer) {
+        DestinationEndpoint endpoint = new DestinationEndpoint(GROUPS, URI.create("https://localhost:" + port()),
+            "urn:sharewise:api:groups", Duration.ofSeconds(2), Duration.ofSeconds(2), Duration.ofSeconds(5),
+            false, Duration.ofMillis(50));
+        return DestinationHttpClients.create(List.of(endpoint), FINANCE, signer, trustFile,
+            provider(() -> Optional::empty), CLOCK);
+    }
+
+    private ServiceCredentialVerifier verifier(PkixTestCertificates.Authority ca) {
+        JwtCredentialProfile inboundService = new JwtCredentialProfile(
+            "service", FINANCE.issuer(), ServiceCredentialVerifier.TOKEN_TYPE, Set.of("urn:sharewise:api:groups"),
+            JwtCredentialProfile.Kind.SERVICE, Set.of(), Duration.ofSeconds(60), Duration.ofSeconds(5),
+            ServiceCredentialVerifier.MAX_HTTP_SERVICE_TOKEN_LENGTH);
+        PkixTrust trust = ca.trust(JwtSignerPolicy.service(FINANCE.principal()));
+        return new ServiceCredentialVerifier(List.of(new JwtCredentialCodec(inboundService,
+            new PkixJwtSignatureService(trust, CLOCK), CLOCK)));
+    }
+
+    private static PkixTestCertificates.Issued issueService(PkixTestCertificates.Authority ca) {
+        return PkixTestCertificates.issue(ca, JwtSignerName.service(FINANCE.principal(), FINANCE.deployment()),
+            CERT_NBF, CERT_EXP);
+    }
+
+    private int port() {
+        return server.getAddress().getPort();
+    }
+
+    private static String compact(String authorizationHeader) {
+        assertTrue(authorizationHeader != null && authorizationHeader.startsWith("Bearer "));
+        return authorizationHeader.substring(7);
+    }
+
+    private static String x5c(String compact) throws Exception {
+        return SignedJWT.parse(compact).getHeader().getX509CertChain().getFirst().toString();
+    }
+
+    private static String encoded(PkixTestCertificates.Issued issued) throws Exception {
+        return Base64.getEncoder().encodeToString(issued.chain().getFirst().getEncoded());
+    }
+
+    private static void write(Path file, String pem) throws Exception {
+        Files.writeString(file, pem);
+    }
+
+    private static SSLContext serverContext(PkixTestCertificates.Issued tls) throws Exception {
+        KeyStore store = KeyStore.getInstance("PKCS12");
+        store.load(null, null);
+        char[] password = "test".toCharArray();
+        store.setKeyEntry("server", tls.keyPair().getPrivate(), password, tls.chain().toArray(Certificate[]::new));
+        KeyManagerFactory keys = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+        keys.init(store, password);
+        SSLContext context = SSLContext.getInstance("TLS");
+        context.init(keys.getKeyManagers(), null, null);
+        return context;
+    }
+
+    private static <T> ObjectProvider<T> provider(java.util.function.Supplier<T> supplier) {
+        return new ObjectProvider<>() {
+            @Override public T getObject() { return supplier.get(); }
+            @Override public T getObject(Object... args) throws BeansException { return supplier.get(); }
+            @Override public T getIfAvailable() { return supplier.get(); }
+            @Override public T getIfUnique() { return supplier.get(); }
+        };
+    }
+
+    public record Probe(String ok) { }
+
+    private static final class MutableClock extends Clock {
+        private Instant now;
+
+        private MutableClock(Instant now) {
+            this.now = now;
+        }
+
+        @Override public ZoneOffset getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override public Clock withZone(java.time.ZoneId zone) {
+            return Clock.fixed(now, zone);
+        }
+
+        @Override public Instant instant() {
+            return now;
+        }
+    }
+}

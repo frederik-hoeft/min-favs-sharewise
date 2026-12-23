@@ -222,6 +222,26 @@ class GroupAuthorizationHttpTests {
     }
 
     @Test
+    void fourDistinctGroupScopesWithinBudgetSucceedAndFiveAreRejected() throws Exception {
+        int before = effects.count.get();
+        UUID extra = UUID.fromString("40000000-4000-7000-8000-000000000004");
+        UUID over = UUID.fromString("40000000-4000-7000-8000-000000000005");
+        String source = token(X, GroupRole.ADMIN);
+        String destination = token(Y, GroupRole.MEMBER);
+        String third = token(Z, GroupRole.MEMBER);
+        String fourth = token(extra, GroupRole.MEMBER);
+        mvc.perform(transfer().header(HEADER, String.join(",", List.of(source, destination, third, fourth))))
+            .andExpect(status().isOk());
+        assertEquals(before + 1, effects.count.get());
+        mvc.perform(transfer().header(HEADER,
+                String.join(",", List.of(source, destination, third, fourth, token(over, GroupRole.MEMBER)))))
+            .andExpect(status().isUnauthorized())
+            .andExpect(jsonPath("$.code").value("invalid_attestation"))
+            .andExpect(jsonPath("$.authorization").doesNotExist());
+        assertEquals(before + 1, effects.count.get());
+    }
+
+    @Test
     void untrustedProfileKeyAndBindingFailuresIdentifyOnlyRejectedPosition() throws Exception {
         int before = effects.count.get();
         String good = token(X, GroupRole.ADMIN);

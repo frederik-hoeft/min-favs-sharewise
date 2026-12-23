@@ -230,6 +230,35 @@ class BearerSourceAdmissionTests {
     }
 
     @Test
+    void delegatedCallAdmitsFourDistinctSupplementaryScopesAndRejectsFive() throws Exception {
+        String iam = TestAccessTokens.accessToken(ALICE, SESSION.toString());
+        String service = TestServiceTokens.token(TestServiceTokens.groups());
+        UUID second = UUID.fromString("019ab800-0000-7000-8000-000000000302");
+        UUID third = UUID.fromString("019ab800-0000-7000-8000-000000000303");
+        UUID fourth = UUID.fromString("019ab800-0000-7000-8000-000000000304");
+        UUID fifth = UUID.fromString("019ab800-0000-7000-8000-000000000305");
+        String four = String.join(",",
+            attestation(ALICE, SESSION, GROUP),
+            attestation(ALICE, SESSION, second),
+            attestation(ALICE, SESSION, third),
+            attestation(ALICE, SESSION, fourth));
+        mvc.perform(get("/api/__test/admission/iam-identity")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + service)
+                .header(DelegatedAuthorizationTransport.HEADER, "Bearer " + iam)
+                .header(AttestationTransport.HEADER, four))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.userId").value(ALICE.toString()))
+            .andExpect(jsonPath("$.mediator").value(TestServiceTokens.GROUPS))
+            .andExpect(jsonPath("$.attestationCount").value(4));
+        mvc.perform(get("/api/__test/admission/iam-identity")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + service)
+                .header(DelegatedAuthorizationTransport.HEADER, "Bearer " + iam)
+                .header(AttestationTransport.HEADER, four + "," + attestation(ALICE, SESSION, fifth)))
+            .andExpect(status().isUnauthorized())
+            .andExpect(jsonPath("$.code").value("invalid_attestation"));
+    }
+
+    @Test
     void existingUserRoutesStayDirectOnlyAndRejectServiceAndDelegatedCallers() throws Exception {
         String iam = TestAccessTokens.accessToken(ALICE, SESSION.toString());
         String service = TestServiceTokens.token(TestServiceTokens.groups());
@@ -272,6 +301,10 @@ class BearerSourceAdmissionTests {
     }
 
     private static String attestation(UUID user, UUID session) {
+        return attestation(user, session, GROUP);
+    }
+
+    private static String attestation(UUID user, UUID session, UUID group) {
         JwtCredentialProfile profile = new JwtCredentialProfile(
             "groups-membership", GroupAttestationTestKeys.ISSUER, "sw-groups-membership+jwt", Set.of("sw-api-v1"),
             JwtCredentialProfile.Kind.SUBORDINATE, Set.of(TestAccessTokens.PROFILE.id()), Duration.ofSeconds(120),
@@ -282,7 +315,7 @@ class BearerSourceAdmissionTests {
         Instant now = Instant.now().minusSeconds(1);
         return codec.sign(new JwtIssueRequest(user, session.toString(), UUID.randomUUID().toString(), now, now,
             now.plusSeconds(120), Optional.of(TestAccessTokens.PROFILE.issuer()),
-            Map.of("group_id", GROUP.toString(), "role", "MEMBER")));
+            Map.of("group_id", group.toString(), "role", "MEMBER")));
     }
 
     private static String oversizedCompact(String token, int minimumLength) {

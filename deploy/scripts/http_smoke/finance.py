@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import json
 import os
 import time
 
@@ -69,11 +71,21 @@ def finance_lifecycle(host: str, port: str, owner: str, owner_id: str,
     owner_evidence = attest(owner, group_id)
     guest_evidence = attest(guest, group_id)
     if os.environ.get("SHAREWISE_SMOKE_TRANSPORT") == "host":
-        distinct = [attest(owner, group_id) for _ in range(5)]
-        require(len(set(distinct)) == 5, "C10 attestations were not five distinct JWTs")
-        four_status, _ = call(owner, "GET", finance + "/balances", attestation=",".join(distinct[:4]))
+        extra_scopes = []
+        for index in range(4):
+            created = expect(owner, "POST", "/groups/v1/groups", 201, payload={"name": f"C10 scope {index}"})
+            extra_scopes.append(canonical_uuid(created.get("id"), "c10 group"))
+        scopes = [group_id, *extra_scopes[:3]]
+        over_scope = extra_scopes[3]
+        distinct = [attest(owner, scope) for scope in scopes]
+        presented = [_attestation_group_id(token) for token in distinct]
+        require(len(set(scopes)) == 4, "C10 did not establish four group scopes")
+        require(set(presented) == set(scopes), "C10 attestations did not carry the four distinct group scopes")
+        require(len(set(distinct)) == 4, "C10 attestations were not four distinct JWTs")
+        four_status, _ = call(owner, "GET", finance + "/balances", attestation=",".join(distinct))
         require(four_status == 200, "Four valid supplementary credentials within the budget were rejected")
-        over_count, over_body = call(owner, "GET", finance + "/balances", attestation=",".join(distinct))
+        over = distinct + [attest(owner, over_scope)]
+        over_count, over_body = call(owner, "GET", finance + "/balances", attestation=",".join(over))
         require(over_count == 401, "Max-count attestation combination was not rejected at the live edge")
         require(isinstance(over_body, dict) and over_body.get("code") == "invalid_attestation",
                 "Max-count attestation combination did not fail as invalid_attestation")
@@ -103,5 +115,12 @@ def finance_lifecycle(host: str, port: str, owner: str, owner_id: str,
     reopened = expect(owner, "POST", finance + "/transitions", 200, attestation=owner_evidence,
                       payload={"newState": "open", "expectedRevision": "0000000000000002"})
     require(reopened.get("state") == "open" and reopened.get("revision") == "0000000000000003", "Reopen failed")
+
+
+def _attestation_group_id(token: str) -> str:
+    payload = token.split(".")[1]
+    padded = payload + "=" * (-len(payload) % 4)
+    claims = json.loads(base64.urlsafe_b64decode(padded))
+    return canonical_uuid(claims.get("group_id"), "C10 attestation group")
 
 

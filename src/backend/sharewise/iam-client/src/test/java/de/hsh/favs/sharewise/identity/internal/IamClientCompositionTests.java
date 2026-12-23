@@ -12,15 +12,22 @@ import de.hsh.favs.sharewise.identity.IdentityPort;
 import de.hsh.favs.sharewise.identity.composition.IamClientConfiguration;
 import de.hsh.favs.sharewise.identity.internal.web.IamBearerIngressFilter;
 import de.hsh.favs.sharewise.identity.transport.IamApiSecurityContribution;
+import de.hsh.favs.sharewise.shared.infra.claims.AdmittedCredentialMaterial;
+import de.hsh.favs.sharewise.shared.infra.claims.AuthorizationContext;
 import de.hsh.favs.sharewise.shared.infra.claims.internal.AuthorizationConfiguration;
 import de.hsh.favs.sharewise.shared.infra.di.OperationDispatcher;
+import de.hsh.favs.sharewise.shared.infra.http.DirectUserCredentialSource;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
+import de.hsh.favs.sharewise.shared.infra.security.OpaqueCredential;
+import de.hsh.favs.sharewise.shared.infra.security.ServiceCredentialVerifier;
+import de.hsh.favs.sharewise.shared.infra.security.ServiceIdentity;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialException;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
 import de.hsh.favs.sharewise.shared.infra.security.JwtIssueRequest;
 import de.hsh.favs.sharewise.shared.infra.security.JwtSignerName;
 import de.hsh.favs.sharewise.shared.infra.security.JwtSignerPolicy;
 import de.hsh.favs.sharewise.shared.infra.security.VerifiedJwtCredentialCandidate;
+import de.hsh.favs.sharewise.shared.infra.security.VerifiedServiceCredential;
 import de.hsh.favs.sharewise.shared.infra.web.HttpProblemWriter;
 import de.hsh.favs.sharewise.testsupport.configuration.OperationScopeTestComponents;
 import de.hsh.favs.sharewise.testsupport.security.CredentialCertificates;
@@ -29,6 +36,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
@@ -96,6 +104,60 @@ class IamClientCompositionTests {
             filter.doFilter(invalid, denied, (incoming, outgoing) -> { throw new AssertionError("invalid ingress admitted"); });
             assertEquals(401, denied.getStatus());
             assertEquals("Bearer", denied.getHeader("WWW-Authenticate"));
+        });
+    }
+
+    @Test
+    void operationSourceForwardsTheExactAdmittedIamCompactAndOmitsMediatedCallers() throws Exception {
+        FixtureKeys keys = keys();
+        runner(keys).run(context -> {
+            JwtCredentialCodec codec = context.getBean("iamPrimaryJwtCredentialCodec", JwtCredentialCodec.class);
+            IamCredentialVerifier verifier = context.getBean(IamCredentialVerifier.class);
+            OperationDispatcher dispatcher = context.getBean(OperationDispatcher.class);
+            Instant now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+            JwtCredentialCodec issuer = signing(codec.profile(), keys);
+            String compact = issuer.sign(request(SESSION.toString(), now));
+            VerifiedJwtCredentialCandidate admitted = verifier.verify(compact)
+                .withMaterial(new OpaqueCredential(compact));
+            dispatcher.dispatch(inputs -> inputs.add(VerifiedJwtCredentialCandidate.class, admitted),
+                IdentityContext.class, identity -> {
+                    DirectUserCredentialSource source = context.getBean(DirectUserCredentialSource.class);
+                    assertEquals(compact, source.directIamCredential().orElseThrow().compact());
+                    assertTrue(identity.mediator().isEmpty());
+                    return null;
+                });
+            DirectUserCredentialSource outside = context.getBean(DirectUserCredentialSource.class);
+            assertTrue(outside.directIamCredential().isEmpty());
+
+            ServiceIdentity finance = new ServiceIdentity("finance", "finance-shard-0");
+            CredentialCertificates.Issued serviceLeaf = CredentialCertificates.issue(keys.ca,
+                JwtSignerName.service(finance.principal(), finance.deployment()), keys.ca.notBefore(), keys.ca.notAfter());
+            JwtCredentialProfile serviceProfile = new JwtCredentialProfile(
+                "service", finance.issuer(), ServiceCredentialVerifier.TOKEN_TYPE, Set.of("sw-api-v1"),
+                JwtCredentialProfile.Kind.SERVICE, Set.of(), Duration.ofSeconds(60), Duration.ofSeconds(5),
+                ServiceCredentialVerifier.MAX_HTTP_SERVICE_TOKEN_LENGTH);
+            JwtCredentialCodec serviceCodec = new JwtCredentialCodec(serviceProfile,
+                serviceLeaf.signer(keys.ca.trust(JwtSignerPolicy.service(finance.principal())), Clock.systemUTC()),
+                Clock.systemUTC());
+            String serviceCompact = serviceCodec.sign(JwtIssueRequest.service(finance, "svc-jti", now, now,
+                now.plusSeconds(30)));
+            VerifiedJwtCredentialCandidate serviceAdmitted = serviceCodec.verify(serviceCompact)
+                .withMaterial(new OpaqueCredential(serviceCompact));
+            dispatcher.dispatch(inputs -> {
+                    inputs.add(VerifiedJwtCredentialCandidate.class, admitted);
+                    inputs.add(VerifiedServiceCredential.class, new VerifiedServiceCredential(serviceAdmitted));
+                }, IdentityContext.class, identity -> {
+                    DirectUserCredentialSource source = context.getBean(DirectUserCredentialSource.class);
+                    AuthorizationContext authorization = context.getBean(AuthorizationContext.class);
+                    AdmittedCredentialMaterial material = context.getBean(AdmittedCredentialMaterial.class);
+                    JwtCredentialProfile profile = verifier.requireCodec().profile();
+                    assertEquals("finance", identity.mediator().orElseThrow().principal());
+                    assertEquals(compact, material.find(authorization
+                        .findUniqueCredential(profile.issuer(), profile.name()).orElseThrow().origin())
+                        .orElseThrow().compact());
+                    assertTrue(source.directIamCredential().isEmpty());
+                    return null;
+                });
         });
     }
 

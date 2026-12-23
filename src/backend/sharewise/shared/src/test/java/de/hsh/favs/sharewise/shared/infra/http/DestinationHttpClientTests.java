@@ -2,15 +2,21 @@ package de.hsh.favs.sharewise.shared.infra.http;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.nimbusds.jwt.SignedJWT;
+import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
+import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
+import de.hsh.favs.sharewise.shared.infra.security.JwtIssueRequest;
 import de.hsh.favs.sharewise.shared.infra.security.JwtSignerName;
 import de.hsh.favs.sharewise.shared.infra.security.JwtSignerPolicy;
 import de.hsh.favs.sharewise.shared.infra.security.OpaqueCredential;
 import de.hsh.favs.sharewise.shared.infra.security.PkixCertificates;
+import de.hsh.favs.sharewise.shared.infra.security.PkixJwtSignatureService;
 import de.hsh.favs.sharewise.shared.infra.security.PkixTestCertificates;
+import de.hsh.favs.sharewise.shared.infra.security.ServiceCredentialVerifier;
 import de.hsh.favs.sharewise.shared.infra.security.ServiceIdentity;
 import de.hsh.favs.sharewise.shared.result.Result;
 import java.io.OutputStream;
@@ -27,7 +33,10 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -50,7 +59,13 @@ class DestinationHttpClientTests {
     private static final Instant CERT_NBF = Instant.parse("2026-11-01T00:00:00Z");
     private static final Instant CERT_EXP = Instant.parse("2027-12-31T00:00:00Z");
     private static final ServiceIdentity FINANCE = new ServiceIdentity("finance", "finance-shard-0");
+    private static final ServiceIdentity GROUPS_SERVICE = new ServiceIdentity("groups", "groups-main");
     private static final DestinationId GROUPS = new DestinationId("groups");
+    private static final UUID USER = UUID.fromString("12345678-1234-4123-8123-1234567890ab");
+    private static final String SESSION = "12345678-1234-4123-8123-1234567890ac";
+    private static final JwtCredentialProfile IAM_PROFILE = new JwtCredentialProfile(
+        "iam-access", "https://iam.sharewise.test", "sw-iam-access+jwt", Set.of("sw-api-v1"),
+        JwtCredentialProfile.Kind.PRIMARY, Set.of(), Duration.ofMinutes(5), Duration.ofSeconds(30), 8192);
 
     @TempDir Path directory;
     private HttpsServer server;
@@ -70,6 +85,11 @@ class DestinationHttpClientTests {
     private Path trustFile;
     private PkixTestCertificates.Issued serviceLeaf;
     private PkixTestCertificates.Authority credentialCa;
+    private JwtCredentialCodec iamCodec;
+    private JwtCredentialCodec iamVerifier;
+    private ServiceCredentialVerifier inboundServices;
+    private final AtomicReference<String> admittedPrincipal = new AtomicReference<>();
+    private final AtomicReference<String> admittedUser = new AtomicReference<>();
 
     @BeforeEach
     void startServer() throws Exception {
@@ -82,6 +102,21 @@ class DestinationHttpClientTests {
         credentialCa = PkixTestCertificates.ca(CERT_NBF, CERT_EXP);
         serviceLeaf = PkixTestCertificates.issue(credentialCa,
             JwtSignerName.service(FINANCE.principal(), FINANCE.deployment()), CERT_NBF, CERT_EXP);
+        PkixTestCertificates.Issued iamLeaf = PkixTestCertificates.issue(credentialCa,
+            PkixTestCertificates.iamSigner("iam-main"), CERT_NBF, CERT_EXP);
+        iamCodec = new JwtCredentialCodec(IAM_PROFILE,
+            iamLeaf.signing(credentialCa.trust(PkixTestCertificates.iamPolicy()), CLOCK), CLOCK);
+        iamVerifier = new JwtCredentialCodec(IAM_PROFILE,
+            iamLeaf.verifying(credentialCa.trust(PkixTestCertificates.iamPolicy()), CLOCK), CLOCK);
+        JwtCredentialProfile inboundService = new JwtCredentialProfile(
+            "service", FINANCE.issuer(), ServiceCredentialVerifier.TOKEN_TYPE, Set.of("urn:sharewise:api:groups"),
+            JwtCredentialProfile.Kind.SERVICE, Set.of(), Duration.ofSeconds(60), Duration.ofSeconds(5),
+            ServiceCredentialVerifier.MAX_HTTP_SERVICE_TOKEN_LENGTH);
+        inboundServices = new ServiceCredentialVerifier(List.of(new JwtCredentialCodec(inboundService,
+            new PkixJwtSignatureService(credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
+            CLOCK)));
+        admittedPrincipal.set(null);
+        admittedUser.set(null);
         SSLContext serverTls = serverContext(tls);
         server = HttpsServer.create(new InetSocketAddress("localhost", 0), 0);
         server.setHttpsConfigurator(new HttpsConfigurator(serverTls));
@@ -90,9 +125,17 @@ class DestinationHttpClientTests {
             verifyHits.incrementAndGet();
             authorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
             delegated.set(exchange.getRequestHeaders().getFirst("ShareWise-Delegated-Authorization"));
+            int code = status.get();
             byte[] body = successBody.get();
-            exchange.getResponseHeaders().set("Content-Type", "application/json");
-            exchange.sendResponseHeaders(status.get(), body.length);
+            String contentType = "application/json";
+            if (code == 200 && !admitInbound(exchange.getRequestHeaders().getFirst("Authorization"),
+                    exchange.getRequestHeaders().getFirst("ShareWise-Delegated-Authorization"))) {
+                code = 401;
+                body = "{\"code\":\"invalid_credential\"}".getBytes(StandardCharsets.UTF_8);
+                contentType = "application/problem+json";
+            }
+            exchange.getResponseHeaders().set("Content-Type", contentType);
+            exchange.sendResponseHeaders(code, body.length);
             try (OutputStream output = exchange.getResponseBody()) {
                 output.write(body);
             }
@@ -174,14 +217,17 @@ class DestinationHttpClientTests {
 
     @Test
     void httpsCallAttachesServiceJwtAndDirectUserTokenAndDoesNotFollowRedirects() throws Exception {
-        OpaqueCredential iam = new OpaqueCredential("iam.direct.token");
-        DestinationHttpClient client = client(true, () -> Optional.of(iam));
+        String iamCompact = iamCodec.sign(new JwtIssueRequest(USER, SESSION, "iam-jti", NOW, NOW,
+            NOW.plusSeconds(120), Optional.empty(), Map.of()));
+        DestinationHttpClient client = client(true, () -> Optional.of(new OpaqueCredential(iamCompact)));
         Result<Probe, DestinationHttpFailure> ok = client.execute(GROUPS, DestinationCall.delegatedGet("/v1/verify"), Probe.class);
         assertEquals("true", ok.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
         assertTrue(authorization.get().startsWith("Bearer ey"));
         SignedJWT jwt = SignedJWT.parse(authorization.get().substring(7));
         assertEquals("urn:sharewise:api:groups", jwt.getJWTClaimsSet().getAudience().getFirst());
-        assertEquals("Bearer iam.direct.token", delegated.get());
+        assertEquals("Bearer " + iamCompact, delegated.get());
+        assertEquals("finance", admittedPrincipal.get());
+        assertEquals(USER.toString(), admittedUser.get());
         int verifyBeforeRedirect = verifyHits.get();
         Result<Probe, DestinationHttpFailure> redirect = client.execute(GROUPS,
             DestinationCall.uncertain(HttpMethod.POST, "/v1/gone"), Probe.class);
@@ -192,6 +238,72 @@ class DestinationHttpClientTests {
         assertEquals("redirect", ((DestinationHttpFailure.Unavailable) redirectFailure).reason());
         assertEquals(verifyBeforeRedirect, verifyHits.get());
         assertThrows(IllegalArgumentException.class, () -> DestinationCall.get("//evil.example/steal"));
+    }
+
+    @Test
+    void expiredDelegatedIamIsUnauthorizedWithoutAdmittingTheUser() {
+        String expired = iamCodec.sign(new JwtIssueRequest(USER, SESSION, "expired-jti", NOW.minusSeconds(180),
+            NOW.minusSeconds(180), NOW.minusSeconds(120), Optional.empty(), Map.of()));
+        DestinationHttpClient client = client(true, () -> Optional.of(new OpaqueCredential(expired)));
+        Result<Probe, DestinationHttpFailure> stale = client.execute(GROUPS,
+            DestinationCall.delegatedGet("/v1/verify"), Probe.class);
+        DestinationHttpFailure.Unavailable unauthorized = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+            stale.fold(value -> { throw new AssertionError(value); }, failure -> failure));
+        assertEquals("unauthorized", unauthorized.reason());
+        assertEquals(Optional.of(401), unauthorized.status());
+        assertNull(admittedUser.get());
+        assertNull(admittedPrincipal.get());
+    }
+
+    @Test
+    void rejectedServiceJwtIsUnauthorized() {
+        PkixTestCertificates.Issued groupsLeaf = PkixTestCertificates.issue(credentialCa,
+            JwtSignerName.service(GROUPS_SERVICE.principal(), GROUPS_SERVICE.deployment()), CERT_NBF, CERT_EXP);
+        DestinationHttpClient impersonating = client(GROUPS_SERVICE, groupsLeaf, false, Optional::empty);
+        Result<Probe, DestinationHttpFailure> rejected = impersonating.execute(GROUPS, DestinationCall.get("/v1/verify"),
+            Probe.class);
+        DestinationHttpFailure.Unavailable unauthorized = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+            rejected.fold(value -> { throw new AssertionError(value); }, failure -> failure));
+        assertEquals("unauthorized", unauthorized.reason());
+        assertEquals(Optional.of(401), unauthorized.status());
+        assertNull(admittedPrincipal.get());
+        assertNull(admittedUser.get());
+    }
+
+    @Test
+    void serviceOnlyCallDoesNotForwardAvailableIam() {
+        String iamCompact = iamCodec.sign(new JwtIssueRequest(USER, SESSION, "iam-jti", NOW, NOW,
+            NOW.plusSeconds(120), Optional.empty(), Map.of()));
+        DestinationHttpClient client = client(true, () -> Optional.of(new OpaqueCredential(iamCompact)));
+        Result<Probe, DestinationHttpFailure> ok = client.execute(GROUPS, DestinationCall.get("/v1/verify"), Probe.class);
+        assertEquals("true", ok.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
+        assertNull(delegated.get());
+        assertEquals("finance", admittedPrincipal.get());
+        assertNull(admittedUser.get());
+    }
+
+    private boolean admitInbound(String authorizationHeader, String delegatedHeader) {
+        admittedPrincipal.set(null);
+        admittedUser.set(null);
+        if (authorizationHeader == null || !authorizationHeader.startsWith("Bearer ")) {
+            return false;
+        }
+        try {
+            String principal = inboundServices.verify(authorizationHeader.substring(7))
+                .serviceIdentity().orElseThrow().principal();
+            String user = null;
+            if (delegatedHeader != null) {
+                if (!delegatedHeader.startsWith("Bearer ")) {
+                    return false;
+                }
+                user = iamVerifier.verifyPrimary(delegatedHeader.substring(7)).userId().toString();
+            }
+            admittedPrincipal.set(principal);
+            admittedUser.set(user);
+            return true;
+        } catch (RuntimeException rejected) {
+            return false;
+        }
     }
 
     @Test
@@ -447,16 +559,26 @@ class DestinationHttpClientTests {
     }
 
     private DestinationHttpClient client(boolean delegate, java.util.function.Supplier<Optional<OpaqueCredential>> user) {
-        return client(trustFile, delegate, user);
+        return client(trustFile, FINANCE, serviceLeaf, delegate, user);
+    }
+
+    private DestinationHttpClient client(ServiceIdentity identity, PkixTestCertificates.Issued leaf, boolean delegate,
+            java.util.function.Supplier<Optional<OpaqueCredential>> user) {
+        return client(trustFile, identity, leaf, delegate, user);
     }
 
     private DestinationHttpClient client(Path trust, boolean delegate,
             java.util.function.Supplier<Optional<OpaqueCredential>> user) {
+        return client(trust, FINANCE, serviceLeaf, delegate, user);
+    }
+
+    private DestinationHttpClient client(Path trust, ServiceIdentity identity, PkixTestCertificates.Issued leaf,
+            boolean delegate, java.util.function.Supplier<Optional<OpaqueCredential>> user) {
         DestinationEndpoint endpoint = new DestinationEndpoint(GROUPS, URI.create("https://localhost:" + port()),
             "urn:sharewise:api:groups", Duration.ofSeconds(2), Duration.ofSeconds(2), Duration.ofSeconds(5),
             delegate, Duration.ofMillis(50));
-        return DestinationHttpClients.create(List.of(endpoint), FINANCE,
-            serviceLeaf.signing(credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
+        return DestinationHttpClients.create(List.of(endpoint), identity,
+            leaf.signing(credentialCa.trust(JwtSignerPolicy.service(identity.principal())), CLOCK),
             trust, provider(() -> user::get), CLOCK);
     }
 
