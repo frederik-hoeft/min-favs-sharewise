@@ -2,7 +2,6 @@ package de.hsh.favs.sharewise.identity.internal;
 
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
-
 import de.hsh.favs.sharewise.shared.infra.security.PkixCertificates;
 import de.hsh.favs.sharewise.shared.infra.security.PkixJwtSignatureService;
 import de.hsh.favs.sharewise.shared.infra.security.PkixTrust;
