@@ -1,5 +1,6 @@
 package de.hsh.favs.sharewise.shared.infra.security;
 
+import com.nimbusds.jose.jwk.Curve;
 import java.security.cert.CertPath;
 import java.security.cert.CertPathValidator;
 import java.security.cert.CertificateFactory;
@@ -8,6 +9,7 @@ import java.security.cert.PKIXCertPathValidatorResult;
 import java.security.cert.PKIXParameters;
 import java.security.cert.TrustAnchor;
 import java.security.cert.X509Certificate;
+import java.security.interfaces.ECPublicKey;
 import java.time.Instant;
 import java.util.Date;
 import java.util.HashSet;
@@ -106,6 +108,11 @@ final class PkixPathValidator {
             }
             List<String> eku = leaf.getExtendedKeyUsage();
             if (eku != null && (eku.contains(SERVER_AUTH) || eku.contains(CLIENT_AUTH))) {
+                throw new JwtCredentialException();
+            }
+            // ES256 signing and verification accept only P-256. Key size is not a curve check.
+            if (!(leaf.getPublicKey() instanceof ECPublicKey publicKey)
+                || !Curve.P_256.equals(Curve.forECParameterSpec(publicKey.getParams()))) {
                 throw new JwtCredentialException();
             }
         } catch (CertificateParsingException failure) {

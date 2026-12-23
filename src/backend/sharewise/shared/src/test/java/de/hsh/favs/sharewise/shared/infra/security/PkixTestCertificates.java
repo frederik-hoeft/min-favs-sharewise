@@ -147,8 +147,18 @@ public final class PkixTestCertificates {
 
     private static Issued issue(Authority ca, JwtSignerName signer, Instant notBefore, Instant notAfter,
             boolean caLeaf, boolean tls, boolean san) {
+        return issue(ca, signer, notBefore, notAfter, caLeaf, tls, san, "secp256r1");
+    }
+
+    /** CA-signed leaf with a matching P-384 key; valid purpose/SAN, wrong ES256 curve. */
+    static Issued p384(Authority ca, JwtSignerName signer, Instant notBefore, Instant notAfter) {
+        return issue(ca, signer, notBefore, notAfter, false, false, true, "secp384r1");
+    }
+
+    private static Issued issue(Authority ca, JwtSignerName signer, Instant notBefore, Instant notAfter,
+            boolean caLeaf, boolean tls, boolean san, String curve) {
         try {
-            KeyPair pair = ec();
+            KeyPair pair = ec(curve);
             X500Name issuer = new X500Name(ca.certificate().getSubjectX500Principal().getName());
             X509Certificate leaf = leaf(issuer, ca.keyPair(), signer, pair, notBefore, notAfter, caLeaf, tls, san);
             return new Issued(signer, List.of(leaf), pair);
@@ -181,8 +191,12 @@ public final class PkixTestCertificates {
     }
 
     private static KeyPair ec() throws Exception {
+        return ec("secp256r1");
+    }
+
+    private static KeyPair ec(String curve) throws Exception {
         KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
-        generator.initialize(new ECGenParameterSpec("secp256r1"));
+        generator.initialize(new ECGenParameterSpec(curve));
         return generator.generateKeyPair();
     }
 

@@ -35,6 +35,56 @@ class ReloadingJwtSignerTests {
     @TempDir Path directory;
 
     @Test
+    void p384SigningMaterialIsRejectedAtStartup() throws Exception {
+        PkixTestCertificates.Authority ca = PkixTestCertificates.ca(CERT_NBF, CERT_EXP);
+        PkixTrust trust = ca.trust(PkixTestCertificates.iamPolicy());
+        PkixTestCertificates.Issued p384 = PkixTestCertificates.p384(ca, PkixTestCertificates.iamSigner("iam-main"),
+            CERT_NBF, CERT_EXP);
+        Path certificate = directory.resolve("leaf.pem");
+        Path key = directory.resolve("key.pem");
+        write(certificate, p384.certificatePem());
+        write(key, p384.privateKeyPem());
+        MutableClock clock = new MutableClock(NOW);
+        IllegalStateException failure = assertThrows(IllegalStateException.class,
+            () -> new ReloadingJwtSigner(trust, certificate, key, Duration.ofMinutes(1), clock));
+        assertEquals("JWT signing material is unavailable", failure.getMessage());
+        assertThrows(JwtCredentialException.class, () -> PkixPathValidator.validate(p384.chain(), trust, NOW));
+        assertThrows(JwtCredentialException.class, p384::material);
+    }
+
+    @Test
+    void p384ReplacementKeepsThePreviousSnapshotUntilAValidReload() throws Exception {
+        PkixTestCertificates.Authority ca = PkixTestCertificates.ca(CERT_NBF, CERT_EXP);
+        PkixTrust trust = ca.trust(PkixTestCertificates.iamPolicy());
+        PkixTestCertificates.Issued first = PkixTestCertificates.issue(ca, PkixTestCertificates.iamSigner("iam-main"),
+            CERT_NBF, CERT_EXP);
+        Path certificate = directory.resolve("leaf.pem");
+        Path key = directory.resolve("key.pem");
+        write(certificate, first.certificatePem());
+        write(key, first.privateKeyPem());
+        MutableClock clock = new MutableClock(NOW);
+        ReloadingJwtSigner signer = new ReloadingJwtSigner(trust, certificate, key, Duration.ofMinutes(1), clock);
+        JwtCredentialCodec codec = new JwtCredentialCodec(PROFILE, signer, clock);
+        String original = codec.sign(issue(NOW.plusSeconds(180)));
+        PkixTestCertificates.Issued p384 = PkixTestCertificates.p384(ca, PkixTestCertificates.iamSigner("iam-main"),
+            CERT_NBF, CERT_EXP);
+        write(certificate, p384.certificatePem());
+        write(key, p384.privateKeyPem());
+        clock.now = NOW.plus(Duration.ofMinutes(1));
+        String retained = codec.sign(issue(clock.now.plusSeconds(180)));
+        assertEquals(USER, codec.verifyPrimary(original).userId());
+        assertEquals(USER, codec.verifyPrimary(retained).userId());
+        PkixTestCertificates.Issued recovered = PkixTestCertificates.issue(ca, PkixTestCertificates.iamSigner("iam-main"),
+            CERT_NBF, CERT_EXP);
+        write(certificate, recovered.certificatePem());
+        write(key, recovered.privateKeyPem());
+        clock.now = NOW.plus(Duration.ofMinutes(2));
+        String current = codec.sign(issue(clock.now.plusSeconds(180)));
+        assertEquals(USER, codec.verifyPrimary(retained).userId());
+        assertEquals(USER, codec.verifyPrimary(current).userId());
+    }
+
+    @Test
     void missingMaterialFailsClosedAtConstruction() {
         MutableClock clock = new MutableClock(NOW);
         PkixTrust trust = PkixTestCertificates.ca(CERT_NBF, CERT_EXP).trust(PkixTestCertificates.iamPolicy());

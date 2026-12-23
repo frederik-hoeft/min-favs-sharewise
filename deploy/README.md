@@ -117,7 +117,7 @@ SHAREWISE_IAM_KEY_MODE=reissue ./scripts/jwt-keys.sh iam init
 SHAREWISE_GROUPS_KEY_MODE=reissue ./scripts/jwt-keys.sh groups init
 ```
 
-Then return both modes to `require-existing`. Verifiers trust the CA and signer purpose/identity, so a new leaf does not require distributing a replacement public key. `ReloadingJwtSigner` reloads mounted PEM on a bounded interval. Back up the CA private material and signing leaves alongside recoverable authentication state. **Do not destroy the CA or signing-leaf store while PostgreSQL/session data survives** if outstanding access tokens must remain verifiable; losing the signer or its CA invalidates those JWTs, while session rows remain and users can sign in again after replacement trust is in place.
+Then return both modes to `require-existing`. Verifiers trust the CA and signer purpose/identity, so a new leaf does not require distributing a replacement public key. `ReloadingJwtSigner` reloads mounted PEM on a bounded interval. Back up the CA private material, the public trust anchor and the signing leaves. Losing a signing private key stops new issuance with that key; losing the CA private key stops new certificate issuance under that CA. Compact JWTs already issued remain verifiable until their token and path expiry while consumers still trust the public CA. Withdrawing that public CA from verifiers invalidates those paths. Session rows remain; users can sign in again after replacement trust is in place.
 
 Emergency CA replacement on Compose, from `deploy/`:
 
