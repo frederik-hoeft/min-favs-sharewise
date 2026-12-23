@@ -210,16 +210,6 @@ start_release() {
         smoke_check "$version"
 }
 
-# PKIX cutover replaces /run/iam/public/active.pem with ca.pem on the shared
-# volumes. A previous release that still names active.pem cannot start on those
-# volumes; automatic rollback would fail closed after deleting the old public key.
-incompatible_pkix_rollback() {
-    local target="$1" fallback="$2" compose="$releases_dir/$fallback/deploy/compose.yaml"
-    [[ -n "$fallback" && -f "$compose" ]] || return 1
-    grep -q '/run/iam/public/active.pem' "$compose" || return 1
-    release_compose "$target" exec -T backend test -s /run/iam/public/ca.pem >/dev/null 2>&1
-}
-
 show_failure() {
     local version="$1"
     printf '\n--- Services of %s ---\n' "$version" >&2
@@ -278,12 +268,6 @@ switch_to() {
     log_entry "$action" "$target" "$fallback" failed
     if [[ -z "$fallback" ]]; then
         printf '\nError: %s failed and there is no previous release to return to.\n' "$target" >&2
-        exit 1
-    fi
-    if incompatible_pkix_rollback "$target" "$fallback"; then
-        printf '\nError: %s failed after the PKIX signing-volume cutover. %s still expects /run/iam/public/active.pem, so automatic rollback is not possible. Restore the last backup or re-provision keys (deploy/host/README.md).\n' \
-            "$target" "$fallback" >&2
-        log_entry "automatic-rollback" "$fallback" "$target" skipped
         exit 1
     fi
     printf '\n==> %s failed; returning to %s\n' "$target" "$fallback" >&2
