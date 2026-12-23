@@ -2,7 +2,7 @@
 
 **Status:** approved. **Specification:** [Agreed architecture and acceptance cases](specification.md). **Workflow:** [AI-assisted development and quality assurance](../../../development/ai-development-workflow.md) [autonomous implementation extension](../../../development/ai-development-workflow.md#autonomous-implementation-extension).
 
-Implement on `task/p9.2b1+4-cluster-local-pkix-jwts`. Each phase produces a focused commit. On 2026-12-21 the maintainer approved the specification and plan, marked H0 complete, and authorized autonomous execution of Phases A–D, with agent self-review and two independent adversarial review subagents after each phase. After A–D closed, the maintainer authorized H1-F0 through H1-F6 against the 38 unresolved PR #67 threads; those batches closed at `dd8dce64`. The maintainer then authorized H1 aggregate local checks in parallel with PR re-review and CI. **Baseline:** `f60904a2`. **Delegated scope closed:** Phases A–D and H1-F0–F6. Local H1 aggregate suites and two-agent review are agent-verified at `32569865`. **Human gates remaining:** H1 aggregate implementation acceptance (CI, live k3d smoke, manual), E documentation reconciliation, H2 final review and merge. Do not start Phase E until the maintainer accepts the implementation.
+Implement on `task/p9.2b1+4-cluster-local-pkix-jwts`. Each phase produces a focused commit. On 2026-12-21 the maintainer approved the specification and plan, marked H0 complete, and authorized autonomous execution of Phases A–D, with agent self-review and two independent adversarial review subagents after each phase. After A–D closed, the maintainer authorized H1-F0 through H1-F6 against the 38 unresolved PR #67 threads; those batches closed at `dd8dce64`. The maintainer then authorized H1 aggregate local checks in parallel with PR re-review and CI. **Baseline:** `f60904a2`. **Delegated scope closed:** Phases A–D and H1-F0–F6. Local H1 aggregate suites, two-agent review and live disposable k3d smoke are agent-verified. **Human gates remaining:** H1 aggregate implementation acceptance (CI, manual), E documentation reconciliation, H2 final review and merge. Do not start Phase E until the maintainer accepts the implementation.
 
 Dependencies (including Resilience4j and cert-manager) are installed in the phase that first needs them. k3d tooling and the workload tree live under `deploy/`.
 
@@ -173,7 +173,7 @@ H1-F later authorized and closed at `dd8dce64`. F5 closed the C10 `invalid_attes
 
 Phases A–D, the `429186b2` follow-up, and H1-F0 through H1-F6 are on the branch. Product F6 close is `dd8dce64`. The 38 [PR #67](https://github.com/frederik-hoeft/min-favs-sharewise/pull/67) threads that were unresolved at H1-F0 are grouped into the H1-F batches below; those batches are closed on the branch. Original review wording, including later maintainer replies, is in [h1-acceptance-review.md](h1-acceptance-review.md). Each implementation batch used the two-agent adversarial gate.
 
-Local H1 aggregate suites and two-agent review are agent-verified at `32569865`. Human CI, live k3d smoke and acceptance remain. Do not start Phase E until the maintainer accepts the implementation.
+Local H1 aggregate suites, two-agent review and live disposable k3d smoke are agent-verified. Human CI and acceptance remain. Do not start Phase E until the maintainer accepts the implementation.
 
 ### H1 follow-up batches (PR #67)
 
@@ -207,15 +207,19 @@ Verification (`testParallelism=24`):
 - `./mvnw -B -ntp -Pe2e-tests -DtestParallelism=24 clean verify` — BUILD SUCCESS (325 tests, including `GroupHttpE2E` 16).
 - `cd src/frontend && npm run lint && npm run typecheck && npm run test:typecheck && npm run test` — 0 eslint errors (4 pre-existing unused-var warnings in `finance-pages.test.tsx`); typecheck passed; 742 tests passed.
 - `python3 -m unittest discover -s deploy/tests -p 'test_*.py'` — 290 tests OK, 7 skipped.
+- `./deploy/scripts/k3d.sh up` — cluster ready at `https://localhost:28443` (cert-manager v1.21.4).
+- `./deploy/scripts/test-k3d.sh` — passed: HTTPS origin, PKI mounts/isolation, IAM/Groups/Finance API, C12 CA replace with old IAM/Group withdrawal and recovery, persistence, private fixture, in-cluster e2e job, developer namespace unchanged, disposable namespaces removed.
 - `git diff --check` — clean.
 
-Unavailable in this checkpoint: live `./deploy/scripts/test-k3d.sh` (cluster `sharewise-local-k3d` listed 0/1 servers; API `host.docker.internal:16443` connection refused). CI and manual browser/deployment acceptance are the human gate. Frontend `build` / `build:static` were not re-run (no UI/routing/export change in this increment).
+The first live smoke failed because kubelet had not yet projected a rotated `iam-signing` Secret into `/run/iam/private/leaf.pem`, then because Traefik had not yet served `/api/system/v1/health` after the C12 backend restart. Smoke now waits for mounted serials to match Secrets and retries origin health. Daemon-free `test_k3d_pki` and `test_k3d_disposable` ProjectedLeafMountTests / OriginHealthWaitTests passed.
+
+CI and manual browser/deployment acceptance remain the human gate. Frontend `build` / `build:static` were not re-run (no UI/routing/export change in this increment).
 
 Self-review: No product trust bypass. The Unit failure was a test constructing a signer against withdrawn trust; the product correctly refuses that construction. Reviewers A and B independently traced D1–D5 / C1–C13 on `ce21957b..2ace9919` and reported no blocking defect. Re-review of `32569865`: both marked the issuer-test correction as test-layer only; no remaining P1/P2. Residual P2/P3s after F6 are unchanged. Optional P3s from aggregate review (Compose leftover raw-key volume wrap in `init-jwt-keys.sh`; `DefaultIdentityContext` service evidence via issuer prefix) stay deferred.
 
 Independent review: two adversarial passes on `ce21957b..2ace9919`, two re-reviews of `32569865`. Both: NO BLOCKING DEFECT.
 
-Human H1 acceptance, live k3d smoke, CI and Phase E remain.
+Human H1 acceptance, CI and Phase E remain. Live disposable k3d smoke is agent-verified.
 
 ## E - Documentation reconciliation
 
