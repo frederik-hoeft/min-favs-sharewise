@@ -44,7 +44,10 @@ class PrimaryAccessTokenIssuerTests {
                 () -> codec(leaf, CA.trust(CredentialCertificates.iamPolicy()),
                     "https://iam.sharewise.example", "wrong-audience").verifyPrimary(issued.value()));
         CredentialCertificates.Authority other = CredentialCertificates.credentialCa(CERT_NBF, CERT_EXP);
-        assertThrows(JwtCredentialException.class, () -> codec(leaf, other.trust(CredentialCertificates.iamPolicy()), "https://iam.sharewise.example", "sw-api-v1").verifyPrimary(issued.value()));
+        assertThrows(JwtCredentialException.class,
+                () -> new JwtCredentialCodec(profile("https://iam.sharewise.example", "sw-api-v1"),
+                    leaf.verifier(other.trust(CredentialCertificates.iamPolicy()), Clock.fixed(NOW, ZoneOffset.UTC)),
+                    Clock.fixed(NOW, ZoneOffset.UTC)).verifyPrimary(issued.value()));
     }
 
     @Test
