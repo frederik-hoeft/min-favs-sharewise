@@ -1,6 +1,8 @@
 package de.hsh.favs.sharewise.shared.infra.security;
 
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.Signature;
 import java.security.cert.X509Certificate;
 import java.security.interfaces.ECPrivateKey;
 import java.security.interfaces.ECPublicKey;
@@ -77,14 +79,14 @@ public record SigningMaterial(ECPrivateKey privateKey, List<X509Certificate> cha
 
     private static boolean matches(ECPrivateKey privateKey, ECPublicKey publicKey) {
         try {
-            java.security.Signature proof = java.security.Signature.getInstance("SHA256withECDSA");
+            Signature proof = Signature.getInstance("SHA256withECDSA");
             proof.initSign(privateKey);
             proof.update(KEY_CORRESPONDENCE_CHALLENGE);
             byte[] signed = proof.sign();
             proof.initVerify(publicKey);
             proof.update(KEY_CORRESPONDENCE_CHALLENGE);
             return proof.verify(signed);
-        } catch (java.security.GeneralSecurityException failure) {
+        } catch (GeneralSecurityException failure) {
             return false;
         }
     }

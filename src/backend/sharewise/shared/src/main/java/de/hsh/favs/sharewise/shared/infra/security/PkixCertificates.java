@@ -6,8 +6,10 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.cert.CertificateEncodingException;
 import java.security.cert.CertificateException;
 import java.security.cert.CertificateFactory;
+import java.security.cert.CertificateParsingException;
 import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -131,7 +133,7 @@ public final class PkixCertificates {
                 throw new JwtCredentialException();
             }
             return found;
-        } catch (RuntimeException | java.security.cert.CertificateParsingException failure) {
+        } catch (RuntimeException | CertificateParsingException failure) {
             throw new JwtCredentialException();
         }
     }
@@ -145,7 +147,7 @@ public final class PkixCertificates {
                 pem.append(BEGIN).append('\n')
                     .append(Base64.getMimeEncoder(64, new byte[] {'\n'}).encodeToString(certificate.getEncoded()))
                     .append('\n').append(END).append('\n');
-            } catch (java.security.cert.CertificateEncodingException failure) {
+            } catch (CertificateEncodingException failure) {
                 throw new IllegalStateException("Certificate encoding failed");
             }
         }

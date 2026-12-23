@@ -5,6 +5,7 @@ import de.hsh.favs.sharewise.shared.infra.claims.AdmittedCredentialMaterial;
 import de.hsh.favs.sharewise.shared.infra.claims.AuthorizationContext;
 import de.hsh.favs.sharewise.shared.infra.claims.AuthorizationCredential;
 import de.hsh.favs.sharewise.shared.infra.http.DirectUserCredentialSource;
+import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
 import de.hsh.favs.sharewise.shared.infra.security.OpaqueCredential;
 import java.util.Optional;
 import org.springframework.beans.factory.ObjectProvider;
@@ -39,7 +40,7 @@ final class OperationDirectUserCredentialSource implements DirectUserCredentialS
         if (evidence == null || tokens == null) {
             return Optional.empty();
         }
-        de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile profile = verifier.requireCodec().profile();
+        JwtCredentialProfile profile = verifier.requireCodec().profile();
         Optional<AuthorizationCredential> credential = evidence.findUniqueCredential(profile.issuer(), profile.name());
         if (credential.isEmpty() || credential.get().origin().mediator().isPresent()) {
             return Optional.empty();

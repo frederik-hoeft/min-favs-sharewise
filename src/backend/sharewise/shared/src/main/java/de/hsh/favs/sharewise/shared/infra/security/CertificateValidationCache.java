@@ -1,5 +1,6 @@
 package de.hsh.favs.sharewise.shared.infra.security;
 
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.cert.X509Certificate;
 import java.time.Instant;
@@ -62,8 +63,8 @@ final class CertificateValidationCache {
             for (X509Certificate anchor : trust.anchors()) {
                 digest.update(anchor.getEncoded());
             }
-            digest.update(trust.policy().category().getBytes(java.nio.charset.StandardCharsets.US_ASCII));
-            digest.update(trust.policy().purpose().getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            digest.update(trust.policy().category().getBytes(StandardCharsets.US_ASCII));
+            digest.update(trust.policy().purpose().getBytes(StandardCharsets.US_ASCII));
             return HexFormat.of().formatHex(digest.digest());
         } catch (Exception failure) {
             throw new JwtCredentialException();

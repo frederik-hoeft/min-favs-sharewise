@@ -24,8 +24,11 @@ import de.hsh.favs.sharewise.identity.internal.IamPrimaryVerificationConfigurati
 import de.hsh.favs.sharewise.identity.internal.profile.AccountProfileService;
 import de.hsh.favs.sharewise.identity.internal.profile.ProfileLookupService;
 import de.hsh.favs.sharewise.identity.internal.profile.AccountProfileStore;
+import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.time.Clock;
+import java.time.Duration;
+import java.util.Arrays;
 import java.util.Base64;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -62,7 +65,7 @@ class IamAuthenticationConfiguration {
         byte[] random = new byte[32];
         new SecureRandom().nextBytes(random);
         String password = Base64.getUrlEncoder().withoutPadding().encodeToString(random);
-        java.util.Arrays.fill(random, (byte) 0);
+        Arrays.fill(random, (byte) 0);
         return new DummyVerifier(encoder.encode(password));
     }
 
@@ -76,8 +79,8 @@ class IamAuthenticationConfiguration {
             throw new IllegalStateException("IAM primary JWT signing configuration is required");
         }
         JwtCredentialCodec signing = new JwtCredentialCodec(trust.profile(),
-            new ReloadingJwtSigner(trust.trust(), java.nio.file.Path.of(settings.signingCertificateFile()),
-                java.nio.file.Path.of(settings.signingKeyFile()), java.time.Duration.ofMinutes(2), clock), clock);
+            new ReloadingJwtSigner(trust.trust(), Path.of(settings.signingCertificateFile()),
+                Path.of(settings.signingKeyFile()), Duration.ofMinutes(2), clock), clock);
         return new PrimaryAccessTokenIssuer(signing);
     }
 

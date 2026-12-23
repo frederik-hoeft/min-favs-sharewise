@@ -12,8 +12,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Supplier;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.core.annotation.AnnotatedElementUtils;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.authorization.AuthorizationManager;
 import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
@@ -46,7 +48,7 @@ final class ApiRouteAuthorizationManager implements AuthorizationManager<Request
     }
 
     @Override
-    public AuthorizationDecision authorize(java.util.function.Supplier<? extends org.springframework.security.core.Authentication> authentication,
+    public AuthorizationDecision authorize(Supplier<? extends Authentication> authentication,
             RequestAuthorizationContext context) {
         HttpServletRequest request = context.getRequest();
         RequestMappingHandlerMapping mapping = mappings.getObject();

@@ -3,6 +3,7 @@ package de.hsh.favs.sharewise.shared.infra.security;
 import java.security.cert.CertPath;
 import java.security.cert.CertPathValidator;
 import java.security.cert.CertificateFactory;
+import java.security.cert.CertificateParsingException;
 import java.security.cert.PKIXCertPathValidatorResult;
 import java.security.cert.PKIXParameters;
 import java.security.cert.TrustAnchor;
@@ -105,7 +106,7 @@ final class PkixPathValidator {
             if (eku != null && (eku.contains(SERVER_AUTH) || eku.contains(CLIENT_AUTH))) {
                 throw new JwtCredentialException();
             }
-        } catch (java.security.cert.CertificateParsingException failure) {
+        } catch (CertificateParsingException failure) {
             throw new JwtCredentialException();
         }
     }

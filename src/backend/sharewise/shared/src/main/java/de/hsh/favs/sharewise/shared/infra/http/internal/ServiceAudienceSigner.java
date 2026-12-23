@@ -9,6 +9,7 @@ import de.hsh.favs.sharewise.shared.infra.security.ServiceIdentity;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -31,7 +32,7 @@ public final class ServiceAudienceSigner {
     public String sign(String audience) {
         Objects.requireNonNull(audience, "audience");
         JwtCredentialCodec codec = codecs.computeIfAbsent(audience, this::codec);
-        Instant now = clock.instant().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        Instant now = clock.instant().truncatedTo(ChronoUnit.SECONDS);
         return codec.sign(JwtIssueRequest.service(identity, UUID.randomUUID().toString(), now, now,
             now.plusSeconds(30)));
     }

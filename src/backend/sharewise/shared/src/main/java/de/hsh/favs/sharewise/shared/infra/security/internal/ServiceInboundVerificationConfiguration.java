@@ -9,6 +9,7 @@ import de.hsh.favs.sharewise.shared.infra.security.PkixTrust;
 import de.hsh.favs.sharewise.shared.infra.security.ServiceCredentialVerifier;
 import de.hsh.favs.sharewise.shared.infra.security.ServiceIdentity;
 import java.nio.file.Path;
+import java.security.cert.X509Certificate;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -33,7 +34,7 @@ public class ServiceInboundVerificationConfiguration {
             throw new IllegalStateException("Inbound Service JWT audience, trust anchor and principals are required");
         }
         Clock clock = Clock.systemUTC();
-        List<java.security.cert.X509Certificate> anchors = PkixCertificates.readPem(Path.of(settings.trustAnchorFile()));
+        List<X509Certificate> anchors = PkixCertificates.readPem(Path.of(settings.trustAnchorFile()));
         List<JwtCredentialCodec> codecs = new ArrayList<>();
         for (String principal : settings.principals()) {
             JwtSignerPolicy policy = JwtSignerPolicy.service(principal);

@@ -8,12 +8,14 @@ import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpClient;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationId;
 import de.hsh.favs.sharewise.shared.infra.http.DirectUserCredentialSource;
+import de.hsh.favs.sharewise.shared.infra.security.OpaqueCredential;
 import de.hsh.favs.sharewise.shared.infra.web.ApiProblems;
 import de.hsh.favs.sharewise.shared.infra.web.DelegatedAuthorizationTransport;
 import de.hsh.favs.sharewise.shared.result.Result;
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
+import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.time.Clock;
@@ -131,7 +133,7 @@ public final class DefaultDestinationHttpClient implements DestinationHttpClient
                     DestinationHttpFailure.unavailable(bound.endpoint.id(), "delegation_forbidden"));
             }
             DirectUserCredentialSource source = userCredentials.getIfAvailable();
-            Optional<de.hsh.favs.sharewise.shared.infra.security.OpaqueCredential> user =
+            Optional<OpaqueCredential> user =
                 source == null ? Optional.empty() : source.directIamCredential();
             if (user.isEmpty()) {
                 throw new UnavailableException(
@@ -188,7 +190,7 @@ public final class DefaultDestinationHttpClient implements DestinationHttpClient
     }
 
     private static UnavailableException statusFailure(DestinationId destination, ClientHttpResponse response)
-            throws java.io.IOException {
+            throws IOException {
         Optional<String> code = problemCode(boundedBody(response.getBody().readNBytes(MAX_PROBLEM_BODY_BYTES + 1)));
         return statusFailure(destination, response.getStatusCode().value(), code);
     }
