@@ -9,8 +9,11 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
@@ -25,8 +28,8 @@ class ReloadingJwtSignerTests {
     private static final Instant CERT_NBF = NOW.minus(Duration.ofDays(1));
     private static final Instant CERT_EXP = NOW.plus(Duration.ofDays(7));
     private static final JwtCredentialProfile PROFILE = new JwtCredentialProfile(
-        "iam-access", "https://iam.sharewise.test", "sw-iam-access+jwt", java.util.Set.of("sw-api-v1"),
-        JwtCredentialProfile.Kind.PRIMARY, java.util.Set.of(), Duration.ofMinutes(5), Duration.ofSeconds(30), 8192);
+        "iam-access", "https://iam.sharewise.test", "sw-iam-access+jwt", Set.of("sw-api-v1"),
+        JwtCredentialProfile.Kind.PRIMARY, Set.of(), Duration.ofMinutes(5), Duration.ofSeconds(30), 8192);
     private static final UUID USER = UUID.fromString("40000000-4000-7000-8000-000000000001");
 
     @TempDir Path directory;
@@ -211,7 +214,7 @@ class ReloadingJwtSignerTests {
     private static JwtIssueRequest issue(Instant expires) {
         Instant issued = expires.minusSeconds(180);
         return new JwtIssueRequest(USER, "session", "reloading-token", issued, issued, expires, Optional.empty(),
-            java.util.Map.of());
+            Map.of());
     }
 
     private static void write(Path file, String pem) throws Exception {
@@ -229,7 +232,7 @@ class ReloadingJwtSignerTests {
             return ZoneOffset.UTC;
         }
 
-        @Override public Clock withZone(java.time.ZoneId zone) {
+        @Override public Clock withZone(ZoneId zone) {
             return Clock.fixed(now, zone);
         }
 

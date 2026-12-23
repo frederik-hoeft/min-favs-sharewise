@@ -2,6 +2,7 @@ package de.hsh.favs.sharewise.identity.internal;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.when;
@@ -14,6 +15,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import de.hsh.favs.sharewise.ShareWiseApplication;
 import de.hsh.favs.sharewise.identity.IdentityContext;
 import de.hsh.favs.sharewise.shared.infra.web.ApiAccess;
+import de.hsh.favs.sharewise.shared.infra.web.ApiCustomAccessPolicy;
 import de.hsh.favs.sharewise.identity.internal.web.IamBearerIngressFilter;
 import de.hsh.favs.sharewise.shared.infra.di.OperationIngressDispatcher;
 import de.hsh.favs.sharewise.shared.infra.health.ReadinessIndicator;
@@ -25,6 +27,8 @@ import de.hsh.favs.sharewise.testsupport.configuration.DatabaseFreeContext;
 import de.hsh.favs.sharewise.testsupport.identity.TestAccessTokenConfiguration;
 import de.hsh.favs.sharewise.testsupport.identity.TestAccessTokens;
 import jakarta.servlet.Filter;
+import jakarta.servlet.http.Cookie;
+import jakarta.servlet.http.HttpServletRequest;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
@@ -33,6 +37,7 @@ import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.context.TestComponent;
@@ -51,6 +56,9 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.method.HandlerMethod;
+import org.springframework.web.servlet.mvc.method.RequestMappingInfo;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
 /**
  * Verifies the primary credential path through normal Boot component scanning, MVC and filter registration.
@@ -73,7 +81,7 @@ class FullApplicationIamIngressTests {
     @Autowired MockMvc mvc;
     @Autowired ApplicationContext context;
     @Autowired FilterChainProxy securityFilterChain;
-    @Autowired org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping handlerMappings;
+    @Autowired RequestMappingHandlerMapping handlerMappings;
     // This Unit-suite context excludes DataSource auto-configuration. Isolate the
     // real readiness probe so this test verifies HTTP security, not database wiring.
     @MockitoBean(name = "dataSourceReadinessIndicator", enforceOverride = true)
@@ -119,9 +127,8 @@ class FullApplicationIamIngressTests {
 
     @Test
     void everyProductionApiControllerDeclaresItsAdmissionContract() {
-        for (java.util.Map.Entry<org.springframework.web.servlet.mvc.method.RequestMappingInfo,
-                org.springframework.web.method.HandlerMethod> mapping : handlerMappings.getHandlerMethods().entrySet()) {
-            org.springframework.web.method.HandlerMethod handler = mapping.getValue();
+        for (Map.Entry<RequestMappingInfo, HandlerMethod> mapping : handlerMappings.getHandlerMethods().entrySet()) {
+            HandlerMethod handler = mapping.getValue();
             // Synthetic handlers are tested separately below; real application
             // controllers in any bounded context must never be unclassified.
             if (handler.getBeanType().getName().contains("Tests$")) {
@@ -130,28 +137,24 @@ class FullApplicationIamIngressTests {
             if (mapping.getKey().getPatternValues().stream().noneMatch(path -> path.startsWith("/api/"))) {
                 continue;
             }
-            de.hsh.favs.sharewise.shared.infra.web.ApiAccess declaration =
-                org.springframework.core.annotation.AnnotatedElementUtils.findMergedAnnotation(
-                    handler.getMethod(), de.hsh.favs.sharewise.shared.infra.web.ApiAccess.class);
+            ApiAccess declaration = AnnotatedElementUtils.findMergedAnnotation(handler.getMethod(), ApiAccess.class);
             if (declaration == null) {
-                declaration = org.springframework.core.annotation.AnnotatedElementUtils.findMergedAnnotation(
-                    handler.getBeanType(), de.hsh.favs.sharewise.shared.infra.web.ApiAccess.class);
+                declaration = AnnotatedElementUtils.findMergedAnnotation(handler.getBeanType(), ApiAccess.class);
             }
-            org.junit.jupiter.api.Assertions.assertNotNull(declaration,
-                    () -> "Missing @ApiAccess: " + handler);
-            if (declaration.value() == de.hsh.favs.sharewise.shared.infra.web.ApiAccess.Mode.CUSTOM) {
-                org.junit.jupiter.api.Assertions.assertFalse(declaration.policy().isBlank());
+            assertNotNull(declaration, () -> "Missing @ApiAccess: " + handler);
+            if (declaration.value() == ApiAccess.Mode.CUSTOM) {
+                assertFalse(declaration.policy().isBlank());
             } else {
-                org.junit.jupiter.api.Assertions.assertTrue(declaration.policy().isBlank());
+                assertTrue(declaration.policy().isBlank());
             }
-            org.junit.jupiter.api.Assertions.assertEquals(0, declaration.also().length,
+            assertEquals(0, declaration.also().length,
                 () -> "Production handler must not enable extra caller modes: " + handler);
-            org.junit.jupiter.api.Assertions.assertEquals(0, declaration.principals().length,
+            assertEquals(0, declaration.principals().length,
                 () -> "Production handler must not declare service principals: " + handler);
-            org.junit.jupiter.api.Assertions.assertTrue(
-                declaration.value() == de.hsh.favs.sharewise.shared.infra.web.ApiAccess.Mode.AUTHENTICATED_IAM
-                    || declaration.value() == de.hsh.favs.sharewise.shared.infra.web.ApiAccess.Mode.ANONYMOUS
-                    || declaration.value() == de.hsh.favs.sharewise.shared.infra.web.ApiAccess.Mode.CUSTOM,
+            assertTrue(
+                declaration.value() == ApiAccess.Mode.AUTHENTICATED_IAM
+                    || declaration.value() == ApiAccess.Mode.ANONYMOUS
+                    || declaration.value() == ApiAccess.Mode.CUSTOM,
                 () -> "Production handler has a non-user admission mode: " + handler);
         }
     }
@@ -191,7 +194,7 @@ class FullApplicationIamIngressTests {
             .andExpect(jsonPath("$.userId").value(ALICE.toString()));
         mvc.perform(get(endpoint))
             .andExpect(status().isUnauthorized());
-        mvc.perform(get(endpoint).cookie(new jakarta.servlet.http.Cookie(
+        mvc.perform(get(endpoint).cookie(new Cookie(
                     "__Host-sharewise-refresh", "opaque-refresh-credential")))
             .andExpect(status().isUnauthorized())
             .andExpect(jsonPath("$.code").value("authentication_required"));
@@ -258,8 +261,8 @@ class FullApplicationIamIngressTests {
         String largeToken = largeCodec.sign(new JwtIssueRequest(ALICE, SESSION.toString(), "large-token",
             NOW.minusSeconds(1), NOW.minusSeconds(1), NOW.plusSeconds(180),
             Optional.empty(), Map.of("padding", "x".repeat(6300))));
-        org.junit.jupiter.api.Assertions.assertTrue(largeToken.length() > 8192);
-        org.junit.jupiter.api.Assertions.assertTrue(largeToken.length() < 16_384);
+        assertTrue(largeToken.length() > 8192);
+        assertTrue(largeToken.length() < 16_384);
         mvc.perform(get("/api/__test/identity/optional")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + largeToken))
             .andExpect(status().isUnauthorized())
@@ -369,10 +372,10 @@ class FullApplicationIamIngressTests {
     @Import(TestAccessTokenConfiguration.class)
     static class Fixture {
         @Bean
-        de.hsh.favs.sharewise.shared.infra.web.ApiCustomAccessPolicy testHeaderPolicy() {
-            return new de.hsh.favs.sharewise.shared.infra.web.ApiCustomAccessPolicy() {
+        ApiCustomAccessPolicy testHeaderPolicy() {
+            return new ApiCustomAccessPolicy() {
                 @Override public String name() { return "test-header"; }
-                @Override public boolean allows(jakarta.servlet.http.HttpServletRequest request) {
+                @Override public boolean allows(HttpServletRequest request) {
                     return "yes".equals(request.getHeader("X-Allowed-Test"));
                 }
             };

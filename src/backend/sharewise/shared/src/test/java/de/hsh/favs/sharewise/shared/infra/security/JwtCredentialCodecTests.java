@@ -11,21 +11,28 @@ import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jose.crypto.ECDSASigner;
 import com.nimbusds.jose.crypto.RSASSASigner;
+import com.nimbusds.jose.jwk.Curve;
+import com.nimbusds.jose.jwk.ECKey;
 import com.nimbusds.jose.util.Base64;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import de.hsh.favs.sharewise.shared.infra.claims.AuthorizationCredential;
 import de.hsh.favs.sharewise.shared.infra.claims.Claim;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.cert.X509Certificate;
 import java.security.interfaces.ECPrivateKey;
+import java.security.interfaces.ECPublicKey;
 import java.security.interfaces.RSAPrivateKey;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
@@ -34,6 +41,7 @@ import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 
 /** Real certificate-backed ES256 fixtures for JWT credential verification. */
 class JwtCredentialCodecTests {
@@ -173,8 +181,8 @@ class JwtCredentialCodecTests {
         assertRejected(() -> codec.verifyPrimary(manual(missingChain, validPayload().build(), IAM_LEAF)));
         JWSHeader jwkHeader = new JWSHeader.Builder(JWSAlgorithm.ES256)
             .type(new JOSEObjectType(IAM.tokenType()))
-            .jwk(new com.nimbusds.jose.jwk.ECKey.Builder(com.nimbusds.jose.jwk.Curve.P_256,
-                (java.security.interfaces.ECPublicKey) IAM_LEAF.keyPair().getPublic()).build())
+            .jwk(new ECKey.Builder(Curve.P_256,
+                (ECPublicKey) IAM_LEAF.keyPair().getPublic()).build())
             .x509CertChain(x5c(IAM_LEAF.chain()))
             .build();
         assertRejected(() -> codec.verifyPrimary(manual(jwkHeader, validPayload().build(), IAM_LEAF)));
@@ -472,7 +480,7 @@ class JwtCredentialCodecTests {
     }
 
     private static JWSHeader x5cHeader(List<X509Certificate> chain, String type) throws Exception {
-        List<Base64> encoded = new java.util.ArrayList<>();
+        List<Base64> encoded = new ArrayList<>();
         for (X509Certificate certificate : chain) {
             encoded.add(Base64.encode(certificate.getEncoded()));
         }
@@ -481,7 +489,7 @@ class JwtCredentialCodecTests {
     }
 
     private static List<Base64> x5c(List<X509Certificate> chain) throws Exception {
-        List<Base64> encoded = new java.util.ArrayList<>();
+        List<Base64> encoded = new ArrayList<>();
         for (X509Certificate certificate : chain) {
             encoded.add(Base64.encode(certificate.getEncoded()));
         }
@@ -508,7 +516,7 @@ class JwtCredentialCodecTests {
 
     private static String b64(String value) {
         return java.util.Base64.getUrlEncoder().withoutPadding()
-            .encodeToString(value.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            .encodeToString(value.getBytes(StandardCharsets.US_ASCII));
     }
 
     private static String unusedBitMutation(String token) {
@@ -523,7 +531,7 @@ class JwtCredentialCodecTests {
                 continue;
             }
             try {
-                if (java.util.Arrays.equals(canonical, java.util.Base64.getUrlDecoder().decode(candidate))) {
+                if (Arrays.equals(canonical, java.util.Base64.getUrlDecoder().decode(candidate))) {
                     return prefix + candidate;
                 }
             } catch (IllegalArgumentException ignored) {
@@ -546,7 +554,7 @@ class JwtCredentialCodecTests {
         }
 
         @Override
-        public Clock withZone(java.time.ZoneId zone) {
+        public Clock withZone(ZoneId zone) {
             return Clock.fixed(now, zone);
         }
 
@@ -556,7 +564,7 @@ class JwtCredentialCodecTests {
         }
     }
 
-    private static void assertRejected(org.junit.jupiter.api.function.Executable executable) {
+    private static void assertRejected(Executable executable) {
         assertThrows(JwtCredentialException.class, executable);
     }
 }

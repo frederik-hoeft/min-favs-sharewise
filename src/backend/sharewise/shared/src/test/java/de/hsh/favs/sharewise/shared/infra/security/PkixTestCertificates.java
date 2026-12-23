@@ -3,6 +3,7 @@ package de.hsh.favs.sharewise.shared.infra.security;
 import java.math.BigInteger;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
+import java.security.SecureRandom;
 import java.security.cert.X509Certificate;
 import java.security.interfaces.ECPrivateKey;
 import java.security.spec.ECGenParameterSpec;
@@ -186,6 +187,6 @@ public final class PkixTestCertificates {
     }
 
     private static BigInteger serial() {
-        return new BigInteger(64, new java.security.SecureRandom()).abs();
+        return new BigInteger(64, new SecureRandom()).abs();
     }
 }

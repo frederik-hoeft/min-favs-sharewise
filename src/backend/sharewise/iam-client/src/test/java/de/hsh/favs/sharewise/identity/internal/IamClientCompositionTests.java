@@ -35,6 +35,8 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -75,7 +77,7 @@ class IamClientCompositionTests {
             JwtCredentialCodec codec = context.getBean("iamPrimaryJwtCredentialCodec", JwtCredentialCodec.class);
             IamCredentialVerifier verifier = context.getBean(IamCredentialVerifier.class);
             OperationDispatcher dispatcher = context.getBean(OperationDispatcher.class);
-            Instant now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+            Instant now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
             JwtIssueRequest request = request(SESSION.toString(), now);
             JwtCredentialCodec issuer = signing(codec.profile(), keys);
             assertThrows(IllegalStateException.class, () -> codec.sign(request));
@@ -114,7 +116,7 @@ class IamClientCompositionTests {
             JwtCredentialCodec codec = context.getBean("iamPrimaryJwtCredentialCodec", JwtCredentialCodec.class);
             IamCredentialVerifier verifier = context.getBean(IamCredentialVerifier.class);
             OperationDispatcher dispatcher = context.getBean(OperationDispatcher.class);
-            Instant now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+            Instant now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
             JwtCredentialCodec issuer = signing(codec.profile(), keys);
             String compact = issuer.sign(request(SESSION.toString(), now));
             VerifiedJwtCredentialCandidate admitted = verifier.verify(compact)
@@ -170,9 +172,9 @@ class IamClientCompositionTests {
             IamCredentialVerifier verifier = context.getBean(IamCredentialVerifier.class);
             JwtCredentialProfile profile = verifier.requireCodec().profile();
             JwtCredentialCodec issuer = signing(profile, keys);
-            Instant now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+            Instant now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
             JwtCredentialProfile wrong = new JwtCredentialProfile(profile.name(), "https://wrong.example.test",
-                profile.tokenType(), profile.audiences(), JwtCredentialProfile.Kind.PRIMARY, java.util.Set.of(),
+                profile.tokenType(), profile.audiences(), JwtCredentialProfile.Kind.PRIMARY, Set.of(),
                 profile.maximumLifetime(), Duration.ofSeconds(30), 8192);
             assertThrows(JwtCredentialException.class,
                 () -> verifier.verify(signing(wrong, keys).sign(request(SESSION.toString(), now))));
@@ -218,7 +220,7 @@ class IamClientCompositionTests {
 
     private static JwtIssueRequest request(String session, Instant issuedAt) {
         return new JwtIssueRequest(USER, session, "test-credential", issuedAt, issuedAt, issuedAt.plusSeconds(60),
-            Optional.empty(), java.util.Map.of());
+            Optional.empty(), Map.of());
     }
 
     @TestConfiguration(proxyBeanMethods = false)
