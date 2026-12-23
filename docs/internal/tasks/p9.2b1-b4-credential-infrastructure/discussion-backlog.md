@@ -1,8 +1,8 @@
 # P9.2b1/b4 - H1 discussion notes and decisions
 
-**Status:** H1 follow-up record. **Specification:** [Agreed architecture](specification.md). **Plan:** [Implementation plan](plan.md). Original review wording: [h1-acceptance-review.md](h1-acceptance-review.md). Re-review wording: [h1-rereview.md](h1-rereview.md).
+**Status:** H1 follow-up record. **Specification:** [Agreed architecture](specification.md). **Plan:** [Implementation plan](plan.md). Original review wording: [h1-acceptance-review.md](h1-acceptance-review.md). Round-2 wording: [h1-rereview.md](h1-rereview.md). Round-3 wording: [h1-round3-review.md](h1-round3-review.md).
 
-Decided items below are the H1-F contract (closed at `dd8dce64`) and remain the split for P9.2b2/b3. Remaining H1-G work is grouped in the plan. They do not claim deferred work is already implemented. The open BouncyCastle question does not block H1-G.
+Decided items below are the H1-F contract (closed at `dd8dce64`) and remain the split for P9.2b2/b3. Remaining H1-H work is grouped in the plan. They do not claim deferred work is already implemented. The open BouncyCastle question does not block H1-H.
 
 ## Outbound HTTP ownership (T09, T11, T21)
 

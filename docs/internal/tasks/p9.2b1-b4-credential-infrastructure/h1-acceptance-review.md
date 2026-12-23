@@ -1,6 +1,6 @@
 # P9.2b1/b4 - H1 acceptance review threads
 
-**Status:** round-1 review log (38 threads at H1-F0). H1-F0 through H1-F6 and H1-G0 through H1-G6 are closed on the branch. Remaining GitHub threads after the `bab039c0` re-review live in [h1-rereview.md](h1-rereview.md). **Specification:** [Agreed architecture](specification.md). **Plan:** [Implementation plan](plan.md).
+**Status:** round-1 review log (38 threads at H1-F0). H1-F0 through H1-F6 and H1-G0 through H1-G6 are closed on the branch. Remaining GitHub threads after the `0fc2eb27` re-review live in [h1-round3-review.md](h1-round3-review.md). **Specification:** [Agreed architecture](specification.md). **Plan:** [Implementation plan](plan.md).
 
 This file keeps the original GitHub wording of the unresolved [PR #67](https://github.com/frederik-hoeft/min-favs-sharewise/pull/67) review threads, including later maintainer decisions posted as replies. It is not architecture documentation. Steady-state contracts stay in the specification and in `docs/`. Implementation follow-up is grouped in [H1 follow-up batches](plan.md#h1-follow-up-batches-pr-67).
 

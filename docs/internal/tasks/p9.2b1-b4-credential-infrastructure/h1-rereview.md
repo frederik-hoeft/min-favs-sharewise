@@ -1,6 +1,6 @@
 # P9.2b1/b4 - H1 re-review threads (`bab039c0`)
 
-**Status:** archive of the remaining H1-G follow-up threads after `bab039c0`. Product batches G1–G6 are closed on the branch; GitHub thread resolution, human H1 acceptance, and Phase E remain. Round-1 archive: [h1-acceptance-review.md](h1-acceptance-review.md). **Specification:** [Agreed architecture](specification.md). **Plan:** [Implementation plan](plan.md#h1-g-follow-up-batches-pr-67).
+**Status:** archive of the remaining H1-G follow-up threads after `bab039c0`. Product batches G1–G6 are closed on the branch. Remaining unresolved threads after `0fc2eb27` live in [h1-round3-review.md](h1-round3-review.md). Round-1 archive: [h1-acceptance-review.md](h1-acceptance-review.md). **Specification:** [Agreed architecture](specification.md). **Plan:** [Implementation plan](plan.md#h1-g-follow-up-batches-pr-67).
 
 This file keeps the original GitHub wording of the 18 unresolved [PR #67](https://github.com/frederik-hoeft/min-favs-sharewise/pull/67) threads after the maintainer re-review of `bab039c0`, including later replies. It is not architecture documentation. Steady-state contracts stay in the specification and in `docs/`. Implementation follow-up is grouped in [H1-G follow-up batches](plan.md#h1-g-follow-up-batches-pr-67). Continuations of T01–T38 keep those IDs; new threads are T39–T48.
 
