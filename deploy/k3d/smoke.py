@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 _K3D = Path(__file__).resolve().parent
@@ -108,6 +109,27 @@ def curl_https(
         url,
     ]
     return subprocess.run(argv, text=True, capture_output=True, check=False, input=config)
+
+
+def _wait_origin_health(
+    ca: Path,
+    *,
+    timeout: float = 60,
+    pause: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> None:
+    """Retry HTTPS health until Traefik has the restarted backend."""
+    deadline = clock() + timeout
+    last = "no health response"
+    while clock() < deadline:
+        health = curl_https(f"{DISPOSABLE_IAM_ISSUER}/api/system/v1/health", ca=ca)
+        if health.returncode == 0 and '"status":"UP"' in health.stdout:
+            return
+        last = health.stdout.strip() or health.stderr.strip() or f"exit {health.returncode}"
+        pause(2)
+    raise ClusterError(
+        f"Backend did not recover after Credential Signing CA replacement: {last}"
+    )
 
 
 def origin_checks(ca: Path) -> None:
@@ -330,11 +352,7 @@ def pki_checks(plan: dict[str, object], tools: dict[str, str], ca: Path) -> None
         )
     wait_reissued_leaves(plan, tools, execute, DISPOSABLE_NAMESPACE, previous_serials=serial_before,
                          names=SIGNING_CERTIFICATE_NAMES)
-    for name, path in MOUNTED_LEAVES.items():
-        mounted = _mounted_leaf_serial(plan, tools, path)
-        secret = _leaf_serial(plan, tools, name)
-        if mounted != secret:
-            raise ClusterError(f"Backend mount {path} serial {mounted} does not match Secret {name} {secret}")
+    _wait_mounted_leaves_match_secrets(plan, tools)
     wait_issued_iam_leaf(plan, tools, ca, "iam-signing")
     pod_uid_after = _kubectl(
         plan,
@@ -354,6 +372,31 @@ def pki_checks(plan: dict[str, object], tools: dict[str, str], ca: Path) -> None
     if pod_uid_after != pod_uid:
         raise ClusterError("IAM leaf renewal restarted the backend pod")
     _transport_https_fixture(plan, tools)
+
+
+def _wait_mounted_leaves_match_secrets(
+    plan: dict[str, object],
+    tools: dict[str, str],
+    *,
+    timeout: float = 120,
+    pause: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> None:
+    """Wait until kubelet projects rotated Secrets into the backend mounts."""
+    deadline = clock() + timeout
+    last = "mounted leaves do not match Secrets"
+    while clock() < deadline:
+        mismatches: list[str] = []
+        for name, path in MOUNTED_LEAVES.items():
+            mounted = _mounted_leaf_serial(plan, tools, path)
+            secret = _leaf_serial(plan, tools, name)
+            if mounted != secret:
+                mismatches.append(f"{path} {mounted} vs Secret {name} {secret}")
+        if not mismatches:
+            return
+        last = "; ".join(mismatches)
+        pause(2)
+    raise ClusterError(f"Timed out waiting for backend mounts to match Secrets: {last}")
 
 
 def _leaf_serial(plan: dict[str, object], tools: dict[str, str], secret: str) -> str:
@@ -724,9 +767,7 @@ def pki_replacement_checks(plan: dict[str, object], tools: dict[str, str], ca: P
             )
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
-        health = curl_https(f"{DISPOSABLE_IAM_ISSUER}/api/system/v1/health", ca=ca)
-        if health.returncode != 0 or '"status":"UP"' not in health.stdout:
-            raise ClusterError("Backend did not recover after Credential Signing CA replacement")
+        _wait_origin_health(ca)
         _jwt_unexpired(old_token, "Pre-replacement IAM JWT")
         _jwt_unexpired(fresh_attestation, "Pre-replacement Group attestation")
         withdrawn_status, withdrawn_body = _api_json(ca, "GET", "/api/groups/v1/groups", old_token)

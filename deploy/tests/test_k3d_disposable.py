@@ -547,6 +547,78 @@ class SmokeCliTests(unittest.TestCase):
         self.assertIn("--keep", stdout.getvalue())
 
 
+class OriginHealthWaitTests(unittest.TestCase):
+    def test_wait_succeeds_once_health_is_up(self) -> None:
+        clock = SimpleNamespace(now=0.0)
+        responses = [
+            SimpleNamespace(returncode=7, stdout="", stderr="connect failed"),
+            SimpleNamespace(returncode=0, stdout='{"status":"UP"}', stderr=""),
+        ]
+
+        def pause(_delay):
+            clock.now += 2
+
+        with patch.object(smoke, "curl_https", side_effect=responses):
+            smoke._wait_origin_health(Path("/tmp/ca.pem"), timeout=20, pause=pause, clock=lambda: clock.now)
+        self.assertEqual(clock.now, 2.0)
+
+    def test_wait_times_out_when_health_stays_down(self) -> None:
+        clock = SimpleNamespace(now=0.0)
+
+        def pause(_delay):
+            clock.now += 30
+
+        down = SimpleNamespace(returncode=7, stdout="", stderr="connect failed")
+        with patch.object(smoke, "curl_https", return_value=down):
+            with self.assertRaises(smoke.ClusterError) as raised:
+                smoke._wait_origin_health(
+                    Path("/tmp/ca.pem"), timeout=10, pause=pause, clock=lambda: clock.now
+                )
+        self.assertIn("did not recover", str(raised.exception))
+        self.assertIn("connect failed", str(raised.exception))
+
+
+class ProjectedLeafMountTests(unittest.TestCase):
+    def test_wait_succeeds_once_kubelet_projects_the_new_leaf(self) -> None:
+        mounted = {"iam-signing": "serial=OLD", "groups-signing": "serial=OLD"}
+        clock = SimpleNamespace(now=0.0)
+
+        def mounted_serial(_plan, _tools, path):
+            name = "iam-signing" if "iam" in path else "groups-signing"
+            return mounted[name]
+
+        def secret_serial(_plan, _tools, name):
+            return "serial=NEW"
+
+        def pause(_delay):
+            clock.now += 2
+            mounted["iam-signing"] = "serial=NEW"
+            mounted["groups-signing"] = "serial=NEW"
+
+        with patch.object(smoke, "_mounted_leaf_serial", mounted_serial), patch.object(
+            smoke, "_leaf_serial", secret_serial
+        ):
+            smoke._wait_mounted_leaves_match_secrets(
+                {}, {}, timeout=20, pause=pause, clock=lambda: clock.now
+            )
+        self.assertEqual(clock.now, 2.0)
+
+    def test_wait_times_out_when_mounts_stay_stale(self) -> None:
+        clock = SimpleNamespace(now=0.0)
+
+        def pause(_delay):
+            clock.now += 50
+
+        with patch.object(smoke, "_mounted_leaf_serial", return_value="serial=OLD"), patch.object(
+            smoke, "_leaf_serial", return_value="serial=NEW"
+        ):
+            with self.assertRaises(smoke.ClusterError) as raised:
+                smoke._wait_mounted_leaves_match_secrets(
+                    {}, {}, timeout=10, pause=pause, clock=lambda: clock.now
+                )
+        self.assertIn("Timed out waiting for backend mounts", str(raised.exception))
+
+
 class ScriptModeTests(unittest.TestCase):
     def test_entry_scripts_are_executable_in_git(self) -> None:
         listed = subprocess.run(

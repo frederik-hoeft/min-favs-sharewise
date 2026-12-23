@@ -205,3 +205,4 @@ class WaitReissuedLeavesTests(unittest.TestCase):
         self.assertNotIn("time.sleep(130)", smoke_source)
         self.assertIn("wait_issued_iam_leaf", smoke_source)
         self.assertIn("assert_hostname_verified_https", smoke_source)
+        self.assertIn("_wait_mounted_leaves_match_secrets", smoke_source)
