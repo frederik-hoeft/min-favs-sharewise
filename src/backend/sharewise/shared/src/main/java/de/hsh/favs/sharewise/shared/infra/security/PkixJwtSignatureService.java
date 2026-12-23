@@ -31,8 +31,8 @@ import org.springframework.security.oauth2.jwt.JwtClaimsSet;
  * JWKs, remote key URLs and TLS certificates are rejected.
  */
 public final class PkixJwtSignatureService implements JwtSignatureService {
-    /** Token-controlled key or extension locations; only mounted PEM trust is used. */
-    private static final Set<String> REJECTED_HEADERS = Set.of("jku", "jwk", "x5u", "crit");
+    /** ES256 compact JWS may carry only algorithm, type and leaf-first x5c. */
+    private static final Set<String> ACCEPTED_HEADERS = Set.of("alg", "typ", "x5c");
     private static final int MAX_TOKEN_LENGTH = JwtCredentialProfile.ABSOLUTE_MAXIMUM_TOKEN_LENGTH;
 
     private static final Set<String> REGISTERED_CLAIM_NAMES = Set.copyOf(JWTClaimsSet.getRegisteredNames());
@@ -126,12 +126,12 @@ public final class PkixJwtSignatureService implements JwtSignatureService {
             SignedJWT parsed = SignedJWT.parse(token);
             JWSHeader header = parsed.getHeader();
             Map<String, Object> headers = header.toJSONObject();
-            // ES256 + typed header + leaf-first x5c only. JWKS/x5u/crit would move trust
-            // off the mounted Credential Signing CA.
+            // ES256 + typed header + leaf-first x5c only. Other header names (jku/jwk/x5u/crit/kid)
+            // would move trust off the mounted Credential Signing CA.
             if (!JWSAlgorithm.ES256.equals(header.getAlgorithm())
                 || header.getType() == null
                 || !expectedType.equals(header.getType().toString())
-                || headers.keySet().stream().anyMatch(REJECTED_HEADERS::contains)
+                || !ACCEPTED_HEADERS.equals(headers.keySet())
                 || header.getX509CertChain() == null || header.getX509CertChain().isEmpty()) {
                 throw new JwtCredentialException();
             }

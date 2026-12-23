@@ -190,6 +190,12 @@ class JwtCredentialCodecTests {
             .x509CertChain(x5c(IAM_LEAF.chain()))
             .build();
         assertRejected(() -> codec.verifyPrimary(manual(critHeader, validPayload().build(), IAM_LEAF)));
+        JWSHeader kidHeader = new JWSHeader.Builder(JWSAlgorithm.ES256)
+            .type(new JOSEObjectType(IAM.tokenType()))
+            .keyID("leaf")
+            .x509CertChain(x5c(IAM_LEAF.chain()))
+            .build();
+        assertRejected(() -> codec.verifyPrimary(manual(kidHeader, validPayload().build(), IAM_LEAF)));
         PkixTestCertificates.Issued groupsLeaf = GROUP_LEAF;
         assertRejected(() -> codec.verifyPrimary(manual(x5cHeader(groupsLeaf.chain(), IAM.tokenType()),
             validPayload().build(), groupsLeaf)));

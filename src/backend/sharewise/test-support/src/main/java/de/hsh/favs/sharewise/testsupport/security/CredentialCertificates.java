@@ -48,19 +48,19 @@ public final class CredentialCertificates {
     }
 
     public static JwtSignerName iamSigner(String deployment) {
-        return new JwtSignerName(JwtSignerName.CATEGORY_IAM, JwtSignerName.PURPOSE_ACCESS, deployment);
+        return new JwtSignerName("iam", "access", deployment);
     }
 
     public static JwtSignerName groupsSigner(String deployment) {
-        return new JwtSignerName(JwtSignerName.CATEGORY_GROUPS, JwtSignerName.PURPOSE_MEMBERSHIP, deployment);
+        return new JwtSignerName("groups", "membership", deployment);
     }
 
     public static JwtSignerPolicy iamPolicy() {
-        return new JwtSignerPolicy(JwtSignerName.CATEGORY_IAM, JwtSignerName.PURPOSE_ACCESS);
+        return new JwtSignerPolicy("iam", "access");
     }
 
     public static JwtSignerPolicy groupsPolicy() {
-        return new JwtSignerPolicy(JwtSignerName.CATEGORY_GROUPS, JwtSignerName.PURPOSE_MEMBERSHIP);
+        return new JwtSignerPolicy("groups", "membership");
     }
 
     /** A Credential Signing CA and the clock used for its validity window. */

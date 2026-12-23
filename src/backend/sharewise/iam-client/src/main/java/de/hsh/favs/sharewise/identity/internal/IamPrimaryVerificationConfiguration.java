@@ -2,8 +2,7 @@ package de.hsh.favs.sharewise.identity.internal;
 
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
-import de.hsh.favs.sharewise.shared.infra.security.JwtSignerName;
-import de.hsh.favs.sharewise.shared.infra.security.JwtSignerPolicy;
+import de.hsh.favs.sharewise.identity.IamSignerNames;
 import de.hsh.favs.sharewise.shared.infra.security.PkixCertificates;
 import de.hsh.favs.sharewise.shared.infra.security.PkixJwtSignatureService;
 import de.hsh.favs.sharewise.shared.infra.security.PkixTrust;
@@ -37,7 +36,7 @@ public class IamPrimaryVerificationConfiguration {
             JwtCredentialProfile.Kind.PRIMARY, Set.of(), settings.session().accessLifetime(),
             Duration.ofSeconds(30), IamCredentialVerifier.MAX_HTTP_ACCESS_TOKEN_LENGTH);
         PkixTrust trust = new PkixTrust(PkixCertificates.readPem(Path.of(settings.trustAnchorFile())),
-            new JwtSignerPolicy(JwtSignerName.CATEGORY_IAM, JwtSignerName.PURPOSE_ACCESS));
+            IamSignerNames.policy());
         return new IamPrimaryTrust(profile, trust);
     }
 

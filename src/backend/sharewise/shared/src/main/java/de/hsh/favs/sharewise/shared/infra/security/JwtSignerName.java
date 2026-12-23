@@ -16,11 +16,7 @@ public record JwtSignerName(String category, String purpose, String deployment) 
     static final int MAX_IDENTIFIER_LENGTH = 63;
     private static final Pattern IDENTIFIER = Pattern.compile("[a-z][a-z0-9]*(?:-[a-z0-9]+)*");
 
-    public static final String CATEGORY_IAM = "iam";
-    public static final String CATEGORY_GROUPS = "groups";
     public static final String CATEGORY_SERVICE = "service";
-    public static final String PURPOSE_ACCESS = "access";
-    public static final String PURPOSE_MEMBERSHIP = "membership";
 
     /** Copies and validates identifier segments. */
     public JwtSignerName {
