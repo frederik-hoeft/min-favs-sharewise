@@ -17,7 +17,13 @@ import java.util.UUID;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
 
-/** Validates and translates typed JWT claims for one trusted source profile. */
+/**
+ * Validates and translates typed JWT claims for one trusted source profile.
+ *
+ * <p>Issuance enforces the profile lifetime exactly. Verification then applies clock skew
+ * so a still-valid compact is not rejected for a few seconds of skew, while an expired
+ * token cannot be revived by constructing a signer.
+ */
 final class JwtCredentialClaims {
     static final Set<String> RESERVED_CLAIMS = Set.of(
         "iss", "sub", "aud", "iat", "nbf", "exp", "jti", "sid", "principal_iss", "principal_sid");
@@ -90,6 +96,8 @@ final class JwtCredentialClaims {
         validateLifetime(issuedAt, notBefore, expiresAt);
         Instant now = clock.instant();
         Duration skew = profile.clockSkew();
+        // nbf/iat may be slightly in the future; exp may be slightly in the past. Equality at
+        // exp+skew is already expired so a token cannot be used at the instant it ends.
         if (now.isBefore(issuedAt.minus(skew)) || now.isBefore(notBefore.minus(skew))
             || !now.isBefore(expiresAt.plus(skew))) {
             throw new JwtCredentialException();
@@ -127,6 +135,8 @@ final class JwtCredentialClaims {
     }
 
     private void requireIssuerAndAudience(Map<String, Object> claims) {
+        // Audience is an exact set, not a subset: extra audiences would let a token target
+        // a destination this profile did not authorize.
         if (!profile.issuer().equals(claims.get("iss"))
             || !(claims.get("aud") instanceof List<?> audienceList)
             || !audienceList.stream().allMatch(String.class::isInstance)
@@ -137,6 +147,8 @@ final class JwtCredentialClaims {
     }
 
     private SubjectBinding parseSubjectBinding(Map<String, Object> claims) {
+        // Binding claims are exclusive per kind so a Service JWT cannot carry a user session
+        // and a primary cannot masquerade as a subordinate membership token.
         if (profile.kind() == JwtCredentialProfile.Kind.SERVICE) {
             if (claims.containsKey("sid") || claims.containsKey("principal_iss")
                 || claims.containsKey("principal_sid")) {

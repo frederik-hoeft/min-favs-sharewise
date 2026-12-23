@@ -39,7 +39,14 @@ import tools.jackson.core.StreamReadFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-/** Destination-scoped RestClient calls with Service JWT, optional direct IAM, and a circuit breaker. */
+/**
+ * Destination-scoped RestClient calls with Service JWT, optional direct IAM, and a circuit breaker.
+ *
+ * <p>Response bodies are capped at 8 KiB so Jackson never materializes an unbounded stream.
+ * That is large enough for a problem document with a {@code code} or a small success DTO, and
+ * is independent of inbound JWT character budgets. It is not a monotonic full-call budget
+ * (P9.2b2/b3).
+ */
 public final class DefaultDestinationHttpClient implements DestinationHttpClient {
     static final int MAX_PROBLEM_BODY_BYTES = 8_192;
     static final int MAX_SUCCESS_BODY_BYTES = 8_192;
@@ -84,6 +91,9 @@ public final class DefaultDestinationHttpClient implements DestinationHttpClient
         }
         Instant deadline = clock.instant().plus(bound.endpoint.callTimeout());
         Result<T, DestinationHttpFailure> first = attempt(bound, call, type, deadline);
+        // Replay-safe GET may retry once. An open breaker is not retried: Resilience4j already
+        // shed the call locally, so a second attempt cannot succeed until waitDuration elapses.
+        // Uncertain writes never replay.
         if (call.safety() == DestinationCallSafety.REPLAY_SAFE
                 && first instanceof Result.Err<T, DestinationHttpFailure> err
                 && err.error() instanceof DestinationHttpFailure.Unavailable unavailable
@@ -122,6 +132,8 @@ public final class DefaultDestinationHttpClient implements DestinationHttpClient
         if (!sameOrigin(bound.endpoint.baseUri(), target)) {
             throw new UnavailableException(DestinationHttpFailure.unavailable(bound.endpoint.id(), "retarget"));
         }
+        // Audience-bound Service JWT authenticates this deployment. Direct IAM is attached only
+        // when the call asked for delegation; SERVICE_ONLY never forwards a user token.
         String serviceToken = signer.sign(bound.endpoint.audience());
         RestClient.RequestBodySpec request = bound.client.method(call.method()).uri(target)
             .header(HttpHeaders.AUTHORIZATION, "Bearer " + serviceToken);
@@ -207,6 +219,7 @@ public final class DefaultDestinationHttpClient implements DestinationHttpClient
     }
 
     private static byte[] readBounded(InputStream body, int max) throws IOException {
+        // One extra byte distinguishes "exactly max" from overflow without a Content-Length.
         byte[] data = body.readNBytes(max + 1);
         if (data.length > max) {
             try {
@@ -222,6 +235,7 @@ public final class DefaultDestinationHttpClient implements DestinationHttpClient
     private static UnavailableException statusFailure(DestinationId destination, int status,
             Optional<String> problemCode) {
         String reason;
+        // Capability/ingress 403 is unavailability. Only typed adapters construct Denied.
         if (status >= 300 && status < 400) {
             reason = "redirect";
         } else if (status == 401 || problemCode.filter("invalid_credential"::equals).isPresent()) {

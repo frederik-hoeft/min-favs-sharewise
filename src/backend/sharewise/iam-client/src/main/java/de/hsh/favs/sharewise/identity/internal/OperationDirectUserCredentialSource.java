@@ -32,6 +32,8 @@ final class OperationDirectUserCredentialSource implements DirectUserCredentialS
     @Override
     public Optional<OpaqueCredential> directIamCredential() {
         IdentityContext caller = identity.getIfAvailable();
+        // Mediated callers already presented this IAM compact as delegated evidence; forwarding
+        // it again would be a second hop. Anonymous and missing operation scope yield empty.
         if (caller == null || !caller.isAuthenticated() || caller.mediator().isPresent()) {
             return Optional.empty();
         }
