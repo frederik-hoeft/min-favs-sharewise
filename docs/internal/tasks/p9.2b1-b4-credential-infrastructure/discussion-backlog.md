@@ -4,6 +4,10 @@
 
 Decided items below are the H1-F contract (closed at `dd8dce64`) and remain the split for P9.2b2/b3. Remaining H1-H work is grouped in the plan. They do not claim deferred work is already implemented. The open BouncyCastle question does not block H1-H.
 
+## Composed remote admission (T06)
+
+P9.2b1/b4 does not add another DestinationHttpClient composition for operation-source → outbound client → recipient ingress. That remaining case belongs to P9.2b2 (Groups→IAM) and P9.2b3 (Finance→Groups). Tests must select the real remote adapters rather than a local/module-port smoke path: exact original operation-admitted IAM forwarding, recipient capability and mediator provenance, and prevention of unintended multi-hop delegation, including negative paths.
+
 ## Outbound HTTP ownership (T09, T11, T21)
 
 The authoritative split lives in [specification D4 and C9](specification.md#d4---outbound-http-infrastructure-and-resilience) and in the P9.2b1/b2/b3 backlog entries. This task owns authentication, explicit delegation, bounded parsing, structured transport outcomes (capability/ingress 403 is unavailability), verified HTTPS, destination isolation, the current circuit breaker and GET-only replay-safe retry. P9.2b2/b3 own typed response interpretation and the remaining resilience composition (bulkhead, monotonic full-call budget, classified transient-only retry including replay-safe verification POST, independent circuit state). Keep execution policy, authentication and HTTPS as purposeful parts of the client; no generic interceptor framework. Do not treat the deferred properties as implemented here.
