@@ -17,6 +17,7 @@ import de.hsh.favs.sharewise.shared.infra.claims.CredentialReference;
 import de.hsh.favs.sharewise.shared.infra.claims.internal.AuthorizationConfiguration;
 import de.hsh.favs.sharewise.shared.infra.claims.internal.SupplementaryCredentialRejected;
 import de.hsh.favs.sharewise.shared.infra.di.OperationDispatcher;
+import de.hsh.favs.sharewise.shared.infra.di.ServiceScope;
 import de.hsh.favs.sharewise.shared.infra.di.ServiceScopeFactory;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialException;
@@ -257,10 +258,10 @@ class AuthorizationContextTests {
         try (AnnotationConfigApplicationContext spring = newContext(CountingProvider.class)) {
             ServiceScopeFactory factory = spring.getBean(ServiceScopeFactory.class);
             factory.createScope().close();
-            try (de.hsh.favs.sharewise.shared.infra.di.ServiceScope outer = factory.createScope()) {
+            try (ServiceScope outer = factory.createScope()) {
                 outer.run(provider -> {
                     AuthorizationContext first = provider.getRequiredService(AuthorizationContext.class);
-                    try (de.hsh.favs.sharewise.shared.infra.di.ServiceScope inner = factory.createScope()) {
+                    try (ServiceScope inner = factory.createScope()) {
                         inner.run(innerProvider -> {
                             AuthorizationContext second = innerProvider.getRequiredService(AuthorizationContext.class);
                             assertNotSame(first, second);

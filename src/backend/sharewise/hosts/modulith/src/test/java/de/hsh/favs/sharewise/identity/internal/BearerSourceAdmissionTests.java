@@ -11,6 +11,7 @@ import de.hsh.favs.sharewise.ShareWiseApplication;
 import de.hsh.favs.sharewise.identity.IdentityContext;
 import de.hsh.favs.sharewise.shared.infra.claims.AdmittedCredentialMaterial;
 import de.hsh.favs.sharewise.shared.infra.claims.AuthorizationContext;
+import de.hsh.favs.sharewise.shared.infra.claims.AuthorizationCredential;
 import de.hsh.favs.sharewise.shared.infra.claims.ClaimOrigin;
 import de.hsh.favs.sharewise.shared.infra.claims.CredentialReference;
 import de.hsh.favs.sharewise.shared.infra.di.OperationIngressDispatcher;
@@ -36,6 +37,7 @@ import de.hsh.favs.sharewise.testsupport.identity.TestServiceTokens;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -399,7 +401,7 @@ class BearerSourceAdmissionTests {
                 .map(credential -> credential.origin())
                 .filter(origin -> origin.issuer().startsWith(ServiceIdentity.ISSUER_PREFIX))
                 .findFirst();
-            List<de.hsh.favs.sharewise.shared.infra.claims.AuthorizationCredential> attestations =
+            List<AuthorizationCredential> attestations =
                 authorization.credentialsFrom(GroupAttestationTestKeys.ISSUER, "groups-membership");
             String iamToken = iamOrigin.flatMap(material::find).map(OpaqueCredential::compact).orElse("");
             boolean hasIamMaterial = iamOrigin.flatMap(material::find).isPresent();
@@ -410,7 +412,7 @@ class BearerSourceAdmissionTests {
                 byRef.ifPresent(value -> assertEquals(iamToken, value.compact()));
                 assertEquals("OpaqueCredential", byRef.map(Object::toString).orElse("OpaqueCredential"));
             }
-            java.util.LinkedHashMap<String, Object> snapshot = new java.util.LinkedHashMap<>();
+            LinkedHashMap<String, Object> snapshot = new LinkedHashMap<>();
             snapshot.put("authenticated", identity.isAuthenticated());
             snapshot.put("userId", identity.userId().map(UUID::toString).orElse(""));
             snapshot.put("sessionId", identity.sessionId().map(UUID::toString).orElse(""));

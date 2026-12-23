@@ -19,6 +19,7 @@ import de.hsh.favs.sharewise.shared.infra.security.PkixTestCertificates;
 import de.hsh.favs.sharewise.shared.infra.security.ServiceCredentialVerifier;
 import de.hsh.favs.sharewise.shared.infra.security.ServiceIdentity;
 import de.hsh.favs.sharewise.shared.result.Result;
+import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -37,6 +38,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -190,7 +192,7 @@ class DestinationHttpClientTests {
                     chunkedBytesWritten.addAndGet(chunk.length);
                     output.flush();
                 }
-            } catch (java.io.IOException ignored) {
+            } catch (IOException ignored) {
                 // Client aborted the remaining chunks.
             }
         });
@@ -355,7 +357,7 @@ class DestinationHttpClientTests {
         assertEquals(Optional.of(401), unavailable.status());
         assertEquals(Optional.of("invalid_credential"), unavailable.problemCode());
         Result<Probe, DestinationHttpFailure> postedCall = client.execute(GROUPS,
-            DestinationCall.post("/v1/echo", java.util.Map.of("kind", "membership"), DestinationCallAuth.SERVICE_ONLY),
+            DestinationCall.post("/v1/echo", Map.of("kind", "membership"), DestinationCallAuth.SERVICE_ONLY),
             Probe.class);
         assertEquals("true", postedCall.fold(Probe::ok, err -> { throw new AssertionError(err); }));
         assertTrue(posted.get().contains("membership"));
@@ -558,22 +560,22 @@ class DestinationHttpClientTests {
         return oversize;
     }
 
-    private DestinationHttpClient client(boolean delegate, java.util.function.Supplier<Optional<OpaqueCredential>> user) {
+    private DestinationHttpClient client(boolean delegate, Supplier<Optional<OpaqueCredential>> user) {
         return client(trustFile, FINANCE, serviceLeaf, delegate, user);
     }
 
     private DestinationHttpClient client(ServiceIdentity identity, PkixTestCertificates.Issued leaf, boolean delegate,
-            java.util.function.Supplier<Optional<OpaqueCredential>> user) {
+            Supplier<Optional<OpaqueCredential>> user) {
         return client(trustFile, identity, leaf, delegate, user);
     }
 
     private DestinationHttpClient client(Path trust, boolean delegate,
-            java.util.function.Supplier<Optional<OpaqueCredential>> user) {
+            Supplier<Optional<OpaqueCredential>> user) {
         return client(trust, FINANCE, serviceLeaf, delegate, user);
     }
 
     private DestinationHttpClient client(Path trust, ServiceIdentity identity, PkixTestCertificates.Issued leaf,
-            boolean delegate, java.util.function.Supplier<Optional<OpaqueCredential>> user) {
+            boolean delegate, Supplier<Optional<OpaqueCredential>> user) {
         DestinationEndpoint endpoint = new DestinationEndpoint(GROUPS, URI.create("https://localhost:" + port()),
             "urn:sharewise:api:groups", Duration.ofSeconds(2), Duration.ofSeconds(2), Duration.ofSeconds(5),
             delegate, Duration.ofMillis(50));
@@ -602,7 +604,7 @@ class DestinationHttpClientTests {
         return context;
     }
 
-    private static <T> ObjectProvider<T> provider(java.util.function.Supplier<T> supplier) {
+    private static <T> ObjectProvider<T> provider(Supplier<T> supplier) {
         return new ObjectProvider<>() {
             @Override public T getObject() { return supplier.get(); }
             @Override public T getObject(Object... args) throws BeansException { return supplier.get(); }

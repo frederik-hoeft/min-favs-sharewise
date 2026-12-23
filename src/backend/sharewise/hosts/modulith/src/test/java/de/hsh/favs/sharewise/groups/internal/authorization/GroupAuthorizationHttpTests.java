@@ -43,6 +43,7 @@ import de.hsh.favs.sharewise.shared.result.Result;
 import de.hsh.favs.sharewise.shared.test.ComponentTest;
 import de.hsh.favs.sharewise.testsupport.identity.TestAccessTokenConfiguration;
 import de.hsh.favs.sharewise.testsupport.identity.TestAccessTokens;
+import java.net.URI;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -250,14 +251,11 @@ class GroupAuthorizationHttpTests {
         JwtCredentialProfile wrongIssuer = GroupMembershipTrust.profile("https://other.example", AUDIENCE, TestAccessTokens.PROFILE.issuer(), Duration.ofSeconds(15));
         JwtCredentialProfile wrongType = new JwtCredentialProfile(PROFILE.name(), ISSUER, "different+jwt", PROFILE.audiences(),
             PROFILE.kind(), PROFILE.trustedPrimaryProfiles(), PROFILE.maximumLifetime(), PROFILE.clockSkew(), PROFILE.maximumTokenLength());
-        java.time.Instant certNbf = java.time.Instant.parse("2026-11-19T12:00:00Z");
-        java.time.Instant certExp = java.time.Instant.parse("2027-12-20T12:00:00Z");
-        de.hsh.favs.sharewise.testsupport.security.CredentialCertificates.Authority foreignCa =
-            de.hsh.favs.sharewise.testsupport.security.CredentialCertificates.credentialCa(certNbf, certExp);
-        de.hsh.favs.sharewise.testsupport.security.CredentialCertificates.Issued foreign =
-            de.hsh.favs.sharewise.testsupport.security.CredentialCertificates.issue(foreignCa,
-                de.hsh.favs.sharewise.testsupport.security.CredentialCertificates.groupsSigner("groups-main"),
-                certNbf, certExp);
+        Instant certNbf = Instant.parse("2026-11-19T12:00:00Z");
+        Instant certExp = Instant.parse("2027-12-20T12:00:00Z");
+        CredentialCertificates.Authority foreignCa = CredentialCertificates.credentialCa(certNbf, certExp);
+        CredentialCertificates.Issued foreign = CredentialCertificates.issue(foreignCa,
+            CredentialCertificates.groupsSigner("groups-main"), certNbf, certExp);
         JwtCredentialCodec foreignSigner = new JwtCredentialCodec(PROFILE, foreign.signer(
             foreignCa.trust(CredentialCertificates.groupsPolicy()), Clock.systemUTC()),
             Clock.systemUTC());
@@ -285,12 +283,12 @@ class GroupAuthorizationHttpTests {
         mvc.perform(get("/api/system/v1/health").header(HEADER, valid))
             .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("invalid_attestation"));
         for (String path : List.of("/api/iam/v1/auth/csrf", "/api/iam/v1/auth/%63srf")) {
-            mvc.perform(get(java.net.URI.create(path)).header(HttpHeaders.AUTHORIZATION, TestAccessTokens.bearer(USER))
+            mvc.perform(get(URI.create(path)).header(HttpHeaders.AUTHORIZATION, TestAccessTokens.bearer(USER))
                     .header(HEADER, valid))
                 .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("invalid_attestation"))
                 .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
         }
-        mvc.perform(get(java.net.URI.create("/api/system/v1/%68ealth"))
+        mvc.perform(get(URI.create("/api/system/v1/%68ealth"))
                 .header(HttpHeaders.AUTHORIZATION, TestAccessTokens.bearer(USER)).header(HEADER, valid))
             .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("invalid_attestation"));
     }

@@ -10,6 +10,7 @@ import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import java.security.cert.X509Certificate;
 import java.security.interfaces.ECPublicKey;
+import java.text.ParseException;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -175,7 +176,7 @@ public final class PkixJwtSignatureService implements JwtSignatureService {
         }
     }
 
-    private void bindServiceIdentity(SignedJWT parsed, JwtSignerName signer) throws java.text.ParseException {
+    private void bindServiceIdentity(SignedJWT parsed, JwtSignerName signer) throws ParseException {
         Optional<String> principal = trust.policy().servicePrincipal();
         if (principal.isEmpty()) {
             return;
@@ -210,7 +211,7 @@ public final class PkixJwtSignatureService implements JwtSignatureService {
         return builder.build();
     }
 
-    private static Jwt toSpringJwt(String token, SignedJWT parsed) throws java.text.ParseException {
+    private static Jwt toSpringJwt(String token, SignedJWT parsed) throws ParseException {
         JWTClaimsSet claims = parsed.getJWTClaimsSet();
         Map<String, Object> headers = new LinkedHashMap<>();
         parsed.getHeader().toJSONObject().forEach(headers::put);

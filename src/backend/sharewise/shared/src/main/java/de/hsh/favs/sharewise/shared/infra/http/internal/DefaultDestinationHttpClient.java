@@ -43,7 +43,7 @@ import tools.jackson.databind.json.JsonMapper;
 public final class DefaultDestinationHttpClient implements DestinationHttpClient {
     static final int MAX_PROBLEM_BODY_BYTES = 8_192;
     static final int MAX_SUCCESS_BODY_BYTES = 8_192;
-    private static final JsonMapper PROBLEMS = JsonMapper.builder()
+    private static final JsonMapper JSON = JsonMapper.builder()
         .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
         .build();
 
@@ -196,7 +196,7 @@ public final class DefaultDestinationHttpClient implements DestinationHttpClient
             throw new UnavailableException(DestinationHttpFailure.unavailable(destination, "http_error"));
         }
         try {
-            T parsed = PROBLEMS.readValue(bytes, type);
+            T parsed = JSON.readValue(bytes, type);
             if (parsed == null) {
                 throw new UnavailableException(DestinationHttpFailure.unavailable(destination, "http_error"));
             }
@@ -244,7 +244,7 @@ public final class DefaultDestinationHttpClient implements DestinationHttpClient
             return Optional.empty();
         }
         try {
-            JsonNode root = PROBLEMS.readTree(body);
+            JsonNode root = JSON.readTree(body);
             if (root == null || !root.isObject()) {
                 return Optional.empty();
             }

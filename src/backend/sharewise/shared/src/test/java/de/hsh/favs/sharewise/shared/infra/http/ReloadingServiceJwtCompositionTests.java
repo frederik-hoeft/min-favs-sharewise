@@ -30,12 +30,14 @@ import java.security.cert.Certificate;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 import com.sun.net.httpserver.HttpsConfigurator;
@@ -252,7 +254,7 @@ class ReloadingServiceJwtCompositionTests {
         return context;
     }
 
-    private static <T> ObjectProvider<T> provider(java.util.function.Supplier<T> supplier) {
+    private static <T> ObjectProvider<T> provider(Supplier<T> supplier) {
         return new ObjectProvider<>() {
             @Override public T getObject() { return supplier.get(); }
             @Override public T getObject(Object... args) throws BeansException { return supplier.get(); }
@@ -274,7 +276,7 @@ class ReloadingServiceJwtCompositionTests {
             return ZoneOffset.UTC;
         }
 
-        @Override public Clock withZone(java.time.ZoneId zone) {
+        @Override public Clock withZone(ZoneId zone) {
             return Clock.fixed(now, zone);
         }
 

@@ -8,6 +8,7 @@ import de.hsh.favs.sharewise.shared.infra.claims.ClaimOrigin;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
 import de.hsh.favs.sharewise.shared.infra.security.ServiceIdentity;
 import java.util.List;
+import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -65,7 +66,7 @@ final class DefaultIdentityContext implements IdentityContext {
                 throw new IllegalArgumentException("Noncanonical IAM identity");
             }
             return id;
-        } catch (IllegalArgumentException | java.util.NoSuchElementException exception) {
+        } catch (IllegalArgumentException | NoSuchElementException exception) {
             throw new IllegalStateException("Invalid primary IAM identity evidence");
         }
     }
