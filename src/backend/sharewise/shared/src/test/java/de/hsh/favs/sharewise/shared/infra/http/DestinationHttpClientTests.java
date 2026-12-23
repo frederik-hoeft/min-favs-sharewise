@@ -399,6 +399,19 @@ class DestinationHttpClientTests {
     }
 
     @Test
+    void malformedSuccessJsonIsUnavailableWithWireStatus() {
+        assertMalformedSuccess("{\"permitted\":\"true\",\"user\":42,\"revision\":1.5}");
+        assertMalformedSuccess("{\"permitted\":true,\"user\":\"alice\",\"revision\":1,\"extra\":0}");
+        assertMalformedSuccess("{\"permitted\":true,\"permitted\":false,\"user\":\"alice\",\"revision\":1}");
+        assertMalformedSuccess("{\"permitted\":null,\"user\":\"alice\",\"revision\":1}");
+        successBody.set(utf8("{\"permitted\":true,\"user\":\"alice\",\"revision\":1}"));
+        Result<AuthorityResponse, DestinationHttpFailure> ok = client(false, Optional::empty)
+            .execute(GROUPS, DestinationCall.get("/v1/verify"), AuthorityResponse.class);
+        assertEquals(new AuthorityResponse(true, "alice", 1),
+            ok.fold(value -> value, failure -> { throw new AssertionError(failure); }));
+    }
+
+    @Test
     void oversizedSuccessJsonIsUnavailableWithoutPublishingTheBody() {
         successBody.set(paddedOk(8_193));
         DestinationHttpClient client = client(false, Optional::empty);
@@ -613,5 +626,17 @@ class DestinationHttpClientTests {
         };
     }
 
+    private void assertMalformedSuccess(String json) {
+        successBody.set(utf8(json));
+        Result<AuthorityResponse, DestinationHttpFailure> result = client(false, Optional::empty)
+            .execute(GROUPS, DestinationCall.get("/v1/verify"), AuthorityResponse.class);
+        DestinationHttpFailure.Unavailable failure = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+            result.fold(value -> { throw new AssertionError(value); }, err -> err));
+        assertEquals("http_error", failure.reason());
+        assertEquals(Optional.of(200), failure.status());
+    }
+
     public record Probe(String ok) { }
+
+    public record AuthorityResponse(boolean permitted, String user, int revision) { }
 }

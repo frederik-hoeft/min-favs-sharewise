@@ -11,6 +11,7 @@ import de.hsh.favs.sharewise.shared.infra.http.DirectUserCredentialSource;
 import de.hsh.favs.sharewise.shared.infra.security.OpaqueCredential;
 import de.hsh.favs.sharewise.shared.infra.web.ApiProblems;
 import de.hsh.favs.sharewise.shared.infra.web.DelegatedAuthorizationTransport;
+import de.hsh.favs.sharewise.shared.infra.web.internal.StrictJson;
 import de.hsh.favs.sharewise.shared.result.Result;
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
@@ -35,7 +36,6 @@ import org.springframework.http.client.ClientHttpResponse;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.client.RestClient;
-import tools.jackson.core.StreamReadFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -45,14 +45,14 @@ import tools.jackson.databind.json.JsonMapper;
  * <p>Response bodies are capped at 8 KiB so Jackson never materializes an unbounded stream.
  * That is large enough for a problem document with a {@code code} or a small success DTO, and
  * is independent of inbound JWT character budgets. It is not a monotonic full-call budget
- * (P9.2b2/b3).
+ * (P9.2b2/b3). Success DTOs and problem documents use {@link StrictJson} so outbound parsing
+ * matches REST ingress: unknown properties, duplicates, null primitives and scalar coercions
+ * are unavailability, and the wire status is preserved.
  */
 public final class DefaultDestinationHttpClient implements DestinationHttpClient {
     static final int MAX_PROBLEM_BODY_BYTES = 8_192;
     static final int MAX_SUCCESS_BODY_BYTES = 8_192;
-    private static final JsonMapper JSON = JsonMapper.builder()
-        .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
-        .build();
+    private static final JsonMapper JSON = StrictJson.mapper();
 
     private final Map<DestinationId, BoundDestination> destinations;
     private final ServiceAudienceSigner signer;
@@ -204,17 +204,18 @@ public final class DefaultDestinationHttpClient implements DestinationHttpClient
             throw statusFailure(destination, response.getStatusCode().value(),
                 bytes == null ? Optional.empty() : problemCode(bytes));
         }
+        int status = response.getStatusCode().value();
         if (bytes == null) {
-            throw new UnavailableException(DestinationHttpFailure.unavailable(destination, "http_error"));
+            throw new UnavailableException(DestinationHttpFailure.unavailable(destination, "http_error", status));
         }
         try {
             T parsed = JSON.readValue(bytes, type);
             if (parsed == null) {
-                throw new UnavailableException(DestinationHttpFailure.unavailable(destination, "http_error"));
+                throw new UnavailableException(DestinationHttpFailure.unavailable(destination, "http_error", status));
             }
             return parsed;
         } catch (RuntimeException invalid) {
-            throw new UnavailableException(DestinationHttpFailure.unavailable(destination, "http_error"));
+            throw new UnavailableException(DestinationHttpFailure.unavailable(destination, "http_error", status));
         }
     }
 
