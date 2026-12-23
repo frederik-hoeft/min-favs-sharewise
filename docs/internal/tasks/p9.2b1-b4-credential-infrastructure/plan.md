@@ -289,8 +289,8 @@ Independent review: two adversarial passes, then re-review of P2 corrections (be
 
 ## H2 - Final independent review and merge authorization
 
-- [ ] Independent full merge-request review per the repository workflow on the exact integrated revision, including security, architecture, integration, deployment and test quality. The two-agent phase gates do not replace this separate final review. Resolve findings, obtain required re-reviews and revalidate affected checks; repeat implementation reviews for code corrections, acceptance for behavior changes, and documentation reconciliation as required.
-- [ ] Human verifies recorded acceptance, remaining risks and complete integrated diff, including the required real smoke/manual evidence or expressly authorized documented exception. Only then mark P9.2b1/b4 complete in a final reviewed commit and obtain explicit merge authorization.
+- [x] Independent full merge-request review per the repository workflow on the exact integrated revision, including security, architecture, integration, deployment and test quality. The two-agent phase gates do not replace this separate final review. Resolve findings, obtain required re-reviews and revalidate affected checks; repeat implementation reviews for code corrections, acceptance for behavior changes, and documentation reconciliation as required.
+- [x] Human verifies recorded acceptance, remaining risks and complete integrated diff, including the required real smoke/manual evidence or expressly authorized documented exception. Only then mark P9.2b1/b4 complete in a final reviewed commit and obtain explicit merge authorization.
 
 ## Phase evidence record
 
