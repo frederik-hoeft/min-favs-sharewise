@@ -362,6 +362,14 @@ class GroupHttpSmokeTests(unittest.TestCase):
                 group_scenarios.exercise_groups(args, args.issuer, "public.pem", "owner", OWNER_ID)
             self.assertEqual(compose.call_args_list[-1].args, ("rm", "-f", "/tmp/guest-jar"))
 
+    def test_cutover_account_file_omits_the_password(self):
+        source = (SCRIPTS / "http_smoke" / "cli.py").read_text(encoding="utf-8")
+        dump = source.split("SHAREWISE_SMOKE_ACCOUNT_FILE", 1)[1].split("attestation_file", 1)[0]
+        self.assertIn('"email": extra_email', dump)
+        self.assertIn('"groupId": extra_group', dump)
+        self.assertIn('"sessionId": extra_session_id', dump)
+        self.assertNotIn("password", dump)
+
     def test_c10_uses_four_distinct_group_scopes_on_the_groups_api(self):
         source = (SCRIPTS / "http_smoke" / "finance.py").read_text(encoding="utf-8")
         host = source.split("if os.environ.get(\"SHAREWISE_SMOKE_TRANSPORT\")", 1)[1]

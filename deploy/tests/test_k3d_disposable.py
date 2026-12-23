@@ -31,6 +31,7 @@ launch = load("k3d_launch_disposable_tests", K3D / "launch.py")
 cluster = load("k3d_cluster_disposable_tests", K3D / "cluster.py")
 disposable = load("k3d_disposable_tests", K3D / "disposable.py")
 smoke = load("k3d_smoke_tests", K3D / "smoke.py")
+pki_lifecycle = load("k3d_pki_lifecycle_tests", K3D / "pki_lifecycle.py")
 
 
 class OriginOverlayTests(unittest.TestCase):
@@ -531,6 +532,22 @@ class BenchOwnershipTests(unittest.TestCase):
             self.assertEqual(report.read_text(encoding="utf-8"), '{"ok": true}')
 
 
+class CredentialHandoffTests(unittest.TestCase):
+    def test_close_removes_the_private_directory(self) -> None:
+        handoff = smoke.CredentialHandoff.create()
+        handoff.token.write_text("secret-token", encoding="utf-8")
+        directory = handoff.directory
+        self.assertTrue(directory.is_dir())
+        handoff.close()
+        self.assertFalse(directory.exists())
+
+    def test_main_closes_handoff_even_when_keep_is_set(self) -> None:
+        source = (K3D / "smoke.py").read_text(encoding="utf-8")
+        finally_block = source.split("finally:", 1)[1]
+        self.assertIn("handoff.close()", finally_block)
+        self.assertIn("CredentialHandoff.create()", source)
+
+
 class SmokeCliTests(unittest.TestCase):
     def test_browser_flag_is_refused_before_deploy(self) -> None:
         stderr = io.StringIO()
@@ -550,15 +567,15 @@ class SmokeCliTests(unittest.TestCase):
 class BackendIdentityTests(unittest.TestCase):
     def test_unchanged_identity_passes(self) -> None:
         identity = {"uid": "pod-a", "containerID": "ctr://1", "restartCount": "0"}
-        with patch.object(smoke, "_backend_container_identity", return_value=identity):
-            smoke._require_backend_container_unchanged({}, {}, identity, after_issuance="reload")
+        with patch.object(pki_lifecycle, "_backend_container_identity", return_value=identity):
+            pki_lifecycle._require_backend_container_unchanged({}, {}, identity, after_issuance="reload")
 
     def test_restart_count_change_fails(self) -> None:
         before = {"uid": "pod-a", "containerID": "ctr://1", "restartCount": "0"}
         after = {"uid": "pod-a", "containerID": "ctr://1", "restartCount": "1"}
-        with patch.object(smoke, "_backend_container_identity", return_value=after):
-            with self.assertRaises(smoke.ClusterError) as raised:
-                smoke._require_backend_container_unchanged({}, {}, before, after_issuance="reload")
+        with patch.object(pki_lifecycle, "_backend_container_identity", return_value=after):
+            with self.assertRaises(pki_lifecycle.ClusterError) as raised:
+                pki_lifecycle._require_backend_container_unchanged({}, {}, before, after_issuance="reload")
         self.assertIn("same container", str(raised.exception))
 
 
@@ -619,8 +636,8 @@ class LeafSerialStabilityTests(unittest.TestCase):
         def pause(_delay):
             clock.now += 2
 
-        with patch.object(smoke, "_leaf_serial", leaf):
-            result = smoke._wait_leaf_serials_stable(
+        with patch.object(pki_lifecycle, "_leaf_serial", leaf):
+            result = pki_lifecycle._wait_leaf_serials_stable(
                 {},
                 {},
                 ("iam-signing",),
@@ -681,10 +698,10 @@ class ProjectedLeafMountTests(unittest.TestCase):
             mounted["iam-signing"] = "serial=NEW"
             mounted["groups-signing"] = "serial=NEW"
 
-        with patch.object(smoke, "_mounted_leaf_serial", mounted_serial), patch.object(
-            smoke, "_leaf_serial", secret_serial
+        with patch.object(pki_lifecycle, "_mounted_leaf_serial", mounted_serial), patch.object(
+            pki_lifecycle, "_leaf_serial", secret_serial
         ):
-            smoke._wait_mounted_leaves_match_secrets(
+            pki_lifecycle._wait_mounted_leaves_match_secrets(
                 {}, {}, timeout=20, pause=pause, clock=lambda: clock.now
             )
         self.assertEqual(clock.now, 2.0)
@@ -695,11 +712,11 @@ class ProjectedLeafMountTests(unittest.TestCase):
         def pause(_delay):
             clock.now += 50
 
-        with patch.object(smoke, "_mounted_leaf_serial", return_value="serial=OLD"), patch.object(
-            smoke, "_leaf_serial", return_value="serial=NEW"
+        with patch.object(pki_lifecycle, "_mounted_leaf_serial", return_value="serial=OLD"), patch.object(
+            pki_lifecycle, "_leaf_serial", return_value="serial=NEW"
         ):
-            with self.assertRaises(smoke.ClusterError) as raised:
-                smoke._wait_mounted_leaves_match_secrets(
+            with self.assertRaises(pki_lifecycle.ClusterError) as raised:
+                pki_lifecycle._wait_mounted_leaves_match_secrets(
                     {}, {}, timeout=10, pause=pause, clock=lambda: clock.now
                 )
         self.assertIn("Timed out waiting for backend mounts", str(raised.exception))

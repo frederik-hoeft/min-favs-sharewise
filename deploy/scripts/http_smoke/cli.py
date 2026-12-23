@@ -142,7 +142,6 @@ def main() -> None:
                 with os.fdopen(account_fd, "w", encoding="utf-8") as out:
                     json.dump({
                         "email": extra_email,
-                        "password": extra_password,
                         "groupId": extra_group,
                         "sessionId": extra_session_id,
                     }, out)
