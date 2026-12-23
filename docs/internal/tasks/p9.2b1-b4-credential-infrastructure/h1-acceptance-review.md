@@ -1,6 +1,6 @@
 # P9.2b1/b4 - H1 acceptance review threads
 
-**Status:** working review log for the H1 aggregate gate. H1-F0 through H1-F6 are closed; local H1 aggregate suites, two-agent review and live disposable k3d smoke are agent-verified. Human CI and acceptance remain. **Specification:** [Agreed architecture](specification.md). **Plan:** [Implementation plan](plan.md).
+**Status:** round-1 review log (38 threads at H1-F0). H1-F0 through H1-F6 are closed. Remaining unresolved threads after the `bab039c0` re-review live in [h1-rereview.md](h1-rereview.md). **Specification:** [Agreed architecture](specification.md). **Plan:** [Implementation plan](plan.md).
 
 This file keeps the original GitHub wording of the unresolved [PR #67](https://github.com/frederik-hoeft/min-favs-sharewise/pull/67) review threads, including later maintainer decisions posted as replies. It is not architecture documentation. Steady-state contracts stay in the specification and in `docs/`. Implementation follow-up is grouped in [H1 follow-up batches](plan.md#h1-follow-up-batches-pr-67).
 
@@ -8,7 +8,7 @@ Fetched from GitHub GraphQL `reviewThreads` and REST `/pulls/67/comments` on 202
 
 ## H1 follow-up grouping
 
-Each unresolved thread maps to one H1-F batch. Replies travel with their thread. H1-F0 is this archive. Product follow-up H1-F1 through H1-F6 is closed on the branch; remaining work is the H1 aggregate checks after maintainer acceptance of that increment.
+Each unresolved thread maps to one H1-F batch. Replies travel with their thread. H1-F0 is this archive. Product follow-up H1-F1 through H1-F6 is closed on the branch. Remaining unresolved threads after the `bab039c0` re-review are grouped in [h1-rereview.md](h1-rereview.md).
 
 | ID | Path | Summary | Batch |
 | --- | --- | --- | --- |
