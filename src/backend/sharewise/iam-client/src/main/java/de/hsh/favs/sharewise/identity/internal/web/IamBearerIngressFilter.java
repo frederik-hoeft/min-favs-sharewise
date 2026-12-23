@@ -67,6 +67,7 @@ public final class IamBearerIngressFilter extends OncePerRequestFilter {
                 IamCredentialVerifier.MAX_HTTP_ACCESS_TOKEN_LENGTH);
             identity = admit(authorization, delegated);
         } catch (JwtCredentialException exception) {
+            // Invalid or conflicting supplied credentials never become anonymous.
             response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
             problems.write(response, HttpServletResponse.SC_UNAUTHORIZED, "invalid_credential", "Invalid Bearer Credential");
             return;

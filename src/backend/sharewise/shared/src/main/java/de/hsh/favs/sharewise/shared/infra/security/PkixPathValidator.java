@@ -16,7 +16,9 @@ import java.util.Set;
 
 /** PKIX path validation and leaf purpose checks for credential-signing certificates. */
 final class PkixPathValidator {
+    /** TLS serverAuth EKU; a credential-signing leaf must not present it. */
     private static final String SERVER_AUTH = "1.3.6.1.5.5.7.3.1";
+    /** TLS clientAuth EKU; a credential-signing leaf must not present it. */
     private static final String CLIENT_AUTH = "1.3.6.1.5.5.7.3.2";
 
     private PkixPathValidator() {

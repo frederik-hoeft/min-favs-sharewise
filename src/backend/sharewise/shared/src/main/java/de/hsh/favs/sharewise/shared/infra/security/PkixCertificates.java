@@ -34,6 +34,8 @@ public final class PkixCertificates {
     public static List<X509Certificate> readPem(Path file) {
         Objects.requireNonNull(file, "file");
         try {
+            // File cap is independent of per-certificate DER: a PEM may include a root
+            // that signing snapshots later strip. 64 KiB is enough for leaf+intermediates+CA.
             if (Files.size(file) > 65_536L) {
                 throw new IllegalArgumentException("Certificate file exceeds size limit");
             }
@@ -64,6 +66,7 @@ public final class PkixCertificates {
         if (certificates.isEmpty()) {
             throw new IllegalArgumentException("PEM contains no certificates");
         }
+        // PEM may include the trust root; token x5c may not (parseX5c uses MAX_CHAIN_CERTIFICATES).
         if (certificates.size() > PkixTrust.MAX_CHAIN_CERTIFICATES + 1) {
             throw new IllegalArgumentException("PEM contains too many certificates");
         }

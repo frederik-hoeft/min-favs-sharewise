@@ -72,6 +72,11 @@ final class SupplementaryCredentialIngressFilter extends OncePerRequestFilter {
         }
     }
 
+    /**
+     * Splits {@code ShareWise-Attestation} into canonical compact JWS values.
+     * Oversize, extra count, duplicates and non-canonical encodings fail closed
+     * before any profile verifier runs.
+     */
     private static List<String> parse(HttpServletRequest request) {
         List<String> tokens = new ArrayList<>();
         Set<String> seen = new HashSet<>();

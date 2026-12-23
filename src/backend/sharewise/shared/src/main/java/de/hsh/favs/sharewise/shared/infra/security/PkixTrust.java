@@ -12,7 +12,9 @@ import java.util.Objects;
  */
 public record PkixTrust(List<X509Certificate> anchors, JwtSignerPolicy policy) {
 
+    /** Leaf plus at most two intermediates; the trust root is never taken from the token. */
     public static final int MAX_CHAIN_CERTIFICATES = 3;
+    /** Caps attacker-controlled x5c parsing; larger DERs are not needed for P-256 leaves. */
     public static final int MAX_CERTIFICATE_DER_BYTES = 2_048;
 
     /** Copies anchors and rejects empty or mismatched trust. */

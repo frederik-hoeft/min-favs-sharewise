@@ -6,7 +6,12 @@ import de.hsh.favs.sharewise.shared.infra.security.ServiceIdentity;
 import java.util.Objects;
 import java.util.Optional;
 
-/** One correlated admission: semantic evidence, retained compact material and certified service. */
+/**
+ * One correlated admission: semantic evidence, retained compact material and certified service.
+ *
+ * <p>Material is the opaque compact tokens for outbound forwarding only. Semantic claims
+ * never carry those secrets. Service identity is independent of the IAM user.
+ */
 record AdmissionSnapshot(
     AuthorizationContext authorization,
     AdmittedCredentialMaterial material,

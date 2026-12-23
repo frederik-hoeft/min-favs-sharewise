@@ -24,7 +24,9 @@ import org.springframework.security.oauth2.jwt.JwtClaimsSet;
  *
  * <p>Verification trust anchors are loaded separately and are not mixed with a
  * new private key. Expired material cannot be used; a previously valid snapshot
- * may serve a transient incomplete replacement.
+ * may serve a transient incomplete replacement. Refresh is single-flight: a
+ * failed load retries after a short delay even when no snapshot is usable, and
+ * signing never revalidates the PKIX path per token.
  */
 public final class ReloadingJwtSigner implements JwtSignatureService {
     private static final Logger LOG = LoggerFactory.getLogger(ReloadingJwtSigner.class);
@@ -67,6 +69,7 @@ public final class ReloadingJwtSigner implements JwtSignatureService {
     private Snapshot current() {
         Instant now = clock.instant();
         Snapshot present = snapshot.get();
+        // Fast path: within the refresh window, never re-run PKIX per signature.
         if (present != null && now.isBefore(present.refreshAt)) {
             if (usable(present, now)) {
                 return present;
@@ -87,6 +90,7 @@ public final class ReloadingJwtSigner implements JwtSignatureService {
                 snapshot.set(reloaded.get());
                 return reloaded.get();
             }
+            // Failed load still advances refreshAt so the next attempt waits retryDelay.
             Instant retryAt = now.plus(retryDelay());
             if (present != null && usable(present, now)) {
                 LOG.warn("JWT signing material reload failed; retaining the previous snapshot");
@@ -116,6 +120,7 @@ public final class ReloadingJwtSigner implements JwtSignatureService {
         try {
             List<X509Certificate> certificates = new ArrayList<>(PkixCertificates.readPem(certificateFile));
             Set<X509Certificate> anchors = new HashSet<>(trust.anchors());
+            // Signing snapshots never include the trust root; verifiers load anchors separately.
             certificates.removeIf(anchors::contains);
             if (certificates.isEmpty() || certificates.size() > PkixTrust.MAX_CHAIN_CERTIFICATES) {
                 return Optional.empty();

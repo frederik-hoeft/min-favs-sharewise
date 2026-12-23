@@ -17,7 +17,13 @@ import java.util.Objects;
 import java.util.Optional;
 import org.springframework.beans.factory.ObjectProvider;
 
-/** Owns the indivisible transition from independent proofs to admitted evidence. */
+/**
+ * Owns the indivisible transition from independent proofs to admitted evidence.
+ *
+ * <p>Conflicting supplementary references reject through pre-entry recovery rather than
+ * overwriting material. Unique issuer/profile lookup is the only way consumers retrieve
+ * a compact token.
+ */
 final class CredentialCorrelation {
     private final ObjectProvider<AuthorizationCredentialValidator> validators;
 
@@ -25,6 +31,7 @@ final class CredentialCorrelation {
         this.validators = Objects.requireNonNull(validators);
     }
 
+    /** Correlates independent verified JWTs into one snapshot or throws before entry. */
     AdmissionSnapshot admit(List<VerifiedJwtCredentialCandidate> candidates) {
         List<VerifiedJwtCredentialCandidate> snapshot = List.copyOf(candidates);
         List<VerifiedJwtCredentialCandidate> primaries = snapshot.stream()
@@ -41,6 +48,7 @@ final class CredentialCorrelation {
         for (VerifiedJwtCredentialCandidate candidate : snapshot) {
             if (candidate.kind() == JwtCredentialProfile.Kind.SUBORDINATE) {
                 try {
+                    // Attestation without a bound primary is pre-entry recovery, not 500.
                     JwtPrincipalBinding.requireBound(primary.orElseThrow(JwtCredentialException::new), candidate);
                 } catch (JwtCredentialException rejected) {
                     throw new SupplementaryCredentialRejected(candidate);
@@ -72,6 +80,7 @@ final class CredentialCorrelation {
                 try {
                     material.put(admitted.origin(), compact);
                 } catch (DefaultAdmittedCredentialMaterial.Collision collision) {
+                    // Conflicting supplementary references recover; other collisions fail closed.
                     if (candidate.kind() == JwtCredentialProfile.Kind.SUBORDINATE) {
                         throw new SupplementaryCredentialRejected(candidate);
                     }

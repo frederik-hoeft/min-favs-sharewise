@@ -20,7 +20,12 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-/** Verification-only inbound Service JWT profiles selected by the host. */
+/**
+ * Verification-only inbound Service JWT profiles selected by the host.
+ *
+ * <p>This classpath never loads signing keys. Each principal gets its own codec
+ * bound to the Credential Signing CA and that principal's certified SAN.
+ */
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "sharewise.service.inbound", name = "enabled", havingValue = "true")
 @EnableConfigurationProperties(ServiceInboundSettings.class)

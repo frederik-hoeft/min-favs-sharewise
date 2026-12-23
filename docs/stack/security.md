@@ -14,6 +14,7 @@
 - [Group invitations](#group-invitations)
 - [Issuing and using domain attestations](#issuing-and-using-domain-attestations)
 - [Request routing and framework integration](#request-routing-and-framework-integration)
+    - [HTTP header budgets](#http-header-budgets)
     - [API boundaries and client behavior](#api-boundaries-and-client-behavior)
 - [Revocation, distributed services and verification](#revocation-distributed-services-and-verification)
 
@@ -100,6 +101,18 @@ The API chain also installs a Spring Security `CookieCsrfTokenRepository` and ma
 Every mapped `/api/**` controller declares an HTTP admission policy with `@ApiAccess` on its class or method. The default requires verified primary IAM identity; `ANONYMOUS` explicitly permits callers without a bearer, and `CUSTOM` names an additional registered policy that still requires verified IAM identity. The route authorization manager rejects unclassified mapped endpoints, and an architecture test catches missing declarations. This guard governs HTTP admission; application operations remain responsible for resource-owned authorization.
 
 The public ingress enforces a 1 MiB body limit before forwarding requests to Spring MVC, including chunked bodies. Larger or streaming endpoints require an explicitly reviewed override; every ingress that serves the application must provide equivalent request-size enforcement. The shipped backend is not exposed directly.
+
+### HTTP header budgets
+
+Credential-bearing requests combine a primary bearer, optional delegated IAM compact, up to four supplementary attestations, cookies and ordinary HTTP headers. Each layer owns one set of limits so those numbers are not copied as magic values inside the layer.
+
+| Layer | Canonical location | Limits |
+| --- | --- | --- |
+| Backend protocol | `AttestationTransport` (`MAX_COUNT`, `MAX_HEADER_LENGTH`), `SupplementaryCredentialRouter.MAX_TOKEN_LENGTH`, `IamCredentialVerifier.MAX_HTTP_ACCESS_TOKEN_LENGTH`, `ServiceCredentialVerifier.MAX_HTTP_SERVICE_TOKEN_LENGTH` | Four supplementary compact JWS values; 4096 characters each; 16 KiB aggregate `ShareWise-Attestation` line including comma separators (the aggregate bound is tighter than 4 × 4096); primary IAM HTTP compact 8192; service JWT HTTP compact 4096 |
+| Frontend protocol | `src/frontend/lib/api/authorization-protocol.ts` | Same supplementary count, per-token and aggregate attestation-line bounds as the backend protocol |
+| Server / infrastructure | `sharewise-http-headers.properties` (`server.max-http-request-header-size`) imported by every composed host | 48 KB for the whole HTTP header block, covering primary bearer, delegated IAM, attestation line, cookies and other fields |
+
+The server limit is an infrastructure ceiling, not a credential-protocol constant. Ingress and proxy buffers must admit a valid combination at these bounds. A fifth supplementary credential is rejected.
 
 The implemented shared JWT/JOSE and evidence primitives provide trusted token profiles, signing and verification, session binding, and immutable provenance-preserving claims. The [architecture chapter](../architecture/verified-credentials.md) describes their current runtime integration. Domain authorization policies and refresh-token state remain with their owning contexts. Verified claims retain issuer and resource provenance instead of being collected in a mutable global claims bag. The modulith shares this code in-process; extracted services use the same library with independently configured trust keys.
 
