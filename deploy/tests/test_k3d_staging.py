@@ -345,6 +345,8 @@ class StagingIsolationSourceTests(unittest.TestCase):
         self.assertIn("_retire_optional_cloudflared", source)
         up_fn = source.split("def _up(", 1)[1].split("\ndef ", 1)[0]
         self.assertLess(up_fn.find("_pull_release_images"), up_fn.find("_bring_up_cluster"))
+        self.assertIn("tokens.connector_token", up_fn)
+        self.assertIn("_apply_cloudflared", up_fn)
 
     def test_optional_cloudflared_is_not_part_of_the_localhost_overlay(self) -> None:
         overlay = (ROOT / "deploy/cluster/overlays/staging/kustomization.yaml").read_text(
@@ -362,6 +364,11 @@ class StagingIsolationSourceTests(unittest.TestCase):
         self.assertIn("mountPath: /tmp", manifest)
         self.assertNotIn("noTLSVerify: true", manifest)
         self.assertNotIn("TUNNEL_TOKEN", manifest)
+        runner = CLUSTER_MODULE.read_text(encoding="utf-8")
+        self.assertIn("originServerName: localhost", runner)
+        self.assertIn("caPool: /run/origin-ca/ca.pem", runner)
+        self.assertIn("https://traefik.kube-system.svc.cluster.local:443", runner)
+        self.assertIn("hostname: sharewise-staging.hoeft.foo", runner)
         self.assertIn("pull-secret.yaml", overlay)
         self.assertIn("name: gitlab-registry", pull)
         self.assertNotIn("dockerconfigjson", pull)

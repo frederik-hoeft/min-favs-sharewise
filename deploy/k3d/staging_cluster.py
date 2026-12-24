@@ -274,15 +274,14 @@ def _up(
     _verify_ingress_tls(plan, tools, run)
     _require_release_images(plan, tools, run)
     _wait_origin(plan)
-    if plan.get("tunnel"):
+    if plan.get("tunnel") or tokens.connector_token:
         _apply_cloudflared(plan, tools, run, tokens)
     else:
         _retire_optional_cloudflared(plan, tools, run)
-        if tokens.connector_token is None:
-            progress(
-                "Cloudflare connector token is absent; staging origin is "
-                f"{plan['staging_iam_issuer']}"
-            )
+        progress(
+            "Cloudflare connector token is absent; staging origin is "
+            f"{plan['staging_iam_issuer']}"
+        )
     release = plan.get("release")
     identity = ""
     if isinstance(release, Mapping) and release.get("version"):
@@ -535,12 +534,14 @@ def _apply_cloudflared(
         "metrics: 0.0.0.0:2000\n"
         "protocol: http2\n"
         "ingress:\n"
-        "  - service: https://traefik.kube-system.svc:443\n"
+        "  - hostname: sharewise-staging.hoeft.foo\n"
+        "    service: https://traefik.kube-system.svc.cluster.local:443\n"
         "    originRequest:\n"
         "      originServerName: localhost\n"
         "      caPool: /run/origin-ca/ca.pem\n"
         "      noTLSVerify: false\n"
         "      httpHostHeader: localhost\n"
+        "  - service: http_status:404\n"
     )
     config_doc = (
         "apiVersion: v1\n"
