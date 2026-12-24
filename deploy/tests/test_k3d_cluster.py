@@ -243,6 +243,7 @@ class RegistryConfigTests(unittest.TestCase):
         text = cluster.k3d_config_text(document)
         self.assertIn("dev.sharewise.local", text)
         self.assertIn("k3d-sharewise-local-registry:5000", text)
+        self.assertNotIn('"docker.io":', text)
         self.assertNotIn("/var/run/docker.sock", text)
         self.assertNotIn("registries:\n  create:", text)
         self.assertIn("@sha256:", str(document["registry_image"]))
@@ -652,21 +653,8 @@ class BuildIdentityTests(unittest.TestCase):
         self.assertTrue(any(":generatedid" in " ".join(call) for call in calls if "tag" in call))
         self.assertFalse(any(":repeated" in " ".join(call) for call in calls))
         self.assertTrue(any("docker pull" in " ".join(call) and launch.POSTGRES_IMAGE in " ".join(call) for call in calls))
-        self.assertTrue(
-            any(
-                call[:1] == ["docker"] and "save" in call and "--platform" in call
-                for call in calls
-            )
-        )
-        self.assertTrue(
-            any(
-                "k3d image import" in " ".join(call) and call[-3].endswith("postgres-import.tar")
-                for call in calls
-            )
-        )
-        self.assertFalse(
-            any("k3d image import" in " ".join(call) and "postgres:18-trixie" in " ".join(call) for call in calls)
-        )
+        self.assertFalse(any("k3d image import" in " ".join(call) for call in calls))
+        self.assertFalse(any("docker save" in " ".join(call) for call in calls))
 
 
 class RegistryLifecycleTests(unittest.TestCase):

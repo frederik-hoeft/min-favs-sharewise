@@ -60,6 +60,8 @@ def k3d_config_text(plan: Mapping[str, object]) -> str:
     update_kubeconfig = "true" if plan["kubeconfig_update_default"] else "false"
     switch_context = "true" if plan["kubeconfig_switch_context"] else "false"
     extra_args = _k3s_extra_args_yaml(plan)
+    # Mirror only working-tree names. docker.io (official postgres, K3s) stays
+    # on its default registry endpoint.
     return (
         "apiVersion: k3d.io/v1alpha5\n"
         "kind: Simple\n"

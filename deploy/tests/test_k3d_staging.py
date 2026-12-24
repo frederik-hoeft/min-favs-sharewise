@@ -340,7 +340,8 @@ class StagingIsolationSourceTests(unittest.TestCase):
         self.assertIn("gitlab-registry", source)
         self.assertIn("developer_kubeconfig", source)
         self.assertNotIn("sharewise-local-registry", source)
-        self.assertNotIn("ensure_pinned_postgres", source)
+        self.assertIn("ensure_pinned_postgres", source)
+        self.assertNotIn("postgres-import.tar", source)
         self.assertIn("ensure_loopback_load_balancer_ports", source)
         self.assertIn("_retire_optional_cloudflared", source)
         up_fn = source.split("def _up(", 1)[1].split("\ndef ", 1)[0]

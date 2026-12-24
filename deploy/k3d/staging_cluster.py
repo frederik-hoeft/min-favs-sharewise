@@ -40,7 +40,7 @@ from pki import (  # noqa: E402
     ensure_namespace_cas,
     wait_reissued_leaves,
 )
-from launch import LaunchError, POSTGRES_IMAGE  # noqa: E402
+from launch import LaunchError  # noqa: E402
 from runtime import (  # noqa: E402
     ClusterError,
     Execute,
@@ -48,6 +48,7 @@ from runtime import (  # noqa: E402
     _kubectl_apply_text,
     _require_ok,
     _write_private_text,
+    ensure_pinned_postgres,
     execute,
     inspect_namespaced,
     invoke,
@@ -269,7 +270,7 @@ def _up(
         ),
     )
     ensure_cert_manager(plan, tools, run)
-    _preflight_postgres(plan, tools, run)
+    ensure_pinned_postgres(plan, tools, run)
     _bootstrap_namespace(plan, tools, run)
     _apply_registry_secret(plan, tools, run, tokens.registry_user, tokens.registry_password)
     tunnel_origin = bool(plan.get("tunnel") or tokens.connector_token)
@@ -346,20 +347,6 @@ def _pull_release_images(
     finally:
         if config_dir.exists():
             shutil.rmtree(config_dir)
-
-
-def _preflight_postgres(
-    plan: Mapping[str, object],
-    tools: Mapping[str, str],
-    run: Execute,
-) -> None:
-    """Confirm the official PostgreSQL pin on the host. The staging node pulls it."""
-    del plan
-    progress(f"Pulling {POSTGRES_IMAGE}")
-    pull = invoke(run, [tools["docker"], "pull", POSTGRES_IMAGE], stream=True)
-    if pull.returncode != 0:
-        detail = (pull.stderr or pull.stdout).strip() or "docker pull failed"
-        raise ClusterError(f"Refusing to deploy postgres: {detail}")
 
 
 def subprocess_login(
