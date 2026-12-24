@@ -33,6 +33,7 @@ PROJECT_PATH = "min-favs/sharewise"
 RELEASE_JOB = "release-images"
 ARTIFACT_PATH = "image-release/release.json"
 ROLES = ("backend", "frontend")
+IMAGE_TARGETS = {"backend": "production", "frontend": "static"}
 
 NUMBER = r"(?:0|[1-9][0-9]*)"
 SLUG = r"[a-z0-9]+(?:-[a-z0-9]+)*"
@@ -76,8 +77,13 @@ def validate_descriptor(data: object, version: str, preview: bool) -> dict:
         raise ReleaseError("release descriptor must name exactly the backend and frontend images")
     for role in ROLES:
         image = images[role]
-        if not isinstance(image, dict) or set(image) != {"ref"} or not isinstance(image["ref"], str):
+        if not isinstance(image, dict) or set(image) != {"ref", "target"} or not isinstance(image["ref"], str):
             raise ReleaseError(f"release descriptor has a malformed {role} image")
+        expected_target = IMAGE_TARGETS[role]
+        if image["target"] != expected_target:
+            raise ReleaseError(
+                f"release descriptor {role} image target must be {expected_target!r}"
+            )
         prefix = f"{REGISTRY_HOST}/{PROJECT_PATH}/{role}@sha256:"
         ref = image["ref"]
         if not (ref.startswith(prefix) and re.fullmatch(r"[0-9a-f]{64}", ref[len(prefix):])):
@@ -179,25 +185,10 @@ def read_env(path: str) -> dict:
 
 
 def check_compose(descriptor: dict, env: dict, compose: object) -> None:
-    """The release's resolved Compose model must run exactly the described images."""
-    if not isinstance(compose, dict) or not isinstance(compose.get("services"), dict):
-        raise ReleaseError("the release's Compose configuration is unreadable")
-    if compose.get("name") != env.get("COMPOSE_PROJECT_NAME"):
-        raise ReleaseError("the release's Compose project name differs from the host configuration")
-    services = compose["services"]
-    for role in ROLES:
-        if services.get(role, {}).get("image") != descriptor["images"][role]["ref"]:
-            raise ReleaseError(f"the release's Compose file does not run the described {role} image")
-    publishing = sorted(name for name, service in services.items() if service.get("ports"))
-    if publishing != ["frontend"]:
-        raise ReleaseError(f"only Nginx may publish ports; publishing services: {', '.join(publishing) or 'none'}")
-    published = sorted((port.get("host_ip"), str(port.get("published")), port.get("target"))
-                       for port in services["frontend"]["ports"])
-    expected = sorted([(env.get("SHAREWISE_HTTP_BIND"), env.get("SHAREWISE_HTTP_PORT"), 80),
-                       (env.get("SHAREWISE_HTTPS_BIND"), env.get("SHAREWISE_HTTPS_PORT"), 443)])
-    if published != expected:
-        raise ReleaseError("Nginx does not publish exactly the configured address and ports; "
-                           "the release lacks production-capable Compose support")
+    """Compose is not a consumer of Kubernetes releases on this branch."""
+    raise ReleaseError(
+        "this release uses the cluster static frontend; Compose is not a consumer of Kubernetes releases"
+    )
 
 
 def write_atomically(path: str, content: str) -> None:

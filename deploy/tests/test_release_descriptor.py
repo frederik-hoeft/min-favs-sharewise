@@ -82,8 +82,15 @@ class ReleaseDescriptorTests(unittest.TestCase):
             "invalid commit": {**good, "commit": "ABC"},
             "unexpected fields": {**good, "extra": "1"},
             "exactly the backend and frontend": {**good, "images": {"backend": good["images"]["backend"]}},
-            "not a digest reference": {**good, "images": {**good["images"], "backend": {"ref": bad_ref}}},
+            "not a digest reference": {**good, "images": {**good["images"], "backend": {"ref": bad_ref, "target": "production"}}},
             "malformed backend": {**good, "images": {**good["images"], "backend": {"ref": 1}}},
+            "target must be": {**good, "images": {**good["images"], "frontend": {**good["images"]["frontend"], "target": "runtime"}}},
+            "backend image target must be": {**good, "images": {**good["images"], "backend": {**good["images"]["backend"], "target": "runtime"}}},
+            "must name exactly the backend and frontend": {
+                **good,
+                "images": {**good["images"], "postgres": good["images"]["backend"]},
+            },
+            "malformed frontend": {**good, "images": {**good["images"], "frontend": {"ref": good["images"]["frontend"]["ref"]}}},
             "invalid pipeline ID": {**good, "pipeline_id": "x"},
         }
         for message, body in cases.items():
@@ -168,8 +175,8 @@ class ComposeCheckTests(unittest.TestCase):
                                  "SHAREWISE_HTTP_PORT=80\nSHAREWISE_HTTPS_BIND=192.168.180.2\nSHAREWISE_HTTPS_PORT=443\n")
         self.env = {**os.environ, "SHAREWISE_REGISTRY_HOST": REGISTRY}
 
-    def model(self):
-        return {
+    def test_kubernetes_static_frontend_is_refused(self):
+        model = {
             "name": "sharewise",
             "services": {
                 "backend": {"image": self.data["images"]["backend"]["ref"]},
@@ -179,32 +186,12 @@ class ComposeCheckTests(unittest.TestCase):
                 "postgres": {"image": "sharewise-postgres:local"},
             },
         }
-
-    def check(self, model):
-        return subprocess.run(["python3", str(TOOL), "check-compose", "--file", str(self.file),
-                               "--env-file", str(self.env_file)], input=json.dumps(model),
-                              capture_output=True, text=True, env=self.env, timeout=30)
-
-    def test_a_matching_model_passes(self):
-        completed = self.check(self.model())
-        self.assertEqual(completed.returncode, 0, completed.stderr)
-
-    def test_mismatching_models_are_rejected(self):
-        cases = []
-        model = self.model(); model["name"] = "sharewise-local"; cases.append((model, "project name"))
-        model = self.model(); model["services"]["backend"]["image"] = "sharewise-backend:local"
-        cases.append((model, "described backend image"))
-        model = self.model(); model["services"]["postgres"]["ports"] = [{"host_ip": "0.0.0.0", "published": "5432", "target": 5432}]
-        cases.append((model, "only Nginx may publish"))
-        model = self.model(); model["services"]["frontend"]["ports"][1]["host_ip"] = "127.0.0.1"
-        cases.append((model, "production-capable"))
-        model = self.model(); model["services"]["frontend"]["ports"][0]["published"] = "18080"
-        cases.append((model, "production-capable"))
-        for model, message in cases:
-            with self.subTest(message=message):
-                completed = self.check(model)
-                self.assertNotEqual(completed.returncode, 0)
-                self.assertIn(message, completed.stderr)
+        completed = subprocess.run(
+            ["python3", str(TOOL), "check-compose", "--file", str(self.file), "--env-file", str(self.env_file)],
+            input=json.dumps(model), capture_output=True, text=True, env=self.env, timeout=30,
+        )
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertIn("cluster static frontend", completed.stderr)
 
 
 if __name__ == "__main__":

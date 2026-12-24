@@ -75,7 +75,7 @@ Local development uses Traefik on a k3d cluster. The university course host uses
 
 PostgreSQL initializes separate runtime and Flyway migration roles on an empty persistent data volume. The Spring `production` profile requires distinct runtime secret files and starts Flyway before readiness; the ingress and the backend expose independent health checks. These startup guarantees do not imply automatic rollout, backup, or password rotation for a populated database. On the university host, an operator deploys a release by its digests with a pre-deployment backup, a smoke check and rollback to the previous release; Flyway migrations stay forward-only, so returning across a migration may require restoring that backup. See the [persistence foundation](architecture/persistence.md) for database authority and the [host runbook](../deploy/host/README.md) for university operations.
 
-CI publishes the backend and frontend as separate images and verifies a matching, digest-qualified pair before recording a release descriptor. The `latest` aliases are not a transaction or an authoritative deployment reference. [CI and test guidance](development/tests.md#ci-and-diagnostics) owns the versioning and registry contract.
+CI publishes the backend and frontend as separate images and verifies a matching, digest-qualified set (`production` backend and `static` frontend, each with a `target` field) before recording a release descriptor. The `latest` aliases are not a transaction or an authoritative deployment reference. [CI and test guidance](development/tests.md#ci-and-diagnostics) owns the versioning and registry contract.
 
 ## Operation- and data-flow-oriented services
 

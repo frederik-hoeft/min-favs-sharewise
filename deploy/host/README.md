@@ -20,7 +20,7 @@ Everything ShareWise keeps on a host lives under `/opt/sharewise`, which belongs
 | `state/` | The lock, the deployment log `deployments.log` and the key-provisioning marker |
 | `backups/` | Database backups, the five most recent kept |
 
-A **release** is what one CI pipeline published: a backend and a frontend image, pinned by digest, and the commit they were built from. The pipeline's `release-images` job describes it in a `release.json` artifact. `deploy.sh` reads that descriptor through the GitLab API, and accepts it only when its version, pipeline, commit and image references are consistent and point to this project's registry. After pulling the images, it checks that their labels name the same version and commit. The release's own `deploy/` directory, exported from that commit, supplies the Compose file. The script writes the release's `.env` from the host configuration and the two digests, so plain `docker compose` commands in `/opt/sharewise/current/deploy` run exactly the deployed images. Never edit that file.
+A **release** is what one CI pipeline published: a backend and a frontend image, pinned by digest, and the commit they were built from. The pipeline's `release-images` job describes it in a `release.json` artifact. Kubernetes releases on this branch record backend `production` and frontend `static` targets. In-tree `deploy.sh` refuses those descriptors: Compose is not a consumer of the static frontend. The university host stays on its last accepted runtime-frontend release until K3s cutover; do not deploy a new descriptor there.
 
 All releases use the same Compose project, so the database, TLS certificate and Credential Signing CA and leaf files live in named volumes that persist across same-format releases. The token reaches `curl`, `git` and `docker login` only on standard input or through a credential helper. It never appears in command arguments, output or the log.
 
@@ -98,7 +98,7 @@ Never delete or edit `/opt/sharewise/assets`. Every bootstrap run compares its f
 
 ## Deploying a release
 
-Every pipeline that publishes images defines a release version from its pipeline IID, the project's own pipeline counter. The number GitLab shows as `#<number>` on a pipeline page is the instance-wide pipeline ID instead, so read the version from the pipeline's `release-images` job: its log prints `Verified complete image pair: <version>`, and its `image-release/release.json` artifact holds it in the `version` field.
+Every pipeline that publishes images defines a release version from its pipeline IID, the project's own pipeline counter. The number GitLab shows as `#<number>` on a pipeline page is the instance-wide pipeline ID instead, so read the version from the pipeline's `release-images` job: its log prints `Verified complete image set: <version>`, and its `image-release/release.json` artifact holds it in the `version` field. Kubernetes releases record backend `production` and frontend `static` targets; they are not consumed by this Compose host.
 
 - `0.1.<IID>` is a release from `main`.
 - `0.1.<IID>-<slug>` is a **preview** release from the protected tag `dev-<slug>`. Deploying it requires `--preview`, so that a preview is never deployed by mistake.
