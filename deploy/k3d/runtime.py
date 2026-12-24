@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import platform
 import shutil
 import stat
 import subprocess
@@ -288,8 +289,18 @@ def _kubectl_apply_text(
 
 
 def postgres_import_ref() -> str:
-    """Name k3d image import can resolve after docker pull of the digest pin."""
+    """Local tag after docker pull of the digest pin."""
     return POSTGRES_IMAGE.split("@", 1)[0]
+
+
+def postgres_save_platform() -> str:
+    """Host platform for a single-arch docker save. Multi-arch indexes break k3d import."""
+    machine = platform.machine().lower()
+    if machine in {"x86_64", "amd64"}:
+        return "linux/amd64"
+    if machine in {"aarch64", "arm64"}:
+        return "linux/arm64"
+    raise ClusterError(f"Unsupported host architecture for PostgreSQL import: {machine}")
 
 
 def ensure_pinned_postgres(
@@ -303,14 +314,35 @@ def ensure_pinned_postgres(
     if pull.returncode != 0:
         detail = (pull.stderr or pull.stdout).strip() or "docker pull failed"
         raise ClusterError(f"Refusing to deploy postgres: {detail}")
-    imported = invoke(
-        run,
-        [tools["k3d"], "image", "import", postgres_import_ref(), "-c", str(plan["cluster"])],
-        stream=True,
-    )
-    if imported.returncode != 0:
-        detail = (imported.stderr or imported.stdout).strip() or "k3d image import failed"
-        raise ClusterError(f"Refusing to deploy postgres: {detail}")
+    archive = Path(str(plan["state_dir"])) / "postgres-import.tar"
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        saved = invoke(
+            run,
+            [
+                tools["docker"],
+                "save",
+                "--platform",
+                postgres_save_platform(),
+                postgres_import_ref(),
+                "-o",
+                str(archive),
+            ],
+            stream=True,
+        )
+        if saved.returncode != 0:
+            detail = (saved.stderr or saved.stdout).strip() or "docker save failed"
+            raise ClusterError(f"Refusing to deploy postgres: {detail}")
+        imported = invoke(
+            run,
+            [tools["k3d"], "image", "import", str(archive), "-c", str(plan["cluster"])],
+            stream=True,
+        )
+        if imported.returncode != 0:
+            detail = (imported.stderr or imported.stdout).strip() or "k3d image import failed"
+            raise ClusterError(f"Refusing to deploy postgres: {detail}")
+    finally:
+        archive.unlink(missing_ok=True)
 
 
 def retire_postgres_deployment(

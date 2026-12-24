@@ -654,12 +654,18 @@ class BuildIdentityTests(unittest.TestCase):
         self.assertTrue(any("docker pull" in " ".join(call) and launch.POSTGRES_IMAGE in " ".join(call) for call in calls))
         self.assertTrue(
             any(
-                "k3d image import" in " ".join(call) and "postgres:18-trixie" in " ".join(call)
+                call[:1] == ["docker"] and "save" in call and "--platform" in call
+                for call in calls
+            )
+        )
+        self.assertTrue(
+            any(
+                "k3d image import" in " ".join(call) and call[-3].endswith("postgres-import.tar")
                 for call in calls
             )
         )
         self.assertFalse(
-            any("k3d image import" in " ".join(call) and "@sha256:" in " ".join(call) for call in calls)
+            any("k3d image import" in " ".join(call) and "postgres:18-trixie" in " ".join(call) for call in calls)
         )
 
 
