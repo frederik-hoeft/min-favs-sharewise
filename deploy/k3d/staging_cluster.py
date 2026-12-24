@@ -71,6 +71,9 @@ from staging import (  # noqa: E402
     STAGING_HTTP_PORT,
     STAGING_HTTPS_PORT,
     STAGING_LEAF_CERTIFICATES,
+    STAGING_TUNNEL_HOST,
+    STAGING_TUNNEL_ORIGIN,
+    STAGING_TUNNEL_OVERLAY,
     build_parser,
     connector_credentials,
     parse_tokens,
@@ -269,12 +272,14 @@ def _up(
     _preflight_postgres(plan, tools, run)
     _bootstrap_namespace(plan, tools, run)
     _apply_registry_secret(plan, tools, run, tokens.registry_user, tokens.registry_password)
-    _apply_staging_modulith(plan, tools, run)
+    tunnel_origin = bool(plan.get("tunnel") or tokens.connector_token)
+    _apply_staging_modulith(plan, tools, run, tunnel_origin=tunnel_origin)
     _export_transport_ca(plan, tools, run)
-    _verify_ingress_tls(plan, tools, run)
+    origin_host = STAGING_TUNNEL_HOST if tunnel_origin else str(plan["application_host"])
+    _verify_ingress_tls(plan, tools, run, hostname=origin_host)
     _require_release_images(plan, tools, run)
-    _wait_origin(plan)
-    if plan.get("tunnel") or tokens.connector_token:
+    _wait_origin(plan, tunnel_origin=tunnel_origin)
+    if tunnel_origin:
         _apply_cloudflared(plan, tools, run, tokens)
     else:
         _retire_optional_cloudflared(plan, tools, run)
@@ -288,7 +293,8 @@ def _up(
         identity = f" release {release.get('version')}"
         if release.get("commit"):
             identity += f" ({str(release['commit'])[:12]})"
-    progress(f"Staging ready at {plan['staging_iam_issuer']}{identity}")
+    ready_origin = STAGING_TUNNEL_ORIGIN if tunnel_origin else str(plan["staging_iam_issuer"])
+    progress(f"Staging ready at {ready_origin}{identity}")
 
 
 def _pull_release_images(
@@ -443,13 +449,16 @@ def _apply_staging_modulith(
     plan: Mapping[str, object],
     tools: Mapping[str, str],
     run: Execute,
+    *,
+    tunnel_origin: bool = False,
 ) -> None:
     checkout = Path(str(plan["checkout"]))
     dest = Path(str(plan["state_dir"])) / "cluster"
     if dest.exists():
         shutil.rmtree(dest)
     shutil.copytree(checkout / "deploy" / "cluster", dest)
-    overlay = dest / "overlays" / "staging"
+    overlay_name = STAGING_TUNNEL_OVERLAY if tunnel_origin else "staging"
+    overlay = dest / "overlays" / overlay_name
     images = plan["images"]
     if not isinstance(images, Mapping):
         raise ClusterError("Staging launch plan is missing release images")
@@ -534,13 +543,13 @@ def _apply_cloudflared(
         "metrics: 0.0.0.0:2000\n"
         "protocol: http2\n"
         "ingress:\n"
-        "  - hostname: sharewise-staging.hoeft.foo\n"
+        f"  - hostname: {STAGING_TUNNEL_HOST}\n"
         "    service: https://traefik.kube-system.svc.cluster.local:443\n"
         "    originRequest:\n"
-        "      originServerName: localhost\n"
+        f"      originServerName: {STAGING_TUNNEL_HOST}\n"
         "      caPool: /run/origin-ca/ca.pem\n"
         "      noTLSVerify: false\n"
-        "      httpHostHeader: localhost\n"
+        f"      httpHostHeader: {STAGING_TUNNEL_HOST}\n"
         "  - service: http_status:404\n"
     )
     config_doc = (
@@ -572,10 +581,7 @@ def _apply_cloudflared(
         run,
         ["rollout", "status", "deployment/cloudflared", "-n", APPLICATION_NAMESPACE, "--timeout=120s"],
     )
-    progress(
-        "Cloudflared is Ready; application origin stays "
-        f"{plan['staging_iam_issuer']}"
-    )
+    progress(f"Cloudflared is Ready; application origin is {STAGING_TUNNEL_ORIGIN}")
 
 
 def _export_transport_ca(
@@ -604,6 +610,8 @@ def _verify_ingress_tls(
     plan: Mapping[str, object],
     tools: Mapping[str, str],
     run: Execute,
+    *,
+    hostname: str,
 ) -> None:
     secret = json.loads(_kubectl(
         plan,
@@ -618,7 +626,7 @@ def _verify_ingress_tls(
     key_pem = base64.b64decode(data["tls.key"]).decode("utf-8")
     ca_path = Path(str(plan["state_dir"])) / "tls" / "ca.pem"
     ca_pem = ca_path.read_text(encoding="utf-8")
-    assert_hostname_verified_https(ca_pem, cert_pem, key_pem, str(plan["application_host"]))
+    assert_hostname_verified_https(ca_pem, cert_pem, key_pem, hostname)
 
 
 def _require_release_images(
@@ -656,24 +664,67 @@ def _require_release_images(
         raise ClusterError("Staging namespace must not contain backend-fixture")
 
 
+def _live_tunnel_origin(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+) -> bool:
+    if not inspect_namespaced(plan, tools, run, "configmap", "sharewise-origin", APPLICATION_NAMESPACE):
+        return False
+    raw = _kubectl(
+        plan,
+        tools,
+        run,
+        ["get", "configmap", "sharewise-origin", "-n", APPLICATION_NAMESPACE, "-o", "json"],
+    )
+    try:
+        data = json.loads(raw)["data"]
+    except (KeyError, TypeError, json.JSONDecodeError):
+        return False
+    return isinstance(data, Mapping) and data.get("SHAREWISE_IAM_AUTH_ISSUER") == STAGING_TUNNEL_ORIGIN
+
+
 def _wait_origin(
     plan: Mapping[str, object],
     *,
+    tunnel_origin: bool = False,
     timeout: float = 120,
     pause: float = 2,
 ) -> None:
     ca = Path(str(plan["state_dir"])) / "tls" / "ca.pem"
-    issuer = str(plan["staging_iam_issuer"])
+    if tunnel_origin:
+        host = STAGING_TUNNEL_HOST
+        issuer = STAGING_TUNNEL_ORIGIN
+        https = 443
+        http = 80
+        connect_https = STAGING_HTTPS_PORT
+        connect_http = STAGING_HTTP_PORT
+    else:
+        host = str(plan["application_host"])
+        issuer = str(plan["staging_iam_issuer"])
+        https = STAGING_HTTPS_PORT
+        http = STAGING_HTTP_PORT
+        connect_https = None
+        connect_http = None
     deadline = time.monotonic() + timeout
     last = "no health response"
     while time.monotonic() < deadline:
         health = curl_https(
             f"{issuer}/api/system/v1/health",
             ca=ca,
-            port=STAGING_HTTPS_PORT,
+            port=https,
+            host=host,
+            connect_port=connect_https,
         )
         if health.returncode == 0 and '"status":"UP"' in health.stdout:
-            origin_checks(ca, https=STAGING_HTTPS_PORT, http=STAGING_HTTP_PORT)
+            origin_checks(
+                ca,
+                https=https,
+                http=http,
+                host=host,
+                connect_https=connect_https,
+                connect_http=connect_http,
+            )
             return
         last = health.stdout.strip() or health.stderr.strip() or f"exit {health.returncode}"
         time.sleep(pause)
@@ -692,7 +743,9 @@ def _smoke(
         )
     _require_release_images(plan, tools, run)
     _export_transport_ca(plan, tools, run)
-    _verify_ingress_tls(plan, tools, run)
+    tunnel_origin = _live_tunnel_origin(plan, tools, run)
+    origin_host = STAGING_TUNNEL_HOST if tunnel_origin else str(plan["application_host"])
+    _verify_ingress_tls(plan, tools, run, hostname=origin_host)
     postgres_sql(
         dict(plan),
         dict(tools),
@@ -746,18 +799,24 @@ def _smoke(
         f"DROP TABLE IF EXISTS {MARKER}",
         namespace=APPLICATION_NAMESPACE,
     )
-    _wait_origin(plan)
+    _wait_origin(plan, tunnel_origin=tunnel_origin)
+    csrf_host = STAGING_TUNNEL_HOST if tunnel_origin else str(plan["application_host"])
+    csrf_issuer = STAGING_TUNNEL_ORIGIN if tunnel_origin else str(plan["staging_iam_issuer"])
+    csrf_port = 443 if tunnel_origin else STAGING_HTTPS_PORT
+    csrf_connect = STAGING_HTTPS_PORT if tunnel_origin else None
     csrf = curl_https(
-        f"{plan['staging_iam_issuer']}/api/iam/v1/auth/csrf",
+        f"{csrf_issuer}/api/iam/v1/auth/csrf",
         ca=Path(str(plan["state_dir"])) / "tls" / "ca.pem",
-        port=STAGING_HTTPS_PORT,
+        port=csrf_port,
+        host=csrf_host,
+        connect_port=csrf_connect,
     )
     if csrf.returncode != 0 or '"token"' not in csrf.stdout:
         raise ClusterError(
             "Released backend did not serve IAM CSRF at the staging origin: "
             f"{csrf.stdout or csrf.stderr}"
         )
-    progress(f"Staging smoke passed at {plan['staging_iam_issuer']}")
+    progress(f"Staging smoke passed at {csrf_issuer}")
 
 
 def _status(plan: Mapping[str, object], tools: Mapping[str, str], run: Execute) -> None:

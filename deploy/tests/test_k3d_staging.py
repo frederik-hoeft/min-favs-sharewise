@@ -365,10 +365,21 @@ class StagingIsolationSourceTests(unittest.TestCase):
         self.assertNotIn("noTLSVerify: true", manifest)
         self.assertNotIn("TUNNEL_TOKEN", manifest)
         runner = CLUSTER_MODULE.read_text(encoding="utf-8")
-        self.assertIn("originServerName: localhost", runner)
+        self.assertIn("originServerName: {STAGING_TUNNEL_HOST}", runner)
         self.assertIn("caPool: /run/origin-ca/ca.pem", runner)
         self.assertIn("https://traefik.kube-system.svc.cluster.local:443", runner)
-        self.assertIn("hostname: sharewise-staging.hoeft.foo", runner)
+        self.assertIn("hostname: {STAGING_TUNNEL_HOST}", runner)
+        tunnel_overlay = (
+            ROOT / "deploy/cluster/overlays/staging-tunnel/kustomization.yaml"
+        ).read_text(encoding="utf-8")
+        tunnel_ingress = (
+            ROOT / "deploy/cluster/overlays/staging-tunnel/ingress.yaml"
+        ).read_text(encoding="utf-8")
+        self.assertIn("https://sharewise-staging.hoeft.foo", tunnel_overlay)
+        self.assertIn("Host(`sharewise-staging.hoeft.foo`)", tunnel_ingress)
+        self.assertIn('X-Forwarded-Port: "443"', tunnel_ingress)
+        self.assertNotIn("localhost:28447", tunnel_overlay)
+        self.assertNotIn("Host(`localhost`)", tunnel_ingress)
         self.assertIn("pull-secret.yaml", overlay)
         self.assertIn("name: gitlab-registry", pull)
         self.assertNotIn("dockerconfigjson", pull)

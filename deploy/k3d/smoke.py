@@ -122,12 +122,15 @@ def curl_https(
     ca: Path,
     extra: list[str] | None = None,
     port: int | None = None,
+    host: str = APPLICATION_HOST,
+    connect_port: int | None = None,
     config: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
+    https_port = port or DISPOSABLE_HTTPS_PORT
     argv = [
         "curl", "-q", "--silent", "--show-error", "--max-time", "20",
         "--cacert", str(ca),
-        "--connect-to", connect_to(port or DISPOSABLE_HTTPS_PORT),
+        "--connect-to", connect_to(https_port, host=host, connect_port=connect_port),
         *(extra or []),
         url,
     ]
@@ -160,10 +163,18 @@ def origin_checks(
     *,
     https: int = DISPOSABLE_HTTPS_PORT,
     http: int = DISPOSABLE_HTTP_PORT,
+    host: str = APPLICATION_HOST,
+    connect_https: int | None = None,
+    connect_http: int | None = None,
 ) -> None:
-    host = APPLICATION_HOST
-    origin = f"https://{host}:{https}"
-    health = curl_https(f"{origin}/api/system/v1/health", ca=ca, port=https)
+    origin = f"https://{host}" if https == 443 else f"https://{host}:{https}"
+    health = curl_https(
+        f"{origin}/api/system/v1/health",
+        ca=ca,
+        port=https,
+        host=host,
+        connect_port=connect_https,
+    )
     if health.returncode != 0 or '"status":"UP"' not in health.stdout:
         raise ClusterError(
             f"Unexpected HTTPS API readiness response: {health.stdout or health.stderr}"
@@ -173,6 +184,8 @@ def origin_checks(
             f"{origin}{path}",
             ca=ca,
             port=https,
+            host=host,
+            connect_port=connect_https,
             extra=["--output", "/dev/null", "--write-out", "%{http_code}"],
         )
         if result.stdout.strip() != "200":
@@ -181,8 +194,8 @@ def origin_checks(
         [
             "curl", "-q", "--silent", "--output", "/dev/null",
             "--write-out", "%{http_code} %{redirect_url}", "--max-time", "10",
-            "--connect-to", connect_to(http),
-            f"http://{host}:{http}/example",
+            "--connect-to", connect_to(http, host=host, connect_port=connect_http),
+            f"http://{host}{'' if http == 80 else f':{http}'}/example",
         ],
         text=True, capture_output=True, check=False,
     )
@@ -193,6 +206,8 @@ def origin_checks(
         f"{origin}/",
         ca=ca,
         port=https,
+        host=host,
+        connect_port=connect_https,
         extra=["--output", "/dev/null", "--write-out", "%{http_code}", "-H", "Host: forged.invalid"],
     )
     forged_code = forged.stdout.strip()
@@ -206,6 +221,8 @@ def origin_checks(
         f"{origin}/api/system/v1/health",
         ca=ca,
         port=https,
+        host=host,
+        connect_port=connect_https,
         extra=[
             "-H", f"X-ShareWise-Size-Probe: {'A' * 32768}",
             "--output", "/dev/null",
@@ -221,6 +238,8 @@ def origin_checks(
         f"{origin}/api/system/v1/health",
         ca=ca,
         port=https,
+        host=host,
+        connect_port=connect_https,
         extra=[
             "-H", f"X-ShareWise-Size-Probe: {'A' * 65536}",
             "--output", "/dev/null",

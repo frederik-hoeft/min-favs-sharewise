@@ -49,6 +49,9 @@ DESTRUCTIVE_COMMANDS = frozenset({"destroy"})
 COMMANDS_REQUIRING_RELEASE = frozenset({"up", "smoke"})
 PLACEHOLDER_REGISTRY = "registry.example.invalid"
 APPLICATION_NAMESPACE = "sharewise"
+STAGING_TUNNEL_HOST = "sharewise-staging.hoeft.foo"
+STAGING_TUNNEL_ORIGIN = f"https://{STAGING_TUNNEL_HOST}"
+STAGING_TUNNEL_OVERLAY = "staging-tunnel"
 DEVELOPER_KUBECONFIG_NAME = "kubeconfig"
 UUID_PATTERN = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
@@ -391,6 +394,8 @@ def plan(
         "state_dir": str(state_dir(root)),
         "reset_command": "staging-k3d.sh destroy --yes",
         "overlay": str(root / "deploy" / "cluster" / "overlays" / "staging"),
+        "tunnel_overlay": str(root / "deploy" / "cluster" / "overlays" / STAGING_TUNNEL_OVERLAY),
+        "staging_tunnel_origin": STAGING_TUNNEL_ORIGIN,
         "tokens_path": str(tokens_path),
         "release_path": str(release_path),
         "k3d_version": versions["K3D_VERSION"],

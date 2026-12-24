@@ -162,18 +162,18 @@ curl -fsS --cacert deploy/.k3d/staging/tls/ca.pem \
 
 K3s Secrets encryption at rest is a native production/C1 concern. This local k3d rehearsal keeps cluster state on the Docker volume k3d already isolates; it does not pass `--secrets-encryption`. Full IAM/Group journeys and cert-manager leaf reissue remain on disposable `test-k3d.sh` (working-tree images). Staging proves the released origin, Transport CA trust, and retained PostgreSQL data.
 
-Cloudflare Tunnel is optional and does not gate application readiness. The Cloudflare section of `staging.tokens` may list the tunnel UUID and a connector token (a JWT or the compact `eyJ…` credentials blob). `up --tunnel` runs a digest-pinned `cloudflared` that connects outbound to Cloudflare and verifies Traefik with the staging Transport CA. The ShareWise origin stays `https://localhost:28447`.
+Cloudflare Tunnel is optional and does not gate application readiness. The Cloudflare section of `staging.tokens` may list the tunnel UUID and a connector token (a JWT or the compact `eyJ…` credentials blob). `up --tunnel` runs a digest-pinned `cloudflared` that connects outbound to Cloudflare and verifies Traefik with the staging Transport CA. With a connector token, the canonical origin is `https://sharewise-staging.hoeft.foo`. Without a connector token it is `https://localhost:28447`.
 
 A dashboard public hostname for this connector must send HTTPS to Traefik inside the cluster, not to a Docker-host port. Use:
 
 | Dashboard field | Value |
 | --- | --- |
 | Service URL | `https://traefik.kube-system.svc.cluster.local:443` |
-| Origin Server Name | `localhost` |
-| HTTP Host Header | `localhost` |
+| Origin Server Name | `sharewise-staging.hoeft.foo` |
+| HTTP Host Header | `sharewise-staging.hoeft.foo` |
 | CA Pool | `/run/origin-ca/ca.pem` |
 
-Origin Server Name must be `localhost` so Traefik presents the staging `sharewise-tls` certificate (SAN `localhost`). If it is empty, Traefik serves its default certificate and Cloudflare returns 502. CA Pool is a path **on the connector pod**; leave TLS verification enabled. Do not use `https://localhost:28447` as the service URL: that port exists only on the Docker host. DNS, Cloudflare Access, and switching the canonical ShareWise origin to `sharewise-staging.hoeft.foo` remain T05 operator work. Do not put production tunnel credentials in the staging token file. `up` keeps `cloudflared` running when `staging.tokens` contains a connector token. Without a connector token, `up` removes leftover `cloudflared` resources.
+When the connector token is present, staging's canonical origin is `https://sharewise-staging.hoeft.foo`: IAM/Group issuers, Traefik Host match, ingress certificate SAN and forwarded Host/proto/port agree with that name. Origin Server Name must be that hostname so Traefik presents `sharewise-tls`. If it is empty, Traefik serves its default certificate and Cloudflare returns 502. CA Pool is a path **on the connector pod**; leave TLS verification enabled. Do not use `https://localhost:28447` as the service URL: that port exists only on the Docker host. Cloudflare Access remains a dashboard policy on this origin. Direct `https://localhost:28447` is the no-tunnel staging origin. Do not put production tunnel credentials in the staging token file. `up` keeps `cloudflared` running when `staging.tokens` contains a connector token. Without a connector token, `up` removes leftover `cloudflared` resources.
 
 ## Production image base updates
 

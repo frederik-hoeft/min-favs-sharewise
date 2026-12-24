@@ -187,6 +187,16 @@ class OverlayContractTests(unittest.TestCase):
         certificate_staging = (ROOT / "deploy/cluster/overlays/staging/certificate.yaml").read_text(encoding="utf-8")
         self.assertIn("dnsNames:\n    - localhost\n", certificate_staging)
         self.assertIn("commonName: localhost", certificate_staging)
+        tunnel_render = subprocess.run(
+            [kubectl, "kustomize", str(ROOT / "deploy/cluster/overlays/staging-tunnel")],
+            check=True, capture_output=True, text=True,
+        ).stdout
+        self.assertIn("https://sharewise-staging.hoeft.foo", tunnel_render)
+        self.assertIn("Host(`sharewise-staging.hoeft.foo`)", tunnel_render)
+        self.assertIn("commonName: sharewise-staging.hoeft.foo", tunnel_render)
+        self.assertIn('X-Forwarded-Port: "443"', tunnel_render)
+        self.assertNotIn("localhost:28447", tunnel_render)
+        self.assertNotIn("finance-service-signing", tunnel_render)
 
 
 class ProbeManifestTests(unittest.TestCase):

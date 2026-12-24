@@ -209,9 +209,15 @@ def resolve_command(command: str, *, confirm: bool) -> str:
     return command
 
 
-def connect_to(port: int) -> str:
-    """Reach a localhost origin from the Dev Container via the Docker host."""
-    return f"{APPLICATION_HOST}:{port}:{APPLICATION_CONNECT_HOST}:{port}"
+def connect_to(
+    port: int,
+    *,
+    host: str = APPLICATION_HOST,
+    connect_host: str = APPLICATION_CONNECT_HOST,
+    connect_port: int | None = None,
+) -> str:
+    """Reach an origin hostname from the Dev Container via a Docker-host port."""
+    return f"{host}:{port}:{connect_host}:{connect_port if connect_port is not None else port}"
 
 
 def host_bindings() -> dict[str, HostBinding]:
