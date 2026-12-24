@@ -11,6 +11,8 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
+from launch import POSTGRES_IMAGE
+
 DEFAULT_SOCKET = "unix:///var/run/docker.sock"
 
 
@@ -108,9 +110,14 @@ def require_tool_versions(
 LAUNCHER_IMAGE_NAMES = (
     "probe-server",
     "probe-client",
-    "postgres",
     "backend",
     "frontend",
+)
+POSTGRES_CONTROLLER = "statefulset/postgres"
+APP_CONTROLLERS = (
+    POSTGRES_CONTROLLER,
+    "deployment/backend",
+    "deployment/frontend",
 )
 
 
@@ -270,3 +277,61 @@ def _kubectl_apply_text(
         return _kubectl(plan, tools, run, ["apply", "-f", str(path)])
     finally:
         path.unlink(missing_ok=True)
+
+
+def ensure_pinned_postgres(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+) -> None:
+    """Pull the official PostgreSQL pin on the host and load it into the cluster."""
+    progress(f"Importing {POSTGRES_IMAGE}")
+    pull = invoke(run, [tools["docker"], "pull", POSTGRES_IMAGE], stream=True)
+    if pull.returncode != 0:
+        detail = (pull.stderr or pull.stdout).strip() or "docker pull failed"
+        raise ClusterError(f"Refusing to deploy postgres: {detail}")
+    imported = invoke(
+        run,
+        [tools["k3d"], "image", "import", POSTGRES_IMAGE, "-c", str(plan["cluster"])],
+        stream=True,
+    )
+    if imported.returncode != 0:
+        detail = (imported.stderr or imported.stdout).strip() or "k3d image import failed"
+        raise ClusterError(f"Refusing to deploy postgres: {detail}")
+
+
+def retire_postgres_deployment(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+    namespace: str,
+) -> None:
+    """Drop a leftover Deployment so the StatefulSet can own postgres without two writers."""
+    _kubectl(
+        plan,
+        tools,
+        run,
+        [
+            "delete",
+            "deployment",
+            "postgres",
+            "-n",
+            namespace,
+            "--ignore-not-found=true",
+        ],
+    )
+
+
+def wait_app_workloads(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+    namespace: str,
+) -> None:
+    for name in APP_CONTROLLERS:
+        _kubectl(
+            plan,
+            tools,
+            run,
+            ["rollout", "status", name, "-n", namespace, "--timeout=300s"],
+        )

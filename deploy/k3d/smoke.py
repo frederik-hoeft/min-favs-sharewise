@@ -242,7 +242,7 @@ def postgres_sql(
             "--kubeconfig",
             str(plan["kubeconfig"]),
             "exec",
-            "deploy/postgres",
+            "statefulset/postgres",
             "-n",
             DISPOSABLE_NAMESPACE,
             "--",
@@ -280,7 +280,7 @@ def postgres_sql_unchecked(
             "--kubeconfig",
             str(plan["kubeconfig"]),
             "exec",
-            "deploy/postgres",
+            "statefulset/postgres",
             "-n",
             DISPOSABLE_NAMESPACE,
             "--",
@@ -308,7 +308,7 @@ def persistence_checks(plan: dict[str, object], tools: dict[str, str], ca: Path)
             "--kubeconfig",
             str(plan["kubeconfig"]),
             "exec",
-            "deploy/postgres",
+            "statefulset/postgres",
             "-n",
             DISPOSABLE_NAMESPACE,
             "--",
@@ -339,10 +339,10 @@ def persistence_checks(plan: dict[str, object], tools: dict[str, str], ca: Path)
         "SELECT * FROM flyway.flyway_schema_history",
     ) == 0:
         raise ClusterError("The application role unexpectedly has Flyway-history access")
-    _kubectl(plan, tools, execute, ["rollout", "restart", "deployment/postgres", "-n", DISPOSABLE_NAMESPACE])
+    _kubectl(plan, tools, execute, ["rollout", "restart", "statefulset/postgres", "-n", DISPOSABLE_NAMESPACE])
     _kubectl(
         plan, tools, execute,
-        ["rollout", "status", "deployment/postgres", "-n", DISPOSABLE_NAMESPACE, "--timeout=180s"],
+        ["rollout", "status", "statefulset/postgres", "-n", DISPOSABLE_NAMESPACE, "--timeout=180s"],
     )
     _kubectl(
         plan, tools, execute,

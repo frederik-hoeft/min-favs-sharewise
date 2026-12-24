@@ -73,7 +73,14 @@ class OverlayContractTests(unittest.TestCase):
         local_ingress = (ROOT / "deploy/cluster/overlays/local/ingress.yaml").read_text(encoding="utf-8")
         production_ingress = (ROOT / "deploy/cluster/overlays/production/ingress.yaml").read_text(encoding="utf-8")
         certificate = (ROOT / "deploy/cluster/overlays/production/certificate.yaml").read_text(encoding="utf-8")
-        for required in ("postgres.yaml", "backend.yaml", "frontend.yaml", "pki/issuers.yaml", "pki/certificates.yaml"):
+        for required in (
+            "postgres.yaml",
+            "backend.yaml",
+            "frontend.yaml",
+            "networkpolicy.yaml",
+            "pki/issuers.yaml",
+            "pki/certificates.yaml",
+        ):
             self.assertIn(required, base)
         self.assertNotIn("iam-key-init.yaml", base)
         backend = (ROOT / "deploy/cluster/base/backend.yaml").read_text(encoding="utf-8")
@@ -96,14 +103,30 @@ class OverlayContractTests(unittest.TestCase):
         self.assertIn("localhost:28443", local_ingress)
         self.assertIn("PathPrefix(`/api`)", local_ingress)
         self.assertIn("secretName: sharewise-tls", local_ingress)
-        self.assertIn("prod.invalid", production_ingress)
+        self.assertIn("sharewise.hoeft.foo", production_ingress)
         self.assertIn("PathPrefix(`/api`)", production_ingress)
         self.assertIn("secretName: sharewise-tls", production_ingress)
-        self.assertIn("prod.invalid", certificate)
+        self.assertIn("sharewise.hoeft.foo", certificate)
         self.assertIn("secretName: sharewise-tls", certificate)
         self.assertIn("kind: Certificate", certificate)
         self.assertIn("registry.example.invalid/sharewise-backend", production)
+        self.assertNotIn("sharewise-postgres", production)
+        self.assertIn('Host: "sharewise.hoeft.foo"', production_ingress)
+        self.assertIn('X-Forwarded-Prefix: ""', production_ingress)
+        staging = (ROOT / "deploy/cluster/overlays/staging/kustomization.yaml").read_text(encoding="utf-8")
+        staging_ingress = (ROOT / "deploy/cluster/overlays/staging/ingress.yaml").read_text(encoding="utf-8")
+        self.assertIn("https://localhost:28447", staging)
+        self.assertIn("Host(`localhost`)", staging_ingress)
+        self.assertNotIn("sharewise.hoeft.foo", staging)
+        cluster_init = ROOT / "deploy/cluster/base/initdb/10-create-roles.sh"
+        compose_init = ROOT / "deploy/postgres/10-create-roles.sh"
+        self.assertEqual(cluster_init.read_bytes(), compose_init.read_bytes())
+        postgres = (ROOT / "deploy/cluster/base/postgres.yaml").read_text(encoding="utf-8")
+        self.assertIn("kind: StatefulSet", postgres)
+        self.assertIn("claimName: postgres-data", postgres)
+        self.assertIn(launch.POSTGRES_IMAGE, postgres)
         self.assertNotIn("prod.invalid", local_ingress)
+        self.assertNotIn("sharewise.hoeft.foo", local_ingress)
         self.assertNotIn("host.docker.internal", production_ingress)
         self.assertNotIn("host.docker.internal", local_ingress)
         kubectl = shutil.which("kubectl")
@@ -118,6 +141,10 @@ class OverlayContractTests(unittest.TestCase):
             check=True, capture_output=True, text=True,
         ).stdout
         self.assertIn("kind: Deployment", local_render)
+        self.assertIn("kind: StatefulSet", local_render)
+        self.assertIn("kind: NetworkPolicy", local_render)
+        self.assertIn(launch.POSTGRES_IMAGE, local_render)
+        self.assertNotIn("dev.sharewise.local/postgres", local_render)
         self.assertIn("namespace: sharewise", local_render)
         self.assertIn("Host(`localhost`)", local_render)
         self.assertIn("kind: Certificate", local_render)
@@ -125,7 +152,11 @@ class OverlayContractTests(unittest.TestCase):
         self.assertIn("urn:sharewise:signer:iam:access:iam-local-1", local_render)
         self.assertNotIn("urn:sharewise:signer:iam:access:iam-main", local_render)
         self.assertIn("kind: Certificate", production_render)
-        self.assertIn("prod.invalid", production_render)
+        self.assertIn("kind: StatefulSet", production_render)
+        self.assertNotIn("backend-fixture", production_render)
+        self.assertIn(launch.POSTGRES_IMAGE, production_render)
+        self.assertIn("sharewise.hoeft.foo", production_render)
+        self.assertIn("name: transport-ca", certificate)
         self.assertIn("secretName: sharewise-tls", production_render)
         self.assertIn("urn:sharewise:signer:iam:access:iam-main", production_render)
         self.assertNotIn("finance-service-signing", production_render)
@@ -140,6 +171,21 @@ class OverlayContractTests(unittest.TestCase):
         self.assertNotIn("sharewise-smoke", local)
         self.assertNotIn("sharewise-smoke", production)
         self.assertNotIn("fixturewebsecure", local_ingress)
+        staging_render = subprocess.run(
+            [kubectl, "kustomize", str(ROOT / "deploy/cluster/overlays/staging")],
+            check=True, capture_output=True, text=True,
+        ).stdout
+        self.assertIn("kind: StatefulSet", staging_render)
+        self.assertIn(launch.POSTGRES_IMAGE, staging_render)
+        self.assertIn("localhost:28447", staging_render)
+        self.assertIn("kind: Certificate", staging_render)
+        self.assertIn("secretName: sharewise-tls", staging_render)
+        self.assertIn("commonName: localhost", staging_render)
+        self.assertNotIn("finance-service-signing", staging_render)
+        self.assertNotIn("groups-service-signing", staging_render)
+        certificate_staging = (ROOT / "deploy/cluster/overlays/staging/certificate.yaml").read_text(encoding="utf-8")
+        self.assertIn("dnsNames:\n    - localhost\n", certificate_staging)
+        self.assertIn("commonName: localhost", certificate_staging)
 
 
 class ProbeManifestTests(unittest.TestCase):
@@ -563,7 +609,7 @@ class CredentialFileTests(unittest.TestCase):
                     cluster.run_plan(document, environ=os.environ, run=run)
             joined = [" ".join(call) for call in calls]
             self.assertTrue(any("docker rmi" in item and "dev.sharewise.local/backend:oldbuild" in item for item in joined))
-            self.assertTrue(any("docker rmi" in item and "dev.sharewise.local/postgres:oldbuild-staged" in item for item in joined))
+            self.assertFalse(any("dev.sharewise.local/postgres:" in item for item in joined if "docker rmi" in item))
             self.assertTrue(any("docker rmi" in item and "dev.sharewise.local/backend:smoke-abc" in item for item in joined))
             self.assertFalse(any(item.endswith(":dev") or item.endswith(":dev-staged") for item in joined if "docker rmi" in item))
             self.assertFalse((state / "last-build-id").exists())
@@ -588,10 +634,14 @@ class BuildIdentityTests(unittest.TestCase):
         with patch.dict(os.environ, {"SHAREWISE_K3D_BUILD_ID": "repeated"}):
             with patch.object(cluster.uuid, "uuid4", return_value=fake_uuid):
                 with patch.object(cluster, "invoke", side_effect=lambda run, argv, stream=False: run(argv)):
-                    build_id = cluster._build_images(document, {"docker": "docker"}, run)
+                    build_id = cluster._build_images(
+                        document, {"docker": "docker", "k3d": "k3d"}, run,
+                    )
         self.assertEqual(build_id, "generatedid")
         self.assertTrue(any(":generatedid" in " ".join(call) for call in calls if "tag" in call))
         self.assertFalse(any(":repeated" in " ".join(call) for call in calls))
+        self.assertTrue(any("docker pull" in " ".join(call) and launch.POSTGRES_IMAGE in " ".join(call) for call in calls))
+        self.assertTrue(any("k3d image import" in " ".join(call) for call in calls))
 
 
 class RegistryLifecycleTests(unittest.TestCase):
@@ -808,7 +858,7 @@ class UniqueTagGcTests(unittest.TestCase):
         self.assertEqual(document["images"], [])
         refs = cluster.unique_image_refs(document, "oldbuild")
         self.assertIn("dev.sharewise.local/backend:oldbuild", refs)
-        self.assertIn("dev.sharewise.local/postgres:oldbuild", refs)
+        self.assertNotIn("dev.sharewise.local/postgres:oldbuild", refs)
         self.assertIn("dev.sharewise.local/backend:oldbuild-staged", refs)
 
 

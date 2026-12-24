@@ -6,20 +6,23 @@ resources:
   - ../../cluster/base/postgres.yaml
   - ../../cluster/base/backend.yaml
   - ../../cluster/base/frontend.yaml
+  - ../../cluster/base/networkpolicy.yaml
   - ../../cluster/base/pki/issuers.yaml
   - ../../cluster/base/pki/certificates.yaml
   - ingress.yaml
+  - fixture-networkpolicy.yaml
 configMapGenerator:
   - name: sharewise-origin
     literals:
       - SHAREWISE_IAM_AUTH_ISSUER=https://localhost:28445
       - SHAREWISE_GROUPS_ATTESTATION_ISSUER=https://localhost:28445/api/groups/v1/domain-principal
       - SHAREWISE_GROUPS_ATTESTATION_TRUSTED_PRIMARY_ISSUER=https://localhost:28445
+  - name: postgres-init
+    files:
+      - 10-create-roles.sh=../../cluster/base/initdb/10-create-roles.sh
 generatorOptions:
   disableNameSuffixHash: true
 images:
-  - name: dev.sharewise.local/postgres
-    newTag: dev
   - name: dev.sharewise.local/backend
     newTag: dev
   - name: dev.sharewise.local/frontend

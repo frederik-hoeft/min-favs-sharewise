@@ -117,7 +117,7 @@ The developer PostgreSQL instance is reachable only inside the cluster. From the
 
 ```sh
 export KUBECONFIG="$PWD/deploy/.k3d/kubeconfig"
-kubectl exec -n sharewise deploy/postgres -- psql -U postgres -d sharewise
+kubectl exec -n sharewise statefulset/postgres -- psql -U postgres -d sharewise
 ```
 
 Prefer the `sharewise_app` role for inspection once you have its password from `secret/sharewise-db-backend`. Disposable smoke never publishes PostgreSQL on the host.

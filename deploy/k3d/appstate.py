@@ -24,6 +24,8 @@ from runtime import (  # noqa: E402
     _require_ok,
     inspect_namespaced,
     progress,
+    retire_postgres_deployment,
+    wait_app_workloads,
 )
 
 
@@ -270,15 +272,10 @@ def _apply_modulith(
     state = persistence_state(plan, tools, run, ns)
     ensure_namespace_cas(plan, tools, run, ns, established=state.established)
     progress("Deploying the modulith")
+    retire_postgres_deployment(plan, tools, run, ns)
     _kubectl(plan, tools, run, ["apply", "-k", str(dest / "overlays" / "local")])
     wait_certificates(plan, tools, run, ns)
-    for name in ("postgres", "backend", "frontend"):
-        _kubectl(
-            plan,
-            tools,
-            run,
-            ["rollout", "status", f"deployment/{name}", "-n", ns, "--timeout=300s"],
-        )
+    wait_app_workloads(plan, tools, run, ns)
     created = run([
         tools["kubectl"],
         "--kubeconfig",

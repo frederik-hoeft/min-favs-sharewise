@@ -28,6 +28,7 @@ from runtime import (  # noqa: E402
     Execute,
     _kubectl,
     _require_ok,
+    ensure_pinned_postgres,
     execute,
     inspect_namespaced,
     invoke,
@@ -35,7 +36,9 @@ from runtime import (  # noqa: E402
     remove_image_tags,
     require_docker_socket,
     require_tool_versions,
+    retire_postgres_deployment,
     unique_image_refs,
+    wait_app_workloads,
 )
 from launch import (  # noqa: E402
     DISPOSABLE_CLIENT_NAMESPACE,
@@ -221,7 +224,10 @@ def developer_fingerprint(
     run: Execute,
 ) -> str:
     ns = str(plan["developer_namespace"])
-    names = _kubectl(plan, tools, run, ["get", "deploy,pvc,configmap,secret", "-n", ns, "-o", "name"])
+    names = _kubectl(
+        plan, tools, run,
+        ["get", "deploy,sts,pvc,configmap,secret", "-n", ns, "-o", "name"],
+    )
     image = _kubectl(
         plan,
         tools,
@@ -279,6 +285,7 @@ def build_disposable_images(
             detail = (result.stderr or result.stdout).strip() or "docker build failed"
             raise ClusterError(f"Refusing to deploy {name}: build failed ({detail})")
         _require_ok(run([tools["docker"], "tag", staged, unique]), f"docker tag {unique}")
+    ensure_pinned_postgres(plan, tools, run)
 
 
 def _render_overlay(checkout: Path, dest: Path, tag: str) -> Path:
@@ -389,15 +396,10 @@ def deploy(
         ensure_cert_manager(plan, tools, run)
         ensure_namespace_cas(plan, tools, run, DISPOSABLE_NAMESPACE, established=False)
         progress("Applying disposable workloads")
+        retire_postgres_deployment(plan, tools, run, DISPOSABLE_NAMESPACE)
         _kubectl(plan, tools, run, ["apply", "-k", str(overlay)])
         wait_certificates(plan, tools, run, DISPOSABLE_NAMESPACE)
-        for name in ("postgres", "backend", "frontend"):
-            _kubectl(
-                plan,
-                tools,
-                run,
-                ["rollout", "status", f"deployment/{name}", "-n", DISPOSABLE_NAMESPACE, "--timeout=300s"],
-            )
+        wait_app_workloads(plan, tools, run, DISPOSABLE_NAMESPACE)
         _require_ok(
             run([
                 tools["kubectl"],

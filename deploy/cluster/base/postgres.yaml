@@ -28,16 +28,15 @@ spec:
       targetPort: 5432
 ---
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
   name: postgres
   labels:
     app.kubernetes.io/name: postgres
     app.kubernetes.io/part-of: sharewise
 spec:
+  serviceName: postgres
   replicas: 1
-  strategy:
-    type: Recreate
   selector:
     matchLabels:
       app.kubernetes.io/name: postgres
@@ -52,8 +51,8 @@ spec:
         fsGroup: 999
       containers:
         - name: postgres
-          image: dev.sharewise.local/postgres:dev
-          imagePullPolicy: Always
+          image: postgres:18-trixie@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+          imagePullPolicy: IfNotPresent
           env:
             - name: POSTGRES_DB
               value: sharewise
@@ -68,6 +67,9 @@ spec:
               mountPath: /var/lib/postgresql
             - name: secrets
               mountPath: /run/secrets
+              readOnly: true
+            - name: init
+              mountPath: /docker-entrypoint-initdb.d
               readOnly: true
           readinessProbe:
             exec:
@@ -87,3 +89,7 @@ spec:
         - name: secrets
           secret:
             secretName: sharewise-db-postgres
+        - name: init
+          configMap:
+            name: postgres-init
+            defaultMode: 0755

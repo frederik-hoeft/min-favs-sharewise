@@ -203,7 +203,7 @@ def host_exec(*args: str, input_body: str | None = None, service: str = "backend
         if not kubeconfig or not namespace:
             raise RuntimeError("k3d API smoke is missing kubeconfig or disposable namespace")
         command = [
-            kubectl, "--kubeconfig", kubeconfig, "exec", "-i", "deploy/postgres",
+            kubectl, "--kubeconfig", kubeconfig, "exec", "-i", "statefulset/postgres",
             "-n", namespace, "--", *args,
         ]
         try:

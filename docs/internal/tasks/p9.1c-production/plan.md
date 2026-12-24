@@ -164,7 +164,7 @@ Fill this table at each completed checkpoint. Retain the actual two independent 
 | --- | --- | --- |
 | H0 | This commit | Two independent reviews: genuine pass (no P1/P2). Earlier P2s fixed: kube-apiserver vs Traefik on 16443; localhost cookie jar; descriptor `stage` with Compose exact-set refusal; official Postgres pin in A2; P9.0 residual in the foundation. Baseline deploy tests at `1560fc6c`: 303 ran, 7 skipped (Nginx absent). |
 | A1 | This commit | Kaniko `--target production`/`static`; descriptor `{ref,target}`; Compose `check-compose`/`deploy.sh` refuse static frontend. Daemon-free: registry 28, descriptor 10, deploy 18 (11 skipped). Baseline before A1: Unit BUILD SUCCESS, IT 152, E2E 325, frontend 742. Two-reviewer: P1 Compose-consume fixed; remaining T01 live GitLab preview is the A3 gate. |
-| A2 | Pending | |
+| A2 | This commit | StatefulSet retains `postgres-data`; official `postgres:18-trixie@sha256:5bf055c7…` + ConfigMap init; origin-only fixture NetworkPolicy; production origin `sharewise.hoeft.foo`; staging overlay `localhost:28447` with ingress Certificate. k3d tests 104 OK. Two-reviewer P1 (fixture deny) fixed. Live T02/T07 wait for a cluster; T01 preview still blocks A3. |
 | A3 | Pending | |
 | B1 | Pending | |
 | B2 | Pending | |

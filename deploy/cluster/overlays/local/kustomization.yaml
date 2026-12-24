@@ -13,8 +13,6 @@ configMapGenerator:
 generatorOptions:
   disableNameSuffixHash: true
 images:
-  - name: dev.sharewise.local/postgres
-    newTag: dev
   - name: dev.sharewise.local/backend
     newTag: dev
   - name: dev.sharewise.local/frontend

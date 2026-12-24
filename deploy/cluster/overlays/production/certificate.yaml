@@ -6,8 +6,20 @@ metadata:
     app.kubernetes.io/part-of: sharewise
 spec:
   secretName: sharewise-tls
-  dnsNames:
-    - prod.invalid
+  duration: 720h
+  renewBefore: 240h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    encoding: PKCS8
+    rotationPolicy: Always
   issuerRef:
-    name: sharewise-placeholder
-    kind: ClusterIssuer
+    name: transport-ca
+    kind: Issuer
+    group: cert-manager.io
+  commonName: sharewise.hoeft.foo
+  dnsNames:
+    - sharewise.hoeft.foo
+  usages:
+    - server auth
+  revisionHistoryLimit: 1

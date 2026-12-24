@@ -14,8 +14,12 @@ metadata:
 spec:
   headers:
     customRequestHeaders:
+      Host: "sharewise.hoeft.foo"
       X-Forwarded-Proto: "https"
-      X-Forwarded-Host: "prod.invalid"
+      X-Forwarded-Port: "443"
+      X-Forwarded-Host: "sharewise.hoeft.foo"
+      X-Forwarded-Ssl: ""
+      X-Forwarded-Prefix: ""
       Forwarded: ""
 ---
 # Request-body cap (1 MiB). Header admission is the backend 48 KB ceiling
@@ -38,7 +42,7 @@ spec:
   entryPoints:
     - web
   routes:
-    - match: Host(`prod.invalid`)
+    - match: Host(`sharewise.hoeft.foo`)
       kind: Rule
       middlewares:
         - name: https-redirect
@@ -56,7 +60,7 @@ spec:
   entryPoints:
     - websecure
   routes:
-    - match: Host(`prod.invalid`) && PathPrefix(`/api`)
+    - match: Host(`sharewise.hoeft.foo`) && PathPrefix(`/api`)
       kind: Rule
       middlewares:
         - name: backend-forwarded
@@ -64,7 +68,7 @@ spec:
       services:
         - name: backend
           port: 8080
-    - match: Host(`prod.invalid`)
+    - match: Host(`sharewise.hoeft.foo`)
       kind: Rule
       services:
         - name: frontend

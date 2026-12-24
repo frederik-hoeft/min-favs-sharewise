@@ -97,13 +97,12 @@ class ImageListTests(unittest.TestCase):
         listed = launch.parse_images(ROOT / "deploy/k3d/images.txt")
         self.assertEqual(
             [image.name for image in listed],
-            ["probe-server", "probe-client", "postgres", "backend", "frontend"],
+            ["probe-server", "probe-client", "backend", "frontend"],
         )
         backend = [image for image in listed if image.name == "backend"][0]
         self.assertEqual(backend.target, "production")
         self.assertEqual(backend.context, "src/backend/sharewise")
-        postgres = [image for image in listed if image.name == "postgres"][0]
-        self.assertEqual(postgres.context, ".")
+        self.assertFalse(any(image.name == "postgres" for image in listed))
         self.assertEqual(
             [image.name for image in images],
             ["probe-server", "probe-client"],
@@ -224,7 +223,7 @@ class PlanTests(unittest.TestCase):
         names = [image["name"] for image in document["images"]]
         self.assertEqual(
             names,
-            ["probe-server", "probe-client", "postgres", "backend", "frontend"],
+            ["probe-server", "probe-client", "backend", "frontend"],
         )
         self.assertEqual(
             document["images"][0]["reference"],

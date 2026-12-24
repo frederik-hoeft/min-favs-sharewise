@@ -3,6 +3,5 @@
 # dev.sharewise.local/<name>:dev for the developer stack.
 probe-server  deploy/k3d/probes/server/Dockerfile  deploy/k3d/probes/server
 probe-client  deploy/k3d/probes/client/Dockerfile  deploy/k3d/probes/client
-postgres  deploy/postgres/Dockerfile  .
 backend  src/backend/sharewise/Dockerfile  src/backend/sharewise  production
 frontend  src/frontend/Dockerfile  src/frontend  static

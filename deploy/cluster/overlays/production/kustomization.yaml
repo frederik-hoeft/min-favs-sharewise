@@ -8,17 +8,14 @@ resources:
 configMapGenerator:
   - name: sharewise-origin
     literals:
-      - SHAREWISE_IAM_AUTH_ISSUER=https://prod.invalid
-      - SHAREWISE_GROUPS_ATTESTATION_ISSUER=https://prod.invalid/api/groups/v1/domain-principal
-      - SHAREWISE_GROUPS_ATTESTATION_TRUSTED_PRIMARY_ISSUER=https://prod.invalid
+      - SHAREWISE_IAM_AUTH_ISSUER=https://sharewise.hoeft.foo
+      - SHAREWISE_GROUPS_ATTESTATION_ISSUER=https://sharewise.hoeft.foo/api/groups/v1/domain-principal
+      - SHAREWISE_GROUPS_ATTESTATION_TRUSTED_PRIMARY_ISSUER=https://sharewise.hoeft.foo
 generatorOptions:
   disableNameSuffixHash: true
 patches:
   - path: pki-names.yaml
 images:
-  - name: dev.sharewise.local/postgres
-    newName: registry.example.invalid/sharewise-postgres
-    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   - name: dev.sharewise.local/backend
     newName: registry.example.invalid/sharewise-backend
     digest: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
