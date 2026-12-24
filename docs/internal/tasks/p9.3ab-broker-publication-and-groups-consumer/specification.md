@@ -1,0 +1,234 @@
+# P9.3a/b - Broker publication and Groups broker consumer
+
+**Status:** Proposed for human review (H0). Not approved for implementation. **Scope:** [P9.3a and P9.3b](../backlog.md#p93---broker-backed-integration). **Plan:** follows after H0 feedback.
+
+Today IAM and Group Management deliver their integration facts in-process: the Spring Modulith Event Publication Registry records a delivery obligation per local listener, and `@Async @TransactionalEventListener`s invoke the consumers. The [Phase 9 foundation](../../integration/phase-9-foundation.md#broker-integration-and-recovery) replaces this with RabbitMQ so that producers and consumers can later run as separate services.
+
+**P9.3a** owns the producer side and the shared broker contract: transactional publication of the four V1 facts to RabbitMQ, the wire format, exchanges, subscription queues, retry and dead-letter destinations, broker identities and the topology readiness gate. **P9.3b** owns the first broker consumer: Group Management consumes IAM registration facts through its existing user projection and retires its local listener once the broker path is verified. The Finance side (P9.3c) and the Messaging Gateway (P9.6b) build on the contract defined here.
+
+## Starting point
+
+| Area | Current implementation |
+| --- | --- |
+| Facts | `UserRegisteredV1` (`iam-client`), `GroupCreatedV1`, `GroupMemberAddedV1`, `GroupMemberRemovedV1` (`groups-client`). Java records with `eventId`, `occurredAt` and the fields listed in D2. `membershipRevision` is a Java `long`, at least 1. |
+| Producers | `SpringUserEventPublisher` (IAM) and `SpringGroupEventPublisher` (Groups) publish inside the producer's `Transactions` boundary. |
+| Registry | Spring Modulith 2.2 JDBC registry in schema `messaging`, `completion-mode=delete`, restart republication, staleness detection after ten minutes and `FailedPublicationResubmitter` with per-publication backoff from one to thirty minutes. Publications are never abandoned (see [messaging architecture](../../../architecture/messaging.md)). |
+| Local listeners | `groups.iam-user-projection.v1` (`IamUserEventListener`), `finance.group-activation.v1`, `finance.membership-added.v1`, `finance.membership-removed.v1` (`GroupEventListener`). |
+| Groups projection | `IamUserProjectionService.project(UserRegisteredV1)`: operation-scoped, durable unique-user insertion; a duplicate is a successful no-op. Local-miss reconciliation inserts through the same path. |
+| Broker | None. No RabbitMQ in Compose, k3d or the tests. |
+
+## Dependencies
+
+| Dependency | Status at H0 | Needed for |
+| --- | --- | --- |
+| P9.1c local k3d cluster | Merged | RabbitMQ deployment in k3d |
+| P9.2b5 internal TLS / PKI | Not started | AMQPS in deployed profiles (D7). Plaintext stays limited to local development and tests. |
+| P9.4b CD/GitOps | Not started | Ordering of the topology check before producer rollout in K3s (D5) |
+| P9.3c Finance projection ingress | Proposed on `task/p9.3c-finance-projection-ingress` | Retirement of the local Finance listeners (not part of P9.3a/b) |
+| P9.6b Finance Messaging Gateway | Proposed on `task/p9.6-finance-gateways` | Consumer of `finance.group-projection`; uses D2 to D4 |
+
+## Architectural solution
+
+### D1 - Registry-backed AMQP externalization with a confirm-aware transport
+
+Spring Modulith's event externalization is evaluated first, as the backlog requires. It reuses what already works: the publication obligation is written in the producer transaction, outstanding rows survive crashes, and the existing staleness check and `FailedPublicationResubmitter` retry them without automatic abandonment.
+
+The default AMQP externalizer is not enough on its own, because a successful `convertAndSend` does not prove durable acceptance **and routing**. ShareWise therefore supplies its own transport through Modulith's externalization extension point (a `DelegatingEventExternalizer` whose function returns a `CompletableFuture`):
+
+- `RabbitTemplate` with `publisher-confirm-type=correlated`, `publisher-returns=true` and `mandatory=true`.
+- The future completes successfully only after a positive publisher confirm **and** no return for that message. A negative confirm, a return (unroutable), a closed channel or a confirm timeout (10 s) completes it exceptionally.
+- An exceptional completion leaves the publication incomplete. It is retried by the existing recovery path; nothing is discarded.
+- Messages are persistent (`delivery_mode=2`).
+- The transport never blocks the committing request thread: it hands the send to a bounded executor and returns the future immediately. Connection, confirm and send timeouts are bounded.
+- Externalized publications get their own resubmission budget (batch size and a backoff cap of five minutes) instead of the local listeners' four rows per minute. Opening the gate or reconnecting to the broker triggers an immediate resubmission run.
+
+Phase A starts with a short spike that proves this behavior against a real broker (P93A-T01 to T05). If Modulith cannot keep the obligation incomplete after a failed future, the fallback is a supported outbox integration (Namastack Outbox), not a custom outbox. That choice returns to H0 review.
+
+**Publication gate.** The externalizer is always registered, so every committed fact gets its broker obligation. A disabled gate (`sharewise.messaging.publication.enabled=false`) makes the transport fail the future without sending. Obligations then accumulate and are delivered once the gate opens. Removing the externalizer instead would silently skip obligations for facts committed in the meantime.
+
+**Concurrent relays.** Several instances may resubmit the same obligation. The registry's conditional claim avoids most duplicates; any remaining duplicate publication is allowed, because `message_id` stays stable and all consumers are idempotent.
+
+### D2 - Wire contract (answers P9.6b OQ-1)
+
+Each fact is one AMQP message.
+
+| Element | Value |
+| --- | --- |
+| `type` property | Logical type: `iam.user-registered.v1`, `groups.group-created.v1`, `groups.member-added.v1`, `groups.member-removed.v1` |
+| `message_id` property | The fact's `eventId` (canonical lowercase UUID) |
+| `content_type` property | `application/json` |
+| `delivery_mode` property | `2` (persistent) |
+| `app_id` property | Producer: `sharewise-iam` or `sharewise-groups` (diagnostic) |
+| `user_id` property | Broker identity of the publisher; RabbitMQ rejects a value that does not match the authenticated user |
+| Routing key | The logical type |
+| Body | UTF-8 encoded JSON object with exactly the record's fields |
+
+| Logical type | Body fields |
+| --- | --- |
+| `iam.user-registered.v1` | `eventId`, `userId`, `occurredAt` |
+| `groups.group-created.v1` | `eventId`, `groupId`, `occurredAt` |
+| `groups.member-added.v1` | `eventId`, `groupId`, `userId`, `membershipRevision`, `occurredAt` |
+| `groups.member-removed.v1` | `eventId`, `groupId`, `userId`, `membershipRevision`, `occurredAt` |
+
+Rules:
+
+- `membershipRevision` is a **JSON integer** in `[1, 2^63-1]`, written and read losslessly as a 64-bit value. This matches the P9.3c contract. No string, fraction or exponent notation.
+- UUIDs are canonical lowercase strings; `occurredAt` is an ISO-8601 UTC instant. It is diagnostic only, never ordering authority.
+- No `__TypeId__` header, no Java class names, no polymorphic deserialization. Encoding and decoding use one explicit codec per logical type, located next to the records in `iam-client` and `groups-client`, so consumers reuse it.
+- Decoders reject unknown fields, missing fields, scalar coercion, a `type` they do not support and bodies larger than 4 KiB. When `message_id` is present, it must equal the body's `eventId`.
+- D2 is the normative contract. A shared set of golden test vectors (valid and invalid messages) lives in the repository; the P9.3a codec and P9.6b's decoder both run them.
+- Group Management produces UUIDv7 `groupId`s, so consumers may check that (P9.6b does).
+- A breaking change introduces a new logical type (`.v2`); both can run side by side.
+
+### D3 - Topology and delayed recovery (answers P9.6b OQ-2)
+
+All resources live in vhost `sharewise` and are durable. Subscription, retry and dead-letter queues are **quorum queues**.
+
+**Producer exchanges** (topic): `sharewise.iam.events` and `sharewise.groups.events`. Publishers know only their own exchange and the routing key, never queue names.
+
+**Subscriptions:**
+
+| Queue | Bound to | Binding keys | Consumer |
+| --- | --- | --- | --- |
+| `groups.iam-user-projection` | `sharewise.iam.events` | `iam.user-registered.v1` | Groups (P9.3b) |
+| `finance.group-projection` | `sharewise.groups.events` | `groups.group-created.v1`, `groups.member-added.v1`, `groups.member-removed.v1` | Finance Messaging Gateway (P9.6b) |
+
+Finance has one logical subscription, independent of the shard count.
+
+**Delayed retry via broker dead-lettering.** For each subscription queue `S`:
+
+```mermaid
+flowchart LR
+    X[Producer exchange] --> S[S]
+    S -->|nack requeue=false, delivery limit| RX[sharewise.retry]
+    RX --> SR[S.retry, TTL 30 s]
+    SR -->|TTL expired| RD[sharewise.redeliver]
+    RD --> S
+    S -.->|consumer: confirmed publish, then ack| DX[sharewise.dead-letter]
+    DX --> SD[S.dead-letter]
+    SD -.->|operator replay| RD
+```
+
+| Resource | Type | Arguments |
+| --- | --- | --- |
+| `S` | quorum, bound to its producer exchange (table above) **and** to `sharewise.redeliver` with key `S` | `x-dead-letter-exchange=sharewise.retry`, `x-dead-letter-routing-key=S`, `x-dead-letter-strategy=at-least-once`, `x-overflow=reject-publish`, `x-delivery-limit=-1` (unlimited) |
+| `S.retry` | quorum, bound to `sharewise.retry` with key `S` | `x-message-ttl=30000`, `x-dead-letter-exchange=sharewise.redeliver`, `x-dead-letter-routing-key=S`, `x-dead-letter-strategy=at-least-once`, `x-overflow=reject-publish` |
+| `S.dead-letter` | quorum, bound to `sharewise.dead-letter` with key `S` | none, no TTL |
+| `sharewise.retry`, `sharewise.redeliver`, `sharewise.dead-letter` | topic exchanges | none |
+
+- **Transient failure:** the consumer calls `basicNack(requeue=false)`. The broker moves the message into `S.retry` with at-least-once dead-lettering; after 30 s it returns to `S`. Properties and body stay unchanged. There is no immediate requeue loop.
+- **Delivery limit disabled:** RabbitMQ drops a dead-lettered message whose cycle contains no rejection, so a delivery-limit dead-letter `S` → `S.retry` → `S` would be lost. `S` therefore has no delivery limit. A consumer crash or a channel closed before the nack arrives makes the broker requeue the message to `S` immediately; that is a crash, not a retry loop, and the bounded consumer concurrency limits it.
+- **Permanent failure** (undecodable, unsupported type, or a consumer-defined permanent outcome such as P9.6b's `DeadLetter`): the consumer publishes the message to `sharewise.dead-letter` with routing key `S`, mandatory and confirmed, and only then acks the original. It keeps `message_id`, `type`, `app_id`, `content_type` and the body bytes; it drops `user_id` (RabbitMQ would reject a foreign value) and records it in the header `x-original-user-id`. The transfer uses a separate publishing channel, so a channel error cannot requeue the consumer's in-flight deliveries. If the transfer is not confirmed, the consumer nacks with `requeue=false`, so the message goes to retry. P9.6b D5/INV-3 should use the same wording.
+- **Retention:** no TTL and no length limit on `S` or `S.dead-letter`. Outstanding messages are never expired automatically. Retry frequency is bounded by the fixed 30 s delay.
+- **Replay:** a runbook script, run with the `sharewise-operator` identity, consumes from `S.dead-letter`, publishes each message confirmed to `sharewise.redeliver` with key `S` (same property rule as above) and acks it only afterwards. No shovel plugin and no configure permission are needed.
+
+A fixed delay is deliberately simple. Exponential backoff over several TTL queues can be added later without changing the consumer contract.
+
+### D4 - Provisioning and least-privilege identities
+
+Topology, users and permissions are provisioned from a versioned definitions file (`deploy/rabbitmq/definitions.json`) that RabbitMQ imports at startup (`load_definitions`). This is privileged configuration; no runtime client declares or changes topology. Passwords come from mounted secrets, never from the repository.
+
+| Identity | configure | write | read | Notes |
+| --- | --- | --- | --- | --- |
+| `sharewise-admin` | `.*` | `.*` | `.*` | Provisioning and diagnosis only; never used by applications |
+| `iam-publisher` | none | `^sharewise\.iam\.events$` | none | Topic permission: routing keys `^iam\.` |
+| `groups-publisher` | none | `^sharewise\.groups\.events$` | none | Topic permission: routing keys `^groups\.` |
+| `groups-iam-consumer` | none | `^sharewise\.dead-letter$` | `^groups\.iam-user-projection$` | Topic permission on `sharewise.dead-letter`: key `^groups\.iam-user-projection$` |
+| `finance-messaging-gateway` | none | `^sharewise\.dead-letter$` | `^finance\.group-projection$` | Topic permission on `sharewise.dead-letter`: key `^finance\.group-projection$` |
+| `sharewise-operator` | none | `^sharewise\.redeliver$` | `\.dead-letter$` | Replay only; not mounted into any application |
+| `topology-check` | none | none | none | `monitoring` tag; reads the management HTTP API |
+
+- "none" is the empty pattern `^$`. None of the write patterns matches the default exchange (`""` / `amq.default`), so publishing through the default exchange is denied.
+- Runtime clients therefore cannot publish facts on another authority's behalf, cannot publish to retry or redeliver exchanges, and cannot change topology.
+- In the transitional modulith, IAM and Groups run in one process. Each adapter still uses its own `ConnectionFactory` with its own identity. Isolation is limited by co-location, as the foundation accepts.
+
+### D5 - Topology readiness gate
+
+The publisher must not learn subscriber names, so the topology check runs on the deployment side:
+
+- A small `topology-check` step reads the expected exchanges, queues and bindings from the same definitions file and compares them with the broker's management API (`/api/exchanges`, `/api/queues`, `/api/bindings`). It succeeds only if **every** expected binding exists. Another queue matching the same routing key does not count, which is the case publisher confirms cannot detect.
+- **Compose and rehearsal:** the backend `depends_on` the check with `condition: service_completed_successfully`, and the check sets nothing else. Publication is enabled in the backend's configuration for these stacks.
+- **k3d/K3s:** the check runs as a Job before producer rollout. P9.4b owns that ordering and the readiness dependency.
+- **Reset or topology change:** the procedure stops producers or closes the gate (D1), applies the definitions, runs the check and only then opens the gate. Obligations committed in the meantime wait in the registry.
+
+### D6 - Groups broker consumer (P9.3b)
+
+- `IamUserAmqpListener` in `groups.internal.events`: a thin ingress adapter with `@RabbitListener(queues = "groups.iam-user-projection")`, manual acknowledgment, prefetch 10, concurrency 1 to 2, own `ConnectionFactory` (`groups-iam-consumer`). The container is not channel-transacted and does not wrap the operation in a transaction.
+- It decodes strictly with the `iam-client` codec (D2) and dispatches through `OperationIngressDispatcher` to `IamUserProjectionService.project(event)`, the same operation as the local listener. Unique-user insertion stays the idempotency mechanism; no inbox.
+- **Outcomes:**
+
+| Outcome | Action |
+| --- | --- |
+| Operation returned: user inserted and committed, or already present (no-op) | `basicAck` |
+| Decode failure, unsupported type, `message_id` mismatch | Confirmed publish to `sharewise.dead-letter`, then `basicAck` (D3) |
+| Any exception from the operation, including database unavailable or commit failure | `basicNack(requeue=false)`: delayed retry (D3) |
+
+- The ack happens only after `project` has returned, i.e. after the physical commit or confirmed no-op. If the ack is lost, the broker redelivers and the unique insertion abstains.
+- Local-miss reconciliation is unchanged and keeps using the same insertion.
+
+**Transition and retirement of `groups.iam-user-projection.v1`:**
+
+1. **Overlap:** both paths active. Both call the same operation, so any interleaving converges on one row.
+2. **Verify:** the broker path passes P93B-T01 to T07 and a deployed smoke test (register a user, check the Groups projection with the local listener disabled by configuration).
+3. **Stop new local rows:** ship a release in which the local listener bean is disabled by configuration. Modulith then records no new rows for `groups.iam-user-projection.v1`; every new fact still has its broker obligation (D1). During a rolling update, old instances may still create rows; they drain in the next step.
+4. **Drain:** wait until no incomplete row for `groups.iam-user-projection.v1` remains (SQL check in the runbook). Rows that cannot complete are removed only by a reviewed migration after broker delivery is verified, or by a reviewed coherent reset.
+5. **Retire:** delete the listener class and its tests that are now obsolete; the broker path remains.
+
+The same rule (disable, drain to zero, then delete) answers P9.3c OQ-3 for the Finance listeners.
+
+### D7 - Deployment and local development
+
+- RabbitMQ 4.x with the management plugin, image pinned by digest, persistent volume for the quorum queue data.
+- **k3d:** one RabbitMQ StatefulSet with the definitions mounted from a ConfigMap and secrets from Secrets.
+- **Compose:** RabbitMQ is added to the development and rehearsal stacks. The frozen live university Compose instance (P9.2b1) is not changed by P9.3a; see OQ-2.
+- **TLS:** the client configuration supports AMQPS with Spring Boot SSL bundles. Deployed profiles switch to AMQPS when P9.2b5 provides the internal CA. Until then, plaintext is limited to local development, tests and the k3d cluster network.
+- **Observability:** the management API and the Prometheus plugin expose queue depth, messages in `S.retry` and `S.dead-letter`, and consumer counts. The registry continues to expose outstanding publications and their age. Dashboards and alerts belong to P9.4c.
+
+## Invariants
+
+- **INV-1 (Atomic intent):** A committed business change always has an outstanding or completed broker obligation; a rolled-back change has none.
+- **INV-2 (Confirmed routing):** A publication completes only after a positive confirm with no return. Otherwise it stays outstanding.
+- **INV-3 (No loss window):** Broker outage, a closed gate, unroutable publication, consumer failure or a lost ack delay a fact; nothing expires or is discarded automatically.
+- **INV-4 (Stable identity):** Every republication, retry, dead-letter transfer and replay keeps `message_id`, `type`, `app_id`, `content_type` and body bytes; only `user_id` is replaced by `x-original-user-id` on consumer or operator republication.
+- **INV-5 (Ack after effect):** A consumer acks only after a physical commit, a confirmed no-op or a confirmed dead-letter transfer.
+- **INV-6 (Least privilege):** Runtime identities cannot configure topology, use the default exchange, publish on another producer's exchange or routing keys, or publish to retry/redeliver.
+- **INV-7 (Topology before publication):** Publication is enabled only after every expected binding has been verified.
+- **INV-8 (No lost obligations at retirement):** A local listener is removed only after its registry rows are drained or a reviewed coherent reset is applied.
+
+## Acceptance criteria and test cases
+
+E2E tests use PostgreSQL and a real RabbitMQ (Testcontainers) with the production definitions file.
+
+| ID | Setup | Action | Expected outcome | Verification |
+| --- | --- | --- | --- | --- |
+| P93A-T01 | Broker and topology up. | Commit each of the four producer operations. | One message per fact on the right queue with the D2 properties and body; publication row completed. | E2E |
+| P93A-T02 | Producer operation that fails or rolls back after publishing. | Execute. | No registry row, no message. | E2E |
+| P93A-T03 | Broker stopped. | Commit facts, start broker, wait for resubmission. | Producer request latency unaffected during the outage; facts stay outstanding and are all delivered within five minutes after the broker returns, with the original `message_id`. | E2E |
+| P93A-T04 | Binding for `finance.group-projection` removed. | Publish a Group fact. | Return received; publication stays outstanding; delivered after the binding is restored. | E2E |
+| P93A-T05 | Negative confirm or confirm timeout (test transport, or a test-only queue with `x-max-length` and `reject-publish`). | Publish. | Publication stays outstanding and is retried. | Component + E2E |
+| P93A-T06 | Messages in quorum queues. | Restart the broker container. | Messages survive and are delivered. | E2E |
+| P93A-T07 | Each runtime identity. | Publish to the default exchange, another producer's exchange, a foreign routing key, `sharewise.retry`, `sharewise.redeliver`; declare a queue; set a false `user_id`. | Every attempt is denied by the broker; no message reaches a subscription queue. | E2E |
+| P93A-T08 | Two application instances and many outstanding publications. | Run resubmission concurrently. | Every fact delivered at least once; duplicates carry the same `message_id`; no outstanding row remains. | E2E |
+| P93A-T09 | Topology with `finance.group-projection` binding missing, but a catch-all diagnostic queue bound with `#`. | Run the topology check; start the producer stack. | Check fails; publication stays disabled; obligations accumulate; after fixing and re-running, they are delivered. | Deployment test |
+| P93A-T10 | Gate closed. | Commit facts, then open the gate. | No message while closed; 1,000 pending facts delivered within five minutes after opening. | E2E |
+| P93A-T11 | Consumer nacks with `requeue=false`. | Deliver one message. | It reappears on `S` after about 30 s with unchanged properties and body; it is not redelivered immediately. | E2E |
+| P93A-T12 | Consumer channel closed repeatedly before ack (more than 20 times). | Deliver, then let a healthy consumer run. | The message is still delivered and acked afterwards; it was never dropped or dead-lettered. | E2E |
+| P93A-T13 | Message in `S.dead-letter` (transferred by a consumer). | Run the replay script with exactly the provisioned `sharewise-operator` identity. | Message returns to `S` with unchanged `message_id`, `type` and body; `user_id` absent, `x-original-user-id` set. | E2E + runbook |
+| P93A-T14 | Codec and shared golden vectors. | Encode and decode all types; decode invalid inputs: unknown or missing field, revision `0`, `"5"`, `5.0`, `1e3`, `2^63`, unknown type, `__TypeId__` header, oversized body, `message_id` mismatch. | Round trip exact, `2^63-1` preserved; every invalid input rejected. | Unit |
+| P93B-T01 | Broker path, local listener disabled by configuration. | Register a user through the public API. | Groups projection contains the user; message acked. | E2E |
+| P93B-T02 | User already projected. | Deliver the same fact again, and two copies concurrently. | One row; all deliveries acked as no-ops. | E2E |
+| P93B-T03 | Connection closed after commit but before ack. | Deliver. | Redelivery; no second row; acked. | E2E |
+| P93B-T04 | Database unavailable. | Deliver a fact. | Nack to retry; after the database recovers, the user is projected once. | E2E |
+| P93B-T05 | Undecodable or unsupported message. | Deliver. | Confirmed in `groups.iam-user-projection.dead-letter` with `x-original-user-id`, original acked, no projection statement; a failed transfer nacks to retry instead. | E2E |
+| P93B-T06 | Both paths active. | Register users. | Each user projected exactly once; both paths complete. | E2E |
+| P93B-T07 | Local-miss reconciliation. | Run the existing reconciliation scenarios with the broker path active. | Existing `GroupReconciliationE2E` behavior unchanged. | E2E |
+| P93B-T08 | Release with the local listener disabled, then the release that deletes it. | Register users during the rollout; run the drain check; deploy the deleting release. | No incomplete rows for `groups.iam-user-projection.v1` (or a reviewed reset); registration journeys work. | Integration + deployed smoke |
+
+## Open questions and deferrals
+
+- **OQ-1 - Externalization spike result (owner: Katja, at the start of Phase A).** Confirm that a failed future from the custom transport leaves the Modulith publication incomplete and that the existing resubmitter retries it. If not, return to H0 with the Namastack Outbox fallback.
+- **OQ-2 - Live Compose host (owner: maintainer, with P9.3c OQ-4).** The live university Compose instance stays frozen. Confirm that releases which retire local listeners are not deployed there, or that RabbitMQ is added to the host stack as well.
+- **OQ-3 - Retry delay (owner: Katja with Daniel).** 30 s fixed delay is proposed. Confirm it fits P9.6b's deadlines and shard outage expectations.
+- **OQ-4 - Modulith externalization thread (owner: Katja, Phase A spike).** Confirm whether the externalization listener runs on the committing thread; the bounded executor in D1 is required either way.
+
+**Deferrals:** Dashboards and alerting (P9.4c), NetworkPolicies (P9.4a), AMQPS certificates (P9.2b5), Finance listener retirement (P9.3c), exponential backoff, a generic inbox and automated repair are outside this task.
