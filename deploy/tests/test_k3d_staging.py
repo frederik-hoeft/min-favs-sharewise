@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 from pathlib import Path
 import sys
@@ -38,7 +39,9 @@ def write_versions(directory: Path) -> Path:
         "K3S_IMAGE=docker.io/rancher/k3s:v1.35.5-k3s1\n"
         "KUBECTL_VERSION=v1.35.5\n"
         "K3D_REGISTRY_DOCKERD_IMAGE=docker.io/ligfx/k3d-registry-dockerd:v0.12@sha256:"
-        "a2b5bf157e7fe7a42f35c1ff55b2d2c82066f5ff015e30d12c1d4b98c886710a\n",
+        "a2b5bf157e7fe7a42f35c1ff55b2d2c82066f5ff015e30d12c1d4b98c886710a\n"
+        "CLOUDFLARED_IMAGE=docker.io/cloudflare/cloudflared:2026.12.2@sha256:"
+        "1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4\n",
         encoding="utf-8",
     )
     return path
@@ -68,18 +71,16 @@ def write_tokens(
     path: Path,
     *,
     tunnel: str = "299f50ee-659b-4a86-ae6f-e7864ee30184",
+    connector: str | None = None,
     user: str = "gitlab+deploy-token-1502",
     password: str = "gldt-test-password",
 ) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        "# cloudflare tunnel\n"
-        f"{tunnel}\n"
-        "# gitlab registry pull\n"
-        f"{user}\n"
-        f"{password}\n",
-        encoding="utf-8",
-    )
+    body = "# cloudflare tunnel\n" f"{tunnel}\n"
+    if connector:
+        body += connector + "\n"
+    body += "# gitlab registry pull\n" f"{user}\n" f"{password}\n"
+    path.write_text(body, encoding="utf-8")
     path.chmod(0o644)
     return path
 
@@ -133,13 +134,34 @@ class StagingTokenTests(unittest.TestCase):
             self.assertIsNone(tokens.connector_token)
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
-    def test_jwt_is_classified_as_a_connector_token(self) -> None:
+    def test_compact_token_is_classified_as_a_connector_token(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
-            jwt = "eyJhbGciOiJub25lIn0.eyJ0dW5uZWwiOiJ0ZXN0In0.sig"
-            path = write_tokens(Path(temp) / "staging.tokens", tunnel=jwt)
+            payload = {
+                "a": "accounttagaccounttagaccounttag12",
+                "t": "299f50ee-659b-4a86-ae6f-e7864ee30184",
+                "s": "dGVzdC1zZWNyZXQtdmFsdWUtZm9yLXRva2Vu",
+            }
+            compact = base64.urlsafe_b64encode(json.dumps(payload).encode("ascii")).decode("ascii").rstrip("=")
+            path = write_tokens(Path(temp) / "staging.tokens", tunnel=compact)
             tokens = staging.parse_tokens(path)
-            self.assertEqual(tokens.connector_token, jwt)
-            self.assertIsNone(tokens.tunnel_id)
+            self.assertEqual(tokens.connector_token, compact)
+            self.assertEqual(tokens.tunnel_id, payload["t"])
+            creds = staging.connector_credentials(compact)
+            self.assertEqual(creds["AccountTag"], payload["a"])
+            self.assertEqual(creds["TunnelSecret"], payload["s"])
+
+    def test_uuid_and_compact_token_may_share_the_tunnel_section(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            payload = {
+                "a": "accounttagaccounttagaccounttag12",
+                "t": "299f50ee-659b-4a86-ae6f-e7864ee30184",
+                "s": "dGVzdC1zZWNyZXQtdmFsdWUtZm9yLXRva2Vu",
+            }
+            compact = base64.urlsafe_b64encode(json.dumps(payload).encode("ascii")).decode("ascii").rstrip("=")
+            path = write_tokens(Path(temp) / "staging.tokens", connector=compact)
+            tokens = staging.parse_tokens(path)
+            self.assertEqual(tokens.tunnel_id, payload["t"])
+            self.assertEqual(tokens.connector_token, compact)
 
 
 class StagingReleaseTests(unittest.TestCase):
@@ -251,25 +273,27 @@ class StagingPlanTests(unittest.TestCase):
             self.assertNotIn("registry_password", document)
             self.assertNotIn("connector_token", document)
 
-    def test_tunnel_is_deferred_to_t05_even_with_a_connector_jwt(self) -> None:
+    def test_tunnel_plan_requires_a_digest_pinned_cloudflared_image(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / "checkout"
             (root / "deploy" / "k3d").mkdir(parents=True)
             write_versions(root / "deploy" / "k3d")
             release = write_release(root / "deploy" / ".k3d" / "staging" / "release.json")
-            jwt = "eyJhbGciOiJub25lIn0.eyJ0dW5uZWwiOiJ0ZXN0In0.sig"
-            tokens = write_tokens(root / "deploy" / ".k3d" / "staging.tokens", tunnel=jwt)
-            with self.assertRaises(staging.LaunchError) as raised:
-                staging.plan(
-                    "up",
-                    checkout=root,
-                    tunnel=True,
-                    versions_file=root / "deploy" / "k3d" / "versions.env",
-                    release_file=release,
-                    tokens_file=tokens,
-                )
-            self.assertIn("T05", str(raised.exception))
-            self.assertIn("https://localhost:28447", str(raised.exception))
+            document = staging.plan(
+                "up",
+                checkout=root,
+                tunnel=True,
+                versions_file=root / "deploy" / "k3d" / "versions.env",
+                release_file=release,
+            )
+            self.assertTrue(document["tunnel"])
+            self.assertIn("@sha256:", str(document["cloudflared_image"]))
+            self.assertEqual(
+                staging.resolve_command("up", confirm=False, tunnel=True),
+                "up",
+            )
+            with self.assertRaises(staging.LaunchError):
+                staging.resolve_command("status", confirm=False, tunnel=True)
 
     def test_destroy_requires_yes(self) -> None:
         with self.assertRaises(staging.LaunchError):
@@ -330,7 +354,14 @@ class StagingIsolationSourceTests(unittest.TestCase):
             encoding="utf-8"
         )
         self.assertNotIn("cloudflared", overlay)
-        self.assertFalse((ROOT / "deploy/k3d/cloudflared.yaml").exists())
+        self.assertTrue((ROOT / "deploy/k3d/cloudflared.yaml").is_file())
+        manifest = (ROOT / "deploy/k3d/cloudflared.yaml").read_text(encoding="utf-8")
+        self.assertIn("/etc/cloudflared/config.yml", manifest)
+        self.assertIn("secretName: cloudflared-credentials", manifest)
+        self.assertIn("name: transport-ca", manifest)
+        self.assertIn("mountPath: /tmp", manifest)
+        self.assertNotIn("noTLSVerify: true", manifest)
+        self.assertNotIn("TUNNEL_TOKEN", manifest)
         self.assertIn("pull-secret.yaml", overlay)
         self.assertIn("name: gitlab-registry", pull)
         self.assertNotIn("dockerconfigjson", pull)

@@ -72,6 +72,7 @@ from staging import (  # noqa: E402
     STAGING_HTTPS_PORT,
     STAGING_LEAF_CERTIFICATES,
     build_parser,
+    connector_credentials,
     parse_tokens,
     plan_from_args,
     rewrite_staging_images,
@@ -240,7 +241,7 @@ def _up(
     tokens = parse_tokens(Path(str(plan["tokens_path"])))
     if plan.get("tunnel") and tokens.connector_token is None:
         raise ClusterError(
-            "Cloudflare --tunnel requires a connector TUNNEL_TOKEN JWT; "
+            "Cloudflare --tunnel requires a connector token in staging.tokens; "
             "a tunnel UUID cannot start cloudflared"
         )
     state = Path(str(plan["state_dir"]))
@@ -268,17 +269,20 @@ def _up(
     _preflight_postgres(plan, tools, run)
     _bootstrap_namespace(plan, tools, run)
     _apply_registry_secret(plan, tools, run, tokens.registry_user, tokens.registry_password)
-    _retire_optional_cloudflared(plan, tools, run)
     _apply_staging_modulith(plan, tools, run)
-    if tokens.connector_token is None:
-        progress(
-            "Cloudflare connector token is absent; staging origin is "
-            f"{plan['staging_iam_issuer']}"
-        )
     _export_transport_ca(plan, tools, run)
     _verify_ingress_tls(plan, tools, run)
     _require_release_images(plan, tools, run)
     _wait_origin(plan)
+    if plan.get("tunnel"):
+        _apply_cloudflared(plan, tools, run, tokens)
+    else:
+        _retire_optional_cloudflared(plan, tools, run)
+        if tokens.connector_token is None:
+            progress(
+                "Cloudflare connector token is absent; staging origin is "
+                f"{plan['staging_iam_issuer']}"
+            )
     release = plan.get("release")
     identity = ""
     if isinstance(release, Mapping) and release.get("version"):
@@ -493,9 +497,84 @@ def _retire_optional_cloudflared(
 ) -> None:
     for args in (
         ["delete", "deploy", "cloudflared", "-n", APPLICATION_NAMESPACE, "--ignore-not-found=true"],
+        ["delete", "secret", "cloudflared-credentials", "-n", APPLICATION_NAMESPACE, "--ignore-not-found=true"],
         ["delete", "secret", "cloudflared-tunnel", "-n", APPLICATION_NAMESPACE, "--ignore-not-found=true"],
+        ["delete", "configmap", "cloudflared-config", "-n", APPLICATION_NAMESPACE, "--ignore-not-found=true"],
+        ["delete", "networkpolicy", "cloudflared-metrics", "-n", APPLICATION_NAMESPACE, "--ignore-not-found=true"],
     ):
         _kubectl(plan, tools, run, args)
+
+
+def _apply_cloudflared(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+    tokens: object,
+) -> None:
+    connector = getattr(tokens, "connector_token", None)
+    if not isinstance(connector, str) or not connector:
+        raise ClusterError(
+            "Cloudflare --tunnel requires a connector token in deploy/.k3d/staging.tokens"
+        )
+    credentials = connector_credentials(connector)
+    tunnel_id = credentials["TunnelID"]
+    image = str(plan.get("cloudflared_image") or "")
+    if "@sha256:" not in image:
+        raise ClusterError("CLOUDFLARED_IMAGE must be pinned by digest in deploy/k3d/versions.env")
+    manifest = Path(str(plan["checkout"])) / "deploy" / "k3d" / "cloudflared.yaml"
+    text = manifest.read_text(encoding="utf-8")
+    if f"image: {image}" not in text:
+        raise ClusterError("deploy/k3d/cloudflared.yaml image does not match CLOUDFLARED_IMAGE")
+    if "caPool: /run/origin-ca/ca.pem" in text:
+        raise ClusterError("cloudflared Deployment must not embed origin config; use the generated ConfigMap")
+    if "noTLSVerify: true" in text:
+        raise ClusterError("cloudflared must not disable origin TLS verification")
+    config = (
+        f"tunnel: {tunnel_id}\n"
+        "credentials-file: /etc/cloudflared/credentials.json\n"
+        "metrics: 0.0.0.0:2000\n"
+        "protocol: http2\n"
+        "ingress:\n"
+        "  - service: https://traefik.kube-system.svc:443\n"
+        "    originRequest:\n"
+        "      originServerName: localhost\n"
+        "      caPool: /run/origin-ca/ca.pem\n"
+        "      noTLSVerify: false\n"
+        "      httpHostHeader: localhost\n"
+    )
+    config_doc = (
+        "apiVersion: v1\n"
+        "kind: ConfigMap\n"
+        "metadata:\n"
+        "  name: cloudflared-config\n"
+        f"  namespace: {APPLICATION_NAMESPACE}\n"
+        "data:\n"
+        "  config.yml: |\n"
+        + "".join(f"    {line}\n" for line in config.splitlines())
+    )
+    secret_doc = (
+        "apiVersion: v1\n"
+        "kind: Secret\n"
+        "metadata:\n"
+        "  name: cloudflared-credentials\n"
+        f"  namespace: {APPLICATION_NAMESPACE}\n"
+        "type: Opaque\n"
+        "stringData:\n"
+        f"  credentials.json: {json.dumps(json.dumps(credentials, separators=(',', ':')))}\n"
+    )
+    _kubectl_apply_text(plan, tools, run, config_doc, "apply cloudflared-config")
+    _kubectl_apply_text(plan, tools, run, secret_doc, "apply cloudflared-credentials")
+    _kubectl(plan, tools, run, ["apply", "-f", str(manifest)])
+    _kubectl(
+        plan,
+        tools,
+        run,
+        ["rollout", "status", "deployment/cloudflared", "-n", APPLICATION_NAMESPACE, "--timeout=120s"],
+    )
+    progress(
+        "Cloudflared is Ready; application origin stays "
+        f"{plan['staging_iam_issuer']}"
+    )
 
 
 def _export_transport_ca(

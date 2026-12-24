@@ -10,6 +10,7 @@ disposable k3d. Decisions live here so the runner cannot reimplement them.
 from __future__ import annotations
 
 import argparse
+import base64
 import importlib.util
 import json
 import re
@@ -114,13 +115,8 @@ def resolve_command(command: str, *, confirm: bool, tunnel: bool) -> str:
         raise LaunchError("destroy requires --yes")
     if confirm and command not in DESTRUCTIVE_COMMANDS:
         raise LaunchError(f"{command} does not accept --yes")
-    if tunnel:
-        raise LaunchError(
-            "Cloudflare --tunnel is deferred to T05. Staging origin stays "
-            f"{STAGING_IAM_ISSUER}. Enable the tunnel after a connector TUNNEL_TOKEN "
-            "JWT, DNS for sharewise-staging.hoeft.foo, an Access policy covering that "
-            "origin, verified origin TLS to Traefik, and egress to Cloudflare on 7844."
-        )
+    if tunnel and command != "up":
+        raise LaunchError(f"{command} does not accept --tunnel")
     return command
 
 
@@ -152,6 +148,55 @@ def _is_jwt(value: str) -> bool:
     return value.startswith("eyJ") and len(parts) == 3 and all(parts)
 
 
+def _b64url_json(value: str) -> dict[str, object]:
+    pad = "=" * ((4 - len(value) % 4) % 4)
+    raw = base64.urlsafe_b64decode(value + pad)
+    data = json.loads(raw.decode("utf-8"))
+    if not isinstance(data, dict):
+        raise LaunchError("Cloudflare connector token payload must be a JSON object")
+    return data
+
+
+def connector_credentials(token: str) -> dict[str, str]:
+    """Return cloudflared credentials.json fields from a compact or JWT tunnel token."""
+    payload: dict[str, object]
+    if _is_jwt(token):
+        payload = _b64url_json(token.split(".")[1])
+    elif token.startswith("eyJ"):
+        try:
+            payload = _b64url_json(token)
+        except (ValueError, json.JSONDecodeError) as error:
+            raise LaunchError("Cloudflare connector token is not valid base64 JSON") from error
+    else:
+        raise LaunchError("Cloudflare connector token must be a JWT or compact credentials blob")
+    account = payload.get("a")
+    secret = payload.get("s")
+    tunnel = payload.get("t")
+    if not isinstance(account, str) or not account:
+        raise LaunchError("Cloudflare connector token is missing the account tag")
+    if not isinstance(secret, str) or not secret:
+        raise LaunchError("Cloudflare connector token is missing the tunnel secret")
+    if not isinstance(tunnel, str) or not UUID_PATTERN.fullmatch(tunnel):
+        raise LaunchError("Cloudflare connector token is missing a tunnel UUID")
+    return {
+        "AccountTag": account,
+        "TunnelSecret": secret,
+        "TunnelID": tunnel.lower(),
+    }
+
+
+def _is_connector_token(value: str) -> bool:
+    if _is_jwt(value):
+        return True
+    if not value.startswith("eyJ"):
+        return False
+    try:
+        connector_credentials(value)
+    except LaunchError:
+        return False
+    return True
+
+
 def parse_tokens(path: Path) -> StagingTokens:
     if not path.is_file():
         raise LaunchError(f"Staging token file not found: {path}")
@@ -162,7 +207,8 @@ def parse_tokens(path: Path) -> StagingTokens:
     section = ""
     registry_user = ""
     registry_password = ""
-    tunnel_field = ""
+    tunnel_id: str | None = None
+    connector_token: str | None = None
     for raw in text.splitlines():
         stripped = raw.strip()
         if not stripped:
@@ -184,24 +230,27 @@ def parse_tokens(path: Path) -> StagingTokens:
             else:
                 raise LaunchError("Staging token file has extra GitLab registry lines")
         elif section == "tunnel":
-            if tunnel_field:
-                raise LaunchError("Staging token file has extra Cloudflare tunnel lines")
-            tunnel_field = stripped
+            if UUID_PATTERN.fullmatch(stripped):
+                value = stripped.lower()
+                if tunnel_id is not None and tunnel_id != value:
+                    raise LaunchError("Staging token file names more than one Cloudflare tunnel UUID")
+                tunnel_id = value
+            elif _is_connector_token(stripped):
+                if connector_token is not None:
+                    raise LaunchError("Staging token file has extra Cloudflare connector tokens")
+                connector_token = stripped
+                token_id = connector_credentials(stripped)["TunnelID"]
+                if tunnel_id is not None and tunnel_id != token_id:
+                    raise LaunchError("Cloudflare tunnel UUID does not match the connector token")
+                tunnel_id = token_id
+            else:
+                raise LaunchError(
+                    "Cloudflare tunnel value must be a connector token or a tunnel UUID"
+                )
         else:
             raise LaunchError("Staging token file has a value outside a known section")
     if not registry_user or not registry_password:
         raise LaunchError("Staging token file is missing GitLab registry pull credentials")
-    tunnel_id: str | None = None
-    connector_token: str | None = None
-    if tunnel_field:
-        if _is_jwt(tunnel_field):
-            connector_token = tunnel_field
-        elif UUID_PATTERN.fullmatch(tunnel_field):
-            tunnel_id = tunnel_field.lower()
-        else:
-            raise LaunchError(
-                "Cloudflare tunnel value must be a connector TUNNEL_TOKEN JWT or a tunnel UUID"
-            )
     return StagingTokens(
         registry_user=registry_user,
         registry_password=registry_password,
@@ -299,6 +348,12 @@ def plan(
     bindings = host_bindings()
     validate_host_ports(bindings, reserved=staging_reserved_ports())
     versions = load_versions(versions_path(root) if versions_file is None else versions_file)
+    cloudflared_image = versions.get("CLOUDFLARED_IMAGE", "")
+    if tunnel:
+        if not isinstance(cloudflared_image, str) or "@sha256:" not in cloudflared_image:
+            raise LaunchError(
+                "CLOUDFLARED_IMAGE must be digest-pinned in deploy/k3d/versions.env before --tunnel"
+            )
     release_path = default_release_path(root) if release_file is None else release_file
     tokens_path = default_tokens_path(root) if tokens_file is None else tokens_file
     images: dict[str, dict[str, str]] = {}
@@ -341,6 +396,7 @@ def plan(
         "k3d_version": versions["K3D_VERSION"],
         "kubectl_version": versions["KUBECTL_VERSION"],
         "k3s_image": versions["K3S_IMAGE"],
+        "cloudflared_image": cloudflared_image,
         "kubeconfig_update_default": False,
         "kubeconfig_switch_context": False,
         "k3s_args": [f"--tls-san={TLS_SAN}@server:0"],
@@ -367,7 +423,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--tunnel",
         action="store_true",
-        help="Deferred to T05. Staging origin stays https://localhost:28447.",
+        help="Run optional cloudflared against Traefik. Staging origin stays localhost.",
     )
     parser.add_argument(
         "--cluster",
