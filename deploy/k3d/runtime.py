@@ -287,6 +287,11 @@ def _kubectl_apply_text(
         path.unlink(missing_ok=True)
 
 
+def postgres_import_ref() -> str:
+    """Name k3d image import can resolve after docker pull of the digest pin."""
+    return POSTGRES_IMAGE.split("@", 1)[0]
+
+
 def ensure_pinned_postgres(
     plan: Mapping[str, object],
     tools: Mapping[str, str],
@@ -300,7 +305,7 @@ def ensure_pinned_postgres(
         raise ClusterError(f"Refusing to deploy postgres: {detail}")
     imported = invoke(
         run,
-        [tools["k3d"], "image", "import", POSTGRES_IMAGE, "-c", str(plan["cluster"])],
+        [tools["k3d"], "image", "import", postgres_import_ref(), "-c", str(plan["cluster"])],
         stream=True,
     )
     if imported.returncode != 0:

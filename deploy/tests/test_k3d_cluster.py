@@ -652,7 +652,15 @@ class BuildIdentityTests(unittest.TestCase):
         self.assertTrue(any(":generatedid" in " ".join(call) for call in calls if "tag" in call))
         self.assertFalse(any(":repeated" in " ".join(call) for call in calls))
         self.assertTrue(any("docker pull" in " ".join(call) and launch.POSTGRES_IMAGE in " ".join(call) for call in calls))
-        self.assertTrue(any("k3d image import" in " ".join(call) for call in calls))
+        self.assertTrue(
+            any(
+                "k3d image import" in " ".join(call) and "postgres:18-trixie" in " ".join(call)
+                for call in calls
+            )
+        )
+        self.assertFalse(
+            any("k3d image import" in " ".join(call) and "@sha256:" in " ".join(call) for call in calls)
+        )
 
 
 class RegistryLifecycleTests(unittest.TestCase):
