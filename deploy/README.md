@@ -18,7 +18,70 @@ From the repository root:
 
 `up` creates or starts `sharewise-local-k3d` and the loopback image registry, builds working-tree images, and waits until the probes and modulith are Ready. After a successful rollout it removes the previous unique image tags (not `:dev`). `down` stops the cluster and the registry and keeps their volumes. `destroy --yes` deletes the cluster, the registry, recorded unique developer and disposable tags, and local database credential files under `deploy/.k3d/assets/secrets`; it keeps ingress TLS. The dedicated kubeconfig is `deploy/.k3d/kubeconfig`; the launcher does not change `~/.kube/config`. `cleanup.sh local` does not delete `deploy/.k3d/`.
 
-Open **https://localhost:28443/** in a browser on the **Docker daemon host**. HTTP on `127.0.0.1:18180` redirects to that origin. IAM cookies are hostname-scoped, not port-scoped: use a separate browser profile if a leftover Compose stack on `localhost:8443` is still running.
+The cluster is one K3s node. A loopback registry proxy (`127.0.0.1:15000`) makes `dev.sharewise.local` images built on the host visible to the node. Packaged Traefik is the only HTTP edge: it terminates TLS, routes `/api` to the modulith and other `Host(localhost)` paths to the static frontend. PostgreSQL and the backend have no host ports. cert-manager issues a Credential Signing CA and a Transport CA per namespace; the application mounts PEM files and does not call the Kubernetes API.
+
+```mermaid
+flowchart TB
+  subgraph host["Docker daemon host"]
+    browser["Browser<br/>https://localhost:28443"]
+    daemon["Docker daemon"]
+    registry["k3d-sharewise-local-registry<br/>127.0.0.1:15000"]
+  end
+  curlClient["Dev Container curl<br/>Host localhost via host.docker.internal"]
+
+  subgraph cluster["k3d sharewise-local-k3d"]
+    lb["serverlb"]
+    kapi["K3s API :6443"]
+    traefik["Traefik<br/>web 80 / websecure 443<br/>smokeweb 9101 / smokewebsecure 9443<br/>fixturewebsecure 9444 in-cluster"]
+    cm["cert-manager"]
+
+    subgraph probes["namespace sharewise-probes"]
+      pserver["probe-server + PVC"]
+      pclient["probe-client"]
+    end
+
+    subgraph dev["namespace sharewise"]
+      fe["frontend static :80"]
+      be["backend :8080"]
+      pg["postgres PVC"]
+      pki["Credential Signing CA<br/>Transport CA"]
+    end
+
+    subgraph smoke["namespace sharewise-smoke"]
+      sfe["frontend"]
+      sbe["backend"]
+      spg["own postgres PVC"]
+      spki["independent CAs"]
+      fixture["backend-fixture"]
+    end
+
+    subgraph smokeClient["namespace sharewise-smoke-client"]
+      jobs["e2e and bench Jobs"]
+    end
+  end
+
+  browser --> lb
+  curlClient --> lb
+  registry -->|reads host images| daemon
+  lb -->|18180 to 80, 28443 to 443<br/>18181 to 9101, 28445 to 9443| traefik
+  lb -->|16443 to 6443| kapi
+  traefik -->|Host localhost and /api| be
+  traefik -->|Host localhost| fe
+  traefik -->|smokewebsecure Host localhost /api| sbe
+  traefik -->|smokewebsecure Host localhost| sfe
+  traefik -.->|fixturewebsecure unpublished| fixture
+  jobs -->|in-cluster 9443 and 9444| traefik
+  pclient --> pserver
+  be --> pg
+  sbe --> spg
+  cm --> pki
+  cm --> spki
+  registry -.->|node pulls| cluster
+```
+
+Developer workloads live in `sharewise`. Disposable smoke and benchmark share this cluster as `sharewise-smoke`, with their own Postgres volume, secrets, keys and the `18181`/`28445` host pair. Occupied disposable namespaces are refused. Probe workloads in `sharewise-probes` confirm that a unique image tag actually rolled. HTTP smoke from the Dev Container uses `--connect-to` on the host ports; the e2e and bench Jobs run in unpublished `sharewise-smoke-client` and talk to Traefik in-cluster. The private fixture listens on Traefik `fixturewebsecure` (`9444`) with no host port; the public origin must not serve it. The Kubernetes API is `127.0.0.1:16443` on the load balancer, mapped to kube-apiserver `:6443`, not to Traefik.
+
+Open **https://localhost:28443/** in a browser on the **Docker daemon host**. HTTP on `127.0.0.1:18180` redirects to that origin. IAM cookies are hostname-scoped, not port-scoped: developer `:28443`, disposable smoke `:28445` and leftover Compose `:8443` share one cookie jar, so use a separate browser profile for each.
 
 The Dev Container cannot use `localhost` for those published ports. From there, keep Host and SNI as `localhost` and connect through the Docker host:
 
@@ -39,7 +102,7 @@ kubectl logs -f -n sharewise -l app.kubernetes.io/part-of=sharewise --all-contai
 
 Use `-n sharewise-probes` for the probe workloads. `kubectl describe pod -n sharewise <name>` explains a CrashLoop or Pending volume.
 
-Smoke and benchmark share the same cluster as extra namespaces, not a second k3d cluster. Each run gets its own Postgres volume, secrets and keys, and the `18181`/`28445` host pair. Occupied namespaces are refused.
+Run disposable smoke and the named benchmark against `sharewise-smoke` on `https://localhost:28445`:
 
 ```sh
 ./deploy/scripts/test-k3d.sh
