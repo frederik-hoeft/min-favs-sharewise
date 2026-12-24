@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { createApiClient, parseErrorResponse } from '@/lib/api';
-import { parseAuthorizationMetadata } from '@/lib/api/authorization-protocol';
+import { MAX_ATTESTATION_LENGTH, parseAuthorizationMetadata } from '@/lib/api/authorization-protocol';
 import { credentialReference, issueCredential } from '@/core/authorization/credential';
 
 const base = { requirementId: 'target', credential: { authority: 'groups', kind: 'membership', scope: 'X' }, cache: { policy: 'path_affine' } };
@@ -30,7 +30,7 @@ describe('authorization protocol boundary', () => {
         { attestation: 'x.y.z', expiresAt: '2026-11-26T12:00:00Z' },
         { attestation: 'x.y.z', expiresAt: '2026-11-26T13:00:00Z' },
         { attestation: 'x.y.z', expiresAt: '2026-11-26T12:02:00+01:00' },
-        { attestation: 'x.y.' + 'z'.repeat(2048), expiresAt: '2026-11-26T12:02:00Z' },
+        { attestation: 'x.y.' + 'z'.repeat(MAX_ATTESTATION_LENGTH), expiresAt: '2026-11-26T12:02:00Z' },
         { attestation: 'x.y.z', expiresAt: null },
     ])('rejects invalid issuance response %#', async payload => {
         const client = createApiClient([], async () => new Response(JSON.stringify(payload), { status: 200, headers: { 'Content-Type': 'application/json' } }));

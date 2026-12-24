@@ -2,6 +2,7 @@ package de.hsh.favs.sharewise.groups.internal.authorization;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -19,6 +20,7 @@ import de.hsh.favs.sharewise.groups.VerifiedGroupMembership;
 import de.hsh.favs.sharewise.identity.IdentityContext;
 import de.hsh.favs.sharewise.testsupport.configuration.DatabaseFreeContext;
 import de.hsh.favs.sharewise.testsupport.groups.GroupAttestationTestKeys;
+import de.hsh.favs.sharewise.testsupport.security.CredentialCertificates;
 import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
 import com.jayway.jsonpath.JsonPath;
@@ -26,11 +28,11 @@ import org.springframework.test.web.servlet.MvcResult;
 import de.hsh.favs.sharewise.shared.infra.di.OperationDispatcher;
 import de.hsh.favs.sharewise.shared.infra.di.OperationIngressDispatcher;
 import de.hsh.favs.sharewise.shared.infra.health.ReadinessIndicator;
-import de.hsh.favs.sharewise.shared.infra.security.Es256JwtSignatureService;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
-import de.hsh.favs.sharewise.shared.infra.security.JwtEcKey;
 import de.hsh.favs.sharewise.shared.infra.security.JwtIssueRequest;
+import de.hsh.favs.sharewise.shared.infra.security.JwtSignerPolicy;
+import de.hsh.favs.sharewise.shared.infra.security.PkixJwtSignatureService;
 import de.hsh.favs.sharewise.shared.infra.web.ApiAccess;
 import de.hsh.favs.sharewise.shared.infra.web.ApiProblems;
 import de.hsh.favs.sharewise.shared.infra.web.AttestationAffinityPolicy;
@@ -41,7 +43,7 @@ import de.hsh.favs.sharewise.shared.result.Result;
 import de.hsh.favs.sharewise.shared.test.ComponentTest;
 import de.hsh.favs.sharewise.testsupport.identity.TestAccessTokenConfiguration;
 import de.hsh.favs.sharewise.testsupport.identity.TestAccessTokens;
-import java.security.KeyPair;
+import java.net.URI;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -91,11 +93,9 @@ class GroupAuthorizationHttpTests {
     private static final String AUDIENCE = "sw-api-v1";
     private static final String ENDPOINT = "/api/__test/distributed-authorization/transfer/{source}";
     private static final String HEADER = AttestationTransport.HEADER;
-    private static final KeyPair GROUP_KEY = GroupAttestationTestKeys.KEY;
-    private static final String KEY_ID = GroupAttestationTestKeys.KEY_ID;
     private static final JwtCredentialProfile PROFILE = GroupMembershipTrust.profile(
             ISSUER, AUDIENCE, TestAccessTokens.PROFILE.issuer(), Duration.ofSeconds(15));
-    private static final JwtCredentialCodec SIGNER = signer(PROFILE, GROUP_KEY);
+    private static final JwtCredentialCodec SIGNER = signer(PROFILE);
 
     @DynamicPropertySource
     static void trust(DynamicPropertyRegistry registry) {
@@ -187,11 +187,29 @@ class GroupAuthorizationHttpTests {
     }
 
     @Test
+    void sameJtiDistinctCompactGroupJwtsAreUnattributedInvalidAttestation() throws Exception {
+        int before = effects.count.get();
+        Instant now = Instant.now();
+        String jti = UUID.randomUUID().toString();
+        String first = signed(SIGNER, USER, SESSION, jti, now, Map.of("group_id", X.toString(), "role", GroupRole.ADMIN.name()));
+        String second = signed(SIGNER, USER, SESSION, jti, now, Map.of("group_id", X.toString(), "role", GroupRole.ADMIN.name()));
+        String destination = token(Y, GroupRole.MEMBER);
+        assertNotEquals(first, second);
+        mvc.perform(transfer().header(HEADER, first, second, destination))
+            .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("invalid_attestation"))
+            .andExpect(jsonPath("$.authorization").doesNotExist());
+        mvc.perform(transfer().header(HEADER, second, first, destination))
+            .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("invalid_attestation"))
+            .andExpect(jsonPath("$.authorization").doesNotExist());
+        assertEquals(before, effects.count.get());
+    }
+
+    @Test
     void malformedAndDuplicateHeaderListsAreTerminalBeforeEffects() throws Exception {
         int before = effects.count.get();
         String good = token(X, GroupRole.ADMIN);
         List<String> invalid = List.of("", "," + good, good + ",", good + ",," + good, good + "," + good,
-            "a.b.c.d", "a b.c.d", "a".repeat(2048) + ".b.c", " ".repeat(8193),
+            "a.b.c.d", "a b.c.d", "a".repeat(4096) + ".b.c", " ".repeat(16385),
             String.join(",", List.of(good, token(Y, GroupRole.MEMBER), token(Z, GroupRole.ADMIN),
                 token(X, GroupRole.ADMIN), token(Y, GroupRole.MEMBER))));
         for (String value : invalid) {
@@ -205,18 +223,46 @@ class GroupAuthorizationHttpTests {
     }
 
     @Test
+    void fourDistinctGroupScopesWithinBudgetSucceedAndFiveAreRejected() throws Exception {
+        int before = effects.count.get();
+        UUID extra = UUID.fromString("40000000-4000-7000-8000-000000000004");
+        UUID over = UUID.fromString("40000000-4000-7000-8000-000000000005");
+        String source = token(X, GroupRole.ADMIN);
+        String destination = token(Y, GroupRole.MEMBER);
+        String third = token(Z, GroupRole.MEMBER);
+        String fourth = token(extra, GroupRole.MEMBER);
+        mvc.perform(transfer().header(HEADER, String.join(",", List.of(source, destination, third, fourth))))
+            .andExpect(status().isOk());
+        assertEquals(before + 1, effects.count.get());
+        mvc.perform(transfer().header(HEADER,
+                String.join(",", List.of(source, destination, third, fourth, token(over, GroupRole.MEMBER)))))
+            .andExpect(status().isUnauthorized())
+            .andExpect(jsonPath("$.code").value("invalid_attestation"))
+            .andExpect(jsonPath("$.authorization").doesNotExist());
+        assertEquals(before + 1, effects.count.get());
+    }
+
+    @Test
     void untrustedProfileKeyAndBindingFailuresIdentifyOnlyRejectedPosition() throws Exception {
         int before = effects.count.get();
         String good = token(X, GroupRole.ADMIN);
-        var claims = Map.of("group_id", Y.toString(), "role", "MEMBER");
-        var wrongAudience = GroupMembershipTrust.profile(ISSUER, "sw-api-v1-finance", TestAccessTokens.PROFILE.issuer(), Duration.ofSeconds(15));
-        var wrongIssuer = GroupMembershipTrust.profile("https://other.example", AUDIENCE, TestAccessTokens.PROFILE.issuer(), Duration.ofSeconds(15));
-        var wrongType = new JwtCredentialProfile(PROFILE.name(), ISSUER, "different+jwt", PROFILE.audiences(),
+        Map<String, String> claims = Map.of("group_id", Y.toString(), "role", "MEMBER");
+        JwtCredentialProfile wrongAudience = GroupMembershipTrust.profile(ISSUER, "sw-api-v1-finance", TestAccessTokens.PROFILE.issuer(), Duration.ofSeconds(15));
+        JwtCredentialProfile wrongIssuer = GroupMembershipTrust.profile("https://other.example", AUDIENCE, TestAccessTokens.PROFILE.issuer(), Duration.ofSeconds(15));
+        JwtCredentialProfile wrongType = new JwtCredentialProfile(PROFILE.name(), ISSUER, "different+jwt", PROFILE.audiences(),
             PROFILE.kind(), PROFILE.trustedPrimaryProfiles(), PROFILE.maximumLifetime(), PROFILE.clockSkew(), PROFILE.maximumTokenLength());
-        List<String> rejected = List.of(signed(signer(wrongAudience, GROUP_KEY), USER, SESSION, claims),
-            signed(signer(wrongIssuer, GROUP_KEY), USER, SESSION, claims), signed(signer(wrongType, GROUP_KEY), USER, SESSION, claims),
-            signed(signer(PROFILE, GroupAttestationTestKeys.newKey()), USER, SESSION, claims),
-            signed(TestAccessTokens.codec(PROFILE, KEY_ID, Clock.systemUTC()), USER, SESSION, claims),
+        Instant certNbf = Instant.parse("2026-11-19T12:00:00Z");
+        Instant certExp = Instant.parse("2027-12-20T12:00:00Z");
+        CredentialCertificates.Authority foreignCa = CredentialCertificates.credentialCa(certNbf, certExp);
+        CredentialCertificates.Issued foreign = CredentialCertificates.issue(foreignCa,
+            CredentialCertificates.groupsSigner("groups-main"), certNbf, certExp);
+        JwtCredentialCodec foreignSigner = new JwtCredentialCodec(PROFILE, foreign.signer(
+            foreignCa.trust(CredentialCertificates.groupsPolicy()), Clock.systemUTC()),
+            Clock.systemUTC());
+        List<String> rejected = List.of(signed(signer(wrongAudience), USER, SESSION, claims),
+            signed(signer(wrongIssuer), USER, SESSION, claims), signed(signer(wrongType), USER, SESSION, claims),
+            signed(foreignSigner, USER, SESSION, claims),
+            signed(TestAccessTokens.codec(PROFILE, Clock.systemUTC()), USER, SESSION, claims),
             signed(SIGNER, UUID.randomUUID(), SESSION, claims), signed(SIGNER, USER, UUID.randomUUID(), claims),
             rawSigned(Y.toString(), "MEMBER", "https://untrusted-iam.example", Instant.now()),
             rawSigned(Y.toString(), "MEMBER", TestAccessTokens.PROFILE.issuer(), Instant.now().minusSeconds(160)),
@@ -237,12 +283,12 @@ class GroupAuthorizationHttpTests {
         mvc.perform(get("/api/system/v1/health").header(HEADER, valid))
             .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("invalid_attestation"));
         for (String path : List.of("/api/iam/v1/auth/csrf", "/api/iam/v1/auth/%63srf")) {
-            mvc.perform(get(java.net.URI.create(path)).header(HttpHeaders.AUTHORIZATION, TestAccessTokens.bearer(USER))
+            mvc.perform(get(URI.create(path)).header(HttpHeaders.AUTHORIZATION, TestAccessTokens.bearer(USER))
                     .header(HEADER, valid))
                 .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("invalid_attestation"))
                 .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
         }
-        mvc.perform(get(java.net.URI.create("/api/system/v1/%68ealth"))
+        mvc.perform(get(URI.create("/api/system/v1/%68ealth"))
                 .header(HttpHeaders.AUTHORIZATION, TestAccessTokens.bearer(USER)).header(HEADER, valid))
             .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("invalid_attestation"));
     }
@@ -257,22 +303,30 @@ class GroupAuthorizationHttpTests {
 
     private static String signed(JwtCredentialCodec codec, UUID user, UUID session, Map<String, String> claims) {
         Instant now = Instant.now();
-        return codec.sign(new JwtIssueRequest(user, session.toString(), UUID.randomUUID().toString(), now,
+        return signed(codec, user, session, UUID.randomUUID().toString(), now, claims);
+    }
+
+    private static String signed(JwtCredentialCodec codec, UUID user, UUID session, String tokenId, Instant now,
+            Map<String, String> claims) {
+        return codec.sign(new JwtIssueRequest(user, session.toString(), tokenId, now,
             now, now.plusSeconds(120), Optional.of(TestAccessTokens.PROFILE.issuer()), claims));
     }
 
     /** Sign malformed source-owned assertions deliberately, bypassing the typed issuance request. */
     private static String rawSigned(Object group, Object role, String primaryIssuer, Instant issuedAt) {
-        var signature = new Es256JwtSignatureService(List.of(JwtEcKey.signing(KEY_ID, GROUP_KEY)), Optional.of(KEY_ID));
+        PkixJwtSignatureService signature = GroupAttestationTestKeys.ISSUED.signer(
+            GroupAttestationTestKeys.CA.trust(CredentialCertificates.groupsPolicy()),
+            Clock.systemUTC());
         return signature.sign(PROFILE.tokenType(), JwtClaimsSet.builder().issuer(ISSUER).audience(List.of(AUDIENCE))
             .subject(USER.toString()).id(UUID.randomUUID().toString()).issuedAt(issuedAt).notBefore(issuedAt)
             .expiresAt(issuedAt.plusSeconds(120)).claim("principal_iss", primaryIssuer)
             .claim("principal_sid", SESSION.toString()).claim("group_id", group).claim("role", role).build());
     }
 
-    private static JwtCredentialCodec signer(JwtCredentialProfile profile, KeyPair pair) {
-        return new JwtCredentialCodec(profile, new Es256JwtSignatureService(List.of(JwtEcKey.signing(KEY_ID, pair)),
-            Optional.of(KEY_ID)), Clock.systemUTC());
+    private static JwtCredentialCodec signer(JwtCredentialProfile profile) {
+        return new JwtCredentialCodec(profile, GroupAttestationTestKeys.ISSUED.signer(
+            GroupAttestationTestKeys.CA.trust(CredentialCertificates.groupsPolicy()),
+            Clock.systemUTC()), Clock.systemUTC());
     }
 
 

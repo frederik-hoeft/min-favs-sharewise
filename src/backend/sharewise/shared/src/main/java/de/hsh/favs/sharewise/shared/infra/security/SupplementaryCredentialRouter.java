@@ -7,9 +7,15 @@ import java.util.Set;
 import java.util.List;
 import java.util.Map;
 
-/** Routes bounded compact JWS values to explicitly registered trusted profiles. */
+/**
+ * Routes bounded compact JWS values to explicitly registered trusted profiles.
+ *
+ * <p>{@link #MAX_TOKEN_LENGTH} is the backend per-token protocol budget (4096 characters).
+ * HTTP count and aggregate line length live on {@link de.hsh.favs.sharewise.shared.infra.web.AttestationTransport}.
+ * docs/stack/security.md#http-header-budgets
+ */
 public final class SupplementaryCredentialRouter {
-    public static final int MAX_TOKEN_LENGTH = 2048;
+    public static final int MAX_TOKEN_LENGTH = 4096;
     private final Map<Route, SupplementaryCredentialVerifier> verifiers;
 
     public SupplementaryCredentialRouter(List<SupplementaryCredentialVerifier> registered) {

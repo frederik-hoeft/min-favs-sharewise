@@ -1,8 +1,11 @@
-/** Wire bounds shared by the generic attestation protocol and its HTTP transport. */
+/** Frontend-layer wire bounds for the attestation protocol and its HTTP transport.
+ * Backend protocol constants live on AttestationTransport / SupplementaryCredentialRouter.
+ * docs/stack/security.md#http-header-budgets
+ */
 export const ATTESTATION_HEADER: string = 'ShareWise-Attestation';
 export const MAX_ATTESTATIONS: number = 4;
-export const MAX_ATTESTATION_LENGTH: number = 2048;
-export const MAX_ATTESTATION_HEADER_LENGTH: number = 8192;
+export const MAX_ATTESTATION_LENGTH: number = 4096;
+export const MAX_ATTESTATION_HEADER_LENGTH: number = 16384;
 
 export interface CredentialDescriptor {
     readonly authority: string;

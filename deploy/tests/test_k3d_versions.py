@@ -27,6 +27,9 @@ REQUIRED_KEYS = (
     "K3D_SHA256_LINUX_ARM64",
     "KUBECTL_SHA256_LINUX_AMD64",
     "KUBECTL_SHA256_LINUX_ARM64",
+    "CERT_MANAGER_VERSION",
+    "CERT_MANAGER_MANIFEST_URL",
+    "CERT_MANAGER_MANIFEST_SHA256",
 )
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
@@ -40,6 +43,12 @@ class K3dVersionFileTests(unittest.TestCase):
             self.assertNotRegex(values[key], r"[`$]|\$\(")
         self.assertRegex(values["K3D_VERSION"], r"^v\d+\.\d+\.\d+$")
         self.assertRegex(values["KUBECTL_VERSION"], r"^v\d+\.\d+\.\d+$")
+        self.assertRegex(values["CERT_MANAGER_VERSION"], r"^v\d+\.\d+\.\d+$")
+        self.assertTrue(
+            values["CERT_MANAGER_MANIFEST_URL"].startswith(
+                "https://github.com/cert-manager/cert-manager/releases/download/"
+            )
+        )
         self.assertTrue(values["K3S_IMAGE"].startswith("docker.io/rancher/k3s:v"))
         self.assertIn("@sha256:", values["K3D_REGISTRY_DOCKERD_IMAGE"])
         for key, value in values.items():

@@ -11,8 +11,8 @@ import de.hsh.favs.sharewise.identity.internal.auth.session.SessionLifecycleStor
 import de.hsh.favs.sharewise.identity.internal.auth.session.SessionStore;
 import de.hsh.favs.sharewise.identity.internal.auth.token.AccessTokenIssuer;
 import de.hsh.favs.sharewise.shared.infra.identifiers.UuidV7Generator;
-import de.hsh.favs.sharewise.shared.infra.security.JwtPemKeyConfiguration;
 import de.hsh.favs.sharewise.identity.internal.auth.token.PrimaryAccessTokenIssuer;
+import de.hsh.favs.sharewise.shared.infra.security.ReloadingJwtSigner;
 import de.hsh.favs.sharewise.shared.infra.security.ApplicationTokenGenerator;
 import de.hsh.favs.sharewise.shared.infra.security.ApplicationTokenParser;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
@@ -24,8 +24,11 @@ import de.hsh.favs.sharewise.identity.internal.IamPrimaryVerificationConfigurati
 import de.hsh.favs.sharewise.identity.internal.profile.AccountProfileService;
 import de.hsh.favs.sharewise.identity.internal.profile.ProfileLookupService;
 import de.hsh.favs.sharewise.identity.internal.profile.AccountProfileStore;
+import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.time.Clock;
+import java.time.Duration;
+import java.util.Arrays;
 import java.util.Base64;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -62,7 +65,7 @@ class IamAuthenticationConfiguration {
         byte[] random = new byte[32];
         new SecureRandom().nextBytes(random);
         String password = Base64.getUrlEncoder().withoutPadding().encodeToString(random);
-        java.util.Arrays.fill(random, (byte) 0);
+        Arrays.fill(random, (byte) 0);
         return new DummyVerifier(encoder.encode(password));
     }
 
@@ -71,13 +74,13 @@ class IamAuthenticationConfiguration {
     @Bean
     AccessTokenIssuer iamAccessTokenIssuer(IamAuthenticationSettings settings, IamPrimaryTrust trust,
             @Qualifier("iamClock") Clock clock) {
-        if (settings.keys() == null || settings.keys().isEmpty()) {
+        if (settings.signingCertificateFile() == null || settings.signingCertificateFile().isBlank()
+                || settings.signingKeyFile() == null || settings.signingKeyFile().isBlank()) {
             throw new IllegalStateException("IAM primary JWT signing configuration is required");
         }
         JwtCredentialCodec signing = new JwtCredentialCodec(trust.profile(),
-            JwtPemKeyConfiguration.signing(trust.keys(), settings.keys().stream()
-                .map(key -> new JwtPemKeyConfiguration.SigningKey(key.id(), key.privateKeyFile())).toList(),
-                settings.activeKeyId()), clock);
+            new ReloadingJwtSigner(trust.trust(), Path.of(settings.signingCertificateFile()),
+                Path.of(settings.signingKeyFile()), Duration.ofMinutes(2), clock), clock);
         return new PrimaryAccessTokenIssuer(signing);
     }
 

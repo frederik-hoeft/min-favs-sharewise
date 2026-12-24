@@ -22,6 +22,7 @@ if str(_K3D) not in sys.path:
     sys.path.insert(0, str(_K3D))
 
 from appstate import require_developer_tls  # noqa: E402
+from pki import ensure_cert_manager, ensure_namespace_cas, wait_certificates  # noqa: E402
 from runtime import (  # noqa: E402
     ClusterError,
     Execute,
@@ -385,15 +386,11 @@ def deploy(
             plan["disposable_overlay"] = str(overlay)
         _kubectl(plan, tools, run, ["apply", "-f", str(overlay / "client-networkpolicy.yaml")])
         _ensure_disposable_secrets(plan, tools, run, DISPOSABLE_NAMESPACE)
+        ensure_cert_manager(plan, tools, run)
+        ensure_namespace_cas(plan, tools, run, DISPOSABLE_NAMESPACE, established=False)
         progress("Applying disposable workloads")
         _kubectl(plan, tools, run, ["apply", "-k", str(overlay)])
-        for job in ("iam-key-init", "groups-key-init"):
-            _kubectl(
-                plan,
-                tools,
-                run,
-                ["wait", "--for=condition=complete", f"job/{job}", "-n", DISPOSABLE_NAMESPACE, "--timeout=180s"],
-            )
+        wait_certificates(plan, tools, run, DISPOSABLE_NAMESPACE)
         for name in ("postgres", "backend", "frontend"):
             _kubectl(
                 plan,
@@ -414,21 +411,6 @@ def deploy(
                 "--from-literal=initialized=true",
             ]),
             "create disposable sharewise-ready",
-        )
-        _require_ok(
-            run([
-                tools["kubectl"],
-                "--kubeconfig",
-                str(plan["kubeconfig"]),
-                "patch",
-                "configmap",
-                "sharewise-init",
-                "-n",
-                DISPOSABLE_NAMESPACE,
-                "-p",
-                '{"data":{"key-mode":"require-existing"}}',
-            ]),
-            "patch disposable sharewise-init",
         )
         return applied_tag
     except ClusterError as error:
@@ -548,11 +530,11 @@ def export_iam_public_key(
             DISPOSABLE_NAMESPACE,
             "--",
             "cat",
-            "/run/iam/public/active.pem",
+            "/run/iam/public/ca.pem",
         ],
     )
-    if "-----BEGIN PUBLIC KEY-----" not in pem:
-        raise ClusterError("IAM public key export returned no PEM public key")
+    if "-----BEGIN CERTIFICATE-----" not in pem:
+        raise ClusterError("IAM trust-anchor export returned no PEM certificate")
     return pem
 
 
@@ -595,7 +577,6 @@ def apply_fixture(
     overlay = overlay_dir(plan, tag)
     fixture = (overlay / "fixture-backend.yaml").read_text(encoding="utf-8")
     fixture = fixture.replace("dev.sharewise.local/backend:dev", fixture_image)
-    fixture = fixture.replace("dev.sharewise.local/iam-key-init:dev", f"{IMAGE_REGISTRY}/iam-key-init:{tag}")
     rendered = overlay / "fixture-backend.rendered.yaml"
     rendered.write_text(fixture, encoding="utf-8")
     _kubectl(plan, tools, run, ["apply", "-f", str(rendered)])

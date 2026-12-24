@@ -8,16 +8,18 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import de.hsh.favs.sharewise.identity.internal.IamClockConfiguration;
+import de.hsh.favs.sharewise.identity.internal.auth.credential.CredentialEncoder;
 import de.hsh.favs.sharewise.identity.internal.auth.token.AccessTokenIssuer;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
-import java.nio.file.Files;
+import de.hsh.favs.sharewise.shared.infra.security.JwtSignerName;
+import de.hsh.favs.sharewise.testsupport.security.CredentialCertificates;
 import java.nio.file.Path;
-import java.security.KeyPair;
-import java.security.KeyPairGenerator;
-import java.security.spec.ECGenParameterSpec;
-import java.time.Instant;
 import java.time.Clock;
-import java.util.Base64;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -40,7 +42,7 @@ class IamAuthenticationConfigurationTests {
 
     @Test
     void authorityClockIsAvailableWithoutIssuanceAndDoesNotCompeteWithDefaultClock() {
-        Clock other = Clock.fixed(Instant.EPOCH, java.time.ZoneOffset.UTC);
+        Clock other = Clock.fixed(Instant.EPOCH, ZoneOffset.UTC);
         new ApplicationContextRunner().withUserConfiguration(IamClockConfiguration.class, IamAuthenticationConfiguration.class)
                 .withBean("otherClock", Clock.class, () -> other)
                 .run(context -> {
@@ -60,20 +62,9 @@ class IamAuthenticationConfigurationTests {
 
     @Test
     void configuredPrimaryProfileSharesTrustBetweenIssuanceAndVerification() throws Exception {
-        KeyPair pair = newEcPair();
-        Path publicKey = directory.resolve("public.pem");
-        Path privateKey = directory.resolve("private.pem");
-        writePem(publicKey, "PUBLIC KEY", pair.getPublic().getEncoded());
-        writePem(privateKey, "PRIVATE KEY", pair.getPrivate().getEncoded());
+        List<String> properties = certProperties(true);
         new ApplicationContextRunner().withUserConfiguration(IamAuthenticationConfiguration.class)
-                .withPropertyValues(
-                        "sharewise.iam.auth.enabled=true",
-                        "sharewise.iam.auth.issuer=https://iam.sharewise.example",
-                        "sharewise.iam.auth.audience=sw-api-v1",
-                        "sharewise.iam.auth.active-key-id=primary-2026",
-                        "sharewise.iam.auth.keys[0].id=primary-2026",
-                        "sharewise.iam.auth.keys[0].public-key-file=" + publicKey,
-                        "sharewise.iam.auth.keys[0].private-key-file=" + privateKey)
+                .withPropertyValues(properties.toArray(String[]::new))
                 .run(context -> {
                     assertNull(context.getStartupFailure());
                     assertTrue(context.containsBean("iamRegistrationService"));
@@ -89,41 +80,39 @@ class IamAuthenticationConfigurationTests {
                     assertEquals("https://iam.sharewise.example", codec.profile().issuer());
                     String dummy = context.getBean(IamAuthenticationConfiguration.DummyVerifier.class).encoded();
                     assertTrue(dummy.matches("[0-9a-f]{96}"));
-                    assertFalse(context.getBean(
-                            de.hsh.favs.sharewise.identity.internal.auth.credential.CredentialEncoder.class)
+                    assertFalse(context.getBean(CredentialEncoder.class)
                             .matches("unlikely-actual-password", dummy));
                 });
     }
 
     @Test
     void publicTrustWithoutTheMatchingPrivateKeyCannotStartAnAuthority() throws Exception {
-        KeyPair pair = newEcPair();
-        Path publicKey = directory.resolve("public.pem");
-        Path wrongPrivateKey = directory.resolve("wrong-private.pem");
-        writePem(publicKey, "PUBLIC KEY", pair.getPublic().getEncoded());
-        writePem(wrongPrivateKey, "PRIVATE KEY", newEcPair().getPrivate().getEncoded());
+        List<String> properties = certProperties(false);
         ApplicationContextRunner configured = new ApplicationContextRunner()
             .withUserConfiguration(IamAuthenticationConfiguration.class)
-            .withPropertyValues("sharewise.iam.auth.enabled=true",
-                "sharewise.iam.auth.issuer=https://iam.sharewise.example",
-                "sharewise.iam.auth.audience=sw-api-v1",
-                "sharewise.iam.auth.active-key-id=active",
-                "sharewise.iam.auth.keys[0].id=active",
-                "sharewise.iam.auth.keys[0].public-key-file=" + publicKey);
+            .withPropertyValues(properties.toArray(String[]::new));
         configured.run(context -> assertNotNull(context.getStartupFailure()));
-        configured.withPropertyValues("sharewise.iam.auth.keys[0].private-key-file=" + wrongPrivateKey)
+        Instant notBefore = Instant.now().minus(Duration.ofDays(1));
+        Instant notAfter = Instant.now().plus(Duration.ofDays(7));
+        CredentialCertificates.Authority other = CredentialCertificates.credentialCa(notBefore, notAfter);
+        CredentialCertificates.Issued wrong = CredentialCertificates.issue(other, CredentialCertificates.iamSigner("iam-main"),
+            notBefore, notAfter);
+        Path wrongKey = CredentialCertificates.writePem(directory, "wrong-key.pem", wrong.privateKeyPem());
+        configured.withPropertyValues("sharewise.iam.auth.signing-key-file=" + wrongKey)
             .run(context -> assertNotNull(context.getStartupFailure()));
     }
 
-    private static KeyPair newEcPair() throws Exception {
-        KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
-        generator.initialize(new ECGenParameterSpec("secp256r1"));
-        return generator.generateKeyPair();
-    }
-
-    private static void writePem(Path path, String envelope, byte[] bytes) throws Exception {
-        Files.writeString(path, "-----BEGIN " + envelope + "-----\n"
-                + Base64.getMimeEncoder(64, new byte[] {'\n'}).encodeToString(bytes)
-                + "\n-----END " + envelope + "-----\n");
+    private List<String> certProperties(boolean signing) {
+        Instant notBefore = Instant.now().minus(Duration.ofDays(1));
+        Instant notAfter = Instant.now().plus(Duration.ofDays(7));
+        CredentialCertificates.Authority ca = CredentialCertificates.credentialCa(notBefore, notAfter);
+        CredentialCertificates.Issued issued = CredentialCertificates.issue(ca, CredentialCertificates.iamSigner("iam-main"),
+            notBefore, notAfter);
+        List<String> properties = new ArrayList<>(List.of(
+            "sharewise.iam.auth.enabled=true",
+            "sharewise.iam.auth.issuer=https://iam.sharewise.example",
+            "sharewise.iam.auth.audience=sw-api-v1"));
+        properties.addAll(CredentialCertificates.trustProperties(directory, "sharewise.iam.auth", ca, issued, signing));
+        return properties;
     }
 }

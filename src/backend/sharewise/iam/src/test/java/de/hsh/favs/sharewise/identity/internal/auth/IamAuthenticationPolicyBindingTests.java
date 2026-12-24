@@ -13,7 +13,7 @@ import org.springframework.boot.context.properties.source.MapConfigurationProper
 class IamAuthenticationPolicyBindingTests {
     @Test
     void missingPolicyConfigurationUsesSafeDocumentedDefaults() {
-        IamAuthenticationSettings settings = bind(Map.of("sharewise.iam.auth.active-key-id", "test-key"));
+        IamAuthenticationSettings settings = bind(Map.of("sharewise.iam.auth.signing-certificate-file", "leaf.pem"));
         assertEquals(Duration.ofMinutes(5), settings.session().accessLifetime());
         assertEquals(Duration.ofMinutes(1), settings.session().minimumAccessLifetime());
         assertEquals(Duration.ofDays(7), settings.session().idleLifetime());

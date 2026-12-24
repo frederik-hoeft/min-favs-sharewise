@@ -196,7 +196,7 @@ class HostBootstrapTests(unittest.TestCase):
         self.assertEqual(second.returncode, 0, second.stderr)
         self.assertIn("Keeping identical host configuration.", second.stdout)
         self.assertIn("Verified the stored GitLab token.", second.stdout)
-        self.assertIn("Verified both signing keys.", second.stdout)
+        self.assertIn("Verified the Credential Signing CA and both signing leaves.", second.stdout)
         after_assets = {path: path.read_bytes() for path in (self.host_root / "assets").rglob("*") if path.is_file()}
         self.assertEqual((self.config(), token_file.read_bytes(), after_assets), before)
         self.assertNotIn("generate-if-absent", [record["iam_mode"] for record in self.calls("docker")])

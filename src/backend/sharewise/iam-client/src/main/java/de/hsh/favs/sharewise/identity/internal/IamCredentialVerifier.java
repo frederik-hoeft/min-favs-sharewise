@@ -15,7 +15,7 @@ import org.springframework.stereotype.Component;
 @Component
 public final class IamCredentialVerifier {
     /** Maximum compact IAM access JWT length permitted by the HTTP transport contract. */
-    public static final int MAX_HTTP_ACCESS_TOKEN_LENGTH = 4096;
+    public static final int MAX_HTTP_ACCESS_TOKEN_LENGTH = 8192;
     private final ObjectProvider<JwtCredentialCodec> codecs;
     private final ConfigurableListableBeanFactory beans;
 

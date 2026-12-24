@@ -1,18 +1,15 @@
 package de.hsh.favs.sharewise.identity.internal;
 
 import java.time.Duration;
-import java.util.List;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /** Verification-only subset of the IAM deployment properties. */
 @ConfigurationProperties(prefix = "sharewise.iam.auth")
-public record IamPrimaryTrustSettings(String issuer, String audience, List<Key> keys, Session session) {
+public record IamPrimaryTrustSettings(String issuer, String audience, String trustAnchorFile, Session session) {
 
     public IamPrimaryTrustSettings {
         session = session == null ? new Session(null) : session;
     }
-
-    public record Key(String id, String publicKeyFile) { }
 
     public record Session(Duration accessLifetime) {
         public Session {

@@ -105,7 +105,7 @@ elif "fetch" in args:
     sys.exit(int(os.environ.get("FAKE_FETCH_EXIT", "0")))
 elif "archive" in args:
     with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as archive:
-        for name, body in (("deploy/compose.yaml", b"services: {}\n"), ("deploy/postgres/Dockerfile", b"FROM x\n")):
+        for name, body in (("deploy/compose.yaml", b"services: {}\n        SHAREWISE_IAM_AUTH_TRUST_ANCHOR_FILE: /run/iam/public/active.pem\n"), ("deploy/postgres/Dockerfile", b"FROM x\n")):
             info = tarfile.TarInfo(name)
             info.size = len(body)
             archive.addfile(info, io.BytesIO(body))
