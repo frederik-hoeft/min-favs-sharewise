@@ -5,9 +5,13 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 _K3D = Path(__file__).resolve().parent
@@ -15,6 +19,7 @@ if str(_K3D) not in sys.path:
     sys.path.insert(0, str(_K3D))
 
 from cluster import ClusterError, execute, progress  # noqa: E402
+from runtime import _kubectl  # noqa: E402
 from disposable import (  # noqa: E402
     DISPOSABLE_NAMESPACE,
     apply_fixture,
@@ -36,6 +41,13 @@ from launch import (  # noqa: E402
     LaunchError,
     connect_to,
 )
+from pki_lifecycle import (  # noqa: E402
+    pki_checks,
+    pki_replacement_checks,
+    require_reloaded_groups_jwt,
+    require_reloaded_iam_jwt,
+    _require_backend_container_unchanged,
+)
 
 
 MARKER = "identity.p91c_k3d_smoke_marker"
@@ -45,6 +57,32 @@ MIGRATOR_SECRET = "sharewise.database.migrator-password"
 
 LEAKED_FIXTURE_CODES = frozenset({"200", "401", "403"})
 UNPUBLISHED_FIXTURE_CODES = frozenset({"404", "503"})
+
+
+@dataclass(frozen=True)
+class CredentialHandoff:
+    """Private exported IAM/Group material for C11/C12. Outer smoke owns cleanup."""
+
+    directory: Path
+    token: Path
+    account: Path
+    attestation: Path
+    cookie: Path
+
+    @classmethod
+    def create(cls) -> CredentialHandoff:
+        directory = Path(tempfile.mkdtemp(prefix="sharewise-smoke-creds-"))
+        os.chmod(directory, 0o700)
+        return cls(
+            directory,
+            directory / "iam.token",
+            directory / "account.json",
+            directory / "groups.attestation",
+            directory / "iam.cookie",
+        )
+
+    def close(self) -> None:
+        shutil.rmtree(self.directory, ignore_errors=True)
 
 
 def assert_fixture_unpublished(result: subprocess.CompletedProcess[str]) -> None:
@@ -84,6 +122,7 @@ def curl_https(
     ca: Path,
     extra: list[str] | None = None,
     port: int | None = None,
+    config: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     argv = [
         "curl", "-q", "--silent", "--show-error", "--max-time", "20",
@@ -92,7 +131,28 @@ def curl_https(
         *(extra or []),
         url,
     ]
-    return subprocess.run(argv, text=True, capture_output=True, check=False)
+    return subprocess.run(argv, text=True, capture_output=True, check=False, input=config)
+
+
+def _wait_origin_health(
+    ca: Path,
+    *,
+    timeout: float = 60,
+    pause: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> None:
+    """Retry HTTPS health until Traefik has the restarted backend."""
+    deadline = clock() + timeout
+    last = "no health response"
+    while clock() < deadline:
+        health = curl_https(f"{DISPOSABLE_IAM_ISSUER}/api/system/v1/health", ca=ca)
+        if health.returncode == 0 and '"status":"UP"' in health.stdout:
+            return
+        last = health.stdout.strip() or health.stderr.strip() or f"exit {health.returncode}"
+        pause(2)
+    raise ClusterError(
+        f"Backend did not recover after Credential Signing CA replacement: {last}"
+    )
 
 
 def origin_checks(ca: Path) -> None:
@@ -137,6 +197,32 @@ def origin_checks(ca: Path) -> None:
         )
     if forged_code in {"200", "301", "302", "308"}:
         raise ClusterError(f"Unrecognized host reached the application: {forged.stdout}")
+    budget = curl_https(
+        f"{origin}/api/system/v1/health",
+        ca=ca,
+        extra=[
+            "-H", f"X-ShareWise-Size-Probe: {'A' * 32768}",
+            "--output", "/dev/null",
+            "--write-out", "%{http_code}",
+        ],
+    )
+    if budget.stdout.strip() != "200":
+        raise ClusterError(
+            "Ingress or server rejected a 32KiB header inside the credential budget "
+            f"(HTTP {budget.stdout.strip() or budget.stderr})"
+        )
+    oversized = curl_https(
+        f"{origin}/api/system/v1/health",
+        ca=ca,
+        extra=[
+            "-H", f"X-ShareWise-Size-Probe: {'A' * 65536}",
+            "--output", "/dev/null",
+            "--write-out", "%{http_code}",
+        ],
+    )
+    oversized_code = oversized.stdout.strip()
+    if oversized.returncode == 0 and oversized_code == "200":
+        raise ClusterError("A 64KiB header was accepted beyond server.max-http-request-header-size")
 
 
 def postgres_sql(
@@ -253,12 +339,12 @@ def persistence_checks(plan: dict[str, object], tools: dict[str, str], ca: Path)
         "SELECT * FROM flyway.flyway_schema_history",
     ) == 0:
         raise ClusterError("The application role unexpectedly has Flyway-history access")
-    kubectl(plan, tools, execute, ["rollout", "restart", "deployment/postgres", "-n", DISPOSABLE_NAMESPACE])
-    kubectl(
+    _kubectl(plan, tools, execute, ["rollout", "restart", "deployment/postgres", "-n", DISPOSABLE_NAMESPACE])
+    _kubectl(
         plan, tools, execute,
         ["rollout", "status", "deployment/postgres", "-n", DISPOSABLE_NAMESPACE, "--timeout=180s"],
     )
-    kubectl(
+    _kubectl(
         plan, tools, execute,
         ["rollout", "status", "deployment/backend", "-n", DISPOSABLE_NAMESPACE, "--timeout=180s"],
     )
@@ -287,16 +373,16 @@ def persistence_checks(plan: dict[str, object], tools: dict[str, str], ca: Path)
     postgres_sql(plan, tools, "sharewise_migrator", MIGRATOR_SECRET, f"DROP TABLE IF EXISTS {MARKER}")
 
 
-def run_api_smoke(plan: dict[str, object], ca: Path, public_pem: Path) -> None:
+def run_api_smoke(plan: dict[str, object], ca: Path, public_pem: Path, handoff: CredentialHandoff) -> None:
     checkout = Path(str(plan["checkout"]))
     script = checkout / "deploy" / "scripts" / "api-http-smoke.py"
     env = {
         **os.environ,
-        "SHAREWISE_SMOKE_TRANSPORT": "host",
-        "SHAREWISE_K3D_SMOKE_NAMESPACE": DISPOSABLE_NAMESPACE,
-        "SHAREWISE_SMOKE_CA": str(ca),
-        "SHAREWISE_SMOKE_CONNECT": connect_to(DISPOSABLE_HTTPS_PORT),
         "SHAREWISE_SMOKE_IAM_PUBLIC_KEY": str(public_pem),
+        "SHAREWISE_SMOKE_TOKEN_FILE": str(handoff.token),
+        "SHAREWISE_SMOKE_ACCOUNT_FILE": str(handoff.account),
+        "SHAREWISE_SMOKE_ATTESTATION_FILE": str(handoff.attestation),
+        "SHAREWISE_SMOKE_COOKIE_FILE": str(handoff.cookie),
         "KUBECONFIG": str(plan["kubeconfig"]),
     }
     completed = subprocess.run(
@@ -332,6 +418,7 @@ def main(argv: list[str] | None = None) -> int:
     environ = os.environ
     keep = args.keep
     created = False
+    handoff: CredentialHandoff | None = None
     try:
         tools = tools_for(document, environ)
         refuse_if_occupied(document, tools, execute)
@@ -339,13 +426,35 @@ def main(argv: list[str] | None = None) -> int:
         tag = deploy(document, environ=environ)
         created = True
         ca = Path(str(document["state_dir"])) / "assets" / "tls" / "fullchain.pem"
+        os.environ["SHAREWISE_SMOKE_TRANSPORT"] = "host"
+        os.environ["SHAREWISE_K3D_SMOKE_NAMESPACE"] = DISPOSABLE_NAMESPACE
+        os.environ["SHAREWISE_SMOKE_CA"] = str(ca)
+        os.environ["SHAREWISE_SMOKE_CONNECT"] = connect_to(DISPOSABLE_HTTPS_PORT)
+        os.environ["KUBECONFIG"] = str(document["kubeconfig"])
+        handoff = CredentialHandoff.create()
         progress("Checking the published HTTPS origin")
         origin_checks(ca)
+        progress("Checking cert-manager PKI mounts and isolation")
+        backend_before = pki_checks(document, tools, ca)
         pem = export_iam_public_key(document, tools, execute)
         public_file = Path(str(document["state_dir"])) / "smoke-iam-public.pem"
         public_file.write_text(pem, encoding="utf-8")
         progress("Running API HTTPS smoke")
-        run_api_smoke(document, ca, public_file)
+        run_api_smoke(document, ca, public_file, handoff)
+        require_reloaded_iam_jwt(document, tools, handoff.token)
+        require_reloaded_groups_jwt(document, tools, handoff.attestation)
+        _require_backend_container_unchanged(
+            document, tools, backend_before, after_issuance="renewed IAM and Groups JWT issuance",
+        )
+        progress("Replacing disposable CAs and proving old trust is withdrawn")
+        pki_replacement_checks(
+            document, tools, ca,
+            token_path=handoff.token,
+            account_path=handoff.account,
+            attestation_path=handoff.attestation,
+            cookie_path=handoff.cookie,
+            wait_origin_health=_wait_origin_health,
+        )
         progress("Checking PostgreSQL persistence")
         persistence_checks(document, tools, ca)
         apply_fixture(document, environ=environ, tag=tag)
@@ -380,6 +489,9 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
         return 1 if isinstance(error, ClusterError) else 2
+    finally:
+        if handoff is not None:
+            handoff.close()
 
 
 if __name__ == "__main__":

@@ -316,7 +316,7 @@ describe('generic attestation handler and independent caches', () => {
         expect(await f.get('/finance/v1/second')).toBe(2);
         expect(await f.get('/finance/v1/first')).toBe(2);
         expect(f.issuanceCount).toBe(1);
-        f.tokenLength = 2048;
+        f.tokenLength = 4096;
         let selected = 'A';
         f.needs = () => [need(selected, path, selected)];
         // Build independent learned requirements; the fourth long token cannot fit alongside all three predictions.

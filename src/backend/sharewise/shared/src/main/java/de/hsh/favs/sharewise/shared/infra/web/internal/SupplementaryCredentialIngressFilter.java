@@ -6,6 +6,7 @@ import de.hsh.favs.sharewise.shared.infra.web.HttpProblemWriter;
 
 import de.hsh.favs.sharewise.shared.infra.claims.SupplementaryCredentialInputs;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialException;
+import de.hsh.favs.sharewise.shared.infra.security.OpaqueCredential;
 import de.hsh.favs.sharewise.shared.infra.security.SupplementaryCredentialRouter;
 import de.hsh.favs.sharewise.shared.infra.claims.internal.SupplementaryCredentialRejected;
 import de.hsh.favs.sharewise.shared.infra.security.VerifiedJwtCredentialCandidate;
@@ -15,19 +16,19 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Enumeration;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.OptionalInt;
 import java.util.Set;
+import de.hsh.favs.sharewise.shared.infra.security.CompactJws;
 import java.util.function.Predicate;
-import java.util.regex.Pattern;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /** Verifies supplementary sources exactly once, before the application operation. */
 final class SupplementaryCredentialIngressFilter extends OncePerRequestFilter {
     private static final String INPUT_ATTRIBUTE = SupplementaryCredentialIngressFilter.class.getName() + ".verified";
-    private static final Pattern COMPACT_JWS = Pattern.compile("[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+");
     private final SupplementaryCredentialRouter router;
     private final HttpProblemWriter problems;
     private final Predicate<HttpServletRequest> hasVerifiedPrimary;
@@ -56,7 +57,8 @@ final class SupplementaryCredentialIngressFilter extends OncePerRequestFilter {
         List<VerifiedJwtCredentialCandidate> candidates = new ArrayList<>();
         for (int i = 0; i < tokens.size(); i++) {
             try {
-                candidates.add(router.verify(tokens.get(i)));
+                String token = tokens.get(i);
+                candidates.add(router.verify(token).withMaterial(new OpaqueCredential(token)));
             } catch (JwtCredentialException rejected) {
                 problems.write(response, AttestationProblems.invalid(OptionalInt.of(i)));
                 return;
@@ -70,11 +72,16 @@ final class SupplementaryCredentialIngressFilter extends OncePerRequestFilter {
         }
     }
 
+    /**
+     * Splits {@code ShareWise-Attestation} into canonical compact JWS values.
+     * Oversize, extra count, duplicates and non-canonical encodings fail closed
+     * before any profile verifier runs.
+     */
     private static List<String> parse(HttpServletRequest request) {
         List<String> tokens = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         int length = 0;
-        var fields = request.getHeaders(AttestationTransport.HEADER);
+        Enumeration<String> fields = request.getHeaders(AttestationTransport.HEADER);
         while (fields.hasMoreElements()) {
             String field = fields.nextElement();
             // Include one separator between normalized field lines.
@@ -86,7 +93,7 @@ final class SupplementaryCredentialIngressFilter extends OncePerRequestFilter {
             for (String element : field.split(",", -1)) {
                 String token = trimOws(element);
                 if (tokens.size() >= AttestationTransport.MAX_COUNT || token.length() > SupplementaryCredentialRouter.MAX_TOKEN_LENGTH
-                        || !COMPACT_JWS.matcher(token).matches() || !seen.add(token)) {
+                        || !CompactJws.isCanonical(token) || !seen.add(token)) {
                     throw new JwtCredentialException();
                 }
                 tokens.add(token);
@@ -117,7 +124,7 @@ final class SupplementaryCredentialIngressFilter extends OncePerRequestFilter {
     static OptionalInt rejectedIndex(HttpServletRequest request, SupplementaryCredentialRejected rejection) {
         if (!(request.getAttribute(INPUT_ATTRIBUTE) instanceof SupplementaryCredentialInputs input)
                 || rejection.candidate().isEmpty()) return OptionalInt.empty();
-        var candidates = input.candidates();
+        List<VerifiedJwtCredentialCandidate> candidates = input.candidates();
         int index = -1;
         for (int i = 0; i < candidates.size(); i++) {
             if (candidates.get(i) == rejection.candidate().get()) {

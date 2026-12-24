@@ -12,8 +12,8 @@ import java.util.UUID;
  * <p>The trusted profile supplies issuer, token type, audience and algorithm.
  * Signing is a cryptographic operation, not a login or authorization workflow.
  *
- * @param subject stable primary IAM user UUID (also used by bound subordinate tokens)
- * @param sessionId opaque primary IAM session-binding ID
+ * @param subject canonical user UUID for IAM/Group credentials, or the certified deployment for Service JWTs
+ * @param sessionId opaque primary IAM session-binding ID; empty for Service credentials
  * @param tokenId distinct token ID ({@code jti})
  * @param issuedAt token issuance time
  * @param notBefore validity start
@@ -22,8 +22,8 @@ import java.util.UUID;
  * @param assertions additional textual source-owned assertions, excluding reserved JWT claims
  */
 public record JwtIssueRequest(
-    UUID subject,
-    String sessionId,
+    String subject,
+    Optional<String> sessionId,
     String tokenId,
     Instant issuedAt,
     Instant notBefore,
@@ -33,8 +33,9 @@ public record JwtIssueRequest(
 ) {
     /** Copies assertion data and rejects missing mandatory information. */
     public JwtIssueRequest {
-        Objects.requireNonNull(subject, "subject");
-        requireCredentialText(sessionId, "sessionId");
+        requireCredentialText(subject, "subject");
+        sessionId = Objects.requireNonNull(sessionId, "sessionId");
+        sessionId.ifPresent(value -> requireCredentialText(value, "sessionId"));
         requireCredentialText(tokenId, "tokenId");
         Objects.requireNonNull(issuedAt, "issuedAt");
         Objects.requireNonNull(notBefore, "notBefore");
@@ -49,6 +50,32 @@ public record JwtIssueRequest(
                 throw new IllegalArgumentException("Cannot override reserved JWT claim");
             }
         });
+    }
+
+    /**
+     * User or membership issuance: canonical user UUID subject and session binding.
+     *
+     * @param subject user UUID
+     * @param sessionId IAM session identifier, or principal session for subordinates
+     * @param tokenId distinct token ID
+     * @param issuedAt issuance time
+     * @param notBefore validity start
+     * @param expiresAt validity end
+     * @param principalIssuer primary issuer for subordinates, empty for primary
+     * @param assertions additional source-owned assertions
+     */
+    public JwtIssueRequest(UUID subject, String sessionId, String tokenId, Instant issuedAt, Instant notBefore,
+            Instant expiresAt, Optional<String> principalIssuer, Map<String, String> assertions) {
+        this(Objects.requireNonNull(subject, "subject").toString(), Optional.of(sessionId), tokenId, issuedAt,
+            notBefore, expiresAt, principalIssuer, assertions);
+    }
+
+    /** Service-principal issuance: deployment subject without a user session. */
+    public static JwtIssueRequest service(ServiceIdentity identity, String tokenId, Instant issuedAt,
+            Instant notBefore, Instant expiresAt) {
+        Objects.requireNonNull(identity, "identity");
+        return new JwtIssueRequest(identity.deployment(), Optional.empty(), tokenId, issuedAt, notBefore, expiresAt,
+            Optional.empty(), Map.of());
     }
 
     private static void requireCredentialText(String value, String field) {

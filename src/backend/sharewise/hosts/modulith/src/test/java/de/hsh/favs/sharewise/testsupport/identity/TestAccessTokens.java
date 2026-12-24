@@ -1,20 +1,16 @@
 package de.hsh.favs.sharewise.testsupport.identity;
 
-import de.hsh.favs.sharewise.shared.infra.security.Es256JwtSignatureService;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
-import de.hsh.favs.sharewise.shared.infra.security.JwtEcKey;
 import de.hsh.favs.sharewise.shared.infra.security.JwtIssueRequest;
+import de.hsh.favs.sharewise.shared.infra.security.JwtSignerName;
+import de.hsh.favs.sharewise.shared.infra.security.JwtSignerPolicy;
+import de.hsh.favs.sharewise.testsupport.security.CredentialCertificates;
 import java.nio.charset.StandardCharsets;
-import java.security.GeneralSecurityException;
-import java.security.KeyPair;
-import java.security.KeyPairGenerator;
-import java.security.spec.ECGenParameterSpec;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -38,10 +34,14 @@ public final class TestAccessTokens {
     /** The trusted primary profile; it mirrors the shape that IAM configures in production. */
     public static final JwtCredentialProfile PROFILE = new JwtCredentialProfile(
         "iam-access", "https://iam.sharewise.test", "sw-iam-access+jwt", Set.of("sw-api-v1"),
-        JwtCredentialProfile.Kind.PRIMARY, Set.of(), Duration.ofMinutes(5), Duration.ofSeconds(30), 4096);
+        JwtCredentialProfile.Kind.PRIMARY, Set.of(), Duration.ofMinutes(5), Duration.ofSeconds(30), 8192);
     public static final String KEY_ID = "test";
 
-    private static final KeyPair KEY = generateKey();
+    private static final Instant CERT_NBF = NOW.minus(Duration.ofDays(1));
+    private static final Instant CERT_EXP = NOW.plus(Duration.ofDays(400));
+    private static final CredentialCertificates.Authority CA = CredentialCertificates.credentialCa(CERT_NBF, CERT_EXP);
+    private static final CredentialCertificates.Issued ISSUED = CredentialCertificates.issue(CA,
+        CredentialCertificates.iamSigner("iam-main"), CERT_NBF, CERT_EXP);
     private static final JwtCredentialCodec PRIMARY = codec(PROFILE, CLOCK);
 
     private TestAccessTokens() {
@@ -62,8 +62,8 @@ public final class TestAccessTokens {
         Objects.requireNonNull(profile, "profile");
         Objects.requireNonNull(keyId, "keyId");
         Objects.requireNonNull(clock, "clock");
-        return new JwtCredentialCodec(profile,
-            new Es256JwtSignatureService(List.of(JwtEcKey.signing(keyId, KEY)), Optional.of(keyId)), clock);
+        return new JwtCredentialCodec(profile, ISSUED.signer(CA.trust(CredentialCertificates.iamPolicy()), clock),
+            clock);
     }
 
     /** The canonical IAM session UUID that tokens issued without an explicit session carry for the user. */
@@ -106,13 +106,4 @@ public final class TestAccessTokens {
             "wrong-profile-token", NOW.minusSeconds(1), NOW.minusSeconds(1), NOW.plusSeconds(180), Optional.empty(), Map.of()));
     }
 
-    private static KeyPair generateKey() {
-        try {
-            KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
-            generator.initialize(new ECGenParameterSpec("secp256r1"));
-            return generator.generateKeyPair();
-        } catch (GeneralSecurityException exception) {
-            throw new ExceptionInInitializerError(exception);
-        }
-    }
 }

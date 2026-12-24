@@ -14,5 +14,15 @@ public @interface ApiAccess {
     /** Required with CUSTOM; references an application-registered policy by name. */
     String policy() default "";
 
-    enum Mode { AUTHENTICATED_IAM, ANONYMOUS, CUSTOM }
+    /**
+     * Additional caller modes admitted together with {@link #value()}.
+     * {@link Mode#AUTHENTICATED_IAM} remains direct-user-only. {@link Mode#SERVICE}
+     * and {@link Mode#DELEGATED} require {@link #principals()}.
+     */
+    Mode[] also() default {};
+
+    /** Logical Service Principals permitted for {@link Mode#SERVICE} and {@link Mode#DELEGATED}. */
+    String[] principals() default {};
+
+    enum Mode { AUTHENTICATED_IAM, ANONYMOUS, CUSTOM, SERVICE, DELEGATED }
 }

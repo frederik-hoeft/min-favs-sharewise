@@ -20,18 +20,16 @@ import de.hsh.favs.sharewise.identity.internal.auth.PasswordChangeStatus;
 import de.hsh.favs.sharewise.identity.internal.auth.credential.PasswordPolicy;
 import de.hsh.favs.sharewise.identity.internal.web.dto.ChangePasswordRequest;
 import de.hsh.favs.sharewise.shared.infra.di.OperationIngressDispatcher;
-import de.hsh.favs.sharewise.shared.infra.security.Es256JwtSignatureService;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
-import de.hsh.favs.sharewise.shared.infra.security.JwtEcKey;
 import de.hsh.favs.sharewise.shared.infra.security.JwtIssueRequest;
+import de.hsh.favs.sharewise.shared.infra.security.JwtSignerName;
+import de.hsh.favs.sharewise.shared.infra.security.JwtSignerPolicy;
 import de.hsh.favs.sharewise.shared.result.Result;
 import de.hsh.favs.sharewise.shared.test.ComponentTest;
 import de.hsh.favs.sharewise.testsupport.configuration.DatabaseFreeContext;
+import de.hsh.favs.sharewise.testsupport.security.CredentialCertificates;
 import jakarta.servlet.http.Cookie;
-import java.security.KeyPair;
-import java.security.KeyPairGenerator;
-import java.security.spec.ECGenParameterSpec;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -222,8 +220,8 @@ class IamPasswordHttpTests {
     }
 
     private static String bearer(JwtCredentialProfile profile) {
-        JwtCredentialCodec codec = new JwtCredentialCodec(profile,
-                new Es256JwtSignatureService(List.of(JwtEcKey.signing("test", Fixture.KEY)), Optional.of("test")),
+        JwtCredentialCodec codec = new JwtCredentialCodec(profile, Fixture.ISSUED.signer(
+                Fixture.CA.trust(CredentialCertificates.iamPolicy()), Clock.fixed(NOW, ZoneOffset.UTC)),
                 Clock.fixed(NOW, ZoneOffset.UTC));
         return codec.sign(new JwtIssueRequest(USER, SESSION.toString(), "password-http-test",
                 NOW.minusSeconds(1), NOW.minusSeconds(1), NOW.plusSeconds(180), Optional.empty(), Map.of()));
@@ -232,22 +230,16 @@ class IamPasswordHttpTests {
     private static JwtCredentialProfile profile(String issuer, String type, String audience) {
         return new JwtCredentialProfile("iam-access", issuer, type, Set.of(audience),
                 JwtCredentialProfile.Kind.PRIMARY, Set.of(), Duration.ofMinutes(5),
-                Duration.ofSeconds(30), 4096);
+                Duration.ofSeconds(30), 8192);
     }
 
     @TestConfiguration(proxyBeanMethods = false)
     static class Fixture {
-        private static final KeyPair KEY = generateKey();
-
-        private static KeyPair generateKey() {
-            try {
-                KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
-                generator.initialize(new ECGenParameterSpec("secp256r1"));
-                return generator.generateKeyPair();
-            } catch (java.security.GeneralSecurityException exception) {
-                throw new ExceptionInInitializerError(exception);
-            }
-        }
+        private static final Instant CERT_NBF = NOW.minus(Duration.ofDays(1));
+        private static final Instant CERT_EXP = NOW.plus(Duration.ofDays(30));
+        static final CredentialCertificates.Authority CA = CredentialCertificates.credentialCa(CERT_NBF, CERT_EXP);
+        static final CredentialCertificates.Issued ISSUED = CredentialCertificates.issue(CA,
+                CredentialCertificates.iamSigner("iam-main"), CERT_NBF, CERT_EXP);
 
         @Bean
         IamPasswordController passwordController(OperationIngressDispatcher ingress) {
@@ -259,7 +251,8 @@ class IamPasswordHttpTests {
         JwtCredentialCodec codec() {
             return new JwtCredentialCodec(profile("https://iam.sharewise.test",
                     "sw-iam-access+jwt", "sw-api-v1"),
-                    new Es256JwtSignatureService(List.of(JwtEcKey.signing("test", KEY)), Optional.of("test")),
+                    ISSUED.signer(CA.trust(CredentialCertificates.iamPolicy()),
+                        Clock.fixed(NOW, ZoneOffset.UTC)),
                     Clock.fixed(NOW, ZoneOffset.UTC));
         }
     }

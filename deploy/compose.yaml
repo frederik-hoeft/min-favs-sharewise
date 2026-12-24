@@ -35,18 +35,16 @@ services:
       SHAREWISE_IAM_AUTH_ENABLED: "true"
       SHAREWISE_IAM_AUTH_ISSUER: ${SHAREWISE_IAM_ISSUER:-https://localhost:8443}
       SHAREWISE_IAM_AUTH_AUDIENCE: ${SHAREWISE_IAM_AUDIENCE:-sw-api-v1}
-      SHAREWISE_IAM_AUTH_ACTIVE_KEY_ID: ${SHAREWISE_IAM_ACTIVE_KEY_ID:-iam-local-1}
-      SHAREWISE_IAM_AUTH_KEYS_0_ID: ${SHAREWISE_IAM_ACTIVE_KEY_ID:-iam-local-1}
-      SHAREWISE_IAM_AUTH_KEYS_0_PUBLIC_KEY_FILE: /run/iam/public/active.pem
-      SHAREWISE_IAM_AUTH_KEYS_0_PRIVATE_KEY_FILE: /run/iam/private/active.pem
+      SHAREWISE_IAM_AUTH_TRUST_ANCHOR_FILE: /run/iam/public/ca.pem
+      SHAREWISE_IAM_AUTH_SIGNING_CERTIFICATE_FILE: /run/iam/private/leaf.pem
+      SHAREWISE_IAM_AUTH_SIGNING_KEY_FILE: /run/iam/private/active.pem
       SHAREWISE_GROUPS_ATTESTATION_ENABLED: "true"
       SHAREWISE_GROUPS_ATTESTATION_ISSUER: ${SHAREWISE_GROUPS_ISSUER:-${SHAREWISE_IAM_ISSUER:-https://localhost:8443}/api/groups/v1/domain-principal}
       SHAREWISE_GROUPS_ATTESTATION_TRUSTED_PRIMARY_ISSUER: ${SHAREWISE_IAM_ISSUER:-https://localhost:8443}
       SHAREWISE_GROUPS_ATTESTATION_AUDIENCE: ${SHAREWISE_GROUPS_AUDIENCE:-${SHAREWISE_IAM_AUDIENCE:-sw-api-v1}}
-      SHAREWISE_GROUPS_ATTESTATION_ACTIVE_KEY_ID: ${SHAREWISE_GROUPS_ACTIVE_KEY_ID:-groups-local-1}
-      SHAREWISE_GROUPS_ATTESTATION_KEYS_0_ID: ${SHAREWISE_GROUPS_ACTIVE_KEY_ID:-groups-local-1}
-      SHAREWISE_GROUPS_ATTESTATION_KEYS_0_PUBLIC_KEY_FILE: /run/groups/public/active.pem
-      SHAREWISE_GROUPS_ATTESTATION_KEYS_0_PRIVATE_KEY_FILE: /run/groups/private/active.pem
+      SHAREWISE_GROUPS_ATTESTATION_TRUST_ANCHOR_FILE: /run/groups/public/ca.pem
+      SHAREWISE_GROUPS_ATTESTATION_SIGNING_CERTIFICATE_FILE: /run/groups/private/leaf.pem
+      SHAREWISE_GROUPS_ATTESTATION_SIGNING_KEY_FILE: /run/groups/private/active.pem
     volumes:
       - backend_secrets:/run/secrets:ro
       - iam_signing_private:/run/iam/private:ro
@@ -60,6 +58,8 @@ services:
       postgres:
         condition: service_healthy
         restart: true
+      credential-ca-init:
+        condition: service_completed_successfully
       iam-key-init:
         condition: service_completed_successfully
       groups-key-init:
@@ -114,6 +114,30 @@ services:
     security_opt:
       - no-new-privileges:true
 
+  # One-shot Credential Signing CA. Leaf jobs copy only the public anchor.
+  credential-ca-init:
+    image: ${SHAREWISE_IAM_KEY_INIT_IMAGE:-sharewise-iam-key-init:local}
+    build:
+      context: iam-key-init
+    entrypoint: ["/usr/local/bin/init-credential-ca.sh"]
+    restart: "no"
+    network_mode: none
+    read_only: true
+    environment:
+      JWT_CA_PURPOSE: credential
+      JWT_CA_MODE: ${SHAREWISE_CREDENTIAL_CA_MODE:-require-existing}
+    volumes:
+      - credential_signing_ca_private:/keys/ca-private
+      - credential_signing_ca_public:/keys/ca-public
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=1m,mode=1777
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+    security_opt:
+      - no-new-privileges:true
+
   # One-shot initialization runs without networking, before backend startup.
   # Private and public keys never share a Docker volume or public export mount.
   iam-key-init:
@@ -126,7 +150,9 @@ services:
     environment:
       IAM_KEY_ID: ${SHAREWISE_IAM_ACTIVE_KEY_ID:-iam-local-1}
       IAM_KEY_MODE: ${SHAREWISE_IAM_KEY_MODE:-require-existing}
+      IAM_CA_DIR: /keys/ca
     volumes:
+      - credential_signing_ca_private:/keys/ca:ro
       - iam_signing_private:/keys/private
       - iam_verification_public:/keys/public
     tmpfs:
@@ -137,8 +163,11 @@ services:
       - CHOWN
     security_opt:
       - no-new-privileges:true
+    depends_on:
+      credential-ca-init:
+        condition: service_completed_successfully
 
-  # Same provisioning implementation, independent authority and volumes.
+  # Same leaf provisioning, independent signing material, shared Credential Signing CA.
   groups-key-init:
     image: ${SHAREWISE_GROUPS_KEY_INIT_IMAGE:-sharewise-groups-key-init:local}
     build:
@@ -151,7 +180,9 @@ services:
       JWT_KEY_AUTHORITY: groups
       JWT_KEY_ID: ${SHAREWISE_GROUPS_ACTIVE_KEY_ID:-groups-local-1}
       JWT_KEY_MODE: ${SHAREWISE_GROUPS_KEY_MODE:-require-existing}
+      JWT_CA_DIR: /keys/ca
     volumes:
+      - credential_signing_ca_private:/keys/ca:ro
       - groups_signing_private:/keys/private
       - groups_verification_public:/keys/public
     tmpfs:
@@ -162,6 +193,9 @@ services:
       - CHOWN
     security_opt:
       - no-new-privileges:true
+    depends_on:
+      credential-ca-init:
+        condition: service_completed_successfully
 
   groups-public-export:
     profiles: [setup]
@@ -170,7 +204,7 @@ services:
     read_only: true
     volumes:
       - groups_verification_public:/keys/public:ro
-    entrypoint: ["cat", "/keys/public/active.pem"]
+    entrypoint: ["cat", "/keys/public/ca.pem"]
     cap_drop:
       - ALL
     security_opt:
@@ -184,7 +218,7 @@ services:
     read_only: true
     volumes:
       - iam_verification_public:/keys/public:ro
-    entrypoint: ["cat", "/keys/public/active.pem"]
+    entrypoint: ["cat", "/keys/public/ca.pem"]
     cap_drop:
       - ALL
     security_opt:
@@ -200,6 +234,8 @@ volumes:
   postgres_secrets: {}
   backend_secrets: {}
   tls_certs: {}
+  credential_signing_ca_private: {}
+  credential_signing_ca_public: {}
   iam_signing_private: {}
   iam_verification_public: {}
   groups_signing_private: {}

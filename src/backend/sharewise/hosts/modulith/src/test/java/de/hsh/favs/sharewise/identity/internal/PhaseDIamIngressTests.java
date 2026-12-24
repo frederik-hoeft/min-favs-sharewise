@@ -37,12 +37,15 @@ import org.springframework.security.web.FilterChainProxy;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialException;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
+import de.hsh.favs.sharewise.shared.infra.security.JwtIssueRequest;
 import de.hsh.favs.sharewise.shared.infra.security.VerifiedJwtCredentialCandidate;
+import de.hsh.favs.sharewise.shared.infra.web.HttpProblemWriter;
 import de.hsh.favs.sharewise.shared.test.ComponentTest;
 import de.hsh.favs.sharewise.testsupport.configuration.OperationScopeTestComponents;
 import de.hsh.favs.sharewise.testsupport.identity.TestAccessTokenConfiguration;
 import de.hsh.favs.sharewise.testsupport.identity.TestAccessTokens;
 import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.Map;
@@ -73,6 +76,8 @@ import org.springframework.test.context.web.WebAppConfiguration;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
+import tools.jackson.databind.json.JsonMapper;
 
 /** Production IAM/DI/claims components, with only trust keys and operation entry supplied by the fixture. */
 @ComponentTest
@@ -169,7 +174,7 @@ class PhaseDIamIngressTests {
             PROFILE.maximumLifetime(), PROFILE.clockSkew(), PROFILE.maximumTokenLength());
         JwtCredentialCodec other = TestAccessTokens.codec(alternative, CLOCK);
         VerifiedJwtCredentialCandidate candidate = other.verifyPrimary(other.sign(
-            new de.hsh.favs.sharewise.shared.infra.security.JwtIssueRequest(ALICE, ALICE_SESSION.toString(),
+            new JwtIssueRequest(ALICE, ALICE_SESSION.toString(),
                 "other", CLOCK.instant(), CLOCK.instant(), CLOCK.instant().plusSeconds(60),
                 Optional.empty(), Map.of())));
         assertThrows(JwtCredentialException.class, () -> dispatcher.dispatch(
@@ -206,7 +211,7 @@ class PhaseDIamIngressTests {
 
         MockMvc mvc = MockMvcBuilders.standaloneSetup(new IdentityController(httpIngress))
             .addFilters(new IamBearerIngressFilter(verifierWithoutProvider,
-                new de.hsh.favs.sharewise.shared.infra.web.HttpProblemWriter(tools.jackson.databind.json.JsonMapper.builder().build()))).build();
+                new HttpProblemWriter(JsonMapper.builder().build()))).build();
         mvc.perform(get("/api/test/protected"))
             .andExpect(status().isServiceUnavailable())
             .andExpect(jsonPath("$.code").value("security_unavailable"));
@@ -227,6 +232,13 @@ class PhaseDIamIngressTests {
             @Override public Optional<AuthorizationCredential> findCredential(String issuer, String profile, String id) {
                 return credentialsFrom(issuer, profile).stream()
                     .filter(c -> c.origin().credentialId().filter(id::equals).isPresent()).findFirst();
+            }
+            @Override public Optional<AuthorizationCredential> findUniqueCredential(String issuer, String profile) {
+                List<AuthorizationCredential> matches = credentialsFrom(issuer, profile);
+                if (matches.size() > 1) {
+                    throw new IllegalStateException("Ambiguous credential");
+                }
+                return matches.stream().findFirst();
             }
             @Override public List<Claim> find(String type) { throw new UnsupportedOperationException(); }
             @Override public List<Claim> find(String issuer, String profile, String type) {
@@ -470,18 +482,18 @@ class PhaseDIamIngressTests {
         DefaultIdentityContext.class, TestAccessTokenConfiguration.class})
     static class Fixture {
         @Bean
-        de.hsh.favs.sharewise.shared.infra.web.HttpProblemWriter httpProblemWriter() {
-            return new de.hsh.favs.sharewise.shared.infra.web.HttpProblemWriter(tools.jackson.databind.json.JsonMapper.builder().build());
+        HttpProblemWriter httpProblemWriter() {
+            return new HttpProblemWriter(JsonMapper.builder().build());
         }
         // This legacy ingress test builds standalone MockMvc controllers outside the
         // Spring mapping registry; global MVC endpoint admission is exercised in
         // FullApplicationIamIngressTests instead.
         @Bean
-        org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping standaloneMvcMapping() {
-            return new org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping();
+        RequestMappingHandlerMapping standaloneMvcMapping() {
+            return new RequestMappingHandlerMapping();
         }
         @Bean @RequestScope(proxyMode = ScopedProxyMode.INTERFACES)
-        OperationInputContributor additionalRequestContributor(jakarta.servlet.http.HttpServletRequest request) {
+        OperationInputContributor additionalRequestContributor(HttpServletRequest request) {
             return inputs -> {
                 String value = request.getHeader("X-Additional-Input");
                 if (value != null) {

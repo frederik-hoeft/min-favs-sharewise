@@ -31,6 +31,7 @@ launch = load("k3d_launch_disposable_tests", K3D / "launch.py")
 cluster = load("k3d_cluster_disposable_tests", K3D / "cluster.py")
 disposable = load("k3d_disposable_tests", K3D / "disposable.py")
 smoke = load("k3d_smoke_tests", K3D / "smoke.py")
+pki_lifecycle = load("k3d_pki_lifecycle_tests", K3D / "pki_lifecycle.py")
 
 
 class OriginOverlayTests(unittest.TestCase):
@@ -176,7 +177,8 @@ class CompatibilityTests(unittest.TestCase):
             )
         self.assertIn("namespace: sharewise-smoke", rendered.stdout)
         self.assertIn("smokewebsecure", rendered.stdout)
-        self.assertNotIn("kind: Certificate", rendered.stdout)
+        self.assertIn("kind: Certificate", rendered.stdout)
+        self.assertIn("iam-signing", rendered.stdout)
 
 
 class BenchModuleTests(unittest.TestCase):
@@ -530,6 +532,22 @@ class BenchOwnershipTests(unittest.TestCase):
             self.assertEqual(report.read_text(encoding="utf-8"), '{"ok": true}')
 
 
+class CredentialHandoffTests(unittest.TestCase):
+    def test_close_removes_the_private_directory(self) -> None:
+        handoff = smoke.CredentialHandoff.create()
+        handoff.token.write_text("secret-token", encoding="utf-8")
+        directory = handoff.directory
+        self.assertTrue(directory.is_dir())
+        handoff.close()
+        self.assertFalse(directory.exists())
+
+    def test_main_closes_handoff_even_when_keep_is_set(self) -> None:
+        source = (K3D / "smoke.py").read_text(encoding="utf-8")
+        finally_block = source.split("finally:", 1)[1]
+        self.assertIn("handoff.close()", finally_block)
+        self.assertIn("CredentialHandoff.create()", source)
+
+
 class SmokeCliTests(unittest.TestCase):
     def test_browser_flag_is_refused_before_deploy(self) -> None:
         stderr = io.StringIO()
@@ -544,6 +562,164 @@ class SmokeCliTests(unittest.TestCase):
             status = smoke.main(["--help"])
         self.assertEqual(status, 0)
         self.assertIn("--keep", stdout.getvalue())
+
+
+class BackendIdentityTests(unittest.TestCase):
+    def test_unchanged_identity_passes(self) -> None:
+        identity = {"uid": "pod-a", "containerID": "ctr://1", "restartCount": "0"}
+        with patch.object(pki_lifecycle, "_backend_container_identity", return_value=identity):
+            pki_lifecycle._require_backend_container_unchanged({}, {}, identity, after_issuance="reload")
+
+    def test_restart_count_change_fails(self) -> None:
+        before = {"uid": "pod-a", "containerID": "ctr://1", "restartCount": "0"}
+        after = {"uid": "pod-a", "containerID": "ctr://1", "restartCount": "1"}
+        with patch.object(pki_lifecycle, "_backend_container_identity", return_value=after):
+            with self.assertRaises(pki_lifecycle.ClusterError) as raised:
+                pki_lifecycle._require_backend_container_unchanged({}, {}, before, after_issuance="reload")
+        self.assertIn("same container", str(raised.exception))
+
+
+class KubectlRetryTests(unittest.TestCase):
+    def test_retries_api_dial_timeout_then_succeeds(self) -> None:
+        calls = {"n": 0}
+
+        def run(argv):
+            calls["n"] += 1
+            if calls["n"] < 3:
+                return subprocess.CompletedProcess(
+                    list(argv),
+                    1,
+                    "",
+                    "Unable to connect to the server: dial tcp 192.168.65.254:16443: i/o timeout\n",
+                )
+            return subprocess.CompletedProcess(list(argv), 0, "ok\n", "")
+
+        out = smoke._kubectl(
+            {"kubeconfig": "/tmp/kube"},
+            {"kubectl": "kubectl"},
+            run,
+            ["get", "ns"],
+            pause=lambda _delay: None,
+        )
+        self.assertEqual(out, "ok\n")
+        self.assertEqual(calls["n"], 3)
+
+    def test_does_not_retry_rollout_condition_timeout(self) -> None:
+        calls = {"n": 0}
+
+        def run(argv):
+            calls["n"] += 1
+            return subprocess.CompletedProcess(
+                list(argv), 1, "", "error: timed out waiting for the condition\n"
+            )
+
+        with self.assertRaises(smoke.ClusterError) as raised:
+            smoke._kubectl(
+                {"kubeconfig": "/tmp/kube"},
+                {"kubectl": "kubectl"},
+                run,
+                ["rollout", "status", "deployment/backend"],
+            )
+        self.assertEqual(calls["n"], 1)
+        self.assertIn("timed out waiting for the condition", str(raised.exception))
+
+
+class LeafSerialStabilityTests(unittest.TestCase):
+    def test_returns_after_serials_hold(self) -> None:
+        clock = SimpleNamespace(now=0.0)
+        samples = {"n": 0}
+
+        def leaf(_plan, _tools, name):
+            samples["n"] += 1
+            return "serial=A" if samples["n"] <= 2 else "serial=B"
+
+        def pause(_delay):
+            clock.now += 2
+
+        with patch.object(pki_lifecycle, "_leaf_serial", leaf):
+            result = pki_lifecycle._wait_leaf_serials_stable(
+                {},
+                {},
+                ("iam-signing",),
+                hold=4,
+                timeout=30,
+                pause=pause,
+                clock=lambda: clock.now,
+            )
+        self.assertEqual(result, {"iam-signing": "serial=B"})
+        self.assertGreaterEqual(clock.now, 4.0)
+
+
+class OriginHealthWaitTests(unittest.TestCase):
+    def test_wait_succeeds_once_health_is_up(self) -> None:
+        clock = SimpleNamespace(now=0.0)
+        responses = [
+            SimpleNamespace(returncode=7, stdout="", stderr="connect failed"),
+            SimpleNamespace(returncode=0, stdout='{"status":"UP"}', stderr=""),
+        ]
+
+        def pause(_delay):
+            clock.now += 2
+
+        with patch.object(smoke, "curl_https", side_effect=responses):
+            smoke._wait_origin_health(Path("/tmp/ca.pem"), timeout=20, pause=pause, clock=lambda: clock.now)
+        self.assertEqual(clock.now, 2.0)
+
+    def test_wait_times_out_when_health_stays_down(self) -> None:
+        clock = SimpleNamespace(now=0.0)
+
+        def pause(_delay):
+            clock.now += 30
+
+        down = SimpleNamespace(returncode=7, stdout="", stderr="connect failed")
+        with patch.object(smoke, "curl_https", return_value=down):
+            with self.assertRaises(smoke.ClusterError) as raised:
+                smoke._wait_origin_health(
+                    Path("/tmp/ca.pem"), timeout=10, pause=pause, clock=lambda: clock.now
+                )
+        self.assertIn("did not recover", str(raised.exception))
+        self.assertIn("connect failed", str(raised.exception))
+
+
+class ProjectedLeafMountTests(unittest.TestCase):
+    def test_wait_succeeds_once_kubelet_projects_the_new_leaf(self) -> None:
+        mounted = {"iam-signing": "serial=OLD", "groups-signing": "serial=OLD"}
+        clock = SimpleNamespace(now=0.0)
+
+        def mounted_serial(_plan, _tools, path):
+            name = "iam-signing" if "iam" in path else "groups-signing"
+            return mounted[name]
+
+        def secret_serial(_plan, _tools, name):
+            return "serial=NEW"
+
+        def pause(_delay):
+            clock.now += 2
+            mounted["iam-signing"] = "serial=NEW"
+            mounted["groups-signing"] = "serial=NEW"
+
+        with patch.object(pki_lifecycle, "_mounted_leaf_serial", mounted_serial), patch.object(
+            pki_lifecycle, "_leaf_serial", secret_serial
+        ):
+            pki_lifecycle._wait_mounted_leaves_match_secrets(
+                {}, {}, timeout=20, pause=pause, clock=lambda: clock.now
+            )
+        self.assertEqual(clock.now, 2.0)
+
+    def test_wait_times_out_when_mounts_stay_stale(self) -> None:
+        clock = SimpleNamespace(now=0.0)
+
+        def pause(_delay):
+            clock.now += 50
+
+        with patch.object(pki_lifecycle, "_mounted_leaf_serial", return_value="serial=OLD"), patch.object(
+            pki_lifecycle, "_leaf_serial", return_value="serial=NEW"
+        ):
+            with self.assertRaises(pki_lifecycle.ClusterError) as raised:
+                pki_lifecycle._wait_mounted_leaves_match_secrets(
+                    {}, {}, timeout=10, pause=pause, clock=lambda: clock.now
+                )
+        self.assertIn("Timed out waiting for backend mounts", str(raised.exception))
 
 
 class ScriptModeTests(unittest.TestCase):
