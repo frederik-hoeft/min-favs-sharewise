@@ -645,21 +645,14 @@ def _apply_probes(
     _kubectl(plan, tools, run, ["apply", "-f", str(rendered_path)])
 
 
-def _ensure_ingress_ports(
+def ensure_loopback_load_balancer_ports(
     plan: Mapping[str, object],
     tools: Mapping[str, str],
     run: Execute,
+    wanted: Sequence[tuple[str, str]],
 ) -> None:
-    bindings = plan["host_bindings"]
-    if not isinstance(bindings, Mapping):
-        raise ClusterError("Launch plan is missing host bindings")
+    """Refuse non-loopback publishes for the required load-balancer mappings."""
     lb = f"k3d-{plan['cluster']}-serverlb"
-    wanted = (
-        (str(bindings["developer_http"]), "80"),
-        (str(bindings["developer_https"]), "443"),
-        (str(bindings["disposable_http"]), str(SMOKE_ENTRYPOINT_HTTP)),
-        (str(bindings["disposable_https"]), str(SMOKE_ENTRYPOINT_HTTPS)),
-    )
 
     def inspect() -> list[tuple[str, str, str]]:
         published = run([tools["docker"], "port", lb])
@@ -697,6 +690,23 @@ def _ensure_ingress_ports(
             raise ClusterError(
                 f"Load balancer does not bind {host_ip}:{host_port} to container {container_port}"
             )
+
+
+def _ensure_ingress_ports(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+) -> None:
+    bindings = plan["host_bindings"]
+    if not isinstance(bindings, Mapping):
+        raise ClusterError("Launch plan is missing host bindings")
+    wanted = (
+        (str(bindings["developer_http"]), "80"),
+        (str(bindings["developer_https"]), "443"),
+        (str(bindings["disposable_http"]), str(SMOKE_ENTRYPOINT_HTTP)),
+        (str(bindings["disposable_https"]), str(SMOKE_ENTRYPOINT_HTTPS)),
+    )
+    ensure_loopback_load_balancer_ports(plan, tools, run, wanted)
 
 
 def _ensure_traefik_disposable_ports(

@@ -31,6 +31,7 @@ from runtime import (  # noqa: E402
     _require_ok,
     inspect_namespaced,
     progress,
+    reset_command,
 )
 
 CA_SECRETS = ("credential-signing-ca", "transport-ca")
@@ -76,7 +77,8 @@ def namespace_cas_present(
         if not (all(secrets) and all(configmaps)):
             raise ClusterError(
                 f"Partial PKI CA material in {namespace}; restore the Credential "
-                "Signing and Transport CA secrets and configmaps or run k3d.sh destroy --yes."
+                "Signing and Transport CA secrets and configmaps or run "
+                f"{reset_command(plan)}."
             )
         return True
     return False
@@ -119,7 +121,7 @@ def ensure_namespace_cas(
             raise ClusterError(
                 f"Established deployment {namespace} is missing Credential Signing or Transport CA "
                 "material; refusing to generate replacement roots. Restore the CA secrets or run "
-                "k3d.sh destroy --yes."
+                f"{reset_command(plan)}."
             )
         progress(f"Cutting {namespace} over from key-init volumes to cert-manager CAs")
     progress(f"Bootstrapping deployment CAs in {namespace}")

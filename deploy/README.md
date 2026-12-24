@@ -122,6 +122,48 @@ kubectl exec -n sharewise statefulset/postgres -- psql -U postgres -d sharewise
 
 Prefer the `sharewise_app` role for inspection once you have its password from `secret/sharewise-db-backend`. Disposable smoke never publishes PostgreSQL on the host.
 
+## Local staging k3d
+
+Staging rehearses the production-shaped workload graph with a **CI-released** backend `production` and frontend `static` image pair. It is a second k3d cluster, not a namespace on the developer cluster. Working-tree `k3d.sh up`, disposable smoke and the named benchmark stay on `sharewise-local-k3d`.
+
+Copy the GitLab `image-release/release.json` artifact (complete `version`, `commit`, `pipeline_id`, `pipeline_iid`, and digest `images`) to the gitignored path `deploy/.k3d/staging/release.json`, mode `0600`. GitLab registry pull credentials live in gitignored `deploy/.k3d/staging.tokens`, mode `0600`:
+
+```text
+# cloudflare tunnel
+<tunnel-uuid-or-later-TUNNEL_TOKEN-jwt>
+# gitlab registry pull
+<deploy-token-username>
+<deploy-token-password>
+```
+
+From the repository root:
+
+```sh
+./deploy/scripts/staging-k3d.sh up
+./deploy/scripts/staging-k3d.sh status
+./deploy/scripts/staging-k3d.sh smoke
+./deploy/scripts/staging-k3d.sh down
+./deploy/scripts/staging-k3d.sh destroy --yes
+```
+
+`up` creates or starts `sharewise-staging-k3d`, pulls the descriptor's digest references on the host as a preflight, and applies `deploy/cluster/overlays/staging`. The node pulls those same digest references using a cluster-local `gitlab-registry` pull secret built from `staging.tokens`. The tracked overlay keeps placeholder registry names; the launcher rewrites a copy under `deploy/.k3d/staging/cluster/`. Ingress TLS is the cert-manager `sharewise-tls` Certificate for `localhost`, issued by the staging Transport CA. Database secrets live under `deploy/.k3d/staging/assets/secrets` and are independent of the developer assets. The dedicated kubeconfig is `deploy/.k3d/staging/kubeconfig`. Staging commands never write `deploy/.k3d/kubeconfig` or `~/.kube/config`, and they do not start or stop `sharewise-local-k3d` or its registry.
+
+Open **https://localhost:28447/** on the Docker daemon host. HTTP on `127.0.0.1:18182` redirects to that origin. The Kubernetes API is `127.0.0.1:16444`. Those ports are reserved so the developer cluster cannot bind them. IAM cookies are hostname-scoped: staging on `localhost:28447` shares the developer and disposable localhost cookie jar.
+
+From the Dev Container:
+
+```sh
+curl -fsS --cacert deploy/.k3d/staging/tls/ca.pem \
+  --connect-to localhost:28447:host.docker.internal:28447 \
+  https://localhost:28447/api/system/v1/health
+```
+
+`smoke` repeats the direct HTTPS origin checks, confirms the running backend and frontend images match the release digests, writes a database marker, replaces the PostgreSQL pod against the retained `postgres-data` PVC, and reads the marker back.
+
+K3s Secrets encryption at rest is a native production/C1 concern. This local k3d rehearsal keeps cluster state on the Docker volume k3d already isolates; it does not pass `--secrets-encryption`. Full IAM/Group journeys and cert-manager leaf reissue remain on disposable `test-k3d.sh` (working-tree images). Staging proves the released origin, Transport CA trust, and retained PostgreSQL data.
+
+Cloudflare Tunnel is optional and does not gate application readiness. `staging.tokens` may record a tunnel UUID for later Access work; a UUID cannot start cloudflared. `--tunnel` is refused until T05: a connector `TUNNEL_TOKEN` JWT, DNS for `sharewise-staging.hoeft.foo`, an Access policy covering that entire origin, verified HTTPS to Traefik using the staging Transport CA (no `noTLSVerify`), and host egress to Cloudflare on port 7844. Until then the canonical origin stays `https://localhost:28447`. Do not put production tunnel credentials in the staging token file. `up` deletes leftover `cloudflared` resources if a previous experiment left them. A connector Deployment is not in this tree until T05 can pin origin TLS to the staging Transport CA.
+
 ## Production image base updates
 
 The backend image packages the executable modulith from the Maven reactor (`src/backend/sharewise/hosts/modulith/target/sharewise-0.0.1-SNAPSHOT.jar`); the authority and client libraries are dependencies of that host, not separately deployed images. The smoke-only fixture is packaged separately and the production image excludes test support. See [application composition](../docs/architecture.md#physical-artifacts-and-composition).

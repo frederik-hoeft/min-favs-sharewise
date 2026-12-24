@@ -24,6 +24,7 @@ from runtime import (  # noqa: E402
     _require_ok,
     inspect_namespaced,
     progress,
+    reset_command,
     retire_postgres_deployment,
     wait_app_workloads,
 )
@@ -186,6 +187,68 @@ def _recreate_backend_secret_from_postgres(
         shutil.rmtree(state, ignore_errors=True)
 
 
+def ensure_database_secrets(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+    namespace: str,
+    assets: Path,
+) -> None:
+    """Create or restore database Secrets. Refuses regeneration of established state."""
+    kube = ["--kubeconfig", str(plan["kubeconfig"])]
+    reset = reset_command(plan)
+    state = persistence_state(plan, tools, run, namespace)
+    if state.established and not state.pvc:
+        raise ClusterError(
+            "Established deployment is missing postgres-data; refusing to initialize an empty database. "
+            f"Restore the volume or run {reset} to reset database data, credentials and signing keys."
+        )
+    if state.pvc and not state.postgres_secret:
+        raise ClusterError(
+            "PostgreSQL data exists without sharewise-db-postgres credentials; refusing to generate replacements"
+        )
+    if not state.postgres_secret:
+        if state.backend_secret:
+            raise ClusterError(
+                "sharewise-db-backend exists without sharewise-db-postgres or postgres-data; "
+                "refusing to initialize a new database against leftover application credentials. "
+                f"Run {reset} to reset."
+            )
+        if state.established:
+            raise ClusterError(
+                "Established deployment is missing sharewise-db-postgres; refusing to generate replacements. "
+                f"Restore the secret or run {reset}."
+            )
+        _require_ok(
+            run([
+                tools["kubectl"], *kube, "create", "secret", "generic", "sharewise-db-postgres",
+                "-n", namespace,
+                "--from-file", str(assets / "secrets" / "postgres_admin_password"),
+                "--from-file", str(assets / "secrets" / "sharewise.database.app-password"),
+                "--from-file", str(assets / "secrets" / "sharewise.database.migrator-password"),
+            ]),
+            "create sharewise-db-postgres secret",
+        )
+    if not state.backend_secret:
+        if state.postgres_secret:
+            _recreate_backend_secret_from_postgres(plan, tools, run, namespace)
+        elif state.established:
+            raise ClusterError(
+                "Established deployment is missing sharewise-db-backend and sharewise-db-postgres; "
+                f"restore credentials or run {reset}."
+            )
+        else:
+            _require_ok(
+                run([
+                    tools["kubectl"], *kube, "create", "secret", "generic", "sharewise-db-backend",
+                    "-n", namespace,
+                    "--from-file", str(assets / "secrets" / "sharewise.database.app-password"),
+                    "--from-file", str(assets / "secrets" / "sharewise.database.migrator-password"),
+                ]),
+                "create sharewise-db-backend secret",
+            )
+
+
 def _ensure_local_secrets(
     plan: Mapping[str, object],
     tools: Mapping[str, str],
@@ -199,57 +262,7 @@ def _ensure_local_secrets(
     assets = state / "assets"
     generate = checkout / "deploy" / "scripts" / "generate-assets.sh"
     _prepare_application_tls(assets, str(plan["application_host"]), generate, run)
-    kube = ["--kubeconfig", str(plan["kubeconfig"])]
-    state = persistence_state(plan, tools, run, ns)
-    if state.established and not state.pvc:
-        raise ClusterError(
-            "Established deployment is missing postgres-data; refusing to initialize an empty database. "
-            "Restore the volume or run k3d.sh destroy --yes to reset database data, credentials and signing keys."
-        )
-    if state.pvc and not state.postgres_secret:
-        raise ClusterError(
-            "PostgreSQL data exists without sharewise-db-postgres credentials; refusing to generate replacements"
-        )
-    if not state.postgres_secret:
-        if state.backend_secret:
-            raise ClusterError(
-                "sharewise-db-backend exists without sharewise-db-postgres or postgres-data; "
-                "refusing to initialize a new database against leftover application credentials. "
-                "Run k3d.sh destroy --yes to reset."
-            )
-        if state.established:
-            raise ClusterError(
-                "Established deployment is missing sharewise-db-postgres; refusing to generate replacements. "
-                "Restore the secret or run k3d.sh destroy --yes."
-            )
-        _require_ok(
-            run([
-                tools["kubectl"], *kube, "create", "secret", "generic", "sharewise-db-postgres",
-                "-n", ns,
-                "--from-file", str(assets / "secrets" / "postgres_admin_password"),
-                "--from-file", str(assets / "secrets" / "sharewise.database.app-password"),
-                "--from-file", str(assets / "secrets" / "sharewise.database.migrator-password"),
-            ]),
-            "create sharewise-db-postgres secret",
-        )
-    if not state.backend_secret:
-        if state.postgres_secret:
-            _recreate_backend_secret_from_postgres(plan, tools, run, ns)
-        elif state.established:
-            raise ClusterError(
-                "Established deployment is missing sharewise-db-backend and sharewise-db-postgres; "
-                "restore credentials or run k3d.sh destroy --yes."
-            )
-        else:
-            _require_ok(
-                run([
-                    tools["kubectl"], *kube, "create", "secret", "generic", "sharewise-db-backend",
-                    "-n", ns,
-                    "--from-file", str(assets / "secrets" / "sharewise.database.app-password"),
-                    "--from-file", str(assets / "secrets" / "sharewise.database.migrator-password"),
-                ]),
-                "create sharewise-db-backend secret",
-            )
+    ensure_database_secrets(plan, tools, run, ns, assets)
     _apply_tls_secret(plan, tools, run, ns, assets)
 
 

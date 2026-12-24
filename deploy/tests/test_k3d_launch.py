@@ -58,6 +58,7 @@ class ClusterNameTests(unittest.TestCase):
             "sharewise-local",
             "sharewise-local-k3d-other",
             "sharewise-local-k3d;rm",
+            "sharewise-staging-k3d",
         ):
             with self.subTest(name=name):
                 with self.assertRaises(launch.LaunchError):
@@ -149,7 +150,10 @@ class HostPortTests(unittest.TestCase):
         launch.validate_host_ports(bindings)
         self.assertEqual(
             launch.RESERVED_HOST_PORTS,
-            frozenset({3000, 8080, 15432, 18080, 8443, 18443, 18444, 28080, 28081}),
+            frozenset({
+                3000, 8080, 15432, 18080, 8443, 18443, 18444, 28080, 28081,
+                16444, 18182, 28447,
+            }),
         )
         self.assertEqual(
             {label: binding.as_host_port() for label, binding in bindings.items()},

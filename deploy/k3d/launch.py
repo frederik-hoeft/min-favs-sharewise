@@ -33,6 +33,10 @@ DISPOSABLE_NAMESPACE = "sharewise-smoke"
 DISPOSABLE_CLIENT_NAMESPACE = "sharewise-smoke-client"
 DISPOSABLE_HTTP_PORT = 18181
 DISPOSABLE_HTTPS_PORT = 28445
+STAGING_CLUSTER_NAME = "sharewise-staging-k3d"
+STAGING_API_PORT = 16444
+STAGING_HTTP_PORT = 18182
+STAGING_HTTPS_PORT = 28447
 SMOKE_ENTRYPOINT_HTTP = 9101
 SMOKE_ENTRYPOINT_HTTPS = 9443
 FIXTURE_ENTRYPOINT_HTTPS = 9444
@@ -40,6 +44,7 @@ REGISTRY_PORT = 15000
 API_URL = f"https://{TLS_SAN}:{API_PORT}"
 DEVELOPER_IAM_ISSUER = f"https://{APPLICATION_HOST}:{DEVELOPER_HTTPS_PORT}"
 DISPOSABLE_IAM_ISSUER = f"https://{APPLICATION_HOST}:{DISPOSABLE_HTTPS_PORT}"
+STAGING_IAM_ISSUER = f"https://{APPLICATION_HOST}:{STAGING_HTTPS_PORT}"
 IMAGE_REGISTRY = "dev.sharewise.local"
 POSTGRES_IMAGE = (
     "postgres:18-trixie@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579"
@@ -61,6 +66,17 @@ RESERVED_HOST_PORTS = frozenset({
     18444,
     28080,
     28081,
+    STAGING_API_PORT,
+    STAGING_HTTP_PORT,
+    STAGING_HTTPS_PORT,
+})
+DEVELOPER_OWN_HOST_PORTS = frozenset({
+    API_PORT,
+    DEVELOPER_HTTP_PORT,
+    DEVELOPER_HTTPS_PORT,
+    DISPOSABLE_HTTP_PORT,
+    DISPOSABLE_HTTPS_PORT,
+    REGISTRY_PORT,
 })
 
 
@@ -209,15 +225,20 @@ def host_bindings() -> dict[str, HostBinding]:
     }
 
 
-def validate_host_ports(bindings: Mapping[str, HostBinding] | None = None) -> None:
+def validate_host_ports(
+    bindings: Mapping[str, HostBinding] | None = None,
+    *,
+    reserved: frozenset[int] | None = None,
+) -> None:
     selected = host_bindings() if bindings is None else dict(bindings)
+    blocked = RESERVED_HOST_PORTS if reserved is None else reserved
     used: dict[int, str] = {}
     for label, binding in selected.items():
         if binding.bind != API_BIND:
             raise LaunchError(
                 f"Host binding {label} must use {API_BIND}: {binding.bind}"
             )
-        if binding.port in RESERVED_HOST_PORTS:
+        if binding.port in blocked:
             raise LaunchError(
                 f"Host binding {label} conflicts with a reserved port: {binding.port}"
             )
@@ -271,6 +292,7 @@ def plan(
         "image_registry": IMAGE_REGISTRY,
         "kubeconfig": str(kubeconfig_path(root)),
         "state_dir": str(state_dir(root)),
+        "reset_command": "k3d.sh destroy --yes",
         "k3d_version": versions["K3D_VERSION"],
         "kubectl_version": versions["KUBECTL_VERSION"],
         "k3s_image": versions["K3S_IMAGE"],

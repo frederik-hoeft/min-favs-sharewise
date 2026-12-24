@@ -16,6 +16,14 @@ from launch import POSTGRES_IMAGE
 DEFAULT_SOCKET = "unix:///var/run/docker.sock"
 
 
+def reset_command(plan: Mapping[str, object]) -> str:
+    """Operator command that resets this cluster's retained state."""
+    value = plan.get("reset_command")
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return "k3d.sh destroy --yes"
+
+
 class ClusterError(RuntimeError):
     """A cluster command cannot proceed."""
 

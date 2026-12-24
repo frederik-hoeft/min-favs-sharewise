@@ -181,6 +181,7 @@ class OverlayContractTests(unittest.TestCase):
         self.assertIn("kind: Certificate", staging_render)
         self.assertIn("secretName: sharewise-tls", staging_render)
         self.assertIn("commonName: localhost", staging_render)
+        self.assertIn("gitlab-registry", staging_render)
         self.assertNotIn("finance-service-signing", staging_render)
         self.assertNotIn("groups-service-signing", staging_render)
         certificate_staging = (ROOT / "deploy/cluster/overlays/staging/certificate.yaml").read_text(encoding="utf-8")

@@ -155,12 +155,15 @@ def _wait_origin_health(
     )
 
 
-def origin_checks(ca: Path) -> None:
+def origin_checks(
+    ca: Path,
+    *,
+    https: int = DISPOSABLE_HTTPS_PORT,
+    http: int = DISPOSABLE_HTTP_PORT,
+) -> None:
     host = APPLICATION_HOST
-    https = DISPOSABLE_HTTPS_PORT
-    http = DISPOSABLE_HTTP_PORT
     origin = f"https://{host}:{https}"
-    health = curl_https(f"{origin}/api/system/v1/health", ca=ca)
+    health = curl_https(f"{origin}/api/system/v1/health", ca=ca, port=https)
     if health.returncode != 0 or '"status":"UP"' not in health.stdout:
         raise ClusterError(
             f"Unexpected HTTPS API readiness response: {health.stdout or health.stderr}"
@@ -169,6 +172,7 @@ def origin_checks(ca: Path) -> None:
         result = curl_https(
             f"{origin}{path}",
             ca=ca,
+            port=https,
             extra=["--output", "/dev/null", "--write-out", "%{http_code}"],
         )
         if result.stdout.strip() != "200":
@@ -188,6 +192,7 @@ def origin_checks(ca: Path) -> None:
     forged = curl_https(
         f"{origin}/",
         ca=ca,
+        port=https,
         extra=["--output", "/dev/null", "--write-out", "%{http_code}", "-H", "Host: forged.invalid"],
     )
     forged_code = forged.stdout.strip()
@@ -200,6 +205,7 @@ def origin_checks(ca: Path) -> None:
     budget = curl_https(
         f"{origin}/api/system/v1/health",
         ca=ca,
+        port=https,
         extra=[
             "-H", f"X-ShareWise-Size-Probe: {'A' * 32768}",
             "--output", "/dev/null",
@@ -214,6 +220,7 @@ def origin_checks(ca: Path) -> None:
     oversized = curl_https(
         f"{origin}/api/system/v1/health",
         ca=ca,
+        port=https,
         extra=[
             "-H", f"X-ShareWise-Size-Probe: {'A' * 65536}",
             "--output", "/dev/null",
@@ -231,6 +238,8 @@ def postgres_sql(
     role: str,
     secret: str,
     sql: str,
+    *,
+    namespace: str = DISPOSABLE_NAMESPACE,
 ) -> str:
     script = (
         'PGPASSWORD="$(cat "/run/secrets/$1")"; export PGPASSWORD; '
@@ -244,7 +253,7 @@ def postgres_sql(
             "exec",
             "statefulset/postgres",
             "-n",
-            DISPOSABLE_NAMESPACE,
+            namespace,
             "--",
             "sh",
             "-ec",
@@ -269,6 +278,8 @@ def postgres_sql_unchecked(
     role: str,
     secret: str,
     sql: str,
+    *,
+    namespace: str = DISPOSABLE_NAMESPACE,
 ) -> int:
     script = (
         'PGPASSWORD="$(cat "/run/secrets/$1")"; export PGPASSWORD; '
@@ -282,7 +293,7 @@ def postgres_sql_unchecked(
             "exec",
             "statefulset/postgres",
             "-n",
-            DISPOSABLE_NAMESPACE,
+            namespace,
             "--",
             "sh",
             "-ec",
