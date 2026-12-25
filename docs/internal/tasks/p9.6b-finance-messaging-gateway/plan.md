@@ -60,7 +60,7 @@
 
 - [x] SSL bundle for outbound HTTPS; management port with probes and bounded metrics; redaction.
 - [x] Reproducible Dockerfile without the simulator, stubs or secrets; production startup fails without a configured credential provider when authentication is enabled. *(Built `sharewise-finance-messaging-gateway:p96b-check` on 2026-12-25: `368.9 MB`, `openjdk 25.0.5.1+2-1~deb13u1-Debian`, user `10001:10001`, port `8081`, `/app/app.jar` only (`22.4 MB`), `0` forbidden JARs, `0` simulator/stub hits, exits `1` fail-closed without a `ServiceCredentialProvider` bean when `auth-enabled=true`.)*
-- [ ] **H1:** Human reviews Phases A–C before the external integrations.
+- [x] **H1:** Human reviews Phases A–C before the external integrations. *(Approved 2026-12-25 after review against D1–D8, INV-1–INV-6, P96B-T01–T07/T09 and the engineering review checklist: zero Critical/High/Medium findings; 2 Low non-blocking notes — `GroupFactCliSimulator.copyValue` `VALUE_NUMBER_INT` overflow handling inside object envelopes, and confirming P9.2b1 signer exception handling in Phase D.)*
 
 **Gate:** Phases A–C verified offline; packaging and redaction checks pass. *(Verified 2026-12-25: full 11-module reactor `-Punit-tests -DtestParallelism=2 clean verify` passed **1,049/1,049** tests incl. `sharewise-modulith` 486/486, `sharewise-finance-routing-gateway` 65/65, and `sharewise-finance-messaging-gateway` 44/44 incl. `P96B-T07` and `P96B-T09`; Dockerfile built and fail-closed startup verified; encoding 1,571 tracked files and 46 scripts clean.)*
 
