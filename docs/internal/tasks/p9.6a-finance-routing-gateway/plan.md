@@ -46,13 +46,13 @@ P9.6a does not depend on RabbitMQ (P9.3a) or on an extracted Finance service (P9
 
 **Covers:** D4–D6; INV-4–INV-7; P96A-T05–T09, P96A-T11.
 
-- [ ] Resolve OQ-1; add the selected proxy and Resilience4j dependencies, importing any Spring Cloud BOM only in this module.
-- [ ] One route per allowlisted shard, selected by a trie-backed predicate, forwarding raw path, query, body and credential headers; built-in hop-by-hop handling; no redirects and no retries.
-- [ ] Per-shard circuit breaker and bulkhead (`maxWaitDuration=0`) as route filters; `4xx` and `500` not counted as failures.
-- [ ] Gateway-originated `ProblemDetail` responses exactly as in D6; no credential material in logs or bodies.
-- [ ] Component tests with two in-process mock shards for P96A-T05–T09 and T11, including sustained mixed load during a shard B outage and recovery.
+- [x] Resolve OQ-1; add the selected proxy and Resilience4j dependencies, importing any Spring Cloud BOM only in this module.
+- [x] One route per allowlisted shard, selected by a trie-backed predicate, forwarding raw path, query, body and credential headers; built-in hop-by-hop handling; no redirects and no retries.
+- [x] Per-shard circuit breaker and bulkhead (`maxWaitDuration=0`) as route filters; `4xx` and `500` not counted as failures.
+- [x] Gateway-originated `ProblemDetail` responses exactly as in D6; no credential material in logs or bodies.
+- [x] Component tests with two in-process mock shards for P96A-T05–T09 and T11, including sustained mixed load during a shard B outage and recovery.
 
-**Gate:** Forwarding and isolation tests pass deterministically under concurrency; self-review confirms no fallback, no retry and no credential logging.
+**Gate:** Forwarding and isolation tests pass deterministically under concurrency; self-review confirms no fallback, no retry and no credential logging. *(Verified 2026-12-25: full reactor `-Punit-tests -DtestParallelism=2 clean verify` passed 1,002 tests incl. `ApplicationModuleStructureTests` 16/16 and `sharewise-finance-routing-gateway` 62/62; OQ-1, transitive JARs and built-in hop-by-hop filter scope recorded in [specification.md](specification.md).)*
 
 ## Phase C - TLS, observability, packaging and deployed evidence
 
