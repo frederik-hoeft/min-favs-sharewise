@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
-import re
+import shutil
 import sys
 import tempfile
 import urllib.request
@@ -114,56 +115,47 @@ def git_secret_path(checkout: Path) -> Path:
     return Path(str(checkout)).resolve() / "deploy" / ".k3d" / "flux-git"
 
 
-def _yaml_documents(text: str) -> list[str]:
-    documents: list[str] = []
-    current: list[str] = []
-    for line in text.splitlines(keepends=True):
-        if line.strip() == "---":
-            if "".join(current).strip():
-                documents.append("".join(current))
-            current = []
-            continue
-        current.append(line)
-    if "".join(current).strip():
-        documents.append("".join(current))
-    return documents
-
-
-def _document_kind(document: str) -> str:
-    for line in document.splitlines():
-        stripped = line.strip()
-        if stripped.startswith("kind:"):
-            return stripped.split(":", 1)[1].strip()
-    return ""
-
-
-def set_gitrepository_branch(rendered: str, branch: str) -> str:
-    """Set spec.ref.branch on the GitRepository document in a kustomize render."""
+def flux_branch_kustomization(branch: str) -> str:
+    """Wrapper overlay that patches GitRepository spec.ref.branch via JSON6902."""
     admitted = admit_infra_branch(branch)
-    documents = _yaml_documents(rendered)
-    updated: list[str] = []
-    found = False
-    for document in documents:
-        if _document_kind(document) != "GitRepository":
-            updated.append(document.rstrip("\n") + "\n")
-            continue
-        found = True
-        quoted = '"' + admitted.replace("\\", "\\\\").replace('"', '\\"') + '"'
-        matches = re.findall(r"(?m)^\s+branch:\s+\S+\s*$", document)
-        if len(matches) != 1:
-            raise ClusterError("Flux GitRepository must declare exactly one spec.ref.branch")
-        replaced, count = re.subn(
-            r"(?m)^(\s+branch: )\S+\s*$",
-            lambda match: match.group(1) + quoted,
-            document,
-            count=1,
+    patch = json.dumps(
+        [{"op": "replace", "path": "/spec/ref/branch", "value": admitted}],
+    )
+    return (
+        "apiVersion: kustomize.config.k8s.io/v1beta1\n"
+        "kind: Kustomization\n"
+        "resources:\n"
+        "  - staging\n"
+        "patches:\n"
+        "  - target:\n"
+        "      group: source.toolkit.fluxcd.io\n"
+        "      version: v1\n"
+        "      kind: GitRepository\n"
+        "      name: sharewise-infra\n"
+        "    patch: |-\n"
+        f"      {patch}\n"
+    )
+
+
+def render_flux_staging(
+    overlay: Path,
+    branch: str,
+    tools: Mapping[str, str],
+    run: Execute,
+) -> str:
+    """Kustomize the Flux staging CRs with the selected GitRepository branch."""
+    admitted = admit_infra_branch(branch)
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        shutil.copytree(overlay, root / "staging")
+        (root / "kustomization.yaml").write_text(
+            flux_branch_kustomization(admitted), encoding="utf-8",
         )
-        if count != 1:
-            raise ClusterError("Flux GitRepository is missing spec.ref.branch")
-        updated.append(replaced.rstrip("\n") + "\n")
-    if not found:
-        raise ClusterError("Flux staging declarations are missing GitRepository")
-    return "---\n".join(updated)
+        rendered = run([tools["kubectl"], "kustomize", str(root)])
+    if rendered.returncode != 0:
+        detail = (rendered.stderr or rendered.stdout).strip() or f"exit {rendered.returncode}"
+        raise ClusterError(f"kubectl kustomize flux staging failed: {detail}")
+    return rendered.stdout
 
 
 def live_infra_branch(
@@ -300,13 +292,9 @@ def bootstrap_flux(
     _apply_git_secret(plan, tools, run)
     _apply_age_secret(plan, tools, run, environ)
     branch = resolve_live_infra_branch(plan, tools, run)
-    rendered = run([tools["kubectl"], "kustomize", str(overlay)])
-    if rendered.returncode != 0:
-        detail = (rendered.stderr or rendered.stdout).strip() or f"exit {rendered.returncode}"
-        raise ClusterError(f"kubectl kustomize {overlay} failed: {detail}")
-    patched = set_gitrepository_branch(rendered.stdout, branch)
+    rendered = render_flux_staging(overlay, branch, tools, run)
     progress(f"Applying Flux staging from branch {branch}")
-    _kubectl_apply_text(plan, tools, run, patched, "apply flux staging")
+    _kubectl_apply_text(plan, tools, run, rendered, "apply flux staging")
     progress(
         "Flux owns staging. Manual overlay apply is retired. "
         "Commit reviewed secrets.enc.yaml to the infrastructure repository "

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -61,9 +62,6 @@ APPLICATION_NAMESPACE = "sharewise"
 DEFAULT_INFRA_BRANCH = "main"
 STAGING_ORIGIN_HOST = "sharewise-staging.hoeft.foo"
 STAGING_ORIGIN = f"https://{STAGING_ORIGIN_HOST}"
-_INFRA_BRANCH_CHARS = frozenset(
-    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/-"
-)
 DEVELOPER_KUBECONFIG_NAME = "kubeconfig"
 DELETED_STAGING_CERTIFICATES = (
     "finance-service-signing",
@@ -119,23 +117,19 @@ def resolve_command(command: str, *, confirm: bool) -> str:
 
 
 def admit_infra_branch(name: str) -> str:
-    """Admit a Flux GitRepository branch name. Does not contact Git."""
-    if name == "":
-        raise LaunchError("Infrastructure branch is empty")
-    if any(ch.isspace() for ch in name) or name != name.strip():
+    """Admit a literal Git branch name. Does not contact a remote or expand shorthand."""
+    if name == "" or any(ch.isspace() for ch in name) or name != name.strip():
         raise LaunchError(f"Invalid infrastructure branch: {name!r}")
-    if len(name) > 255:
-        raise LaunchError(f"Invalid infrastructure branch: {name!r}")
-    if name.startswith(("/", "-", ".")) or name.endswith(("/", ".")):
-        raise LaunchError(f"Invalid infrastructure branch: {name!r}")
-    if (
-        ".." in name
-        or "//" in name
-        or name.endswith(".lock")
-        or name == "@"
-        or "@{" in name
-        or any(ch not in _INFRA_BRANCH_CHARS for ch in name)
-    ):
+    try:
+        completed = subprocess.run(
+            ["git", "check-ref-format", f"refs/heads/{name}"],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    except OSError as error:
+        raise LaunchError("git check-ref-format is not available") from error
+    if completed.returncode != 0:
         raise LaunchError(f"Invalid infrastructure branch: {name!r}")
     return name
 

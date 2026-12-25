@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from pathlib import Path
+import json
+import shutil
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -13,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "deploy" / "k3d"))
 import flux  # noqa: E402
 import launch  # noqa: E402
+import runtime  # noqa: E402
 import staging  # noqa: E402
 import staging_cluster  # noqa: E402
 
@@ -720,10 +723,25 @@ class InfraBranchTests(unittest.TestCase):
                     self.assertIn("does not accept --infra-branch", str(raised.exception))
 
     def test_invalid_branch_names_are_refused(self) -> None:
-        for name in ("", " main", "foo bar", "../etc", "-bad", "foo..bar", "foo@{bar", "foo:bar"):
+        for name in (
+            "",
+            " main",
+            "foo bar",
+            "../etc",
+            "foo..bar",
+            "foo@{bar",
+            "foo:bar",
+            "feature/.hidden",
+            "foo.lock/bar",
+        ):
             with self.subTest(name=name):
                 with self.assertRaises(staging.LaunchError):
                     staging.admit_infra_branch(name)
+
+    def test_git_valid_branch_names_are_admitted(self) -> None:
+        for name in ("main", "task/p9.1c-prod-k3s", "feature+test"):
+            with self.subTest(name=name):
+                self.assertEqual(staging.admit_infra_branch(name), name)
 
     def test_invalid_branch_never_reaches_bootstrap_plan(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -740,26 +758,69 @@ class InfraBranchTests(unittest.TestCase):
                 )
         self.assertIn("Invalid infrastructure branch", str(raised.exception))
 
-    def test_set_gitrepository_branch_rewrites_only_the_source_ref(self) -> None:
-        patched = flux.set_gitrepository_branch(GITREPO_RENDER, "task/example")
-        self.assertIn("kind: GitRepository", patched)
-        self.assertIn('branch: "task/example"', patched)
-        self.assertNotIn("branch: main\n", patched)
-        self.assertIn("kind: Kustomization", patched)
-        self.assertIn("path: ./cluster/overlays/staging", patched)
-        self.assertLess(patched.find("kind: Kustomization"), patched.find("kind: GitRepository"))
+    def test_flux_branch_wrapper_uses_a_json6902_patch(self) -> None:
+        text = flux.flux_branch_kustomization("task/example")
+        self.assertIn("kind: GitRepository", text)
+        self.assertIn("name: sharewise-infra", text)
+        self.assertIn("group: source.toolkit.fluxcd.io", text)
+        patch = json.loads(text.split("patch: |-\n", 1)[1].strip())
+        self.assertEqual(
+            patch,
+            [{"op": "replace", "path": "/spec/ref/branch", "value": "task/example"}],
+        )
+        self.assertIn("resources:\n  - staging\n", text)
+
+    def test_kustomize_patch_sets_branch_on_first_render(self) -> None:
+        kubectl = shutil.which("kubectl")
+        if kubectl is None:
+            self.skipTest("kubectl is not available")
+        with tempfile.TemporaryDirectory() as temp:
+            overlay = Path(temp) / "overlay"
+            overlay.mkdir()
+            (overlay / "gitrepository.yaml").write_text(
+                "apiVersion: source.toolkit.fluxcd.io/v1\n"
+                "kind: GitRepository\n"
+                "metadata:\n"
+                "  name: sharewise-infra\n"
+                "spec:\n"
+                "  ref:\n"
+                "    branch: main\n",
+                encoding="utf-8",
+            )
+            (overlay / "kustomization.yaml").write_text(
+                "apiVersion: kustomize.config.k8s.io/v1beta1\n"
+                "kind: Kustomization\n"
+                "resources:\n"
+                "  - gitrepository.yaml\n",
+                encoding="utf-8",
+            )
+            rendered = flux.render_flux_staging(
+                overlay,
+                "feature+test",
+                {"kubectl": kubectl},
+                runtime.execute,
+            )
+        self.assertIn("kind: GitRepository", rendered)
+        self.assertRegex(rendered, r"branch:\s+['\"]?feature\+test['\"]?")
+        self.assertNotRegex(rendered, r"branch:\s+main\b")
 
     def _bootstrap_payloads(self, document, *, live: str | None, requested: str | None):
         Path(str(document["state_dir"])).mkdir(parents=True, exist_ok=True)
         if requested is not None:
             document = {**document, "infra_branch": requested}
         payloads: list[str] = []
+        wrappers: list[str] = []
         calls: list[list[str]] = []
 
         def run(argv):
             calls.append(list(argv))
             if "kustomize" in argv:
-                return SimpleNamespace(returncode=0, stdout=GITREPO_RENDER, stderr="")
+                kdir = Path(argv[-1])
+                wrappers.append((kdir / "kustomization.yaml").read_text(encoding="utf-8"))
+                patch = json.loads(wrappers[-1].split("patch: |-\n", 1)[1].strip())
+                branch = patch[0]["value"]
+                stdout = GITREPO_RENDER.replace("branch: main", f"branch: {branch}")
+                return SimpleNamespace(returncode=0, stdout=stdout, stderr="")
             if "apply" in argv and "-f" in argv:
                 path = Path(argv[argv.index("-f") + 1])
                 payloads.append(path.read_text(encoding="utf-8"))
@@ -783,7 +844,7 @@ class InfraBranchTests(unittest.TestCase):
                         run,
                         {},
                     )
-        return payloads, calls
+        return payloads, calls, wrappers
 
     def test_fresh_bootstrap_applies_main(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -796,10 +857,13 @@ class InfraBranchTests(unittest.TestCase):
                 checkout=root,
                 versions_file=root / "deploy" / "k3d" / "versions.env",
             )
-            payloads, calls = self._bootstrap_payloads(document, live=None, requested="")
+            payloads, calls, wrappers = self._bootstrap_payloads(
+                document, live=None, requested="",
+            )
         self.assertEqual(len(payloads), 1)
-        self.assertIn('branch: "main"', payloads[0])
+        self.assertIn("branch: main", payloads[0])
         self.assertIn("kind: GitRepository", payloads[0])
+        self.assertIn('"value": "main"', wrappers[0])
         self.assertFalse(any(call and call[0] == "git" for call in calls))
         self.assertFalse(any("apply" in call and "-k" in call for call in calls))
 
@@ -815,12 +879,13 @@ class InfraBranchTests(unittest.TestCase):
                 versions_file=root / "deploy" / "k3d" / "versions.env",
                 infra_branch="task/example",
             )
-            payloads, calls = self._bootstrap_payloads(
+            payloads, calls, wrappers = self._bootstrap_payloads(
                 document, live=None, requested="task/example",
             )
         self.assertEqual(len(payloads), 1)
-        self.assertIn('branch: "task/example"', payloads[0])
-        self.assertNotIn('branch: "main"', payloads[0])
+        self.assertIn("branch: task/example", payloads[0])
+        self.assertNotIn("branch: main", payloads[0])
+        self.assertIn('"value": "task/example"', wrappers[0])
         self.assertFalse(any(call and call[0] == "git" for call in calls))
 
     def test_rebootstrap_without_override_keeps_the_live_branch(self) -> None:
@@ -834,12 +899,13 @@ class InfraBranchTests(unittest.TestCase):
                 checkout=root,
                 versions_file=root / "deploy" / "k3d" / "versions.env",
             )
-            payloads, _calls = self._bootstrap_payloads(
+            payloads, _calls, wrappers = self._bootstrap_payloads(
                 document, live="task/example", requested="",
             )
         self.assertEqual(len(payloads), 1)
-        self.assertIn('branch: "task/example"', payloads[0])
-        self.assertNotIn('branch: "main"', payloads[0])
+        self.assertIn("branch: task/example", payloads[0])
+        self.assertNotIn("branch: main", payloads[0])
+        self.assertIn('"value": "task/example"', wrappers[0])
 
     def test_explicit_main_returns_to_the_default(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -853,12 +919,13 @@ class InfraBranchTests(unittest.TestCase):
                 versions_file=root / "deploy" / "k3d" / "versions.env",
                 infra_branch="main",
             )
-            payloads, _calls = self._bootstrap_payloads(
+            payloads, _calls, wrappers = self._bootstrap_payloads(
                 document, live="task/example", requested="main",
             )
         self.assertEqual(len(payloads), 1)
-        self.assertIn('branch: "main"', payloads[0])
+        self.assertIn("branch: main", payloads[0])
         self.assertNotIn("task/example", payloads[0])
+        self.assertIn('"value": "main"', wrappers[0])
 
     def test_empty_live_branch_fails_closed(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
