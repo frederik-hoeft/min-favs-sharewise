@@ -9,7 +9,7 @@
     2. The transport-neutral core, the test-only CLI simulator and the AMQP listener as a separate adapter.
     3. No shard awareness and no global circuit breaker (D3).
     4. The outcome classification (D5), including `404` as recoverable ([OQ-4](specification.md#open-questions)).
-- [ ] Ask Katja (P9.3a) [OQ-1 and OQ-2](specification.md#open-questions) and the P9.3c owner OQ-3. Answers are needed for Phase D, not for Phases A–C.
+- [ ] Confirm P9.3a's OQ-3 (whether the 30 s fixed retry delay fits shard outage expectations) and finish the remaining open items ([OQ-5–OQ-7](specification.md#open-questions)); P9.3a (OQ-1, OQ-2) and P9.3c (OQ-3, OQ-4) contract alignment is recorded in the specification. Phase D still waits on the merged implementations.
 - [ ] Commit and push the approved specification and plan to the task branch before dependent implementation.
 - [ ] Record the baseline commit.
 
