@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install the pinned k3d, kubectl, sops and age binaries from deploy/k3d/versions.env.
+# Install the pinned k3d, kubectl, sops, age and flux binaries from deploy/k3d/versions.env.
 set -euo pipefail
 
 usage() {
@@ -85,6 +85,9 @@ required_keys=(
     AGE_VERSION
     AGE_SHA256_LINUX_AMD64
     AGE_SHA256_LINUX_ARM64
+    FLUX_VERSION
+    FLUX_SHA256_LINUX_AMD64
+    FLUX_SHA256_LINUX_ARM64
 )
 for key in "${required_keys[@]}"; do
     if [[ -z "${VERSIONS[$key]:-}" ]]; then
@@ -150,4 +153,13 @@ tar -xzf "$WORKDIR/age.tar.gz" -C "$WORKDIR"
 install -m 0755 "$WORKDIR/age/age" "$PREFIX/bin/age"
 install -m 0755 "$WORKDIR/age/age-keygen" "$PREFIX/bin/age-keygen"
 
-echo "Installed k3d ${K3D_VERSION}, kubectl ${KUBECTL_VERSION}, sops ${SOPS_VERSION} and age ${AGE_VERSION} (${ARCH}) into ${PREFIX}/bin."
+flux_sha_key="FLUX_SHA256_LINUX_${arch_key}"
+FLUX_SHA=${VERSIONS[$flux_sha_key]}
+FLUX_VERSION=${VERSIONS[FLUX_VERSION]}
+flux_url="https://github.com/fluxcd/flux2/releases/download/${FLUX_VERSION}/flux_${FLUX_VERSION#v}_linux_${ARCH}.tar.gz"
+curl -fsSL "$flux_url" -o "$WORKDIR/flux.tar.gz"
+printf '%s  %s\n' "$FLUX_SHA" "$WORKDIR/flux.tar.gz" | sha256sum -c -
+tar -xzf "$WORKDIR/flux.tar.gz" -C "$WORKDIR"
+install -m 0755 "$WORKDIR/flux" "$PREFIX/bin/flux"
+
+echo "Installed k3d ${K3D_VERSION}, kubectl ${KUBECTL_VERSION}, sops ${SOPS_VERSION}, age ${AGE_VERSION} and flux ${FLUX_VERSION} (${ARCH}) into ${PREFIX}/bin."

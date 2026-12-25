@@ -36,6 +36,11 @@ REQUIRED_KEYS = (
     "AGE_VERSION",
     "AGE_SHA256_LINUX_AMD64",
     "AGE_SHA256_LINUX_ARM64",
+    "FLUX_VERSION",
+    "FLUX_INSTALL_URL",
+    "FLUX_INSTALL_SHA256",
+    "FLUX_SHA256_LINUX_AMD64",
+    "FLUX_SHA256_LINUX_ARM64",
 )
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
@@ -52,6 +57,12 @@ class K3dVersionFileTests(unittest.TestCase):
         self.assertRegex(values["CERT_MANAGER_VERSION"], r"^v\d+\.\d+\.\d+$")
         self.assertRegex(values["SOPS_VERSION"], r"^v\d+\.\d+\.\d+$")
         self.assertRegex(values["AGE_VERSION"], r"^v\d+\.\d+\.\d+$")
+        self.assertRegex(values["FLUX_VERSION"], r"^v\d+\.\d+\.\d+$")
+        self.assertTrue(
+            values["FLUX_INSTALL_URL"].startswith(
+                "https://github.com/fluxcd/flux2/releases/download/"
+            )
+        )
         self.assertTrue(
             values["CERT_MANAGER_MANIFEST_URL"].startswith(
                 "https://github.com/cert-manager/cert-manager/releases/download/"

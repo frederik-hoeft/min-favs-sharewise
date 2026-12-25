@@ -4,8 +4,8 @@
 Staging is a separate cluster from the developer launcher. It admits only
 sharewise-staging-k3d and publishes the canonical origin
 https://sharewise-staging.hoeft.foo on host ports that do not collide with
-developer or disposable k3d. Workload apply uses the tracked overlay; this
-module does not rewrite images, parse tokens or generate manifests.
+developer or disposable k3d. Flux reconciles the staging overlay from Git;
+this module does not rewrite images, parse tokens or generate manifests.
 """
 
 from __future__ import annotations
@@ -50,10 +50,12 @@ COMMANDS = (
     "secrets",
     "connector",
     "restart",
+    "flux",
+    "bootstrap",
 )
 DESTRUCTIVE_COMMANDS = frozenset({"destroy"})
 WORKLOAD_COMMANDS = frozenset(
-    {"up", "apply", "encrypt", "secrets", "connector", "restart"}
+    {"up", "apply", "encrypt", "secrets", "connector", "restart", "flux", "bootstrap"}
 )
 APPLICATION_NAMESPACE = "sharewise"
 STAGING_ORIGIN_HOST = "sharewise-staging.hoeft.foo"
@@ -167,6 +169,8 @@ def plan(
         "connector_overlay": connector_overlay,
         "secrets": secrets,
         "age_key": str(age_key_path(root)),
+        "flux_overlay": str(cluster_dir(root) / "flux" / "staging") if overlay else "",
+        "flux_git": str(root / "deploy" / ".k3d" / "flux-git"),
         "reset_command": "staging-k3d.sh destroy --yes",
         "k3d_version": versions["K3D_VERSION"],
         "kubectl_version": versions["KUBECTL_VERSION"],
@@ -187,7 +191,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "command",
-        help="up, down, destroy, status, logs, apply, encrypt, secrets, connector or restart",
+        help="up, down, destroy, status, logs, flux, bootstrap, encrypt, secrets, connector or restart",
     )
     parser.add_argument(
         "--yes",

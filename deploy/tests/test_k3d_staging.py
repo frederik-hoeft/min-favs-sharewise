@@ -25,7 +25,10 @@ def write_versions(directory: Path) -> Path:
         "K3D_REGISTRY_DOCKERD_IMAGE=docker.io/ligfx/k3d-registry-dockerd:v0.12@sha256:"
         "a2b5bf157e7fe7a42f35c1ff55b2d2c82066f5ff015e30d12c1d4b98c886710a\n"
         "CLOUDFLARED_IMAGE=docker.io/cloudflare/cloudflared:2026.12.2@sha256:"
-        "1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4\n",
+        "1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4\n"
+        "FLUX_VERSION=v2.10.2\n"
+        "FLUX_INSTALL_URL=https://github.com/fluxcd/flux2/releases/download/v2.10.2/install.yaml\n"
+        "FLUX_INSTALL_SHA256=428a968ef6b2bcb3c2b9b99ec03add8cf2384374c2df3fedb2e8c32e3c8fc374\n",
         encoding="utf-8",
     )
     return path
@@ -41,6 +44,9 @@ def write_infra(root: Path) -> Path:
         overlay = infra_root / "cluster" / "overlays" / name
         overlay.mkdir(parents=True, exist_ok=True)
         (overlay / "kustomization.yaml").write_text("kind: Kustomization\n", encoding="utf-8")
+    flux = infra_root / "cluster" / "flux" / "staging"
+    flux.mkdir(parents=True, exist_ok=True)
+    (flux / "kustomization.yaml").write_text("kind: Kustomization\n", encoding="utf-8")
     return infra_root
 
 
@@ -123,6 +129,10 @@ class StagingPlanTests(unittest.TestCase):
                 str(infra_root / "cluster" / "overlays" / "cloudflared"),
             )
             self.assertEqual(
+                document["flux_overlay"],
+                str(infra_root / "cluster" / "flux" / "staging"),
+            )
+            self.assertEqual(
                 document["age_key"],
                 str(root / "deploy" / ".k3d" / "sops-age-staging.key"),
             )
@@ -133,7 +143,15 @@ class StagingPlanTests(unittest.TestCase):
             self.assertNotIn("connector_token", document)
 
     def test_apply_is_a_lifecycle_command(self) -> None:
-        for command in ("apply", "encrypt", "secrets", "connector", "restart"):
+        for command in (
+            "apply",
+            "encrypt",
+            "secrets",
+            "connector",
+            "restart",
+            "flux",
+            "bootstrap",
+        ):
             self.assertEqual(staging.resolve_command(command, confirm=False), command)
             self.assertIn(command, staging.COMMANDS)
         self.assertNotIn("smoke", staging.COMMANDS)
@@ -189,7 +207,7 @@ class StagingIsolationSourceTests(unittest.TestCase):
     def test_readme_documents_sops_and_origin_ca(self) -> None:
         readme = (ROOT / "deploy" / "README.md").read_text(encoding="utf-8")
         self.assertIn("staging-k3d.sh encrypt", readme)
-        self.assertIn("staging-k3d.sh secrets", readme)
+        self.assertIn("staging-k3d.sh bootstrap", readme)
         self.assertIn("Certificate Authority Pool", readme)
         self.assertIn("/run/origin-ca/ca.pem", readme)
         self.assertIn("SHAREWISE_INFRA_CHECKOUT", readme)
@@ -268,48 +286,7 @@ class StagingRunnerGuardTests(unittest.TestCase):
             self.assertFalse(staging_kube.exists())
             self.assertFalse(leftover.exists())
 
-    def test_apply_uses_the_tracked_overlay_path(self) -> None:
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp) / "checkout"
-            (root / "deploy" / "k3d").mkdir(parents=True)
-            write_versions(root / "deploy" / "k3d")
-            write_infra(root)
-            document = staging.plan(
-                "apply",
-                checkout=root,
-                versions_file=root / "deploy" / "k3d" / "versions.env",
-            )
-            overlay = Path(str(document["overlay"]))
-            kubeconfig = Path(str(document["kubeconfig"]))
-            kubeconfig.parent.mkdir(parents=True, exist_ok=True)
-            kubeconfig.write_text("staging-kubeconfig\n", encoding="utf-8")
-            calls: list[list[str]] = []
-
-            def run(argv):
-                calls.append(list(argv))
-                return SimpleNamespace(returncode=0, stdout="", stderr="")
-
-            with patch("staging_cluster.require_tool_versions", return_value={"kubectl": "kubectl"}):
-                with patch("staging_cluster.persistence_state") as persistence:
-                    persistence.return_value = SimpleNamespace(established=False, pvc=False)
-                    with patch("staging_cluster.ensure_namespace_cas"):
-                        with patch("staging_cluster.retire_postgres_deployment"):
-                            with patch("staging_cluster._export_transport_ca"):
-                                with patch(
-                                    "staging_cluster.inspect_namespaced",
-                                    return_value=False,
-                                ):
-                                    staging_cluster.run_plan(
-                                        document, environ={}, run=run
-                                    )
-            joined = [" ".join(call) for call in calls]
-            self.assertTrue(any(f"apply -k {overlay}" in item for item in joined))
-            self.assertFalse(any("deploy/.k3d/staging/cluster" in item for item in joined))
-            self.assertTrue(
-                any("delete configmap sharewise-origin" in item for item in joined)
-            )
-
-    def test_apply_refuses_an_established_cluster_without_postgres_data(self) -> None:
+    def test_apply_is_retired_in_favor_of_flux(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / "checkout"
             (root / "deploy" / "k3d").mkdir(parents=True)
@@ -328,12 +305,24 @@ class StagingRunnerGuardTests(unittest.TestCase):
                 return SimpleNamespace(returncode=0, stdout="", stderr="")
 
             with patch("staging_cluster.require_tool_versions", return_value={"kubectl": "kubectl"}):
-                with patch("staging_cluster.persistence_state") as persistence:
-                    persistence.return_value = SimpleNamespace(established=True, pvc=False)
-                    with self.assertRaises(staging_cluster.ClusterError) as raised:
-                        staging_cluster.run_plan(document, environ={}, run=run)
-            self.assertIn("postgres-data", str(raised.exception))
-            self.assertIn("staging-k3d.sh destroy --yes", str(raised.exception))
+                with self.assertRaises(staging_cluster.ClusterError) as raised:
+                    staging_cluster.run_plan(document, environ={}, run=run)
+            self.assertIn("retired", str(raised.exception))
+            self.assertIn("staging-k3d.sh bootstrap", str(raised.exception))
+
+    def test_bootstrap_plan_points_at_the_flux_overlay(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "checkout"
+            (root / "deploy" / "k3d").mkdir(parents=True)
+            write_versions(root / "deploy" / "k3d")
+            write_infra(root)
+            document = staging.plan(
+                "bootstrap",
+                checkout=root,
+                versions_file=root / "deploy" / "k3d" / "versions.env",
+            )
+        self.assertTrue(str(document["flux_overlay"]).endswith("cluster/flux/staging"))
+        self.assertTrue(str(document["flux_git"]).endswith("deploy/.k3d/flux-git"))
 
     def test_encrypt_uses_the_local_age_key_without_sops_yaml_recipients(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -400,95 +389,58 @@ class StagingRunnerGuardTests(unittest.TestCase):
                     staging_cluster.run_plan(document, environ={}, run=run)
             self.assertIn("age-keygen -pq=false", str(raised.exception))
 
-    def test_secrets_applies_decrypted_yaml_server_side(self) -> None:
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp) / "checkout"
-            key = root / "deploy" / ".k3d" / "sops-age-staging.key"
-            key.parent.mkdir(parents=True)
-            key.write_text("AGE-SECRET-KEY-1TEST\n", encoding="utf-8")
-            (root / "deploy" / "k3d").mkdir(parents=True)
-            write_versions(root / "deploy" / "k3d")
-            write_infra(root)
-            document = staging.plan(
-                "secrets",
-                checkout=root,
-                versions_file=root / "deploy" / "k3d" / "versions.env",
-            )
-            secrets = Path(str(document["secrets"]))
-            secrets.write_text("sops:\n  version: 3.13.3\n", encoding="utf-8")
-            Path(str(document["kubeconfig"])).parent.mkdir(parents=True, exist_ok=True)
-            Path(str(document["kubeconfig"])).write_text("staging-kubeconfig\n", encoding="utf-8")
-            Path(str(document["state_dir"])).mkdir(parents=True, exist_ok=True)
-            calls: list[list[str]] = []
-
-            def run(argv):
-                calls.append(list(argv))
-                if argv[:1] == ["sops"] or (argv and argv[0].endswith("sops")):
-                    return SimpleNamespace(
-                        returncode=0,
-                        stdout="apiVersion: v1\nkind: Secret\nmetadata:\n  name: gitlab-registry\n",
-                        stderr="",
+    def test_secrets_connector_and_restart_are_retired(self) -> None:
+        for command in ("secrets", "connector", "restart"):
+            with self.subTest(command=command):
+                with tempfile.TemporaryDirectory() as temp:
+                    root = Path(temp) / "checkout"
+                    (root / "deploy" / "k3d").mkdir(parents=True)
+                    write_versions(root / "deploy" / "k3d")
+                    write_infra(root)
+                    document = staging.plan(
+                        command,
+                        checkout=root,
+                        versions_file=root / "deploy" / "k3d" / "versions.env",
                     )
-                return SimpleNamespace(returncode=0, stdout="", stderr="")
+                    Path(str(document["kubeconfig"])).parent.mkdir(parents=True, exist_ok=True)
+                    Path(str(document["kubeconfig"])).write_text("staging-kubeconfig\n")
 
-            with patch("staging_cluster.require_tool_versions", return_value={"kubectl": "kubectl"}):
-                with patch("staging_cluster._require_binary", side_effect=lambda name: name):
-                    staging_cluster.run_plan(document, environ={}, run=run)
-            joined = [" ".join(call) for call in calls]
-            self.assertTrue(any(f"sops -d {secrets}" in item for item in joined))
-            self.assertTrue(any("apply --server-side -f" in item for item in joined))
+                    def run(argv):
+                        return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-    def test_connector_applies_the_cloudflared_overlay(self) -> None:
+                    with patch(
+                        "staging_cluster.require_tool_versions",
+                        return_value={"kubectl": "kubectl"},
+                    ):
+                        with self.assertRaises(staging_cluster.ClusterError) as raised:
+                            staging_cluster.run_plan(document, environ={}, run=run)
+                    self.assertIn("retired", str(raised.exception))
+
+    def test_bootstrap_refuses_an_established_cluster_without_postgres_data(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / "checkout"
             (root / "deploy" / "k3d").mkdir(parents=True)
             write_versions(root / "deploy" / "k3d")
             write_infra(root)
             document = staging.plan(
-                "connector",
+                "bootstrap",
                 checkout=root,
                 versions_file=root / "deploy" / "k3d" / "versions.env",
             )
-            overlay = Path(str(document["connector_overlay"]))
-            Path(str(document["kubeconfig"])).parent.mkdir(parents=True, exist_ok=True)
-            Path(str(document["kubeconfig"])).write_text("staging-kubeconfig\n", encoding="utf-8")
-            calls: list[list[str]] = []
+            kubeconfig = Path(str(document["kubeconfig"]))
+            kubeconfig.parent.mkdir(parents=True, exist_ok=True)
+            kubeconfig.write_text("staging-kubeconfig\n", encoding="utf-8")
 
             def run(argv):
-                calls.append(list(argv))
                 return SimpleNamespace(returncode=0, stdout="", stderr="")
 
             with patch("staging_cluster.require_tool_versions", return_value={"kubectl": "kubectl"}):
-                staging_cluster.run_plan(document, environ={}, run=run)
-            joined = [" ".join(call) for call in calls]
-            self.assertTrue(any(f"apply -k {overlay}" in item for item in joined))
-
-    def test_restart_keeps_postgres_data(self) -> None:
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp) / "checkout"
-            (root / "deploy" / "k3d").mkdir(parents=True)
-            write_versions(root / "deploy" / "k3d")
-            write_infra(root)
-            document = staging.plan(
-                "restart",
-                checkout=root,
-                versions_file=root / "deploy" / "k3d" / "versions.env",
-            )
-            Path(str(document["kubeconfig"])).parent.mkdir(parents=True, exist_ok=True)
-            Path(str(document["kubeconfig"])).write_text("staging-kubeconfig\n", encoding="utf-8")
-            calls: list[list[str]] = []
-
-            def run(argv):
-                calls.append(list(argv))
-                return SimpleNamespace(returncode=0, stdout="", stderr="")
-
-            with patch("staging_cluster.require_tool_versions", return_value={"kubectl": "kubectl"}):
-                with patch("staging_cluster.inspect_namespaced", return_value=False):
-                    staging_cluster.run_plan(document, environ={}, run=run)
-            joined = [" ".join(call) for call in calls]
-            self.assertTrue(any("rollout restart deployment/backend" in item for item in joined))
-            self.assertTrue(any("rollout restart statefulset/postgres" in item for item in joined))
-            self.assertFalse(any("cluster delete" in item for item in joined))
+                with patch("staging_cluster.persistence_state") as persistence:
+                    persistence.return_value = SimpleNamespace(established=True, pvc=False)
+                    with self.assertRaises(staging_cluster.ClusterError) as raised:
+                        staging_cluster.run_plan(document, environ={}, run=run)
+            self.assertIn("postgres-data", str(raised.exception))
+            self.assertIn("staging-k3d.sh destroy --yes", str(raised.exception))
 
 
 if __name__ == "__main__":

@@ -2,8 +2,8 @@
 """Run isolated staging k3d commands from a staging launch plan.
 
 Launch decisions stay in staging.py. This module creates a separate cluster
-and applies the tracked staging overlay. It never writes the developer
-kubeconfig or mutates sharewise-local-k3d.
+and bootstraps Flux. It never writes the developer kubeconfig or mutates
+sharewise-local-k3d.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ if str(_K3D) not in sys.path:
     sys.path.insert(0, str(_K3D))
 
 from appstate import persistence_state  # noqa: E402
+from flux import bootstrap_flux, ensure_flux  # noqa: E402
 from infra import cluster_dir, describe_identity, resolve_infra_checkout  # noqa: E402
 from cluster import (  # noqa: E402
     _cluster_exists,
@@ -36,21 +37,17 @@ from runtime import (  # noqa: E402
     ClusterError,
     Execute,
     _kubectl,
-    _kubectl_apply_text,
     _require_ok,
     _write_private_text,
     execute,
-    inspect_namespaced,
     invoke,
     progress,
     require_docker_socket,
     require_tool_versions,
     reset_command,
-    retire_postgres_deployment,
 )
 from staging import (  # noqa: E402
     APPLICATION_NAMESPACE,
-    DELETED_STAGING_CERTIFICATES,
     STAGING_HTTPS_PORT,
     STAGING_ORIGIN,
     STAGING_ORIGIN_HOST,
@@ -144,14 +141,18 @@ def run_plan(
     tools = require_tool_versions(plan, environ, run)
     if command == "up":
         _up(plan, tools, run)
-    elif command == "apply":
-        _apply_staging_overlay(plan, tools, run)
-    elif command == "secrets":
-        _apply_secrets(plan, tools, run, environ)
-    elif command == "connector":
-        _apply_connector(plan, tools, run)
-    elif command == "restart":
-        _restart_workloads(plan, tools, run)
+    elif command == "flux":
+        ensure_flux(plan, tools, run)
+    elif command == "bootstrap":
+        _admit_staging_state(plan, tools, run)
+        bootstrap_flux(plan, tools, run, environ)
+    elif command in {"apply", "secrets", "connector", "restart"}:
+        raise ClusterError(
+            "Manual overlay, Secret and connector apply is retired. Flux owns "
+            "staging workloads. Run staging-k3d.sh bootstrap after committing "
+            "reviewed secrets.enc.yaml and connector selection to the "
+            "infrastructure repository."
+        )
     elif command == "down":
         progress(f"Stopping cluster {plan['cluster']}")
         _require_ok(
@@ -251,24 +252,22 @@ def _up(
         ),
     )
     ensure_cert_manager(plan, tools, run)
-    _apply_staging_overlay(plan, tools, run)
+    ensure_flux(plan, tools, run)
+    _admit_staging_state(plan, tools, run)
     connect_host = str(plan["application_connect_host"])
     progress(
         f"Staging cluster is up. Canonical origin is {STAGING_ORIGIN}. "
-        "Run staging-k3d.sh secrets, then reach Traefik with "
+        "Flux owns workloads after staging-k3d.sh bootstrap. Reach Traefik with "
         f"curl --connect-to {STAGING_ORIGIN_HOST}:443:{connect_host}:{STAGING_HTTPS_PORT} "
         f"{STAGING_ORIGIN}/"
     )
 
 
-def _apply_staging_overlay(
+def _admit_staging_state(
     plan: Mapping[str, object],
     tools: Mapping[str, str],
     run: Execute,
 ) -> None:
-    overlay = Path(str(plan["overlay"]))
-    if not (overlay / "kustomization.yaml").is_file():
-        raise ClusterError(f"Staging overlay is missing at {overlay}")
     kubeconfig = Path(str(plan["kubeconfig"]))
     if not kubeconfig.is_file():
         raise ClusterError(
@@ -286,18 +285,6 @@ def _apply_staging_overlay(
             f"Restore the volume or run {reset_command(plan)} to reset database data, credentials and signing keys."
         )
     ensure_namespace_cas(plan, tools, run, ns, established=state.established)
-    progress(f"Applying {overlay}")
-    retire_postgres_deployment(plan, tools, run, ns)
-    _kubectl(plan, tools, run, ["apply", "-k", str(overlay)])
-    _kubectl(
-        plan,
-        tools,
-        run,
-        ["delete", "configmap", "sharewise-origin", "-n", ns, "--ignore-not-found=true"],
-    )
-    for name in DELETED_STAGING_CERTIFICATES:
-        if inspect_namespaced(plan, tools, run, "certificate", name, ns):
-            raise ClusterError(f"Staging overlay still contains {name}")
     _export_transport_ca(plan, tools, run)
 
 
@@ -380,76 +367,6 @@ def _encrypt_secrets(
             str(secrets),
         ],
     )
-
-
-def _apply_secrets(
-    plan: Mapping[str, object],
-    tools: Mapping[str, str],
-    run: Execute,
-    environ: Mapping[str, str],
-) -> None:
-    kubeconfig = Path(str(plan["kubeconfig"]))
-    if not kubeconfig.is_file():
-        raise ClusterError(
-            f"Staging kubeconfig not found at {kubeconfig}. Run staging-k3d.sh up first."
-        )
-    secrets = Path(str(plan["secrets"]))
-    if not secrets.is_file():
-        raise ClusterError(f"Missing encrypted Secrets at {secrets}")
-    key = _age_key(plan, environ)
-    sops = _require_binary("sops")
-    progress(f"Applying Secrets from {secrets}")
-    plaintext = _with_age_key(key, run, [sops, "-d", str(secrets)])
-    _kubectl_apply_text(
-        plan, tools, run, plaintext, "apply staging secrets", extra_args=("--server-side",),
-    )
-
-
-def _apply_connector(
-    plan: Mapping[str, object],
-    tools: Mapping[str, str],
-    run: Execute,
-) -> None:
-    kubeconfig = Path(str(plan["kubeconfig"]))
-    if not kubeconfig.is_file():
-        raise ClusterError(
-            f"Staging kubeconfig not found at {kubeconfig}. Run staging-k3d.sh up first."
-        )
-    overlay = Path(str(plan["connector_overlay"]))
-    if not (overlay / "kustomization.yaml").is_file():
-        raise ClusterError(f"Cloudflared overlay is missing at {overlay}")
-    progress(f"Applying {overlay}")
-    _kubectl(plan, tools, run, ["apply", "-k", str(overlay)])
-
-
-def _restart_workloads(
-    plan: Mapping[str, object],
-    tools: Mapping[str, str],
-    run: Execute,
-) -> None:
-    kubeconfig = Path(str(plan["kubeconfig"]))
-    if not kubeconfig.is_file():
-        raise ClusterError(
-            f"Staging kubeconfig not found at {kubeconfig}. Run staging-k3d.sh up first."
-        )
-    ns = APPLICATION_NAMESPACE
-    controllers = (
-        "deployment/backend",
-        "deployment/frontend",
-        "statefulset/postgres",
-    )
-    progress("Restarting staging workloads; postgres-data is kept")
-    for controller in controllers:
-        _kubectl(plan, tools, run, ["rollout", "restart", controller, "-n", ns])
-    if inspect_namespaced(plan, tools, run, "deployment", "cloudflared", ns):
-        _kubectl(plan, tools, run, ["rollout", "restart", "deployment/cloudflared", "-n", ns])
-    for controller in controllers:
-        _kubectl(
-            plan,
-            tools,
-            run,
-            ["rollout", "status", controller, "-n", ns, "--timeout=180s"],
-        )
 
 
 def _export_transport_ca(

@@ -106,6 +106,16 @@ class InfraCheckoutTests(unittest.TestCase):
             document = launch.plan("status", checkout=app)
         self.assertEqual(document["command"], "status")
 
+    def test_flux_git_secret_uses_from_file(self) -> None:
+        source = (ROOT / "deploy" / "k3d" / "flux.py").read_text(encoding="utf-8")
+        self.assertIn("--from-file", source)
+        self.assertNotIn("--from-literal", source)
+        self.assertIn('extra_args=("--server-side",)', source)
+        self.assertIn("apply flux-git", source)
+        self.assertIn("apply sops-age", source)
+        self.assertIn("FLUX_INSTALL_URL", source)
+        self.assertIn("https://github.com/fluxcd/flux2/releases/download/", source)
+
     def test_staging_destroy_does_not_require_infra(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             app = Path(temp) / "app"
