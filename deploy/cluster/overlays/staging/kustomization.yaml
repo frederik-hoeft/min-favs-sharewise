@@ -8,18 +8,27 @@ resources:
 configMapGenerator:
   - name: sharewise-origin
     literals:
-      - SHAREWISE_IAM_AUTH_ISSUER=https://localhost:28447
-      - SHAREWISE_GROUPS_ATTESTATION_ISSUER=https://localhost:28447/api/groups/v1/domain-principal
-      - SHAREWISE_GROUPS_ATTESTATION_TRUSTED_PRIMARY_ISSUER=https://localhost:28447
-generatorOptions:
-  disableNameSuffixHash: true
+      - SHAREWISE_IAM_AUTH_ISSUER=https://sharewise-staging.hoeft.foo
+      - SHAREWISE_GROUPS_ATTESTATION_ISSUER=https://sharewise-staging.hoeft.foo/api/groups/v1/domain-principal
+      - SHAREWISE_GROUPS_ATTESTATION_TRUSTED_PRIMARY_ISSUER=https://sharewise-staging.hoeft.foo
+replacements:
+  - source:
+      kind: ConfigMap
+      name: sharewise-origin
+      fieldPath: metadata.name
+    targets:
+      - select:
+          kind: Deployment
+          name: backend
+        fieldPaths:
+          - spec.template.spec.containers.0.envFrom.0.configMapRef.name
 patches:
   - path: pull-secret.yaml
   - path: pki-names.yaml
 images:
   - name: dev.sharewise.local/backend
-    newName: registry.example.invalid/sharewise-backend
-    digest: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    newName: docker.gitlab.gwdg.de/min-favs/sharewise/backend
+    digest: sha256:de5eef91201a705d1de4ee10ca2f7c64c968bf1f31a5cf62fa89c1c10b384311
   - name: dev.sharewise.local/frontend
-    newName: registry.example.invalid/sharewise-frontend
-    digest: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+    newName: docker.gitlab.gwdg.de/min-favs/sharewise/frontend
+    digest: sha256:c1a1f6fa61d51d99df48cd6d0b5ee9144964ce0d9ccb09dcee6201e57af028b8

@@ -92,6 +92,10 @@ deploy/.k3d/
 # Nested checkout of the infrastructure repository.
 deploy/.infra/
 
+# Stage A SOPS ciphertext stays local until the infra repo owns it.
+deploy/cluster/overlays/staging/secrets.enc.yaml
+deploy/cluster/overlays/production/secrets.enc.yaml
+
 # Downloaded toolchain archives for the offline handoff generator.
 /.offline-handoff-cache/
 

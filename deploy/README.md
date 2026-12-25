@@ -4,7 +4,7 @@ ShareWise has two supported deployments. Local development uses a k3d cluster wi
 
 ## Local k3d cluster
 
-You need Docker Desktop and this repository opened in the Dev Container, which already has pinned k3d and kubectl on `PATH`. The launcher talks to the host Docker daemon; it does not run a nested daemon.
+You need Docker Desktop and this repository opened in the Dev Container, which already has pinned k3d, kubectl, sops and age on `PATH` after a rebuild that includes those pins. The launcher talks to the host Docker daemon; it does not run a nested daemon.
 
 From the repository root:
 
@@ -126,54 +126,84 @@ Prefer the `sharewise_app` role for inspection once you have its password from `
 
 Staging rehearses the production-shaped workload graph with a **CI-released** backend `production` and frontend `static` image pair. It is a second k3d cluster, not a namespace on the developer cluster. Working-tree `k3d.sh up`, disposable smoke and the named benchmark stay on `sharewise-local-k3d`.
 
-Copy the GitLab `image-release/release.json` artifact (complete `version`, `commit`, `pipeline_id`, `pipeline_iid`, and digest `images`) to the gitignored path `deploy/.k3d/staging/release.json`, mode `0600`. GitLab registry pull credentials live in gitignored `deploy/.k3d/staging.tokens`, mode `0600`:
-
-```text
-# cloudflare tunnel
-<tunnel-uuid-or-later-TUNNEL_TOKEN-jwt>
-# gitlab registry pull
-<deploy-token-username>
-<deploy-token-password>
-```
+The canonical origin is always `https://sharewise-staging.hoeft.foo`. IAM/Group issuers, Traefik Host match, the ingress certificate SAN and forwarded Host/proto/port agree with that name whether or not a Cloudflare connector is running. ShareWise cookies are host-only, so this origin has a distinct cookie jar from developer `localhost:28443`.
 
 From the repository root:
 
 ```sh
 ./deploy/scripts/staging-k3d.sh up
+./deploy/scripts/staging-k3d.sh apply
 ./deploy/scripts/staging-k3d.sh status
-./deploy/scripts/staging-k3d.sh smoke
+./deploy/scripts/staging-k3d.sh logs
 ./deploy/scripts/staging-k3d.sh down
 ./deploy/scripts/staging-k3d.sh destroy --yes
 ```
 
-`up` creates or starts `sharewise-staging-k3d`, pulls the descriptor's digest references on the host as a preflight, and applies `deploy/cluster/overlays/staging`. The node pulls those same digest references using a cluster-local `gitlab-registry` pull secret built from `staging.tokens`. The tracked overlay keeps placeholder registry names; the launcher rewrites a copy under `deploy/.k3d/staging/cluster/`. Ingress TLS is the cert-manager `sharewise-tls` Certificate for `localhost`, issued by the staging Transport CA. Database secrets live under `deploy/.k3d/staging/assets/secrets` and are independent of the developer assets. The dedicated kubeconfig is `deploy/.k3d/staging/kubeconfig`. Staging commands never write `deploy/.k3d/kubeconfig` or `~/.kube/config`, and they do not start or stop `sharewise-local-k3d` or its registry.
+`up` creates or starts `sharewise-staging-k3d`, installs pinned cert-manager, and applies the tracked overlay `deploy/cluster/overlays/staging`. `apply` repeats that overlay apply against an existing cluster. The overlay declares the reviewed GitLab digest pair; operators replace those image refs when promoting a release. The node pulls the images using the `gitlab-registry` pull secret. Staging commands never write `deploy/.k3d/kubeconfig` or `~/.kube/config`, and they do not start or stop `sharewise-local-k3d` or its registry. The dedicated kubeconfig is `deploy/.k3d/staging/kubeconfig`.
 
-Open **https://localhost:28447/** on the Docker daemon host. HTTP on `127.0.0.1:18182` redirects to that origin. The Kubernetes API is `127.0.0.1:16444`. Those ports are reserved so the developer cluster cannot bind them. IAM cookies are hostname-scoped: staging on `localhost:28447` shares the developer and disposable localhost cookie jar.
+Environment Secrets (GitLab pull access, database passwords and the optional tunnel token) use SOPS with age. Staging and production each have their own age key and ciphertext. The Dev Container image installs pinned `sops` and `age` from `deploy/k3d/versions.env`; rebuild the container after that pin lands. Copy `deploy/cluster/overlays/staging/secrets.example.yaml` to gitignored `secrets.enc.yaml`. Replace the GitLab password and tunnel token. Replace each database password with `openssl rand -hex 32` (64 lowercase hex characters, no newline). Application and migrator passwords must differ from each other. The `sharewise-db-backend` app and migrator values must be the same bytes as the matching keys on `sharewise-db-postgres`; PostgreSQL init reads the postgres Secret and the backend mounts the backend Secret. `10-create-roles.sh` rejects invalid hex and a failed first start leaves a non-empty PVC that will not re-init. For an established `postgres-data` volume, reuse the passwords already in the cluster instead of minting new ones. Generate the staging key first, copy its public recipient onto the staging `age:` rule in `deploy/cluster/.sops.yaml`, then encrypt:
 
-From the Dev Container:
+```sh
+age-keygen -pq=false -o deploy/.k3d/sops-age-staging.key
+# Put the printed classic age1… recipient on the staging creation rule, then:
+export SOPS_AGE_KEY_FILE="$PWD/deploy/.k3d/sops-age-staging.key"
+sops --config deploy/cluster/.sops.yaml -e -i deploy/cluster/overlays/staging/secrets.enc.yaml
+export KUBECONFIG="$PWD/deploy/.k3d/staging/kubeconfig"
+sops --config deploy/cluster/.sops.yaml -d deploy/cluster/overlays/staging/secrets.enc.yaml \
+  | kubectl apply --server-side -f -
+```
+
+Do not commit plaintext Secrets or the age private keys. Production uses `deploy/.k3d/sops-age-production.key` and the production creation rule. `sharewise-origin` is a content-hashed ConfigMap, so changing the issuer literals rolls the backend.
+
+Reach the origin on the Docker daemon host without changing the URL. Traefik matches Host `sharewise-staging.hoeft.foo`; HTTP on host port `18182` redirects that Host to HTTPS on port 443. The Kubernetes API is `127.0.0.1:16444`. Those ports are reserved so the developer cluster cannot bind them.
 
 ```sh
 curl -fsS --cacert deploy/.k3d/staging/tls/ca.pem \
-  --connect-to localhost:28447:host.docker.internal:28447 \
-  https://localhost:28447/api/system/v1/health
+  --connect-to sharewise-staging.hoeft.foo:443:127.0.0.1:28447 \
+  https://sharewise-staging.hoeft.foo/api/system/v1/health
 ```
 
-`smoke` repeats the direct HTTPS origin checks, confirms the running backend and frontend images match the release digests, writes a database marker, replaces the PostgreSQL pod against the retained `postgres-data` PVC, and reads the marker back.
+From the Dev Container, use `host.docker.internal` as the connect-to target:
 
-K3s Secrets encryption at rest is a native production/C1 concern. This local k3d rehearsal keeps cluster state on the Docker volume k3d already isolates; it does not pass `--secrets-encryption`. Full IAM/Group journeys and cert-manager leaf reissue remain on disposable `test-k3d.sh` (working-tree images). Staging proves the released origin, Transport CA trust, and retained PostgreSQL data.
+```sh
+curl -fsS --cacert deploy/.k3d/staging/tls/ca.pem \
+  --connect-to sharewise-staging.hoeft.foo:443:host.docker.internal:28447 \
+  https://sharewise-staging.hoeft.foo/api/system/v1/health
+```
 
-Cloudflare Tunnel is optional and does not gate application readiness. The Cloudflare section of `staging.tokens` may list the tunnel UUID and a connector token (a JWT or the compact `eyJ…` credentials blob). `up --tunnel` runs a digest-pinned `cloudflared` that connects outbound to Cloudflare and verifies Traefik with the staging Transport CA. With a connector token, the canonical origin is `https://sharewise-staging.hoeft.foo`. Without a connector token it is `https://localhost:28447`.
+A browser-compatible local path is a hosts-file or resolver override to the Docker host plus forwarding port 443; the application origin stays `https://sharewise-staging.hoeft.foo`. After apply, wait for ingress TLS with ordinary kubectl:
 
-A dashboard public hostname for this connector must send HTTPS to Traefik inside the cluster, not to a Docker-host port. Use:
+```sh
+kubectl --kubeconfig deploy/.k3d/staging/kubeconfig \
+  wait --for=condition=Ready certificate/sharewise-tls -n sharewise
+```
+
+Diagnose with ordinary `kubectl --kubeconfig deploy/.k3d/staging/kubeconfig` commands. Disposable `test-k3d.sh` still owns working-tree application smoke.
+
+K3s Secrets encryption at rest is a native production/C1 concern. This local k3d rehearsal keeps cluster state on the Docker volume k3d already isolates; it does not pass `--secrets-encryption`.
+
+Cloudflare Tunnel is an optional additive Deployment. It does not change the application origin, issuers or ingress certificate, and it does not gate application readiness. After the `cloudflared-tunnel` Secret exists, apply the connector selection overlay. That overlay only includes the cloudflared Component; it does not copy the application overlay. The staging overlay omits the Component by default so a missing token cannot hold application readiness.
+
+If this cluster still has generated `cloudflared-config` / `cloudflared-credentials` objects, delete them before applying the Component:
+
+```sh
+export KUBECONFIG="$PWD/deploy/.k3d/staging/kubeconfig"
+kubectl delete deploy cloudflared -n sharewise --ignore-not-found
+kubectl delete configmap cloudflared-config -n sharewise --ignore-not-found
+kubectl delete secret cloudflared-credentials -n sharewise --ignore-not-found
+kubectl apply -k deploy/cluster/overlays/cloudflared
+```
+
+The connector reads `TUNNEL_TOKEN` from that Secret and verifies Traefik with `TUNNEL_ORIGIN_CA_POOL=/run/origin-ca/ca.pem`. Routes live in the Cloudflare dashboard, not in generated YAML. A dashboard public hostname for this connector must send HTTPS to Traefik inside the cluster, not to a Docker-host port:
 
 | Dashboard field | Value |
 | --- | --- |
 | Service URL | `https://traefik.kube-system.svc.cluster.local:443` |
 | Origin Server Name | `sharewise-staging.hoeft.foo` |
 | HTTP Host Header | `sharewise-staging.hoeft.foo` |
-| CA Pool | `/run/origin-ca/ca.pem` |
+| Certificate Authority Pool | `/run/origin-ca/ca.pem` |
 
-When the connector token is present, staging's canonical origin is `https://sharewise-staging.hoeft.foo`: IAM/Group issuers, Traefik Host match, ingress certificate SAN and forwarded Host/proto/port agree with that name. Origin Server Name must be that hostname so Traefik presents `sharewise-tls`. If it is empty, Traefik serves its default certificate and Cloudflare returns 502. CA Pool is a path **on the connector pod**; leave TLS verification enabled. Do not use `https://localhost:28447` as the service URL: that port exists only on the Docker host. Cloudflare Access remains a dashboard policy on this origin. Direct `https://localhost:28447` is the no-tunnel staging origin. Do not put production tunnel credentials in the staging token file. `up` keeps `cloudflared` running when `staging.tokens` contains a connector token. Without a connector token, `up` removes leftover `cloudflared` resources.
+Origin Server Name must be that hostname so Traefik presents `sharewise-tls`. If it is empty, Traefik serves its default certificate and Cloudflare returns 502. Certificate Authority Pool is the in-container Transport CA path on the connector pod; leave TLS verification enabled. The Deployment also sets `TUNNEL_ORIGIN_CA_POOL` to that same path. Enable connector-side Access JWT validation and an edge Access policy covering the complete application origin. Cloudflare's public certificate is independent of the cluster origin certificate. Do not put production tunnel credentials in the staging Secret. Removing the connector leaves the direct host path and application config unchanged.
 
 ## Production image base updates
 
@@ -305,7 +335,7 @@ For independent production-image smoke checks, use `./scripts/test-images.sh`. F
 
 ## Modulith performance benchmark
 
-`./deploy/scripts/bench-k3d.sh` measures public HTTPS Finance load on a fresh disposable namespace. It is outside CI. Reports stay in ignored `deploy/.local/bench/<scenario>.result.json`. See the [modulith performance benchmark](../docs/development/benchmark.md) for scenarios, `--sut` and teardown.
+`./deploy/scripts/bench-k3d.sh` measures public HTTPS Finance load on a fresh disposable namespace. It is outside CI. Reports stay in ignored `deploy/.local/bench/<scenario>.result.json`. See the [modulith performance benchmark](../docs/development/benchmark.md) for scenarios and teardown. The client, manifests and application images all come from this checkout.
 
 ## Cleanup and leftover Compose state
 

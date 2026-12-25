@@ -5,7 +5,6 @@ metadata:
 spec:
   redirectScheme:
     scheme: https
-    port: "28447"
     permanent: true
 ---
 apiVersion: traefik.io/v1alpha1
@@ -15,10 +14,10 @@ metadata:
 spec:
   headers:
     customRequestHeaders:
-      Host: "localhost:28447"
+      Host: "sharewise-staging.hoeft.foo"
       X-Forwarded-Proto: "https"
-      X-Forwarded-Port: "28447"
-      X-Forwarded-Host: "localhost:28447"
+      X-Forwarded-Port: "443"
+      X-Forwarded-Host: "sharewise-staging.hoeft.foo"
       X-Forwarded-Ssl: ""
       X-Forwarded-Prefix: ""
       Forwarded: ""
@@ -43,7 +42,7 @@ spec:
   entryPoints:
     - web
   routes:
-    - match: Host(`localhost`)
+    - match: Host(`sharewise-staging.hoeft.foo`)
       kind: Rule
       middlewares:
         - name: https-redirect
@@ -61,7 +60,7 @@ spec:
   entryPoints:
     - websecure
   routes:
-    - match: Host(`localhost`) && PathPrefix(`/api`)
+    - match: Host(`sharewise-staging.hoeft.foo`) && PathPrefix(`/api`)
       kind: Rule
       middlewares:
         - name: backend-forwarded
@@ -69,7 +68,7 @@ spec:
       services:
         - name: backend
           port: 8080
-    - match: Host(`localhost`)
+    - match: Host(`sharewise-staging.hoeft.foo`)
       kind: Rule
       services:
         - name: frontend

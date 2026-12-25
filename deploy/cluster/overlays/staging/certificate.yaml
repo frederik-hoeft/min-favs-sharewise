@@ -17,9 +17,9 @@ spec:
     name: transport-ca
     kind: Issuer
     group: cert-manager.io
-  commonName: localhost
+  commonName: sharewise-staging.hoeft.foo
   dnsNames:
-    - localhost
+    - sharewise-staging.hoeft.foo
   usages:
     - server auth
   revisionHistoryLimit: 1

@@ -1,0 +1,8 @@
+# Selects the optional connector Component without copying the application overlay.
+# Staging and production overlays omit this by default so a missing token cannot
+# hold application readiness. Flux enables it by adding the same Component.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: sharewise
+components:
+  - ../../components/cloudflared

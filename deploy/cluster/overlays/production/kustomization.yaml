@@ -11,9 +11,19 @@ configMapGenerator:
       - SHAREWISE_IAM_AUTH_ISSUER=https://sharewise.hoeft.foo
       - SHAREWISE_GROUPS_ATTESTATION_ISSUER=https://sharewise.hoeft.foo/api/groups/v1/domain-principal
       - SHAREWISE_GROUPS_ATTESTATION_TRUSTED_PRIMARY_ISSUER=https://sharewise.hoeft.foo
-generatorOptions:
-  disableNameSuffixHash: true
+replacements:
+  - source:
+      kind: ConfigMap
+      name: sharewise-origin
+      fieldPath: metadata.name
+    targets:
+      - select:
+          kind: Deployment
+          name: backend
+        fieldPaths:
+          - spec.template.spec.containers.0.envFrom.0.configMapRef.name
 patches:
+  - path: pull-secret.yaml
   - path: pki-names.yaml
 images:
   - name: dev.sharewise.local/backend

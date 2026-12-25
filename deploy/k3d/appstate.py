@@ -287,6 +287,12 @@ def _apply_modulith(
     progress("Deploying the modulith")
     retire_postgres_deployment(plan, tools, run, ns)
     _kubectl(plan, tools, run, ["apply", "-k", str(dest / "overlays" / "local")])
+    _kubectl(
+        plan,
+        tools,
+        run,
+        ["delete", "configmap", "sharewise-origin", "-n", ns, "--ignore-not-found=true"],
+    )
     wait_certificates(plan, tools, run, ns)
     wait_app_workloads(plan, tools, run, ns)
     created = run([

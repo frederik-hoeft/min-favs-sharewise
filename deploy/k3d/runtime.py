@@ -322,6 +322,8 @@ def retire_postgres_deployment(
             "postgres",
             "-n",
             namespace,
+            "--cascade=foreground",
+            "--wait=true",
             "--ignore-not-found=true",
         ],
     )

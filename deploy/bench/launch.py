@@ -67,14 +67,12 @@ def resolve_project(name: str | None) -> str:
     return project
 
 
-def resolve_paths(harness: Path, sut: Path | None = None) -> dict[str, Path]:
-    """Compose files come from the system under test; reports stay in the harness."""
+def resolve_paths(harness: Path) -> dict[str, Path]:
+    """Compose files and reports come from the same application checkout."""
     harness_root = harness.resolve()
-    sut_root = harness_root if sut is None else sut.resolve()
     return {
         "harness": harness_root,
-        "sut": sut_root,
-        "compose_dir": sut_root / "deploy",
+        "compose_dir": harness_root / "deploy",
         "report_dir": harness_root / "deploy" / ".local" / "bench",
     }
 
@@ -98,7 +96,6 @@ def client_attachment(project: str) -> dict[str, object]:
 def plan(
     *,
     harness: Path,
-    sut: Path | None = None,
     project: str | None = None,
     scenario: str | None = None,
     environ: Mapping[str, str] | None = None,
@@ -111,7 +108,7 @@ def plan(
         parameters = accounting.parse_parameters({**dict(env), "SHAREWISE_BENCH_SCENARIO": admitted_scenario})
     except accounting.ParameterError as error:
         raise LaunchError(str(error)) from error
-    paths = resolve_paths(harness, sut)
+    paths = resolve_paths(harness)
     attachment = client_attachment(admitted)
     return {
         "project": admitted,
@@ -121,7 +118,6 @@ def plan(
         "compose_dir": str(paths["compose_dir"]),
         "report_dir": str(paths["report_dir"]),
         "harness": str(paths["harness"]),
-        "sut": str(paths["sut"]),
         **attachment,
     }
 
@@ -180,13 +176,7 @@ def main(argv: list[str] | None = None) -> int:
         "--harness",
         type=Path,
         default=Path(__file__).resolve().parents[2],
-        help="Harness checkout (owns the report directory)",
-    )
-    parser.add_argument(
-        "--sut",
-        type=Path,
-        default=None,
-        help="System-under-test checkout (owns Compose files). Defaults to the harness.",
+        help="Application checkout (owns manifests, images and the report directory)",
     )
     parser.add_argument(
         "--scenario",
@@ -222,7 +212,7 @@ def main(argv: list[str] | None = None) -> int:
             if names:
                 sys.stdout.write("\n".join(names) + "\n")
             return 0
-        document = plan(harness=args.harness, sut=args.sut, scenario=args.scenario)
+        document = plan(harness=args.harness, scenario=args.scenario)
     except LaunchError as error:
         print(error, file=sys.stderr)
         return 2

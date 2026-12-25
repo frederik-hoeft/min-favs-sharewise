@@ -19,7 +19,7 @@ from cluster import ClusterError, execute, progress  # noqa: E402
 from disposable import (  # noqa: E402
     DISPOSABLE_NAMESPACE,
     claim_disposable_origin,
-    compatible_sut,
+    compatible_checkout,
     delete_bench_job,
     deploy,
     occupied_namespaces,
@@ -40,43 +40,43 @@ _BENCH_SPEC.loader.exec_module(bench_launch)
 
 
 def usage() -> str:
-    return """Usage: deploy/scripts/bench-k3d.sh [--sut DIR] [--keep] [--scenario NAME | --run-all]
+    return """Usage: deploy/scripts/bench-k3d.sh [--keep] [--scenario NAME | --run-all]
 
-  --sut DIR       System-under-test checkout. Defaults to this harness repository.
   --keep          Preserve the disposable k3d namespaces after the client exits.
   --scenario NAME Named workload (default hot-spread). Unknown names fail before deploy.
   --run-all       Run every catalog scenario sequentially, each with its own report file.
 
-Reports are written under the harness checkout's deploy/.local/bench/<scenario>.result.json.
+Reports are written under this checkout's deploy/.local/bench/<scenario>.result.json.
+The client, manifests and application images all come from this checkout.
 """
 
 
-def git_identity(sut: Path) -> tuple[str, bool]:
+def git_identity(checkout: Path) -> tuple[str, bool]:
     revision = subprocess.run(
-        ["git", "-C", str(sut), "rev-parse", "HEAD"],
+        ["git", "-C", str(checkout), "rev-parse", "HEAD"],
         text=True, capture_output=True, check=False,
     )
     if revision.returncode != 0:
-        raise ClusterError(f"Cannot read the system-under-test revision from {sut}")
+        raise ClusterError(f"Cannot read the application revision from {checkout}")
     dirty = subprocess.run(
-        ["git", "-C", str(sut), "status", "--porcelain"],
+        ["git", "-C", str(checkout), "status", "--porcelain"],
         text=True, capture_output=True, check=False,
     )
     if dirty.returncode != 0:
-        raise ClusterError(f"Cannot read the system-under-test worktree status from {sut}")
+        raise ClusterError(f"Cannot read the application worktree status from {checkout}")
     return revision.stdout.strip(), bool(dirty.stdout.strip())
 
 
-def run_one(*, sut: Path, scenario: str | None, keep: bool) -> int:
-    harness = Path(__file__).resolve().parents[2]
+def run_one(*, scenario: str | None, keep: bool) -> int:
+    checkout = Path(__file__).resolve().parents[2]
     try:
-        compatible_sut(sut)
-        bench_plan = bench_launch.plan(harness=harness, sut=sut, scenario=scenario)
+        compatible_checkout(checkout)
+        bench_plan = bench_launch.plan(harness=checkout, scenario=scenario)
     except (LaunchError, ClusterError, bench_launch.LaunchError) as error:
         print(error, file=sys.stderr)
         return 2
     try:
-        document = origin_plan(harness=harness, sut=sut)
+        document = origin_plan(checkout=checkout)
     except (LaunchError, ClusterError) as error:
         print(error, file=sys.stderr)
         return 2
@@ -92,7 +92,7 @@ def run_one(*, sut: Path, scenario: str | None, keep: bool) -> int:
         owned = True
         retire_existing_report(report_file)
         deploy(document, environ=environ, tag=tag, claimed=True)
-        revision, dirty = git_identity(sut)
+        revision, dirty = git_identity(checkout)
         extra_env = {
             "SHAREWISE_BENCH_REVISION": revision,
             "SHAREWISE_BENCH_DIRTY": "true" if dirty else "false",
@@ -122,7 +122,7 @@ def run_one(*, sut: Path, scenario: str | None, keep: bool) -> int:
             extra_env=extra_env,
             report_file=report_file,
             timeout_seconds=int(bench_plan["client_timeout_seconds"]),
-            client_dir=harness / "deploy" / "bench",
+            client_dir=checkout / "deploy" / "bench",
         )
         print(f"Wrote {report_file}")
     except KeyboardInterrupt:
@@ -161,7 +161,7 @@ def run_one(*, sut: Path, scenario: str | None, keep: bool) -> int:
     return status
 
 
-def run_all(*, sut: Path, keep: bool) -> int:
+def run_all(*, keep: bool) -> int:
     if os.environ.get("SHAREWISE_BENCH_SCENARIO"):
         print("SHAREWISE_BENCH_SCENARIO cannot be set with --run-all.", file=sys.stderr)
         return 2
@@ -171,7 +171,7 @@ def run_all(*, sut: Path, keep: bool) -> int:
         return 1
     last: str = names[-1]
     for name in names:
-        status: int = run_one(sut=sut, scenario=name, keep=(keep and name == last))
+        status: int = run_one(scenario=name, keep=(keep and name == last))
         if status != 0:
             return status
     return 0
@@ -179,7 +179,6 @@ def run_all(*, sut: Path, keep: bool) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(usage=usage(), add_help=False, allow_abbrev=False)
-    parser.add_argument("--sut", default=None)
     parser.add_argument("--keep", action="store_true")
     parser.add_argument("--scenario", default=None)
     parser.add_argument("--run-all", action="store_true")
@@ -188,17 +187,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.help:
         print(usage())
         return 0
-    harness = Path(__file__).resolve().parents[2]
-    sut = Path(args.sut).resolve() if args.sut else harness
-    if not sut.is_dir():
-        print(f"System-under-test is not a directory: {sut}", file=sys.stderr)
-        return 2
     if args.run_all:
         if args.scenario is not None:
             print("Use --run-all or --scenario, not both.", file=sys.stderr)
             return 2
-        return run_all(sut=sut, keep=args.keep)
-    return run_one(sut=sut, scenario=args.scenario, keep=args.keep)
+        return run_all(keep=args.keep)
+    return run_one(scenario=args.scenario, keep=args.keep)
 
 
 if __name__ == "__main__":

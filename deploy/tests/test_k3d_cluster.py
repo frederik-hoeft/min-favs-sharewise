@@ -115,9 +115,10 @@ class OverlayContractTests(unittest.TestCase):
         self.assertIn('X-Forwarded-Prefix: ""', production_ingress)
         staging = (ROOT / "deploy/cluster/overlays/staging/kustomization.yaml").read_text(encoding="utf-8")
         staging_ingress = (ROOT / "deploy/cluster/overlays/staging/ingress.yaml").read_text(encoding="utf-8")
-        self.assertIn("https://localhost:28447", staging)
-        self.assertIn("Host(`localhost`)", staging_ingress)
+        self.assertIn("https://sharewise-staging.hoeft.foo", staging)
+        self.assertIn("Host(`sharewise-staging.hoeft.foo`)", staging_ingress)
         self.assertNotIn("sharewise.hoeft.foo", staging)
+        self.assertNotIn("localhost:28447", staging)
         cluster_init = ROOT / "deploy/cluster/base/initdb/10-create-roles.sh"
         compose_init = ROOT / "deploy/postgres/10-create-roles.sh"
         self.assertEqual(cluster_init.read_bytes(), compose_init.read_bytes())
@@ -177,26 +178,57 @@ class OverlayContractTests(unittest.TestCase):
         ).stdout
         self.assertIn("kind: StatefulSet", staging_render)
         self.assertIn(launch.POSTGRES_IMAGE, staging_render)
-        self.assertIn("localhost:28447", staging_render)
+        self.assertIn("https://sharewise-staging.hoeft.foo", staging_render)
+        self.assertIn("Host(`sharewise-staging.hoeft.foo`)", staging_render)
         self.assertIn("kind: Certificate", staging_render)
         self.assertIn("secretName: sharewise-tls", staging_render)
-        self.assertIn("commonName: localhost", staging_render)
+        self.assertIn("commonName: sharewise-staging.hoeft.foo", staging_render)
         self.assertIn("gitlab-registry", staging_render)
+        self.assertIn("gitlab-registry", production_render)
+        self.assertIn("imagePullSecrets", production_render)
+        self.assertIn(
+            "docker.gitlab.gwdg.de/min-favs/sharewise/backend@sha256:de5eef91201a705d1de4ee10ca2f7c64c968bf1f31a5cf62fa89c1c10b384311",
+            staging_render,
+        )
+        self.assertNotIn("localhost:28447", staging_render)
         self.assertNotIn("finance-service-signing", staging_render)
         self.assertNotIn("groups-service-signing", staging_render)
+        self.assertNotIn("kind: Deployment\nmetadata:\n  name: cloudflared", staging_render)
+        self.assertNotIn("secrets.example.yaml", staging_render)
+        self.assertRegex(staging_render, r"name: sharewise-origin-[a-z0-9]+")
+        self.assertIn("name: postgres-init\n", staging_render)
+        self.assertNotRegex(staging_render, r"name: postgres-init-[a-z0-9]+")
+        hashed = None
+        for line in staging_render.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("name: sharewise-origin-"):
+                hashed = stripped.split(": ", 1)[1]
+                break
+        self.assertIsNotNone(hashed)
+        self.assertGreaterEqual(staging_render.count(str(hashed)), 2)
+        local_origin = None
+        for line in local_render.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("name: sharewise-origin-"):
+                local_origin = stripped.split(": ", 1)[1]
+                break
+        self.assertIsNotNone(local_origin)
+        self.assertIn(f"name: {local_origin}", local_render)
         certificate_staging = (ROOT / "deploy/cluster/overlays/staging/certificate.yaml").read_text(encoding="utf-8")
-        self.assertIn("dnsNames:\n    - localhost\n", certificate_staging)
-        self.assertIn("commonName: localhost", certificate_staging)
-        tunnel_render = subprocess.run(
-            [kubectl, "kustomize", str(ROOT / "deploy/cluster/overlays/staging-tunnel")],
+        self.assertIn("dnsNames:\n    - sharewise-staging.hoeft.foo\n", certificate_staging)
+        self.assertIn("commonName: sharewise-staging.hoeft.foo", certificate_staging)
+        cloudflared_render = subprocess.run(
+            [kubectl, "kustomize", str(ROOT / "deploy/cluster/overlays/cloudflared")],
             check=True, capture_output=True, text=True,
         ).stdout
-        self.assertIn("https://sharewise-staging.hoeft.foo", tunnel_render)
-        self.assertIn("Host(`sharewise-staging.hoeft.foo`)", tunnel_render)
-        self.assertIn("commonName: sharewise-staging.hoeft.foo", tunnel_render)
-        self.assertIn('X-Forwarded-Port: "443"', tunnel_render)
-        self.assertNotIn("localhost:28447", tunnel_render)
-        self.assertNotIn("finance-service-signing", tunnel_render)
+        self.assertIn("kind: Deployment", cloudflared_render)
+        self.assertIn("name: cloudflared", cloudflared_render)
+        self.assertIn("key: TUNNEL_TOKEN", cloudflared_render)
+        self.assertIn("TUNNEL_ORIGIN_CA_POOL", cloudflared_render)
+        self.assertIn("--metrics", cloudflared_render)
+        self.assertIn("0.0.0.0:2000", cloudflared_render)
+        self.assertNotIn("credentials.json", cloudflared_render)
+        self.assertNotIn("noTLSVerify", cloudflared_render)
 
 
 class ProbeManifestTests(unittest.TestCase):

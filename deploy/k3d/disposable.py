@@ -48,7 +48,7 @@ from launch import (  # noqa: E402
 )
 
 
-def compatible_sut(checkout: Path) -> None:
+def compatible_checkout(checkout: Path) -> None:
     """Refuse a checkout that cannot supply the k3d disposable workload tree."""
     required = (
         checkout / "deploy" / "cluster" / "base" / "kustomization.yaml",
@@ -60,8 +60,8 @@ def compatible_sut(checkout: Path) -> None:
     missing = [str(path) for path in required if not path.is_file()]
     if missing:
         raise ClusterError(
-            "System-under-test checkout is not compatible with the k3d origin; "
-            "missing " + ", ".join(missing)
+            "This checkout is not compatible with the k3d origin; missing "
+            + ", ".join(missing)
         )
 
 
@@ -237,15 +237,11 @@ def developer_fingerprint(
     return names + "\n" + image
 
 
-def origin_plan(*, harness: Path, sut: Path) -> dict[str, object]:
-    """Workload and images come from the SUT; kubeconfig stays on the running cluster."""
-    compatible_sut(sut)
-    document = launch_plan("up", checkout=sut)
-    harness_state = launch_plan("status", checkout=harness)
-    document["kubeconfig"] = harness_state["kubeconfig"]
-    document["state_dir"] = harness_state["state_dir"]
-    document["cluster"] = harness_state["cluster"]
-    document["harness"] = str(harness.resolve())
+def origin_plan(*, checkout: Path) -> dict[str, object]:
+    """Build images, manifests and kubeconfig from the same application checkout."""
+    compatible_checkout(checkout)
+    document = launch_plan("up", checkout=checkout)
+    document["harness"] = str(checkout.resolve())
     return document
 
 
@@ -361,7 +357,7 @@ def deploy(
     claimed: bool = False,
 ) -> str:
     """Create a fresh disposable stack. Returns the image tag applied."""
-    compatible_sut(Path(str(plan["checkout"])))
+    compatible_checkout(Path(str(plan["checkout"])))
     require_docker_socket(environ)
     tools = require_tool_versions(plan, environ, run)
     kubeconfig = Path(str(plan["kubeconfig"]))

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Install the pinned k3d and kubectl binaries from deploy/k3d/versions.env.
+# Install the pinned k3d, kubectl, sops and age binaries from deploy/k3d/versions.env.
 set -euo pipefail
 
 usage() {
     echo "Usage: $0 VERSIONS_FILE [PREFIX] [--kubectl-only]" >&2
-    echo "Install k3d and kubectl into PREFIX/bin (default PREFIX=/usr/local)." >&2
+    echo "Install k3d, kubectl, sops and age into PREFIX/bin (default PREFIX=/usr/local)." >&2
     echo "--kubectl-only installs the pinned kubectl for kustomize renders without k3d." >&2
     exit 2
 }
@@ -79,6 +79,12 @@ required_keys=(
     K3D_SHA256_LINUX_ARM64
     KUBECTL_SHA256_LINUX_AMD64
     KUBECTL_SHA256_LINUX_ARM64
+    SOPS_VERSION
+    SOPS_SHA256_LINUX_AMD64
+    SOPS_SHA256_LINUX_ARM64
+    AGE_VERSION
+    AGE_SHA256_LINUX_AMD64
+    AGE_SHA256_LINUX_ARM64
 )
 for key in "${required_keys[@]}"; do
     if [[ -z "${VERSIONS[$key]:-}" ]]; then
@@ -125,4 +131,23 @@ if [[ "$actual_k3d" != "$K3D_VERSION" ]]; then
     exit 1
 fi
 
-echo "Installed k3d ${K3D_VERSION} and kubectl ${KUBECTL_VERSION} (${ARCH}) into ${PREFIX}/bin."
+sops_sha_key="SOPS_SHA256_LINUX_${arch_key}"
+age_sha_key="AGE_SHA256_LINUX_${arch_key}"
+SOPS_SHA=${VERSIONS[$sops_sha_key]}
+AGE_SHA=${VERSIONS[$age_sha_key]}
+SOPS_VERSION=${VERSIONS[SOPS_VERSION]}
+AGE_VERSION=${VERSIONS[AGE_VERSION]}
+
+sops_url="https://github.com/getsops/sops/releases/download/${SOPS_VERSION}/sops-${SOPS_VERSION}.linux.${ARCH}"
+curl -fsSL "$sops_url" -o "$WORKDIR/sops"
+printf '%s  %s\n' "$SOPS_SHA" "$WORKDIR/sops" | sha256sum -c -
+install -m 0755 "$WORKDIR/sops" "$PREFIX/bin/sops"
+
+age_url="https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION}-linux-${ARCH}.tar.gz"
+curl -fsSL "$age_url" -o "$WORKDIR/age.tar.gz"
+printf '%s  %s\n' "$AGE_SHA" "$WORKDIR/age.tar.gz" | sha256sum -c -
+tar -xzf "$WORKDIR/age.tar.gz" -C "$WORKDIR"
+install -m 0755 "$WORKDIR/age/age" "$PREFIX/bin/age"
+install -m 0755 "$WORKDIR/age/age-keygen" "$PREFIX/bin/age-keygen"
+
+echo "Installed k3d ${K3D_VERSION}, kubectl ${KUBECTL_VERSION}, sops ${SOPS_VERSION} and age ${AGE_VERSION} (${ARCH}) into ${PREFIX}/bin."

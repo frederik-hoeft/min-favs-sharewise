@@ -81,22 +81,21 @@ class OriginOverlayTests(unittest.TestCase):
         self.assertIn("port: 9444", traefik)
 
 
-class SutPlanTests(unittest.TestCase):
-    def test_origin_plan_keeps_harness_kubeconfig_and_sut_images(self) -> None:
+class CheckoutPlanTests(unittest.TestCase):
+    def test_origin_plan_uses_one_checkout_for_images_and_kubeconfig(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
-            harness = Path(temp) / "harness"
-            sut = Path(temp) / "sut"
-            shutil.copytree(ROOT / "deploy", harness / "deploy")
-            shutil.copytree(ROOT / "deploy", sut / "deploy")
-            (harness / "deploy" / ".k3d").mkdir(parents=True, exist_ok=True)
-            (harness / "deploy" / ".k3d" / "kubeconfig").write_text("harness-kube\n", encoding="utf-8")
-            document = disposable.origin_plan(harness=harness, sut=sut)
-        self.assertEqual(document["checkout"], str(sut.resolve()))
-        self.assertEqual(document["kubeconfig"], str(harness.resolve() / "deploy" / ".k3d" / "kubeconfig"))
-        self.assertEqual(document["state_dir"], str(harness.resolve() / "deploy" / ".k3d"))
+            checkout = Path(temp) / "app"
+            shutil.copytree(ROOT / "deploy", checkout / "deploy")
+            (checkout / "deploy" / ".k3d").mkdir(parents=True, exist_ok=True)
+            (checkout / "deploy" / ".k3d" / "kubeconfig").write_text("app-kube\n", encoding="utf-8")
+            document = disposable.origin_plan(checkout=checkout)
+        self.assertEqual(document["checkout"], str(checkout.resolve()))
+        self.assertEqual(document["harness"], str(checkout.resolve()))
+        self.assertEqual(document["kubeconfig"], str(checkout.resolve() / "deploy" / ".k3d" / "kubeconfig"))
+        self.assertEqual(document["state_dir"], str(checkout.resolve() / "deploy" / ".k3d"))
         self.assertTrue(any(image["name"] == "backend" for image in document["images"]))
         self.assertTrue(
-            str(document["images"][0]["dockerfile_path"]).startswith(str(sut.resolve())),
+            str(document["images"][0]["dockerfile_path"]).startswith(str(checkout.resolve())),
         )
 
     def test_disposable_image_build_uses_sut_dockerfiles_and_does_not_tag_dev(self) -> None:
@@ -162,11 +161,11 @@ class CompatibilityTests(unittest.TestCase):
             sut = Path(temp) / "old"
             sut.mkdir()
             with self.assertRaises(disposable.ClusterError) as raised:
-                disposable.compatible_sut(sut)
+                disposable.compatible_checkout(sut)
         self.assertIn("not compatible", str(raised.exception))
 
     def test_current_checkout_is_compatible(self) -> None:
-        disposable.compatible_sut(ROOT)
+        disposable.compatible_checkout(ROOT)
 
     def test_rendered_overlay_stays_inside_its_directory(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -207,7 +206,7 @@ class BenchModuleTests(unittest.TestCase):
         with patch("sys.stdout", stdout):
             status = bench.main(["--help"])
         self.assertEqual(status, 0)
-        self.assertIn("--sut", stdout.getvalue())
+        self.assertNotIn("--sut", stdout.getvalue())
         self.assertIn("--run-all", stdout.getvalue())
         source = (K3D / "bench.py").read_text(encoding="utf-8")
         self.assertIn("delete_bench_job", source)
@@ -265,7 +264,7 @@ class BenchRunAllTests(unittest.TestCase):
         calls: list[tuple[str, bool]] = []
         names = self.bench.bench_launch.catalog_names()
 
-        def fake_run_one(*, sut: Path, scenario: str | None, keep: bool) -> int:
+        def fake_run_one(*, scenario: str | None, keep: bool) -> int:
             calls.append((str(scenario), keep))
             return 0
 
@@ -280,7 +279,7 @@ class BenchRunAllTests(unittest.TestCase):
         calls: list[tuple[str, bool]] = []
         names = self.bench.bench_launch.catalog_names()
 
-        def fake_run_one(*, sut: Path, scenario: str | None, keep: bool) -> int:
+        def fake_run_one(*, scenario: str | None, keep: bool) -> int:
             calls.append((str(scenario), keep))
             return 0
 
@@ -296,7 +295,7 @@ class BenchRunAllTests(unittest.TestCase):
         self.assertGreater(len(names), 1)
         fail_on = names[1]
 
-        def fake_run_one(*, sut: Path, scenario: str | None, keep: bool) -> int:
+        def fake_run_one(*, scenario: str | None, keep: bool) -> int:
             calls.append(str(scenario))
             if scenario == fail_on:
                 return 1
@@ -307,22 +306,14 @@ class BenchRunAllTests(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertEqual(calls, names[:2])
 
-    def test_run_all_forwards_sut_to_each_child(self) -> None:
-        names = self.bench.bench_launch.catalog_names()
-        with tempfile.TemporaryDirectory() as temp:
-            sut = Path(temp) / "sut"
-            sut.mkdir()
-            seen: list[Path] = []
-
-            def fake_run_one(*, sut: Path, scenario: str | None, keep: bool) -> int:
-                seen.append(sut)
-                return 0
-
-            with patch.object(self.bench, "run_one", fake_run_one):
-                status = self.bench.main(["--run-all", "--sut", str(sut)])
-        self.assertEqual(status, 0)
-        self.assertEqual(len(seen), len(names))
-        self.assertTrue(all(path == sut.resolve() for path in seen))
+    def test_unknown_sut_flag_is_rejected(self) -> None:
+        stderr = io.StringIO()
+        with patch.object(self.bench, "run_one") as run_one:
+            with patch("sys.stderr", stderr):
+                with self.assertRaises(SystemExit) as raised:
+                    self.bench.main(["--sut", "/tmp/other"])
+        self.assertEqual(raised.exception.code, 2)
+        run_one.assert_not_called()
 
 
 class DisposableOwnershipTests(unittest.TestCase):
@@ -411,14 +402,13 @@ class DisposableOwnershipTests(unittest.TestCase):
             self.assertTrue((Path(temp) / "runs" / "smoke-early").is_dir())
             self.assertTrue(any("create" in item for item in creates))
 
-    def test_origin_plan_records_the_harness_checkout(self) -> None:
+    def test_origin_plan_records_the_application_checkout(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
-            harness = Path(temp) / "harness"
-            sut = Path(temp) / "sut"
-            shutil.copytree(ROOT / "deploy", harness / "deploy")
-            shutil.copytree(ROOT / "deploy", sut / "deploy")
-            document = disposable.origin_plan(harness=harness, sut=sut)
-        self.assertEqual(document["harness"], str(harness.resolve()))
+            checkout = Path(temp) / "app"
+            shutil.copytree(ROOT / "deploy", checkout / "deploy")
+            document = disposable.origin_plan(checkout=checkout)
+        self.assertEqual(document["harness"], str(checkout.resolve()))
+        self.assertEqual(document["checkout"], str(checkout.resolve()))
 
 
 class FixtureIsolationTests(unittest.TestCase):
@@ -484,7 +474,7 @@ class BenchOwnershipTests(unittest.TestCase):
             def boom(*args: object, **kwargs: object) -> str:
                 raise KeyboardInterrupt
 
-            with patch.object(self.bench, "compatible_sut"):
+            with patch.object(self.bench, "compatible_checkout"):
                 with patch.object(self.bench.bench_launch, "plan", return_value=self._plan(report_dir)):
                     with patch.object(self.bench, "origin_plan", return_value=document):
                         with patch.object(self.bench, "tools_for", return_value={}):
@@ -494,7 +484,7 @@ class BenchOwnershipTests(unittest.TestCase):
                                         with patch.object(self.bench, "teardown", lambda *args, **kwargs: torn.append("td")):
                                             with patch.object(self.bench, "occupied_namespaces", return_value=[]):
                                                 with self.assertRaises(KeyboardInterrupt):
-                                                    self.bench.run_one(sut=ROOT, scenario="hot-spread", keep=False)
+                                                    self.bench.run_one(scenario="hot-spread", keep=False)
             self.assertEqual(torn, ["td"])
 
     def test_failed_deploy_after_claim_retires_the_prior_report(self) -> None:
@@ -511,7 +501,7 @@ class BenchOwnershipTests(unittest.TestCase):
             def fail(*args: object, **kwargs: object) -> str:
                 raise self.bench.ClusterError("build failed", claimed=True)
 
-            with patch.object(self.bench, "compatible_sut"):
+            with patch.object(self.bench, "compatible_checkout"):
                 with patch.object(self.bench.bench_launch, "plan", return_value=self._plan(report_dir)):
                     with patch.object(self.bench, "origin_plan", return_value=document):
                         with patch.object(self.bench, "tools_for", return_value={}):
@@ -520,7 +510,7 @@ class BenchOwnershipTests(unittest.TestCase):
                                     with patch.object(self.bench, "delete_bench_job"):
                                         with patch.object(self.bench, "teardown"):
                                             with patch.object(self.bench, "occupied_namespaces", return_value=[]):
-                                                status = self.bench.run_one(sut=ROOT, scenario="hot-spread", keep=False)
+                                                status = self.bench.run_one(scenario="hot-spread", keep=False)
             self.assertEqual(status, 1)
             self.assertFalse(report.exists())
             self.assertEqual((report_dir / "hot-spread.result.json.stale").read_text(encoding="utf-8"), '{"ok": true}')
@@ -536,13 +526,13 @@ class BenchOwnershipTests(unittest.TestCase):
             def refuse(*args: object, **kwargs: object) -> str:
                 raise self.bench.ClusterError("overlapping disposable deployment")
 
-            with patch.object(self.bench, "compatible_sut"):
+            with patch.object(self.bench, "compatible_checkout"):
                 with patch.object(self.bench.bench_launch, "plan", return_value=self._plan(report_dir)):
                     with patch.object(self.bench, "origin_plan", return_value=document):
                         with patch.object(self.bench, "tools_for", return_value={}):
                             with patch.object(self.bench, "claim_disposable_origin", refuse):
                                 with patch.object(self.bench, "teardown", lambda *args, **kwargs: torn.append("td")):
-                                    status = self.bench.run_one(sut=ROOT, scenario="hot-spread", keep=False)
+                                    status = self.bench.run_one(scenario="hot-spread", keep=False)
             self.assertEqual(status, 1)
             self.assertEqual(torn, [])
             self.assertEqual(report.read_text(encoding="utf-8"), '{"ok": true}')
