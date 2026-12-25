@@ -58,8 +58,12 @@ WORKLOAD_COMMANDS = frozenset(
     {"up", "apply", "encrypt", "secrets", "connector", "restart", "flux", "bootstrap"}
 )
 APPLICATION_NAMESPACE = "sharewise"
+DEFAULT_INFRA_BRANCH = "main"
 STAGING_ORIGIN_HOST = "sharewise-staging.hoeft.foo"
 STAGING_ORIGIN = f"https://{STAGING_ORIGIN_HOST}"
+_INFRA_BRANCH_CHARS = frozenset(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/-"
+)
 DEVELOPER_KUBECONFIG_NAME = "kubeconfig"
 DELETED_STAGING_CERTIFICATES = (
     "finance-service-signing",
@@ -114,6 +118,36 @@ def resolve_command(command: str, *, confirm: bool) -> str:
     return command
 
 
+def admit_infra_branch(name: str) -> str:
+    """Admit a Flux GitRepository branch name. Does not contact Git."""
+    if name == "":
+        raise LaunchError("Infrastructure branch is empty")
+    if any(ch.isspace() for ch in name) or name != name.strip():
+        raise LaunchError(f"Invalid infrastructure branch: {name!r}")
+    if len(name) > 255:
+        raise LaunchError(f"Invalid infrastructure branch: {name!r}")
+    if name.startswith(("/", "-", ".")) or name.endswith(("/", ".")):
+        raise LaunchError(f"Invalid infrastructure branch: {name!r}")
+    if (
+        ".." in name
+        or "//" in name
+        or name.endswith(".lock")
+        or name == "@"
+        or "@{" in name
+        or any(ch not in _INFRA_BRANCH_CHARS for ch in name)
+    ):
+        raise LaunchError(f"Invalid infrastructure branch: {name!r}")
+    return name
+
+
+def resolve_infra_branch_flag(command: str, value: str | None) -> str:
+    if value is None:
+        return ""
+    if command != "bootstrap":
+        raise LaunchError(f"{command} does not accept --infra-branch")
+    return admit_infra_branch(value)
+
+
 def host_bindings() -> dict[str, HostBinding]:
     return {
         "api": HostBinding(API_BIND, STAGING_API_PORT),
@@ -136,8 +170,10 @@ def plan(
     cluster: str | None = None,
     confirm: bool = False,
     versions_file: Path | None = None,
+    infra_branch: str | None = None,
 ) -> dict[str, object]:
     admitted_command = resolve_command(command, confirm=confirm)
+    admitted_branch = resolve_infra_branch_flag(admitted_command, infra_branch)
     admitted_cluster = resolve_cluster(cluster)
     root = default_checkout() if checkout is None else checkout.resolve()
     bindings = host_bindings()
@@ -171,6 +207,7 @@ def plan(
         "age_key": str(age_key_path(root)),
         "flux_overlay": str(cluster_dir(root) / "flux" / "staging") if overlay else "",
         "flux_git": str(root / "deploy" / ".k3d" / "flux-git"),
+        "infra_branch": admitted_branch,
         "reset_command": "staging-k3d.sh destroy --yes",
         "k3d_version": versions["K3D_VERSION"],
         "kubectl_version": versions["KUBECTL_VERSION"],
@@ -215,6 +252,15 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Client version file. Defaults to deploy/k3d/versions.env in the checkout.",
     )
+    parser.add_argument(
+        "--infra-branch",
+        default=None,
+        help=(
+            "Remote infrastructure Git branch for Flux. Bootstrap only. "
+            f"Default on a fresh cluster is {DEFAULT_INFRA_BRANCH}; "
+            "re-bootstrap without this flag keeps the live GitRepository branch."
+        ),
+    )
     return parser
 
 
@@ -225,6 +271,7 @@ def plan_from_args(args: argparse.Namespace) -> dict[str, object]:
         cluster=args.cluster,
         confirm=args.yes,
         versions_file=args.versions,
+        infra_branch=args.infra_branch,
     )
 
 

@@ -409,6 +409,55 @@ def _status(plan: Mapping[str, object], tools: Mapping[str, str], run: Execute) 
     sys.stdout.write(f"\nApp origin   {plan['staging_iam_issuer']}\n")
     sys.stdout.write(f"Kubeconfig   {plan['kubeconfig']}\n")
     sys.stdout.write(f"Overlay      {plan['overlay']}\n")
+    sys.stdout.write("\nFlux\n")
+    branch = run([
+        tools["kubectl"],
+        "--kubeconfig",
+        str(plan["kubeconfig"]),
+        "-n",
+        "flux-system",
+        "get",
+        "gitrepository",
+        "sharewise-infra",
+        "-o",
+        "jsonpath={.spec.ref.branch}",
+    ])
+    revision = run([
+        tools["kubectl"],
+        "--kubeconfig",
+        str(plan["kubeconfig"]),
+        "-n",
+        "flux-system",
+        "get",
+        "gitrepository",
+        "sharewise-infra",
+        "-o",
+        "jsonpath={.status.artifact.revision}",
+    ])
+    applied = run([
+        tools["kubectl"],
+        "--kubeconfig",
+        str(plan["kubeconfig"]),
+        "-n",
+        "flux-system",
+        "get",
+        "kustomization",
+        "sharewise-staging",
+        "-o",
+        "jsonpath={.status.lastAppliedRevision}",
+    ])
+    if branch.returncode == 0 and branch.stdout.strip():
+        artifact = revision.stdout.strip() if revision.returncode == 0 else ""
+        line = f"  GitRepository  branch={branch.stdout.strip()}"
+        if artifact:
+            line += f"  revision={artifact}"
+        sys.stdout.write(line + "\n")
+    else:
+        sys.stdout.write("  GitRepository  (none)\n")
+    if applied.returncode == 0 and applied.stdout.strip():
+        sys.stdout.write(f"  Kustomization  revision={applied.stdout.strip()}\n")
+    else:
+        sys.stdout.write("  Kustomization  (none)\n")
     lb = f"k3d-{plan['cluster']}-serverlb"
     published = run([tools["docker"], "port", lb])
     sys.stdout.write("\nHost ports\n")

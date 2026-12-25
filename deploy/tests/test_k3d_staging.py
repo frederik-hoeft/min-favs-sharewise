@@ -11,6 +11,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "deploy" / "k3d"))
+import flux  # noqa: E402
 import launch  # noqa: E402
 import staging  # noqa: E402
 import staging_cluster  # noqa: E402
@@ -642,6 +643,237 @@ class StagingRunnerGuardTests(unittest.TestCase):
             flux.assert_not_called()
             joined = [" ".join(call) for call in calls]
             self.assertFalse(any("postgres-data.yaml" in item for item in joined))
+
+
+GITREPO_RENDER = (
+    "apiVersion: kustomize.toolkit.fluxcd.io/v1\n"
+    "kind: Kustomization\n"
+    "metadata:\n"
+    "  name: sharewise-staging\n"
+    "  namespace: flux-system\n"
+    "spec:\n"
+    "  path: ./cluster/overlays/staging\n"
+    "  sourceRef:\n"
+    "    kind: GitRepository\n"
+    "    name: sharewise-infra\n"
+    "---\n"
+    "apiVersion: source.toolkit.fluxcd.io/v1\n"
+    "kind: GitRepository\n"
+    "metadata:\n"
+    "  name: sharewise-infra\n"
+    "  namespace: flux-system\n"
+    "spec:\n"
+    "  interval: 1m\n"
+    "  url: https://gitlab.gwdg.de/min-favs/infrastructure.git\n"
+    "  ref:\n"
+    "    branch: main\n"
+    "  secretRef:\n"
+    "    name: flux-git\n"
+)
+
+
+class InfraBranchTests(unittest.TestCase):
+    def test_default_plan_has_no_branch_override(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "checkout"
+            (root / "deploy" / "k3d").mkdir(parents=True)
+            write_versions(root / "deploy" / "k3d")
+            write_infra(root)
+            document = staging.plan(
+                "bootstrap",
+                checkout=root,
+                versions_file=root / "deploy" / "k3d" / "versions.env",
+            )
+        self.assertEqual(document["infra_branch"], "")
+
+    def test_bootstrap_admits_an_explicit_branch(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "checkout"
+            (root / "deploy" / "k3d").mkdir(parents=True)
+            write_versions(root / "deploy" / "k3d")
+            write_infra(root)
+            document = staging.plan(
+                "bootstrap",
+                checkout=root,
+                versions_file=root / "deploy" / "k3d" / "versions.env",
+                infra_branch="task/p9.1c-prod-k3s",
+            )
+        self.assertEqual(document["infra_branch"], "task/p9.1c-prod-k3s")
+
+    def test_non_bootstrap_commands_refuse_the_branch_flag(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "checkout"
+            (root / "deploy" / "k3d").mkdir(parents=True)
+            write_versions(root / "deploy" / "k3d")
+            write_infra(root)
+            versions = root / "deploy" / "k3d" / "versions.env"
+            for command in ("up", "status", "destroy"):
+                with self.subTest(command=command):
+                    with self.assertRaises(staging.LaunchError) as raised:
+                        staging.plan(
+                            command,
+                            checkout=root,
+                            confirm=command == "destroy",
+                            versions_file=versions,
+                            infra_branch="task/example",
+                        )
+                    self.assertIn("does not accept --infra-branch", str(raised.exception))
+
+    def test_invalid_branch_names_are_refused(self) -> None:
+        for name in ("", " main", "foo bar", "../etc", "-bad", "foo..bar", "foo@{bar", "foo:bar"):
+            with self.subTest(name=name):
+                with self.assertRaises(staging.LaunchError):
+                    staging.admit_infra_branch(name)
+
+    def test_invalid_branch_never_reaches_bootstrap_plan(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "checkout"
+            (root / "deploy" / "k3d").mkdir(parents=True)
+            write_versions(root / "deploy" / "k3d")
+            write_infra(root)
+            with self.assertRaises(staging.LaunchError) as raised:
+                staging.plan(
+                    "bootstrap",
+                    checkout=root,
+                    versions_file=root / "deploy" / "k3d" / "versions.env",
+                    infra_branch="foo bar",
+                )
+        self.assertIn("Invalid infrastructure branch", str(raised.exception))
+
+    def test_set_gitrepository_branch_rewrites_only_the_source_ref(self) -> None:
+        patched = flux.set_gitrepository_branch(GITREPO_RENDER, "task/example")
+        self.assertIn("kind: GitRepository", patched)
+        self.assertIn('branch: "task/example"', patched)
+        self.assertNotIn("branch: main\n", patched)
+        self.assertIn("kind: Kustomization", patched)
+        self.assertIn("path: ./cluster/overlays/staging", patched)
+        self.assertLess(patched.find("kind: Kustomization"), patched.find("kind: GitRepository"))
+
+    def _bootstrap_payloads(self, document, *, live: str | None, requested: str | None):
+        Path(str(document["state_dir"])).mkdir(parents=True, exist_ok=True)
+        if requested is not None:
+            document = {**document, "infra_branch": requested}
+        payloads: list[str] = []
+        calls: list[list[str]] = []
+
+        def run(argv):
+            calls.append(list(argv))
+            if "kustomize" in argv:
+                return SimpleNamespace(returncode=0, stdout=GITREPO_RENDER, stderr="")
+            if "apply" in argv and "-f" in argv:
+                path = Path(argv[argv.index("-f") + 1])
+                payloads.append(path.read_text(encoding="utf-8"))
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+            if "get" in argv and "gitrepository" in argv:
+                if live is None:
+                    return SimpleNamespace(
+                        returncode=1,
+                        stdout="",
+                        stderr="Error from server (NotFound): gitrepositories.source.toolkit.fluxcd.io \"sharewise-infra\" not found",
+                    )
+                return SimpleNamespace(returncode=0, stdout=live, stderr="")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        with patch("flux.ensure_flux"):
+            with patch("flux._apply_git_secret"):
+                with patch("flux._apply_age_secret"):
+                    flux.bootstrap_flux(
+                        document,
+                        {"kubectl": "kubectl"},
+                        run,
+                        {},
+                    )
+        return payloads, calls
+
+    def test_fresh_bootstrap_applies_main(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "checkout"
+            (root / "deploy" / "k3d").mkdir(parents=True)
+            write_versions(root / "deploy" / "k3d")
+            write_infra(root)
+            document = staging.plan(
+                "bootstrap",
+                checkout=root,
+                versions_file=root / "deploy" / "k3d" / "versions.env",
+            )
+            payloads, calls = self._bootstrap_payloads(document, live=None, requested="")
+        self.assertEqual(len(payloads), 1)
+        self.assertIn('branch: "main"', payloads[0])
+        self.assertIn("kind: GitRepository", payloads[0])
+        self.assertFalse(any(call and call[0] == "git" for call in calls))
+        self.assertFalse(any("apply" in call and "-k" in call for call in calls))
+
+    def test_first_bootstrap_applies_the_requested_branch_without_main(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "checkout"
+            (root / "deploy" / "k3d").mkdir(parents=True)
+            write_versions(root / "deploy" / "k3d")
+            write_infra(root)
+            document = staging.plan(
+                "bootstrap",
+                checkout=root,
+                versions_file=root / "deploy" / "k3d" / "versions.env",
+                infra_branch="task/example",
+            )
+            payloads, calls = self._bootstrap_payloads(
+                document, live=None, requested="task/example",
+            )
+        self.assertEqual(len(payloads), 1)
+        self.assertIn('branch: "task/example"', payloads[0])
+        self.assertNotIn('branch: "main"', payloads[0])
+        self.assertFalse(any(call and call[0] == "git" for call in calls))
+
+    def test_rebootstrap_without_override_keeps_the_live_branch(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "checkout"
+            (root / "deploy" / "k3d").mkdir(parents=True)
+            write_versions(root / "deploy" / "k3d")
+            write_infra(root)
+            document = staging.plan(
+                "bootstrap",
+                checkout=root,
+                versions_file=root / "deploy" / "k3d" / "versions.env",
+            )
+            payloads, _calls = self._bootstrap_payloads(
+                document, live="task/example", requested="",
+            )
+        self.assertEqual(len(payloads), 1)
+        self.assertIn('branch: "task/example"', payloads[0])
+        self.assertNotIn('branch: "main"', payloads[0])
+
+    def test_explicit_main_returns_to_the_default(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "checkout"
+            (root / "deploy" / "k3d").mkdir(parents=True)
+            write_versions(root / "deploy" / "k3d")
+            write_infra(root)
+            document = staging.plan(
+                "bootstrap",
+                checkout=root,
+                versions_file=root / "deploy" / "k3d" / "versions.env",
+                infra_branch="main",
+            )
+            payloads, _calls = self._bootstrap_payloads(
+                document, live="task/example", requested="main",
+            )
+        self.assertEqual(len(payloads), 1)
+        self.assertIn('branch: "main"', payloads[0])
+        self.assertNotIn("task/example", payloads[0])
+
+    def test_empty_live_branch_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "checkout"
+            (root / "deploy" / "k3d").mkdir(parents=True)
+            write_versions(root / "deploy" / "k3d")
+            write_infra(root)
+            document = staging.plan(
+                "bootstrap",
+                checkout=root,
+                versions_file=root / "deploy" / "k3d" / "versions.env",
+            )
+            with self.assertRaises(flux.ClusterError) as raised:
+                self._bootstrap_payloads(document, live="", requested="")
+        self.assertIn("without spec.ref.branch", str(raised.exception))
 
 
 if __name__ == "__main__":

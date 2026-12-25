@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import sys
 import tempfile
 import urllib.request
@@ -15,15 +16,17 @@ if str(_K3D) not in sys.path:
     sys.path.insert(0, str(_K3D))
 
 from infra import cluster_dir  # noqa: E402
-from launch import load_versions, versions_path  # noqa: E402
+from launch import LaunchError, load_versions, versions_path  # noqa: E402
 from runtime import (  # noqa: E402
     ClusterError,
     Execute,
     _kubectl,
     _kubectl_apply_text,
+    _kubectl_process,
     inspect_namespaced,
     progress,
 )
+from staging import DEFAULT_INFRA_BRANCH, admit_infra_branch  # noqa: E402
 
 
 def _sha256(path: Path) -> str:
@@ -111,6 +114,111 @@ def git_secret_path(checkout: Path) -> Path:
     return Path(str(checkout)).resolve() / "deploy" / ".k3d" / "flux-git"
 
 
+def _yaml_documents(text: str) -> list[str]:
+    documents: list[str] = []
+    current: list[str] = []
+    for line in text.splitlines(keepends=True):
+        if line.strip() == "---":
+            if "".join(current).strip():
+                documents.append("".join(current))
+            current = []
+            continue
+        current.append(line)
+    if "".join(current).strip():
+        documents.append("".join(current))
+    return documents
+
+
+def _document_kind(document: str) -> str:
+    for line in document.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("kind:"):
+            return stripped.split(":", 1)[1].strip()
+    return ""
+
+
+def set_gitrepository_branch(rendered: str, branch: str) -> str:
+    """Set spec.ref.branch on the GitRepository document in a kustomize render."""
+    admitted = admit_infra_branch(branch)
+    documents = _yaml_documents(rendered)
+    updated: list[str] = []
+    found = False
+    for document in documents:
+        if _document_kind(document) != "GitRepository":
+            updated.append(document.rstrip("\n") + "\n")
+            continue
+        found = True
+        quoted = '"' + admitted.replace("\\", "\\\\").replace('"', '\\"') + '"'
+        matches = re.findall(r"(?m)^\s+branch:\s+\S+\s*$", document)
+        if len(matches) != 1:
+            raise ClusterError("Flux GitRepository must declare exactly one spec.ref.branch")
+        replaced, count = re.subn(
+            r"(?m)^(\s+branch: )\S+\s*$",
+            lambda match: match.group(1) + quoted,
+            document,
+            count=1,
+        )
+        if count != 1:
+            raise ClusterError("Flux GitRepository is missing spec.ref.branch")
+        updated.append(replaced.rstrip("\n") + "\n")
+    if not found:
+        raise ClusterError("Flux staging declarations are missing GitRepository")
+    return "---\n".join(updated)
+
+
+def live_infra_branch(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+) -> str | None:
+    result = _kubectl_process(
+        plan,
+        tools,
+        run,
+        [
+            "get",
+            "gitrepository",
+            "sharewise-infra",
+            "-n",
+            "flux-system",
+            "-o",
+            "jsonpath={.spec.ref.branch}",
+        ],
+    )
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip()
+        lowered = detail.lower()
+        if "notfound" in lowered or "not found" in lowered:
+            return None
+        raise ClusterError(
+            f"Cannot inspect gitrepository/sharewise-infra: {detail or f'exit {result.returncode}'}"
+        )
+    value = result.stdout.strip()
+    if not value:
+        raise ClusterError(
+            "gitrepository/sharewise-infra exists without spec.ref.branch; "
+            "pass --infra-branch explicitly"
+        )
+    try:
+        return admit_infra_branch(value)
+    except LaunchError as error:
+        raise ClusterError(str(error)) from error
+
+
+def resolve_live_infra_branch(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+) -> str:
+    requested = str(plan.get("infra_branch") or "")
+    if requested:
+        return admit_infra_branch(requested)
+    live = live_infra_branch(plan, tools, run)
+    if live:
+        return live
+    return DEFAULT_INFRA_BRANCH
+
+
 def _apply_git_secret(
     plan: Mapping[str, object],
     tools: Mapping[str, str],
@@ -191,8 +299,14 @@ def bootstrap_flux(
         raise ClusterError(f"Flux staging declarations are missing at {overlay}")
     _apply_git_secret(plan, tools, run)
     _apply_age_secret(plan, tools, run, environ)
-    progress(f"Applying {overlay}")
-    _kubectl(plan, tools, run, ["apply", "-k", str(overlay)])
+    branch = resolve_live_infra_branch(plan, tools, run)
+    rendered = run([tools["kubectl"], "kustomize", str(overlay)])
+    if rendered.returncode != 0:
+        detail = (rendered.stderr or rendered.stdout).strip() or f"exit {rendered.returncode}"
+        raise ClusterError(f"kubectl kustomize {overlay} failed: {detail}")
+    patched = set_gitrepository_branch(rendered.stdout, branch)
+    progress(f"Applying Flux staging from branch {branch}")
+    _kubectl_apply_text(plan, tools, run, patched, "apply flux staging")
     progress(
         "Flux owns staging. Manual overlay apply is retired. "
         "Commit reviewed secrets.enc.yaml to the infrastructure repository "
