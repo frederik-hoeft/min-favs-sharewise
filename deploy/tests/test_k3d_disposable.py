@@ -45,6 +45,7 @@ class OriginOverlayTests(unittest.TestCase):
         self.assertFalse((ROOT / "deploy" / "cluster" / "overlays" / "smoke").exists())
         self.assertIn("namespace: sharewise-smoke", origin)
         self.assertIn("base/postgres.yaml", origin)
+        self.assertIn("bootstrap/postgres-data.yaml", origin)
         self.assertIn("base/networkpolicy.yaml", origin)
         self.assertNotIn("../../cluster/base/", origin)
         self.assertIn("fixture-networkpolicy.yaml", origin)
@@ -200,6 +201,11 @@ class CompatibilityTests(unittest.TestCase):
             initdb = infra_base / "initdb"
             initdb.mkdir()
             (initdb / "10-create-roles.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+            bootstrap = infra_base.parent / "bootstrap"
+            bootstrap.mkdir()
+            (bootstrap / "postgres-data.yaml").write_text(
+                "kind: PersistentVolumeClaim\n", encoding="utf-8",
+            )
             dest = Path(temp) / "origin"
             env = {
                 key: value
@@ -211,7 +217,9 @@ class CompatibilityTests(unittest.TestCase):
             text = (dest / "kustomization.yaml").read_text(encoding="utf-8")
             ingress = (dest / "ingress.yaml").read_text(encoding="utf-8")
             self.assertIn("base/postgres.yaml", text)
+            self.assertIn("bootstrap/postgres-data.yaml", text)
             self.assertIn("base/networkpolicy.yaml", text)
+            self.assertTrue((dest / "bootstrap" / "postgres-data.yaml").is_file())
             self.assertIn("fixture-networkpolicy.yaml", text)
             self.assertIn("base/initdb/10-create-roles.sh", text)
             self.assertNotIn("../../cluster/base/", text)

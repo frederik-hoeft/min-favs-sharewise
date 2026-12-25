@@ -1,0 +1,4 @@
+# Dev Container image build context is the repository root. The Dockerfile only
+# copies deploy/k3d/versions.env and deploy/k3d/install-clients.sh.
+deploy/.infra/
+deploy/.k3d/

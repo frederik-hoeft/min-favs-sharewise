@@ -2,8 +2,9 @@
 """Run isolated staging k3d commands from a staging launch plan.
 
 Launch decisions stay in staging.py. This module creates a separate cluster
-and bootstraps Flux. It never writes the developer kubeconfig or mutates
-sharewise-local-k3d.
+and bootstraps Flux. `up` installs cluster controllers only. Application
+namespace, the postgres-data claim and CAs belong to `bootstrap`. It never
+writes the developer kubeconfig or mutates sharewise-local-k3d.
 """
 
 from __future__ import annotations
@@ -253,7 +254,6 @@ def _up(
     )
     ensure_cert_manager(plan, tools, run)
     ensure_flux(plan, tools, run)
-    _admit_staging_state(plan, tools, run)
     connect_host = str(plan["application_connect_host"])
     progress(
         f"Staging cluster is up. Canonical origin is {STAGING_ORIGIN}. "
@@ -275,16 +275,27 @@ def _admit_staging_state(
         )
     checkout = Path(str(plan["checkout"]))
     progress(f"Using infrastructure {describe_identity(resolve_infra_checkout(checkout))}")
-    namespace_file = cluster_dir(checkout) / "base" / "namespace.yaml"
+    cluster = cluster_dir(checkout)
+    namespace_file = cluster / "base" / "namespace.yaml"
     _kubectl(plan, tools, run, ["apply", "-f", str(namespace_file)])
     ns = APPLICATION_NAMESPACE
     state = persistence_state(plan, tools, run, ns)
-    if state.established and not state.pvc:
+    retained = state.keys or state.ready or state.postgres_secret or state.backend_secret
+    if retained and not state.pvc:
         raise ClusterError(
             "Established deployment is missing postgres-data; refusing to initialize an empty database. "
             f"Restore the volume or run {reset_command(plan)} to reset database data, credentials and signing keys."
         )
-    ensure_namespace_cas(plan, tools, run, ns, established=state.established)
+    if not state.pvc:
+        pvc_file = cluster / "bootstrap" / "postgres-data.yaml"
+        if not pvc_file.is_file():
+            raise ClusterError(
+                f"Missing one-time postgres-data claim at {pvc_file}. "
+                "The infrastructure checkout must include cluster/bootstrap/postgres-data.yaml."
+            )
+        progress("Applying one-time postgres-data claim")
+        _kubectl(plan, tools, run, ["apply", "-f", str(pvc_file)])
+    ensure_namespace_cas(plan, tools, run, ns, established=state.keys)
     _export_transport_ca(plan, tools, run)
 
 

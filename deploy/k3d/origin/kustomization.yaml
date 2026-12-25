@@ -3,6 +3,7 @@ kind: Kustomization
 namespace: sharewise-smoke
 resources:
   - namespace.yaml
+  - bootstrap/postgres-data.yaml
   - base/postgres.yaml
   - base/backend.yaml
   - base/frontend.yaml

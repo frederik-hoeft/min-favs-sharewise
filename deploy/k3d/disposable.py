@@ -293,7 +293,9 @@ def _render_overlay(checkout: Path, dest: Path, tag: str) -> Path:
     if dest.exists():
         shutil.rmtree(dest)
     shutil.copytree(checkout / "deploy" / "k3d" / "origin", dest)
-    shutil.copytree(cluster_dir(checkout) / "base", dest / "base")
+    infra = cluster_dir(checkout)
+    shutil.copytree(infra / "base", dest / "base")
+    shutil.copytree(infra / "bootstrap", dest / "bootstrap")
     kustomization = dest / "kustomization.yaml"
     text = kustomization.read_text(encoding="utf-8")
     text = text.replace("newTag: dev", f"newTag: {tag}")

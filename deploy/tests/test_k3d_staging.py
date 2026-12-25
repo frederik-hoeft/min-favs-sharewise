@@ -47,6 +47,12 @@ def write_infra(root: Path) -> Path:
     flux = infra_root / "cluster" / "flux" / "staging"
     flux.mkdir(parents=True, exist_ok=True)
     (flux / "kustomization.yaml").write_text("kind: Kustomization\n", encoding="utf-8")
+    bootstrap = infra_root / "cluster" / "bootstrap"
+    bootstrap.mkdir(parents=True, exist_ok=True)
+    (bootstrap / "postgres-data.yaml").write_text(
+        "kind: PersistentVolumeClaim\nmetadata:\n  name: postgres-data\n",
+        encoding="utf-8",
+    )
     return infra_root
 
 
@@ -436,11 +442,155 @@ class StagingRunnerGuardTests(unittest.TestCase):
 
             with patch("staging_cluster.require_tool_versions", return_value={"kubectl": "kubectl"}):
                 with patch("staging_cluster.persistence_state") as persistence:
-                    persistence.return_value = SimpleNamespace(established=True, pvc=False)
+                    persistence.return_value = SimpleNamespace(
+                        established=True,
+                        pvc=False,
+                        keys=True,
+                        ready=False,
+                        postgres_secret=False,
+                        backend_secret=False,
+                    )
                     with self.assertRaises(staging_cluster.ClusterError) as raised:
                         staging_cluster.run_plan(document, environ={}, run=run)
             self.assertIn("postgres-data", str(raised.exception))
             self.assertIn("staging-k3d.sh destroy --yes", str(raised.exception))
+
+    def test_up_does_not_admit_application_state(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "checkout"
+            (root / "deploy" / "k3d").mkdir(parents=True)
+            write_versions(root / "deploy" / "k3d")
+            write_infra(root)
+            document = staging.plan(
+                "up",
+                checkout=root,
+                versions_file=root / "deploy" / "k3d" / "versions.env",
+            )
+            kubeconfig = Path(str(document["kubeconfig"]))
+            kubeconfig.parent.mkdir(parents=True, exist_ok=True)
+            kubeconfig.write_text("staging-kubeconfig\n", encoding="utf-8")
+            calls: list[list[str]] = []
+
+            def run(argv):
+                calls.append(list(argv))
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            with patch("staging_cluster.require_docker_socket"):
+                with patch(
+                    "staging_cluster.require_tool_versions",
+                    return_value={"docker": "docker", "k3d": "k3d", "kubectl": "kubectl"},
+                ):
+                    with patch("staging_cluster._bring_up_cluster"):
+                        with patch("staging_cluster._write_kubeconfig"):
+                            with patch("staging_cluster.ensure_loopback_load_balancer_ports"):
+                                with patch("staging_cluster.ensure_cert_manager"):
+                                    with patch("staging_cluster.ensure_flux"):
+                                        with patch("staging_cluster.ensure_namespace_cas") as cas:
+                                            with patch("staging_cluster.persistence_state") as persistence:
+                                                staging_cluster.run_plan(
+                                                    document, environ={}, run=run,
+                                                )
+            persistence.assert_not_called()
+            cas.assert_not_called()
+            joined = [" ".join(call) for call in calls]
+            self.assertFalse(any("namespace.yaml" in item for item in joined))
+            self.assertFalse(any("postgres-data.yaml" in item for item in joined))
+
+    def test_up_then_bootstrap_from_empty_state_applies_the_claim_and_cas(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "checkout"
+            (root / "deploy" / "k3d").mkdir(parents=True)
+            write_versions(root / "deploy" / "k3d")
+            write_infra(root)
+            versions = root / "deploy" / "k3d" / "versions.env"
+            up = staging.plan("up", checkout=root, versions_file=versions)
+            bootstrap = staging.plan("bootstrap", checkout=root, versions_file=versions)
+            kubeconfig = Path(str(up["kubeconfig"]))
+            kubeconfig.parent.mkdir(parents=True, exist_ok=True)
+            kubeconfig.write_text("staging-kubeconfig\n", encoding="utf-8")
+            empty = SimpleNamespace(
+                established=False,
+                pvc=False,
+                keys=False,
+                ready=False,
+                postgres_secret=False,
+                backend_secret=False,
+            )
+            calls: list[list[str]] = []
+
+            def run(argv):
+                calls.append(list(argv))
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            with patch("staging_cluster.require_docker_socket"):
+                with patch(
+                    "staging_cluster.require_tool_versions",
+                    return_value={"docker": "docker", "k3d": "k3d", "kubectl": "kubectl"},
+                ):
+                    with patch("staging_cluster._bring_up_cluster"):
+                        with patch("staging_cluster._write_kubeconfig"):
+                            with patch("staging_cluster.ensure_loopback_load_balancer_ports"):
+                                with patch("staging_cluster.ensure_cert_manager"):
+                                    with patch("staging_cluster.ensure_flux"):
+                                        with patch("staging_cluster.ensure_namespace_cas") as cas:
+                                            with patch("staging_cluster._export_transport_ca"):
+                                                with patch("staging_cluster.bootstrap_flux") as flux:
+                                                    with patch(
+                                                        "staging_cluster.persistence_state",
+                                                        return_value=empty,
+                                                    ):
+                                                        staging_cluster.run_plan(
+                                                            up, environ={}, run=run,
+                                                        )
+                                                        staging_cluster.run_plan(
+                                                            bootstrap, environ={}, run=run,
+                                                        )
+            joined = [" ".join(call) for call in calls]
+            self.assertTrue(any("namespace.yaml" in item for item in joined))
+            self.assertTrue(any("postgres-data.yaml" in item for item in joined))
+            cas.assert_called_once()
+            self.assertFalse(cas.call_args.kwargs["established"])
+            flux.assert_called_once()
+
+    def test_bootstrap_mints_cas_when_the_claim_exists_without_keys(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "checkout"
+            (root / "deploy" / "k3d").mkdir(parents=True)
+            write_versions(root / "deploy" / "k3d")
+            write_infra(root)
+            document = staging.plan(
+                "bootstrap",
+                checkout=root,
+                versions_file=root / "deploy" / "k3d" / "versions.env",
+            )
+            kubeconfig = Path(str(document["kubeconfig"]))
+            kubeconfig.parent.mkdir(parents=True, exist_ok=True)
+            kubeconfig.write_text("staging-kubeconfig\n", encoding="utf-8")
+            calls: list[list[str]] = []
+
+            def run(argv):
+                calls.append(list(argv))
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            with patch("staging_cluster.require_tool_versions", return_value={"kubectl": "kubectl"}):
+                with patch("staging_cluster.ensure_namespace_cas") as cas:
+                    with patch("staging_cluster._export_transport_ca"):
+                        with patch("staging_cluster.bootstrap_flux"):
+                            with patch("staging_cluster.persistence_state") as persistence:
+                                persistence.return_value = SimpleNamespace(
+                                    established=True,
+                                    pvc=True,
+                                    keys=False,
+                                    ready=False,
+                                    postgres_secret=False,
+                                    backend_secret=False,
+                                )
+                                staging_cluster.run_plan(document, environ={}, run=run)
+            joined = [" ".join(call) for call in calls]
+            self.assertTrue(any("namespace.yaml" in item for item in joined))
+            self.assertFalse(any("postgres-data.yaml" in item for item in joined))
+            cas.assert_called_once()
+            self.assertFalse(cas.call_args.kwargs["established"])
 
 
 if __name__ == "__main__":

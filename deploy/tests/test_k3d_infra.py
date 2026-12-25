@@ -53,6 +53,11 @@ class InfraCheckoutTests(unittest.TestCase):
         self.assertNotIn(".infra", text)
         self.assertNotIn("deploy/cluster", text)
 
+    def test_devcontainer_build_excludes_runtime_trees(self) -> None:
+        text = (ROOT / ".dockerignore").read_text(encoding="utf-8")
+        self.assertIn("deploy/.infra/", text)
+        self.assertIn("deploy/.k3d/", text)
+
     def test_developer_up_plan_does_not_require_infra(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             app = Path(temp) / "app"
