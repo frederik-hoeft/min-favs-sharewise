@@ -43,6 +43,7 @@ from runtime import (  # noqa: E402
     progress,
     require_docker_socket,
     require_tool_versions,
+    reset_command,
     retire_postgres_deployment,
 )
 from staging import (  # noqa: E402
@@ -266,6 +267,11 @@ def _apply_staging_overlay(
     _kubectl(plan, tools, run, ["apply", "-f", str(namespace_file)])
     ns = APPLICATION_NAMESPACE
     state = persistence_state(plan, tools, run, ns)
+    if state.established and not state.pvc:
+        raise ClusterError(
+            "Established deployment is missing postgres-data; refusing to initialize an empty database. "
+            f"Restore the volume or run {reset_command(plan)} to reset database data, credentials and signing keys."
+        )
     ensure_namespace_cas(plan, tools, run, ns, established=state.established)
     progress(f"Applying {overlay}")
     retire_postgres_deployment(plan, tools, run, ns)

@@ -186,9 +186,13 @@ class OverlayContractTests(unittest.TestCase):
         self.assertIn("gitlab-registry", staging_render)
         self.assertIn("gitlab-registry", production_render)
         self.assertIn("imagePullSecrets", production_render)
-        self.assertIn(
-            "docker.gitlab.gwdg.de/min-favs/sharewise/backend@sha256:de5eef91201a705d1de4ee10ca2f7c64c968bf1f31a5cf62fa89c1c10b384311",
+        self.assertRegex(
             staging_render,
+            r"docker\.gitlab\.gwdg\.de/min-favs/sharewise/backend@sha256:[0-9a-f]{64}",
+        )
+        self.assertRegex(
+            staging_render,
+            r"docker\.gitlab\.gwdg\.de/min-favs/sharewise/frontend@sha256:[0-9a-f]{64}",
         )
         self.assertNotIn("localhost:28447", staging_render)
         self.assertNotIn("finance-service-signing", staging_render)

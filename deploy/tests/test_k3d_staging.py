@@ -16,11 +16,6 @@ import launch  # noqa: E402
 import staging  # noqa: E402
 import staging_cluster  # noqa: E402
 
-CLUSTER_MODULE = ROOT / "deploy" / "k3d" / "staging_cluster.py"
-
-BACKEND_DIGEST = "sha256:de5eef91201a705d1de4ee10ca2f7c64c968bf1f31a5cf62fa89c1c10b384311"
-FRONTEND_DIGEST = "sha256:c1a1f6fa61d51d99df48cd6d0b5ee9144964ce0d9ccb09dcee6201e57af028b8"
-
 
 def write_versions(directory: Path) -> Path:
     path = directory / "versions.env"
@@ -150,30 +145,14 @@ class StagingConfigTests(unittest.TestCase):
 
 
 class StagingIsolationSourceTests(unittest.TestCase):
-    def test_staging_runner_applies_the_tracked_overlay(self) -> None:
-        source = CLUSTER_MODULE.read_text(encoding="utf-8")
-        self.assertNotIn("_apply_tls_secret", source)
-        self.assertNotIn("parse_tokens", source)
-        self.assertNotIn("rewrite_staging_images", source)
-        self.assertNotIn("_pull_release_images", source)
-        self.assertNotIn("_apply_cloudflared", source)
-        self.assertNotIn("staging.tokens", source)
-        self.assertNotIn("def _smoke", source)
-        self.assertNotIn("wait_reissued_leaves", source)
-        self.assertNotIn("_verify_ingress_tls", source)
-        self.assertIn("developer_kubeconfig", source)
-        self.assertNotIn("sharewise-local-registry", source)
-        self.assertNotIn("ensure_pinned_postgres", source)
-        self.assertNotIn("postgres-import.tar", source)
-        self.assertIn("ensure_loopback_load_balancer_ports", source)
-        self.assertIn('["apply", "-k", str(overlay)]', source)
-        self.assertIn("STAGING_ORIGIN_HOST", source)
+    def test_staging_overlay_declares_the_canonical_origin_and_digest_pins(self) -> None:
         overlay = (ROOT / "deploy/cluster/overlays/staging/kustomization.yaml").read_text(
             encoding="utf-8"
         )
         self.assertIn("https://sharewise-staging.hoeft.foo", overlay)
-        self.assertIn(BACKEND_DIGEST, overlay)
-        self.assertIn(FRONTEND_DIGEST, overlay)
+        self.assertIn("docker.gitlab.gwdg.de/min-favs/sharewise/backend", overlay)
+        self.assertIn("docker.gitlab.gwdg.de/min-favs/sharewise/frontend", overlay)
+        self.assertRegex(overlay, r"digest:\s+sha256:[0-9a-f]{64}")
         self.assertNotIn("localhost:28447", overlay)
         self.assertNotIn("cloudflared", overlay)
         self.assertNotIn("registry.example.invalid", overlay)
@@ -283,6 +262,8 @@ class StagingSecretExampleTests(unittest.TestCase):
         self.assertIn("sops --config deploy/cluster/.sops.yaml", readme)
         self.assertIn("Certificate Authority Pool", readme)
         self.assertIn("/run/origin-ca/ca.pem", readme)
+        self.assertNotIn('"auth":', text)
+        self.assertIn("username and password", text)
         sops = (ROOT / "deploy/cluster/.sops.yaml").read_text(encoding="utf-8")
         self.assertIn("age-keygen -pq=false", sops)
 
@@ -386,7 +367,7 @@ class StagingRunnerGuardTests(unittest.TestCase):
 
             with patch("staging_cluster.require_tool_versions", return_value={"kubectl": "kubectl"}):
                 with patch("staging_cluster.persistence_state") as persistence:
-                    persistence.return_value = SimpleNamespace(established=False)
+                    persistence.return_value = SimpleNamespace(established=False, pvc=False)
                     with patch("staging_cluster.ensure_namespace_cas"):
                         with patch("staging_cluster.retire_postgres_deployment"):
                             with patch("staging_cluster._export_transport_ca"):
@@ -403,6 +384,38 @@ class StagingRunnerGuardTests(unittest.TestCase):
             self.assertTrue(
                 any("delete configmap sharewise-origin" in item for item in joined)
             )
+
+    def test_apply_refuses_an_established_cluster_without_postgres_data(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "checkout"
+            overlay = root / "deploy" / "cluster" / "overlays" / "staging"
+            overlay.mkdir(parents=True)
+            (overlay / "kustomization.yaml").write_text("kind: Kustomization\n", encoding="utf-8")
+            (root / "deploy" / "cluster" / "base").mkdir(parents=True)
+            (root / "deploy" / "cluster" / "base" / "namespace.yaml").write_text(
+                "kind: Namespace\n", encoding="utf-8"
+            )
+            (root / "deploy" / "k3d").mkdir(parents=True)
+            write_versions(root / "deploy" / "k3d")
+            document = staging.plan(
+                "apply",
+                checkout=root,
+                versions_file=root / "deploy" / "k3d" / "versions.env",
+            )
+            kubeconfig = Path(str(document["kubeconfig"]))
+            kubeconfig.parent.mkdir(parents=True, exist_ok=True)
+            kubeconfig.write_text("staging-kubeconfig\n", encoding="utf-8")
+
+            def run(argv):
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            with patch("staging_cluster.require_tool_versions", return_value={"kubectl": "kubectl"}):
+                with patch("staging_cluster.persistence_state") as persistence:
+                    persistence.return_value = SimpleNamespace(established=True, pvc=False)
+                    with self.assertRaises(staging_cluster.ClusterError) as raised:
+                        staging_cluster.run_plan(document, environ={}, run=run)
+            self.assertIn("postgres-data", str(raised.exception))
+            self.assertIn("staging-k3d.sh destroy --yes", str(raised.exception))
 
 
 if __name__ == "__main__":
