@@ -35,6 +35,7 @@ from runtime import (  # noqa: E402
     ClusterError,
     Execute,
     _kubectl,
+    _kubectl_apply_text,
     _require_ok,
     _write_private_text,
     execute,
@@ -135,11 +136,21 @@ def run_plan(
     command = str(plan["command"])
     if command in {"up", "down", "destroy", "status"}:
         require_docker_socket(environ)
+    if command == "encrypt":
+        _encrypt_secrets(plan, environ, run)
+        _refuse_developer_kubeconfig(plan)
+        return
     tools = require_tool_versions(plan, environ, run)
     if command == "up":
         _up(plan, tools, run)
     elif command == "apply":
         _apply_staging_overlay(plan, tools, run)
+    elif command == "secrets":
+        _apply_secrets(plan, tools, run, environ)
+    elif command == "connector":
+        _apply_connector(plan, tools, run)
+    elif command == "restart":
+        _restart_workloads(plan, tools, run)
     elif command == "down":
         progress(f"Stopping cluster {plan['cluster']}")
         _require_ok(
@@ -243,7 +254,7 @@ def _up(
     connect_host = str(plan["application_connect_host"])
     progress(
         f"Staging cluster is up. Canonical origin is {STAGING_ORIGIN}. "
-        "Apply environment Secrets, then reach Traefik with "
+        "Run staging-k3d.sh secrets, then reach Traefik with "
         f"curl --connect-to {STAGING_ORIGIN_HOST}:443:{connect_host}:{STAGING_HTTPS_PORT} "
         f"{STAGING_ORIGIN}/"
     )
@@ -286,6 +297,157 @@ def _apply_staging_overlay(
         if inspect_namespaced(plan, tools, run, "certificate", name, ns):
             raise ClusterError(f"Staging overlay still contains {name}")
     _export_transport_ca(plan, tools, run)
+
+
+def _age_key(plan: Mapping[str, object], environ: Mapping[str, str]) -> Path:
+    override = environ.get("SOPS_AGE_KEY_FILE")
+    path = Path(override) if override else Path(str(plan["age_key"]))
+    if not path.is_file():
+        raise ClusterError(
+            f"Staging age key not found at {path}. Generate one with "
+            "age-keygen -pq=false -o deploy/.k3d/sops-age-staging.key"
+        )
+    return path
+
+
+def _require_binary(name: str) -> str:
+    found = shutil.which(name)
+    if found is None:
+        raise ClusterError(f"Missing {name} on PATH")
+    return found
+
+
+def _with_age_key(key: Path, run: Execute, argv: Sequence[str]) -> str:
+    previous = os.environ.get("SOPS_AGE_KEY_FILE")
+    os.environ["SOPS_AGE_KEY_FILE"] = str(key)
+    try:
+        completed = run(list(argv))
+        if completed.returncode != 0:
+            detail = (completed.stderr or completed.stdout).strip() or f"exit {completed.returncode}"
+            raise ClusterError(f"{argv[0]} failed: {detail}")
+        return completed.stdout
+    finally:
+        if previous is None:
+            os.environ.pop("SOPS_AGE_KEY_FILE", None)
+        else:
+            os.environ["SOPS_AGE_KEY_FILE"] = previous
+
+
+def _encrypt_secrets(
+    plan: Mapping[str, object],
+    environ: Mapping[str, str],
+    run: Execute,
+) -> None:
+    secrets = Path(str(plan["secrets"]))
+    if not secrets.is_file():
+        raise ClusterError(
+            f"Missing {secrets}. Copy deploy/cluster/overlays/staging/secrets.example.yaml there, "
+            "replace placeholders, then encrypt."
+        )
+    if "sops:" in secrets.read_text(encoding="utf-8"):
+        raise ClusterError(
+            f"{secrets} is already encrypted. Edit with `sops {secrets}` or replace it from "
+            "secrets.example.yaml before encrypt."
+        )
+    key = _age_key(plan, environ)
+    age_keygen = _require_binary("age-keygen")
+    sops = _require_binary("sops")
+    recipient = run([age_keygen, "-y", str(key)])
+    if recipient.returncode != 0:
+        raise ClusterError("age-keygen -y failed")
+    public = recipient.stdout.strip()
+    if not public.startswith("age1") or public.startswith("age1pq"):
+        raise ClusterError(
+            "Staging age key must be a classic X25519 recipient (age-keygen -pq=false); "
+            "age 1.4.0 default post-quantum age1pq1 keys are not used until Flux can decrypt them"
+        )
+    progress(f"Encrypting {secrets} for the local staging age key")
+    _with_age_key(
+        key,
+        run,
+        [
+            sops,
+            "--config",
+            os.devnull,
+            "--age",
+            public,
+            "--encrypted-regex",
+            "^(data|stringData)$",
+            "-e",
+            "-i",
+            str(secrets),
+        ],
+    )
+
+
+def _apply_secrets(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+    environ: Mapping[str, str],
+) -> None:
+    kubeconfig = Path(str(plan["kubeconfig"]))
+    if not kubeconfig.is_file():
+        raise ClusterError(
+            f"Staging kubeconfig not found at {kubeconfig}. Run staging-k3d.sh up first."
+        )
+    secrets = Path(str(plan["secrets"]))
+    if not secrets.is_file():
+        raise ClusterError(f"Missing encrypted Secrets at {secrets}")
+    key = _age_key(plan, environ)
+    sops = _require_binary("sops")
+    progress(f"Applying Secrets from {secrets}")
+    plaintext = _with_age_key(key, run, [sops, "-d", str(secrets)])
+    _kubectl_apply_text(
+        plan, tools, run, plaintext, "apply staging secrets", extra_args=("--server-side",),
+    )
+
+
+def _apply_connector(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+) -> None:
+    kubeconfig = Path(str(plan["kubeconfig"]))
+    if not kubeconfig.is_file():
+        raise ClusterError(
+            f"Staging kubeconfig not found at {kubeconfig}. Run staging-k3d.sh up first."
+        )
+    overlay = Path(str(plan["connector_overlay"]))
+    if not (overlay / "kustomization.yaml").is_file():
+        raise ClusterError(f"Cloudflared overlay is missing at {overlay}")
+    progress(f"Applying {overlay}")
+    _kubectl(plan, tools, run, ["apply", "-k", str(overlay)])
+
+
+def _restart_workloads(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+) -> None:
+    kubeconfig = Path(str(plan["kubeconfig"]))
+    if not kubeconfig.is_file():
+        raise ClusterError(
+            f"Staging kubeconfig not found at {kubeconfig}. Run staging-k3d.sh up first."
+        )
+    ns = APPLICATION_NAMESPACE
+    controllers = (
+        "deployment/backend",
+        "deployment/frontend",
+        "statefulset/postgres",
+    )
+    progress("Restarting staging workloads; postgres-data is kept")
+    for controller in controllers:
+        _kubectl(plan, tools, run, ["rollout", "restart", controller, "-n", ns])
+    if inspect_namespaced(plan, tools, run, "deployment", "cloudflared", ns):
+        _kubectl(plan, tools, run, ["rollout", "restart", "deployment/cloudflared", "-n", ns])
+    for controller in controllers:
+        _kubectl(
+            plan,
+            tools,
+            run,
+            ["rollout", "status", controller, "-n", ns, "--timeout=180s"],
+        )
 
 
 def _export_transport_ca(

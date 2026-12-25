@@ -272,8 +272,17 @@ def _kubectl_apply_text(
     run: Execute,
     yaml_text: str,
     label: str,
+    extra_args: Sequence[str] = (),
 ) -> str:
-    argv = [tools["kubectl"], "--kubeconfig", str(plan["kubeconfig"]), "apply", "-f", "-"]
+    argv = [
+        tools["kubectl"],
+        "--kubeconfig",
+        str(plan["kubeconfig"]),
+        "apply",
+        *list(extra_args),
+        "-f",
+        "-",
+    ]
     if run is execute:
         completed = subprocess.run(
             argv, input=yaml_text, text=True, capture_output=True, check=False,
@@ -282,7 +291,7 @@ def _kubectl_apply_text(
     path = Path(str(plan["state_dir"])) / ".apply-stdin.yaml"
     _write_private_text(path, yaml_text)
     try:
-        return _kubectl(plan, tools, run, ["apply", "-f", str(path)])
+        return _kubectl(plan, tools, run, ["apply", *list(extra_args), "-f", str(path)])
     finally:
         path.unlink(missing_ok=True)
 

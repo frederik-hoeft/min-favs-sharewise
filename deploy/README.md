@@ -132,28 +132,31 @@ From the repository root:
 
 ```sh
 ./deploy/scripts/staging-k3d.sh up
+./deploy/scripts/staging-k3d.sh encrypt
+./deploy/scripts/staging-k3d.sh secrets
 ./deploy/scripts/staging-k3d.sh apply
+./deploy/scripts/staging-k3d.sh connector
+./deploy/scripts/staging-k3d.sh restart
 ./deploy/scripts/staging-k3d.sh status
 ./deploy/scripts/staging-k3d.sh logs
 ./deploy/scripts/staging-k3d.sh down
 ./deploy/scripts/staging-k3d.sh destroy --yes
 ```
 
-`up` creates or starts `sharewise-staging-k3d`, installs pinned cert-manager, and applies the tracked overlay `deploy/cluster/overlays/staging`. `apply` repeats that overlay apply against an existing cluster. The overlay declares the reviewed GitLab digest pair; operators replace those image refs when promoting a release. The node pulls the images using the `gitlab-registry` pull secret. Staging commands never write `deploy/.k3d/kubeconfig` or `~/.kube/config`, and they do not start or stop `sharewise-local-k3d` or its registry. The dedicated kubeconfig is `deploy/.k3d/staging/kubeconfig`.
+`up` creates or starts `sharewise-staging-k3d`, installs pinned cert-manager, and applies the tracked overlay `deploy/cluster/overlays/staging`. `down` stops the cluster and **keeps** `postgres-data`, CAs and Secrets. `destroy --yes` deletes the cluster and those volumes. `apply` repeats the overlay apply against an existing cluster and rolls workloads whose hashed origin or image digest changed. `restart` rolls backend, frontend, PostgreSQL and a present cloudflared Deployment while keeping the PVC. The overlay declares the reviewed GitLab digest pair; operators replace those image refs when promoting a release. The node pulls the images using the `gitlab-registry` pull secret. Staging commands never write `deploy/.k3d/kubeconfig` or `~/.kube/config`, and they do not start or stop `sharewise-local-k3d` or its registry. The dedicated kubeconfig is `deploy/.k3d/staging/kubeconfig`.
 
-Environment Secrets (GitLab pull access, database passwords and the optional tunnel token) use SOPS with age. Staging and production each have their own age key and ciphertext. The Dev Container image installs pinned `sops` and `age` from `deploy/k3d/versions.env`; rebuild the container after that pin lands. Copy `deploy/cluster/overlays/staging/secrets.example.yaml` to gitignored `secrets.enc.yaml`. Replace the GitLab username and password and the tunnel token. Do not add a dockerconfigjson `auth` field; Kubernetes prefers it over username/password. Replace each database password with `openssl rand -hex 32` (64 lowercase hex characters, no newline). Application and migrator passwords must differ from each other. The `sharewise-db-backend` app and migrator values must be the same bytes as the matching keys on `sharewise-db-postgres`; PostgreSQL init reads the postgres Secret and the backend mounts the backend Secret. `10-create-roles.sh` rejects invalid hex and a failed first start leaves a non-empty PVC that will not re-init. For an established `postgres-data` volume, reuse the passwords already in the cluster instead of minting new ones. Generate the staging key first, copy its public recipient onto the staging `age:` rule in `deploy/cluster/.sops.yaml`, then encrypt:
+To refresh pods on retained data after a config or Secret edit: `secrets`, then `apply`, then optional `connector` and `restart`. Do not `destroy` unless the database should be wiped.
+
+Environment Secrets (GitLab pull access, database passwords and the optional tunnel token) use SOPS with age. Staging and production each have their own age key and ciphertext. The Dev Container image installs pinned `sops` and `age` from `deploy/k3d/versions.env`; rebuild the container after that pin lands. Copy `deploy/cluster/overlays/staging/secrets.example.yaml` to gitignored `secrets.enc.yaml`. Replace the GitLab username and password and the tunnel token. Do not add a dockerconfigjson `auth` field; Kubernetes prefers it over username/password. Replace each database password with `openssl rand -hex 32` (64 lowercase hex characters, no newline). Application and migrator passwords must differ from each other. The `sharewise-db-backend` app and migrator values must be the same bytes as the matching keys on `sharewise-db-postgres`; PostgreSQL init reads the postgres Secret and the backend mounts the backend Secret. `10-create-roles.sh` rejects invalid hex and a failed first start leaves a non-empty PVC that will not re-init. For an established `postgres-data` volume, reuse the passwords already in the cluster instead of minting new ones. Generate a local staging key once. `encrypt` uses that key as the `--age` recipient and does not require a populated `age:` field in tracked `deploy/cluster/.sops.yaml`. Put a recipient in `.sops.yaml` only when it is the shared environment key that belongs in git (the infra repository).
 
 ```sh
 age-keygen -pq=false -o deploy/.k3d/sops-age-staging.key
-# Put the printed classic age1… recipient on the staging creation rule, then:
-export SOPS_AGE_KEY_FILE="$PWD/deploy/.k3d/sops-age-staging.key"
-sops --config deploy/cluster/.sops.yaml -e -i deploy/cluster/overlays/staging/secrets.enc.yaml
-export KUBECONFIG="$PWD/deploy/.k3d/staging/kubeconfig"
-sops --config deploy/cluster/.sops.yaml -d deploy/cluster/overlays/staging/secrets.enc.yaml \
-  | kubectl apply --server-side -f -
+# Copy secrets.example.yaml to secrets.enc.yaml, replace placeholders, then:
+./deploy/scripts/staging-k3d.sh encrypt
+./deploy/scripts/staging-k3d.sh secrets
 ```
 
-Do not commit plaintext Secrets or the age private keys. Production uses `deploy/.k3d/sops-age-production.key` and the production creation rule. `sharewise-origin` is a content-hashed ConfigMap, so changing the issuer literals rolls the backend.
+`SOPS_AGE_KEY_FILE` overrides the default key path `deploy/.k3d/sops-age-staging.key`. Do not commit plaintext Secrets or the age private keys. Production uses `deploy/.k3d/sops-age-production.key` and the production creation rule. `sharewise-origin` is a content-hashed ConfigMap, so changing the issuer literals rolls the backend.
 
 Reach the origin on the Docker daemon host without changing the URL. Traefik matches Host `sharewise-staging.hoeft.foo`; HTTP on host port `18182` redirects that Host to HTTPS on port 443. The Kubernetes API is `127.0.0.1:16444`. Those ports are reserved so the developer cluster cannot bind them.
 
@@ -184,14 +187,14 @@ K3s Secrets encryption at rest is a native production/C1 concern. This local k3d
 
 Cloudflare Tunnel is an optional additive Deployment. It does not change the application origin, issuers or ingress certificate, and it does not gate application readiness. After the `cloudflared-tunnel` Secret exists, apply the connector selection overlay. That overlay only includes the cloudflared Component; it does not copy the application overlay. The staging overlay omits the Component by default so a missing token cannot hold application readiness.
 
-If this cluster still has generated `cloudflared-config` / `cloudflared-credentials` objects, delete them before applying the Component:
+If this cluster still has generated `cloudflared-config` / `cloudflared-credentials` objects, delete them before `connector`:
 
 ```sh
 export KUBECONFIG="$PWD/deploy/.k3d/staging/kubeconfig"
 kubectl delete deploy cloudflared -n sharewise --ignore-not-found
 kubectl delete configmap cloudflared-config -n sharewise --ignore-not-found
 kubectl delete secret cloudflared-credentials -n sharewise --ignore-not-found
-kubectl apply -k deploy/cluster/overlays/cloudflared
+./deploy/scripts/staging-k3d.sh connector
 ```
 
 The connector reads `TUNNEL_TOKEN` from that Secret and verifies Traefik with `TUNNEL_ORIGIN_CA_POOL=/run/origin-ca/ca.pem`. Routes live in the Cloudflare dashboard, not in generated YAML. A dashboard public hostname for this connector must send HTTPS to Traefik inside the cluster, not to a Docker-host port:

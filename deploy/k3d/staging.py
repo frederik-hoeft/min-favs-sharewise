@@ -38,7 +38,18 @@ from launch import (  # noqa: E402
     versions_path,
 )
 
-COMMANDS = ("up", "down", "destroy", "status", "logs", "apply")
+COMMANDS = (
+    "up",
+    "down",
+    "destroy",
+    "status",
+    "logs",
+    "apply",
+    "encrypt",
+    "secrets",
+    "connector",
+    "restart",
+)
 DESTRUCTIVE_COMMANDS = frozenset({"destroy"})
 APPLICATION_NAMESPACE = "sharewise"
 STAGING_ORIGIN_HOST = "sharewise-staging.hoeft.foo"
@@ -64,6 +75,18 @@ def developer_kubeconfig_path(checkout: Path) -> Path:
 
 def overlay_path(checkout: Path) -> Path:
     return checkout.resolve() / "deploy" / "cluster" / "overlays" / "staging"
+
+
+def connector_overlay_path(checkout: Path) -> Path:
+    return checkout.resolve() / "deploy" / "cluster" / "overlays" / "cloudflared"
+
+
+def secrets_path(checkout: Path) -> Path:
+    return overlay_path(checkout) / "secrets.enc.yaml"
+
+
+def age_key_path(checkout: Path) -> Path:
+    return checkout.resolve() / "deploy" / ".k3d" / "sops-age-staging.key"
 
 
 def resolve_cluster(name: str | None) -> str:
@@ -130,6 +153,9 @@ def plan(
         "developer_kubeconfig": str(developer_kubeconfig_path(root)),
         "state_dir": str(state_dir(root)),
         "overlay": str(overlay_path(root)),
+        "connector_overlay": str(connector_overlay_path(root)),
+        "secrets": str(secrets_path(root)),
+        "age_key": str(age_key_path(root)),
         "reset_command": "staging-k3d.sh destroy --yes",
         "k3d_version": versions["K3D_VERSION"],
         "kubectl_version": versions["KUBECTL_VERSION"],
@@ -148,7 +174,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Resolve ShareWise isolated staging k3d lifecycle decisions"
     )
-    parser.add_argument("command", help="up, down, destroy, status, logs or apply")
+    parser.add_argument(
+        "command",
+        help="up, down, destroy, status, logs, apply, encrypt, secrets, connector or restart",
+    )
     parser.add_argument(
         "--yes",
         action="store_true",

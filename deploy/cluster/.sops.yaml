@@ -1,10 +1,10 @@
-# Encrypt overlay Secret documents with environment-local age keys.
-# Generate classic X25519 keys (`age-keygen -pq=false`) into
-# `deploy/.k3d/sops-age-staging.key` and `deploy/.k3d/sops-age-production.key`
-# (gitignored) and put each public `age1…` recipient on the matching rule's
-# `age:` field before `sops -e`. Staging and production must not share a key.
-# Do not use age 1.4.0's default post-quantum `age1pq1…` recipients until Flux
-# decryption of those keys is an accepted pin.
+# Creation rules for overlay Secret ciphertext. Local staging encrypt uses
+# `staging-k3d.sh encrypt` and a gitignored age key; it does not read `age:`
+# here. Fill `age:` only with a shared environment recipient that belongs in
+# git (the infra repository). Staging and production must not share a key.
+# Use classic X25519 (`age-keygen -pq=false`); do not use age 1.4.0 default
+# post-quantum `age1pq1…` recipients until Flux decryption of those keys is
+# an accepted pin.
 creation_rules:
   - path_regex: overlays/staging/secrets\.enc\.yaml$
     encrypted_regex: "^(data|stringData)$"
