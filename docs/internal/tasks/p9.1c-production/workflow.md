@@ -22,14 +22,15 @@ Authorized without routine intermediate human approval, each with the plan's two
 4. A3 isolated staging k3d (initial experiment)
 5. A4 targeted scope correction (complete)
 6. B1 transfer workload ownership into the nested infrastructure checkout
-7. B2 Flux bootstrap and reviewed staging promotion; stop at H2
+7. B2 Flux bootstrap and reviewed staging promotion
+8. B3 local staging infrastructure branch selection (pre-H2 amendment); stop at H2
 
 Stop and wait for the human at:
 
 | Gate | Why |
 | --- | --- |
 | H1 | Complete. Nested infra checkout provided; T04–T07 remain B2/H2. |
-| H2 | Accept Flux staging rollout, recovery, persisted state and developer smoke; close outstanding T04–T07 against the reconciled topology. |
+| H2 | Accept Flux staging rollout from a selected candidate branch, explicit switching, failure/recovery off protected `main`, persisted state and developer smoke; close outstanding T04–T07 against the reconciled topology. |
 | Material defect or contract change | Revised specification/plan required |
 | H3, H4, H5 | As in the plan; Stage C is not in this autonomous slice |
 
