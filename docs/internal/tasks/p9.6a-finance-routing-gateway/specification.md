@@ -1,6 +1,6 @@
 # P9.6a - Finance Routing Gateway
 
-**Status:** Proposed for human review (H0). Not approved for implementation. **Scope:** [P9.6a](../backlog.md#p96---group-wise-finance-sharding). **Plan:** [Implementation plan](plan.md). **Sibling task:** [P9.6b Finance Messaging Gateway](../p9.6b-finance-messaging-gateway/specification.md), refined together with this task as the [Phase 9 foundation](../../integration/phase-9-foundation.md#finance-partitioning-and-unified-ingress) requires.
+**Status:** Approved at H0 (2026-12-25). **Scope:** [P9.6a](../backlog.md#p96---group-wise-finance-sharding). **Plan:** [Implementation plan](plan.md). **Sibling task:** [P9.6b Finance Messaging Gateway](../p9.6b-finance-messaging-gateway/specification.md), refined together with this task as the [Phase 9 foundation](../../integration/phase-9-foundation.md#finance-partitioning-and-unified-ingress) requires.
 
 The Phase 9 foundation partitions Finance by complete financial group over independent shard databases, while the public REST contract and the RabbitMQ subscription stay independent of shard placement. P9.6a supplies the stateless **Finance Routing Gateway**. It owns the single authoritative mapping from canonical UUIDv7 group suffixes to allowlisted Finance shard upstreams, and it isolates shard-local failures so that an unavailable shard never stalls healthy shards.
 
@@ -18,7 +18,7 @@ Every new Maven dependency changes the reactor's dependency descriptor set. The 
 
 ### D1 - Stateless Spring Cloud Gateway (WebMVC) host with Resilience4j
 
-P9.6a is a new executable reactor host, `src/backend/sharewise/hosts/finance-routing-gateway`, packaged as a standalone, Kubernetes-independent OCI image. It has no database, no persistent volume, no business modules (`finance`, `groups`, `iam`) and no signing keys. Its only reactor dependency is `shared`, and only for the canonical UUIDv7 check (D3).
+P9.6a is a new executable reactor host, `src/backend/sharewise/hosts/finance-routing-gateway`, packaged as a standalone, Kubernetes-independent OCI image. It has no database, no persistent volume, no business modules (`finance`, `groups`, `iam`), no signing keys and **no internal reactor dependencies** (it does not depend on `shared`, which transitively pulls Spring Security, JPA and jOOQ). The canonical RFC 9562 UUIDv7 check (D3) is a small local pure-Java helper inside the gateway.
 
 The preferred proxy is **Spring Cloud Gateway Server WebMVC** (`spring-cloud-starter-gateway-server-webmvc`). It supplies maintained reverse-proxy mechanics on the servlet stack the rest of the backend already uses: functional `RouterFunction` routes, request and response streaming, and standard header handling. ShareWise adds two capabilities on top: the radix-16 routing predicate (D2) and strictly per-shard resilience (D5) built on **Resilience4j** (`resilience4j-circuitbreaker`, `resilience4j-bulkhead`, `resilience4j-micrometer`). Spring Cloud Gateway does not provide its own circuit breaker; Resilience4j is required in either variant. The Spring Cloud BOM is imported only in `hosts/finance-routing-gateway/pom.xml`, so Spring Cloud never reaches `shared`, the business modules or `hosts/modulith`.
 
@@ -78,7 +78,7 @@ The gateway runs **two application connectors plus a management port**. The rout
 Classification runs in a high-precedence servlet filter **before** gateway route matching, on the raw request URI (`HttpServletRequest.getRequestURI()`):
 
 - It rejects encoded slashes or backslashes (`%2f`, `%5c`), literal backslashes, empty segments (`//`), dot segments (`.`, `..`), semicolons (matrix parameters) and control characters. Tomcat already rejects encoded slashes and backslashes at the connector with `400`; that fail-closed default is kept rather than relaxed.
-- `{groupId}` must be a canonical lowercase RFC 9562 UUIDv7: `^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`. Uppercase digits, other versions, other variants and malformed values are rejected with `400`. The check is a small pure function in `shared::identifiers`, next to `UuidComparators`, so P9.6a and P9.6b use one definition.
+- `{groupId}` must be a canonical lowercase RFC 9562 UUIDv7: `^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`. Uppercase digits, other versions, other variants and malformed values are rejected with `400`. The check is a small pure-Java function local to the gateway so `shared` (and its transitive Spring Security, JPA and jOOQ dependencies) stays off the gateway classpath; P9.6b enforces the same rule locally.
 - Any other path is rejected with `404`. There is no fuzzy matching, trailing-slash rewriting or custom normalization.
 
 Actuator health and metrics are served only on the management port.
@@ -166,8 +166,8 @@ Unit and component tests run offline in the Unit gate; mock shards are in-proces
 These questions are recorded for H0. Each names its owner; none is answered by implementation convenience.
 
 - **OQ-1 - Spring Cloud release train (owner: task owner, before Phase B).** Which Spring Cloud train is generally available and compatible with Spring Boot 4.2.0 (check the official compatibility table on spring.io), and can its artifacts be added to the offline Maven handoff? If not, Phase B uses the JDK `HttpClient` fallback from D1. Phase A does not depend on the answer.
-- **OQ-2 - Group IDs are UUIDv7 (owner: task owner with Groups, before H0).** Production `groups.groups.id` uses PostgreSQL `DEFAULT uuidv7()` (`V202611251200__groups_core_tables.sql`). Confirm whether seeded, migrated or test data contains other versions; if so, D3's version check must be relaxed in both gateways together.
-- **OQ-3 - Port-based route classification (owner: maintainer, at H0).** Confirm two application connectors (public and internal) plus a management port, instead of a separate gateway deployment per route class.
+- **OQ-2 - Group IDs are UUIDv7 (approved at H0).** Production `groups.groups.id` uses PostgreSQL `DEFAULT uuidv7()` (`V202611251200__groups_core_tables.sql`) and no SQL migrations seed non-v7 group IDs. Tests that bypass the gateway may continue using synthetic non-v7 IDs; tests sending traffic through P9.6a must use UUIDv7 group IDs.
+- **OQ-3 - Port-based route classification (approved at H0).** Two application connectors (public and internal) plus a management port, instead of a separate gateway deployment per route class.
 - **OQ-4 - Private event path prefix (aligned with proposed P9.3c on `task/p9.3c-finance-projection-ingress`).** Confirmed: `/api/finance/v1/groups/{groupId}/internal/events/` with the V1 sub-paths `group-created`, `member-added` and `member-removed`. The prefix is one constant in P9.6a and one in P9.6b.
 - **OQ-5 - Resilience defaults (owner: task owner, refined in P9.6c/P9.4e).** Confirm initial connect and read timeouts, bulkhead size, breaker failure-rate threshold, minimum calls, window and open interval. Initial values are configuration, not contract; P9.4e measurements may change them.
 - **OQ-6 - Request-body limit on the internal port (owner: task owner with P9.6b).** Traffic from P9.6b does not pass the public edge's 1 MiB limit. Decide whether the internal connector enforces the same limit (proposed: yes).

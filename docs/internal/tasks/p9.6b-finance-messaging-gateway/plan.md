@@ -1,31 +1,42 @@
 # P9.6b - Implementation plan
 
-**Status:** Proposed for human review (H0). Implementation has not started and does not start before H0 approval. Follows the default human-gated [AI development workflow](../../../development/ai-development-workflow.md). **Specification:** [P9.6b specification](specification.md).
+**Status:** Approved at H0 (2026-12-25). Commit and push this approved baseline before writing Phase A code. Follows the default human-gated [AI development workflow](../../../development/ai-development-workflow.md). **Specification:** [P9.6b specification](specification.md).
 
 ## H0 - Specification and plan approval
 
-- [ ] Human reviews and approves the [specification](specification.md) and this plan, including:
+- **Current review baseline:** `40c63cb2` on `task/p9.6-finance-gateways` (clean except untracked `docs/lecture_slides/`). Re-record the final approved H0 commit after committing and pushing this approval update.
+- **Cross-task contract alignment already recorded:**
+    - Proposed P9.3a (`origin/task/p9.3ab-broker-publication-spec`): `OQ-1` (AMQP properties, `membershipRevision` JSON integer, no `__TypeId__`, 4 KiB body limit) and `OQ-2` (`finance.group-projection`, 30 s retry queue, `sharewise.dead-letter` on a separate channel, `user_id` moved to `x-original-user-id`, `basicNack(requeue=false)` on transfer failure).
+    - Proposed P9.3c (`origin/task/p9.3c-finance-projection-ingress`): `OQ-3` (three V1 paths, `200 OK` `COMMITTED`/`NO_OP`, `400 validation_failed`), `OQ-4` (valid facts never yield `404`/`409`/`422`), and Service Principal `finance-messaging-gateway` (`OQ-5`).
+- **H0 decisions recorded (2026-12-25):**
+    1. **Zero reactor dependencies (option a):** Aligned with P9.6a. The gateway does not depend on `sharewise-shared` and uses a local pure-Java RFC 9562 UUIDv7 check matching P9.6a.
+    2. **UUIDv7 check scope (OQ-6):** Approved. `groups.groups.id` uses PostgreSQL `DEFAULT uuidv7()` and no SQL migrations seed non-v7 group IDs; only direct-DB/mocked tests bypassing the gateways use synthetic non-v7 IDs.
+    3. **30 s fixed retry delay (P9.3a OQ-3):** Still to be confirmed with Katja before Phase D; does not block Phases A–C.
+
+- [x] Human reviews and approves the [specification](specification.md) and this plan, including:
     1. AMQP transport with the logical type in message properties (D2).
     2. The transport-neutral core, the test-only CLI simulator and the AMQP listener as a separate adapter.
     3. No shard awareness and no global circuit breaker (D3).
-    4. The outcome classification (D5), including `404` as recoverable ([OQ-4](specification.md#open-questions)).
-- [ ] Confirm P9.3a's OQ-3 (whether the 30 s fixed retry delay fits shard outage expectations) and finish the remaining open items ([OQ-5–OQ-7](specification.md#open-questions)); P9.3a (OQ-1, OQ-2) and P9.3c (OQ-3, OQ-4) contract alignment is recorded in the specification. Phase D still waits on the merged implementations.
-- [ ] Commit and push the approved specification and plan to the task branch before dependent implementation.
-- [ ] Record the baseline commit.
+    4. The outcome classification (D5), including `404` as recoverable (OQ-4), `user_id` → `x-original-user-id` and `basicNack(requeue=false)` on failed dead-letter transfer.
+    5. Zero reactor dependencies (option a) and provisional delivery limits (OQ-7: 4 KiB body limit aligned; prefetch, concurrency and timeouts provisional until P9.4e).
+- [ ] Reply to Katja regarding P9.3a OQ-3 (30 s fixed retry delay) and confirm `finance-messaging-gateway` with P9.3c / P9.2b1 (OQ-5). Phase D still waits on the merged implementations.
+- [x] Reconcile the zero-reactor-dependency decision in specification D1, D2 and Phase A below.
+- [ ] Commit and push the approved specification and plan to `task/p9.6-finance-gateways` before dependent implementation.
+- [ ] Record the final approved H0 baseline commit.
 
 ## Verification strategy
 
-- Phases A–C need no RabbitMQ, PostgreSQL or deployed services: `./mvnw -pl hosts/finance-messaging-gateway -am -Punit-tests verify`. Phase B additionally runs the CLI against a local P9.6a with mock shards.
+- Phases A–C need no RabbitMQ, PostgreSQL or deployed services: `./mvnw -pl hosts/finance-messaging-gateway -am -Punit-tests verify`. Phase B additionally runs the CLI against a local P9.6a (after P9.6a Phase B) with mock shards.
 - Phase D needs a real RabbitMQ broker with the P9.3a topology.
 - Java code uses explicit local and loop variable types (no `var`).
-- Each phase ends with the source-encoding, script-mode and `git diff --check` checks, a self-review against the specification and the [review checklist](../../../../.agents/skills/engineering-quality/references/review-checklist.md), and a human review of the increment.
+- Each phase ends with `python3 scripts/ci/check-source-encoding.py`, `python3 scripts/ci/check-script-modes.py`, `git diff --check`, a self-review against the specification and the [review checklist](../../../../.agents/skills/engineering-quality/references/review-checklist.md), and a human review of the increment. If `python3` is unavailable in the local sandbox, check UTF-8/LF/no-BOM directly and record the script check as pending CI/host verification.
 
 ## Phase A - Module, decoder and delivery core
 
 **Covers:** D1–D5, D8; INV-1–INV-5; P96B-T01–T06.
 
 - [ ] Add `hosts/finance-messaging-gateway` to the reactor with Spring Boot WebMVC (for the management port), Actuator and Jackson. `spring-boot-starter-amqp` follows in Phase D.
-- [ ] Reuse the canonical UUIDv7 check in `shared::identifiers` (added by P9.6a Phase A, or here if P9.6b starts first).
+- [ ] Implement the canonical RFC 9562 UUIDv7 check locally inside `hosts/finance-messaging-gateway` (matching P9.6a's rule, with no dependency on `shared`).
 - [ ] `IncomingGroupMessage`, the three fact commands and `StrictGroupFactDecoder` per D2.
 - [ ] `ServiceCredentialProvider` port and `FinanceProjectionHttpClient` over the JDK `HttpClient`: bounded timeouts, no retries, one target URL, strict correlation.
 - [ ] `ProjectionDeliveryService` with the D5 classification.

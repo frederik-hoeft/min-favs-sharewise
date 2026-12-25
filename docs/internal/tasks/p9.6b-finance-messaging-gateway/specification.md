@@ -1,6 +1,6 @@
 # P9.6b - Finance Messaging Gateway
 
-**Status:** Proposed for human review (H0). Not approved for implementation. **Scope:** [P9.6b](../backlog.md#p96---group-wise-finance-sharding). **Plan:** [Implementation plan](plan.md). **Sibling task:** [P9.6a Finance Routing Gateway](../p9.6a-finance-routing-gateway/specification.md).
+**Status:** Approved at H0 (2026-12-25). **Scope:** [P9.6b](../backlog.md#p96---group-wise-finance-sharding). **Plan:** [Implementation plan](plan.md). **Sibling task:** [P9.6a Finance Routing Gateway](../p9.6a-finance-routing-gateway/specification.md).
 
 The [Phase 9 foundation](../../integration/phase-9-foundation.md#finance-partitioning-and-unified-ingress) keeps Finance shards and RabbitMQ decoupled: Finance exposes private HTTP projection operations instead of consuming AMQP, and RabbitMQ holds one logical Finance subscription without partition knowledge. P9.6b supplies the stateless **Finance Messaging Gateway**. It consumes Group facts over AMQP, translates them into typed private HTTP requests, accepts only explicitly correlated committed or no-op outcomes, and drives acknowledgment, delayed retry and dead-letter isolation.
 
@@ -28,7 +28,7 @@ The core depends on none of them, so P9.6b can be built and verified now against
 
 ### D1 - Stateless host with a transport-neutral core
 
-P9.6b is a new executable reactor host, `src/backend/sharewise/hosts/finance-messaging-gateway`, packaged as a standalone OCI image. It has no database, no volume, no business modules and no partition map. Its only reactor dependency is `shared`, for the canonical UUIDv7 check shared with P9.6a.
+P9.6b is a new executable reactor host, `src/backend/sharewise/hosts/finance-messaging-gateway`, packaged as a standalone OCI image. It has no database, no volume, no business modules, no partition map and **no internal reactor dependencies** (it does not depend on `shared`, which transitively pulls Spring Security, JPA and jOOQ). The canonical RFC 9562 UUIDv7 check is a small local pure-Java helper matching P9.6a's rule.
 
 ```mermaid
 flowchart LR
@@ -64,7 +64,7 @@ This mapping matches P9.3a's proposed wire contract ([OQ-1](#open-questions)). T
 - Dispatch only on the explicit logical type. No Java class names, `__TypeId__` headers or polymorphic deserialization.
 - Bounded body size (4 KiB maximum per P9.3a), required fields, unknown-property rejection and no scalar coercion.
 - `membershipRevision` decoded losslessly as a 64-bit JSON integer in `[1, 2^63-1]` (no string, fraction or exponent notation).
-- `groupId` a canonical UUIDv7 (the same `shared::identifiers` check as P9.6a); `eventId` and `userId` valid canonical lowercase UUIDs.
+- `groupId` a canonical lowercase RFC 9562 UUIDv7 (local pure-Java check matching P9.6a's rule); `eventId` and `userId` valid canonical lowercase UUIDs.
 - `message_id`, when present, equal to the payload's `eventId`.
 
 The decoder runs the shared valid and invalid golden test vectors defined with P9.3a.
@@ -169,7 +169,7 @@ When P9.3a delivers its contract, a thin Spring AMQP listener maps each delivery
 - **OQ-3 - Finance projection contract (aligned with proposed P9.3c on `task/p9.3c-finance-projection-ingress`).** Confirmed: the three paths in D4, `200 OK` (`Cache-Control: no-store`) with `eventId`, `groupId` and `outcome` (`COMMITTED` or `NO_OP`), and `400 validation_failed` for permanent input failures.
 - **OQ-4 - `404` classification (aligned with proposed P9.3c).** Confirmed: valid facts never yield `404`, `409` or `422` in Finance, so treating `404` as a recoverable misconfiguration is safe.
 - **OQ-5 - Service credential (owner: P9.2b1, aligned with proposed P9.3c).** P9.3c admits only the logical Service Principal `finance-messaging-gateway` with the Finance API audience. Align `ServiceCredentialProvider` with the merged P9.2b1 signer, token lifetime and renewal.
-- **OQ-6 - Group IDs are UUIDv7 (owner: task owner, shared with P9.6a OQ-2).** Production `groups.groups.id` uses `DEFAULT uuidv7()`. Confirm whether any seeded, migrated or test data uses non-v7 group IDs; if so, relax the check in both gateways together.
+- **OQ-6 - Group IDs are UUIDv7 (approved at H0, shared with P9.6a OQ-2).** Production `groups.groups.id` uses `DEFAULT uuidv7()` and no SQL migrations seed non-v7 group IDs. Tests bypassing the gateways may continue using synthetic non-v7 IDs; tests sending traffic through P9.6a or P9.6b must use UUIDv7 group IDs.
 - **OQ-7 - Delivery limits (owner: task owner, refined in P9.4e).** Maximum body size is aligned at 4 KiB with P9.3a. Confirm initial prefetch, listener concurrency and connect and read timeouts.
 
 ## Deferrals

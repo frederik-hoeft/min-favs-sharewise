@@ -1,16 +1,25 @@
 # P9.6a - Implementation plan
 
-**Status:** Proposed for human review (H0). Implementation has not started and does not start before H0 approval. Follows the default human-gated [AI development workflow](../../../development/ai-development-workflow.md). **Specification:** [P9.6a specification](specification.md).
+**Status:** Approved at H0 (2026-12-25). Commit and push this approved baseline before writing Phase A code. Follows the default human-gated [AI development workflow](../../../development/ai-development-workflow.md). **Specification:** [P9.6a specification](specification.md).
 
 ## H0 - Specification and plan approval
 
-- [ ] Human reviews and approves the [specification](specification.md) and this plan, including:
-    1. Spring Cloud Gateway Server WebMVC with Resilience4j, and the JDK `HttpClient` fallback if [OQ-1](specification.md#open-questions) finds no compatible train.
-    2. Port-based route classification ([OQ-3](specification.md#open-questions)).
+- **Current review baseline:** `40c63cb2` on `task/p9.6-finance-gateways` (clean except untracked `docs/lecture_slides/`). Re-record the final approved H0 commit after committing and pushing this approval update.
+- **H0 decisions recorded (2026-12-25):**
+    1. **Zero reactor dependencies (option a):** Neither gateway depends on `sharewise-shared` (which transitively pulls Spring Security, `spring-security-oauth2-jose`, `spring-orm`, JPA, jOOQ and Spring Modulith APIs). Each gateway contains the small pure-Java RFC 9562 UUIDv7 check locally, keeping the Phase A classpath gate intact.
+    2. **UUIDv7 check scope (OQ-2):** Approved. `groups.groups.id` uses PostgreSQL `DEFAULT uuidv7()` (`V202611251200__groups_core_tables.sql`) and no SQL migrations seed non-v7 group IDs. Existing tests that bypass the gateway use synthetic non-v7 literals or `UUID.randomUUID()` (`GroupInvitationSchemaE2E`, `GroupMigrationE2E`, Finance unit/E2E tests, and mocked `deploy/tests/test_api_http_smoke.py`); future tests sending traffic through P9.6a must use valid UUIDv7 group IDs.
+    3. **P9.3c alignment (OQ-4):** Confirmed against proposed `task/p9.3c-finance-projection-ingress` (`/api/finance/v1/groups/{groupId}/internal/events/{group-created,member-added,member-removed}`).
+    4. **Port-based classification (OQ-3) and response contract (D6):** Approved.
+
+- [x] Human reviews and approves the [specification](specification.md) and this plan, including:
+    1. Spring Cloud Gateway Server WebMVC with Resilience4j, and the JDK `HttpClient` fallback if [OQ-1](specification.md#open-questions) finds no compatible train for Spring Boot 4.2.0 (needed before Phase B).
+    2. Port-based route classification ([OQ-3](specification.md#open-questions)): public connector, internal connector and management port.
     3. The gateway response contract (D6), which P9.6b depends on.
-- [ ] Resolve [OQ-2](specification.md#open-questions) (group IDs are UUIDv7) before approval.
-- [ ] Commit and push the approved specification and plan to the task branch before dependent implementation.
-- [ ] Record the baseline commit.
+    4. Zero reactor dependencies (option a) and Phase A UUIDv7 scope (OQ-2).
+    5. Initial configuration defaults (OQ-5 timeouts/bulkhead/breaker, OQ-6 1 MiB internal body limit, OQ-7 TLS DNS/cert names) — provisional defaults until Phase C / P9.4e.
+- [x] Reconcile the zero-reactor-dependency decision in specification D1, D3 and Phase A below.
+- [ ] Commit and push the approved specification and plan to `task/p9.6-finance-gateways` before dependent implementation.
+- [ ] Record the final approved H0 baseline commit.
 
 P9.6a does not depend on RabbitMQ (P9.3a) or on an extracted Finance service (P9.2c1). It is verified against in-process mock shards and, for T13, against the modulith on k3d.
 
@@ -18,13 +27,13 @@ P9.6a does not depend on RabbitMQ (P9.3a) or on an extracted Finance service (P9
 
 - Unit and component tests: `./mvnw -pl hosts/finance-routing-gateway -am -Punit-tests verify`; full reactor `-Punit-tests verify` at each phase gate. Existing `hosts/modulith` architecture tests must stay green.
 - Java code uses explicit local and loop variable types (no `var`).
-- Each phase ends with `python3 scripts/ci/check-source-encoding.py`, `python3 scripts/ci/check-script-modes.py`, `git diff --check`, a self-review against the specification and the [review checklist](../../../../.agents/skills/engineering-quality/references/review-checklist.md), and a human review of the increment.
+- Each phase ends with `python3 scripts/ci/check-source-encoding.py`, `python3 scripts/ci/check-script-modes.py`, `git diff --check`, a self-review against the specification and the [review checklist](../../../../.agents/skills/engineering-quality/references/review-checklist.md), and a human review of the increment. If `python3` is unavailable in the local sandbox, check UTF-8/LF/no-BOM directly and record the script check as pending CI/host verification.
 
 ## Phase A - Module skeleton and routing engine
 
 **Covers:** D1–D3, D8; INV-1–INV-3; P96A-T01–T04.
 
-- [ ] Add the canonical UUIDv7 check to `shared::identifiers` with unit tests.
+- [ ] Add a local pure-Java canonical RFC 9562 UUIDv7 check inside `hosts/finance-routing-gateway` (no dependency on `shared`) with unit tests.
 - [ ] Add `hosts/finance-routing-gateway` to the reactor with Spring Boot WebMVC and Actuator only; the Spring Cloud and Resilience4j dependencies follow in Phase B after OQ-1.
 - [ ] Implement typed `@ConfigurationProperties` for shards, partitions, the plaintext flag and the three ports.
 - [ ] Implement the radix-16 trie with last-character-first ordering, longest-suffix lookup and fail-closed validation.
