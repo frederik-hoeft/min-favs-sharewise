@@ -48,11 +48,11 @@
 
 **Covers:** D6; INV-6; P96B-T07.
 
-- [ ] CLI runner in test sources only, reading JSON-lines AMQP message representations, with `--target-url`, `--concurrency` and `--fail-on-non-ack`.
-- [ ] Sample JSON-lines fixtures for all three types and usage notes in the test resources.
-- [ ] P96B-T07 against a local P9.6a with mock shards A (healthy) and B (failing).
+- [x] CLI runner in test sources only, reading JSON-lines AMQP message representations, with `--target-url`, `--concurrency` and `--fail-on-non-ack`.
+- [x] Sample JSON-lines fixtures for all three types and usage notes in the test resources.
+- [x] P96B-T07 against a local P9.6a with mock shards A (healthy) and B (failing).
 
-**Gate:** `CLI → P9.6b → P9.6a → mock shards` shows continuous A acknowledgments while B fails fast with retries.
+**Gate:** `CLI → P9.6b → P9.6a → mock shards` shows continuous A acknowledgments while B fails fast with retries. *(Verified 2026-12-25: `hosts/finance-messaging-gateway` `-Punit-tests -DtestParallelism=2 clean verify` passed 42/42 offline tests incl. `GroupFactCliSimulatorTests` (4/4) and `P96bRoutingGatewayIntegrationTests` (1/1, launching the packaged P9.6a JAR: 20/20 shard A ACK, 20/20 shard B RETRY with breaker opening after 4 upstream `503`s and failing fast with `finance_shard_unavailable`). Production JAR contains zero simulator classes or fixtures.)*
 
 ## Phase C - TLS, observability and packaging (H1)
 
