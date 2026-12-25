@@ -18,7 +18,7 @@ Three neighboring tasks define interfaces that P9.6b needs for production integr
 
 | Dependency | Owner | Boundary in P9.6b until it lands |
 | --- | --- | --- |
-| RabbitMQ topology, message properties, retry and dead-letter conventions | Katja (P9.3a, proposed on `task/p9.3ab-broker-publication-spec`) | Wire contract, queue and dead-lettering rules aligned in D2, D5 and D7; listener attaches in Phase D |
+| RabbitMQ topology, message properties, retry and dead-letter conventions | P9.3a (proposed on `task/p9.3ab-broker-publication-spec`) | Wire contract, queue and dead-lettering rules aligned in D2, D5 and D7; listener attaches in Phase D |
 | Private Finance projection routes, DTOs and admission policy | P9.3c (proposed on `task/p9.3c-finance-projection-ingress`) | Paths, outcomes and error mapping aligned in D4 and D5; isolated in one HTTP client |
 | Service Principal JWT signing (`finance-messaging-gateway`) | P9.2b1 / P9.2b4 | `ServiceCredentialProvider` port; test-only stub |
 

@@ -22,6 +22,7 @@
         <module>groups</module>
         <module>finance</module>
         <module>hosts/modulith</module>
+        <module>hosts/finance-routing-gateway</module>
     </modules>
     <description>sharewise</description>
     <url/>

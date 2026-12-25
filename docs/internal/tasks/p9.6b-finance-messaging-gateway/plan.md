@@ -4,14 +4,14 @@
 
 ## H0 - Specification and plan approval
 
-- **Current review baseline:** `40c63cb2` on `task/p9.6-finance-gateways` (clean except untracked `docs/lecture_slides/`). Re-record the final approved H0 commit after committing and pushing this approval update.
+- **Approved H0 baseline:** `29e0a76c` on `task/p9.6-finance-gateways` (clean except untracked `docs/lecture_slides/`).
 - **Cross-task contract alignment already recorded:**
     - Proposed P9.3a (`origin/task/p9.3ab-broker-publication-spec`): `OQ-1` (AMQP properties, `membershipRevision` JSON integer, no `__TypeId__`, 4 KiB body limit) and `OQ-2` (`finance.group-projection`, 30 s retry queue, `sharewise.dead-letter` on a separate channel, `user_id` moved to `x-original-user-id`, `basicNack(requeue=false)` on transfer failure).
     - Proposed P9.3c (`origin/task/p9.3c-finance-projection-ingress`): `OQ-3` (three V1 paths, `200 OK` `COMMITTED`/`NO_OP`, `400 validation_failed`), `OQ-4` (valid facts never yield `404`/`409`/`422`), and Service Principal `finance-messaging-gateway` (`OQ-5`).
 - **H0 decisions recorded (2026-12-25):**
     1. **Zero reactor dependencies (option a):** Aligned with P9.6a. The gateway does not depend on `sharewise-shared` and uses a local pure-Java RFC 9562 UUIDv7 check matching P9.6a.
     2. **UUIDv7 check scope (OQ-6):** Approved. `groups.groups.id` uses PostgreSQL `DEFAULT uuidv7()` and no SQL migrations seed non-v7 group IDs; only direct-DB/mocked tests bypassing the gateways use synthetic non-v7 IDs.
-    3. **30 s fixed retry delay (P9.3a OQ-3):** Still to be confirmed with Katja before Phase D; does not block Phases A–C.
+    3. **30 s fixed retry delay (P9.3a OQ-3):** Still to be confirmed with the P9.3a owner before Phase D; does not block Phases A–C.
 
 - [x] Human reviews and approves the [specification](specification.md) and this plan, including:
     1. AMQP transport with the logical type in message properties (D2).
@@ -19,10 +19,10 @@
     3. No shard awareness and no global circuit breaker (D3).
     4. The outcome classification (D5), including `404` as recoverable (OQ-4), `user_id` → `x-original-user-id` and `basicNack(requeue=false)` on failed dead-letter transfer.
     5. Zero reactor dependencies (option a) and provisional delivery limits (OQ-7: 4 KiB body limit aligned; prefetch, concurrency and timeouts provisional until P9.4e).
-- [ ] Reply to Katja regarding P9.3a OQ-3 (30 s fixed retry delay) and confirm `finance-messaging-gateway` with P9.3c / P9.2b1 (OQ-5). Phase D still waits on the merged implementations.
+- [ ] Confirm P9.3a OQ-3 (30 s fixed retry delay) with the P9.3a owner and confirm `finance-messaging-gateway` with P9.3c / P9.2b1 (OQ-5). Phase D still waits on the merged implementations.
 - [x] Reconcile the zero-reactor-dependency decision in specification D1, D2 and Phase A below.
-- [ ] Commit and push the approved specification and plan to `task/p9.6-finance-gateways` before dependent implementation.
-- [ ] Record the final approved H0 baseline commit.
+- [x] Commit and push the approved specification and plan to `task/p9.6-finance-gateways` before dependent implementation.
+- [x] Record the final approved H0 baseline commit (`29e0a76c`).
 
 ## Verification strategy
 

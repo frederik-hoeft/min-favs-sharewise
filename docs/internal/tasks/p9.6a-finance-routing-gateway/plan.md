@@ -4,7 +4,7 @@
 
 ## H0 - Specification and plan approval
 
-- **Current review baseline:** `40c63cb2` on `task/p9.6-finance-gateways` (clean except untracked `docs/lecture_slides/`). Re-record the final approved H0 commit after committing and pushing this approval update.
+- **Approved H0 baseline:** `29e0a76c` on `task/p9.6-finance-gateways` (clean except untracked `docs/lecture_slides/`).
 - **H0 decisions recorded (2026-12-25):**
     1. **Zero reactor dependencies (option a):** Neither gateway depends on `sharewise-shared` (which transitively pulls Spring Security, `spring-security-oauth2-jose`, `spring-orm`, JPA, jOOQ and Spring Modulith APIs). Each gateway contains the small pure-Java RFC 9562 UUIDv7 check locally, keeping the Phase A classpath gate intact.
     2. **UUIDv7 check scope (OQ-2):** Approved. `groups.groups.id` uses PostgreSQL `DEFAULT uuidv7()` (`V202611251200__groups_core_tables.sql`) and no SQL migrations seed non-v7 group IDs. Existing tests that bypass the gateway use synthetic non-v7 literals or `UUID.randomUUID()` (`GroupInvitationSchemaE2E`, `GroupMigrationE2E`, Finance unit/E2E tests, and mocked `deploy/tests/test_api_http_smoke.py`); future tests sending traffic through P9.6a must use valid UUIDv7 group IDs.
@@ -18,8 +18,8 @@
     4. Zero reactor dependencies (option a) and Phase A UUIDv7 scope (OQ-2).
     5. Initial configuration defaults (OQ-5 timeouts/bulkhead/breaker, OQ-6 1 MiB internal body limit, OQ-7 TLS DNS/cert names) — provisional defaults until Phase C / P9.4e.
 - [x] Reconcile the zero-reactor-dependency decision in specification D1, D3 and Phase A below.
-- [ ] Commit and push the approved specification and plan to `task/p9.6-finance-gateways` before dependent implementation.
-- [ ] Record the final approved H0 baseline commit.
+- [x] Commit and push the approved specification and plan to `task/p9.6-finance-gateways` before dependent implementation.
+- [x] Record the final approved H0 baseline commit (`29e0a76c`).
 
 P9.6a does not depend on RabbitMQ (P9.3a) or on an extracted Finance service (P9.2c1). It is verified against in-process mock shards and, for T13, against the modulith on k3d.
 
@@ -33,14 +33,14 @@ P9.6a does not depend on RabbitMQ (P9.3a) or on an extracted Finance service (P9
 
 **Covers:** D1–D3, D8; INV-1–INV-3; P96A-T01–T04.
 
-- [ ] Add a local pure-Java canonical RFC 9562 UUIDv7 check inside `hosts/finance-routing-gateway` (no dependency on `shared`) with unit tests.
-- [ ] Add `hosts/finance-routing-gateway` to the reactor with Spring Boot WebMVC and Actuator only; the Spring Cloud and Resilience4j dependencies follow in Phase B after OQ-1.
-- [ ] Implement typed `@ConfigurationProperties` for shards, partitions, the plaintext flag and the three ports.
-- [ ] Implement the radix-16 trie with last-character-first ordering, longest-suffix lookup and fail-closed validation.
-- [ ] Implement the raw-URI classifier filter with port-based route classes.
-- [ ] Unit tests for P96A-T01–T04.
+- [x] Add a local pure-Java canonical RFC 9562 UUIDv7 check inside `hosts/finance-routing-gateway` (no dependency on `shared`) with unit tests.
+- [x] Add `hosts/finance-routing-gateway` to the reactor with Spring Boot WebMVC and Actuator only; the Spring Cloud and Resilience4j dependencies follow in Phase B after OQ-1.
+- [x] Implement typed `@ConfigurationProperties` for shards, partitions, the plaintext flag and the three ports.
+- [x] Implement the radix-16 trie with last-character-first ordering, longest-suffix lookup and fail-closed validation.
+- [x] Implement the raw-URI classifier filter with port-based route classes.
+- [x] Unit tests for P96A-T01–T04.
 
-**Gate:** The module builds in the reactor; routing and validation tests pass offline; the gateway classpath contains no business module, database or security dependency.
+**Gate:** The module builds in the reactor; routing and validation tests pass offline; the gateway classpath contains no business module, database or security dependency. *(Verified 2026-12-25: full reactor `-Punit-tests -DtestParallelism=2 clean verify` passed 987 tests incl. `ApplicationModuleStructureTests` 16/16; after Phase A review fixes, `hosts/finance-routing-gateway` passed 52/52 offline tests and `BOOT-INF/lib/` contains 42 JARs with zero business/DB/security dependencies.)*
 
 ## Phase B - Proxy, response contract and per-shard resilience
 
