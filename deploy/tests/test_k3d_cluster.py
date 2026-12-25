@@ -264,6 +264,7 @@ class FailedBuildTests(unittest.TestCase):
                 "K3D_BIN": str(fake_dir / "k3d"),
                 "KUBECTL_BIN": str(fake_dir / "kubectl"),
             }
+            environ.pop("SHAREWISE_INFRA_CHECKOUT", None)
             stdout = io.StringIO()
             stderr = io.StringIO()
             with patch.dict(os.environ, environ, clear=True):
@@ -303,6 +304,25 @@ def _lookup_run(present: set[tuple[str, str]], errors: dict[tuple[str, str], str
 
 
 class PersistenceGuardTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._infra_dir = tempfile.TemporaryDirectory()
+        marker = Path(self._infra_dir.name)
+        base = marker / "cluster" / "base"
+        base.mkdir(parents=True)
+        (base / "kustomization.yaml").write_text("kind: Kustomization\n", encoding="utf-8")
+        (base / "namespace.yaml").write_text(
+            "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: sharewise\n",
+            encoding="utf-8",
+        )
+        self._infra_env = patch.dict(
+            os.environ, {"SHAREWISE_INFRA_CHECKOUT": str(marker)},
+        )
+        self._infra_env.start()
+
+    def tearDown(self) -> None:
+        self._infra_env.stop()
+        self._infra_dir.cleanup()
+
     def test_not_found_is_missing_and_api_errors_refuse(self) -> None:
         document = launch.plan("up", checkout=ROOT)
         tools = {"kubectl": "kubectl"}

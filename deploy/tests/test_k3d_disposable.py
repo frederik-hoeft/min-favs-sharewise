@@ -180,7 +180,7 @@ class CompatibilityTests(unittest.TestCase):
     def test_current_checkout_is_compatible(self) -> None:
         try:
             infra.cluster_dir(ROOT)
-        except launch.LaunchError:
+        except infra.LaunchError:
             self.skipTest("nested infrastructure checkout is not present")
         disposable.compatible_checkout(ROOT)
 
@@ -201,7 +201,13 @@ class CompatibilityTests(unittest.TestCase):
             initdb.mkdir()
             (initdb / "10-create-roles.sh").write_text("#!/bin/sh\n", encoding="utf-8")
             dest = Path(temp) / "origin"
-            disposable._render_overlay(app, dest, "smoke-test")
+            env = {
+                key: value
+                for key, value in os.environ.items()
+                if key != "SHAREWISE_INFRA_CHECKOUT"
+            }
+            with patch.dict(os.environ, env, clear=True):
+                disposable._render_overlay(app, dest, "smoke-test")
             text = (dest / "kustomization.yaml").read_text(encoding="utf-8")
             ingress = (dest / "ingress.yaml").read_text(encoding="utf-8")
             self.assertIn("base/postgres.yaml", text)
@@ -218,7 +224,7 @@ class CompatibilityTests(unittest.TestCase):
     def test_rendered_overlay_kustomizes_when_checkout_is_present(self) -> None:
         try:
             infra.cluster_dir(ROOT)
-        except launch.LaunchError:
+        except infra.LaunchError:
             self.skipTest("nested infrastructure checkout is not present")
         kubectl = shutil.which("kubectl")
         if kubectl is None:
