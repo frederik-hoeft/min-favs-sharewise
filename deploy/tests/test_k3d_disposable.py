@@ -28,6 +28,7 @@ def load(name: str, path: Path):
 
 
 launch = load("k3d_launch_disposable_tests", K3D / "launch.py")
+infra = load("k3d_infra_disposable_tests", K3D / "infra.py")
 cluster = load("k3d_cluster_disposable_tests", K3D / "cluster.py")
 disposable = load("k3d_disposable_tests", K3D / "disposable.py")
 smoke = load("k3d_smoke_tests", K3D / "smoke.py")
@@ -43,8 +44,9 @@ class OriginOverlayTests(unittest.TestCase):
         self.assertTrue((K3D / "origin" / "kustomization.yaml").is_file())
         self.assertFalse((ROOT / "deploy" / "cluster" / "overlays" / "smoke").exists())
         self.assertIn("namespace: sharewise-smoke", origin)
-        self.assertIn("../../cluster/base/postgres.yaml", origin)
-        self.assertIn("../../cluster/base/networkpolicy.yaml", origin)
+        self.assertIn("base/postgres.yaml", origin)
+        self.assertIn("base/networkpolicy.yaml", origin)
+        self.assertNotIn("../../cluster/base/", origin)
         self.assertIn("fixture-networkpolicy.yaml", origin)
         self.assertIn("deploy,sts,pvc,configmap,secret", (ROOT / "deploy" / "k3d" / "disposable.py").read_text(encoding="utf-8"))
         fixture_np = (ROOT / "deploy" / "k3d" / "origin" / "fixture-networkpolicy.yaml").read_text(encoding="utf-8")
@@ -81,13 +83,24 @@ class OriginOverlayTests(unittest.TestCase):
         self.assertIn("port: 9444", traefik)
 
 
+def write_infra_marker(root: Path) -> None:
+    base = root / "deploy" / ".infra" / "sharewise-infra" / "cluster" / "base"
+    base.mkdir(parents=True, exist_ok=True)
+    (base / "kustomization.yaml").write_text("kind: Kustomization\n", encoding="utf-8")
+
+
 class CheckoutPlanTests(unittest.TestCase):
     def test_origin_plan_uses_one_checkout_for_images_and_kubeconfig(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             checkout = Path(temp) / "app"
-            shutil.copytree(ROOT / "deploy", checkout / "deploy")
+            shutil.copytree(
+                ROOT / "deploy",
+                checkout / "deploy",
+                ignore=shutil.ignore_patterns(".infra", ".k3d", "__pycache__"),
+            )
             (checkout / "deploy" / ".k3d").mkdir(parents=True, exist_ok=True)
             (checkout / "deploy" / ".k3d" / "kubeconfig").write_text("app-kube\n", encoding="utf-8")
+            write_infra_marker(checkout)
             document = disposable.origin_plan(checkout=checkout)
         self.assertEqual(document["checkout"], str(checkout.resolve()))
         self.assertEqual(document["harness"], str(checkout.resolve()))
@@ -165,12 +178,30 @@ class CompatibilityTests(unittest.TestCase):
         self.assertIn("not compatible", str(raised.exception))
 
     def test_current_checkout_is_compatible(self) -> None:
+        try:
+            infra.cluster_dir(ROOT)
+        except launch.LaunchError:
+            self.skipTest("nested infrastructure checkout is not present")
         disposable.compatible_checkout(ROOT)
 
-    def test_rendered_overlay_stays_inside_its_directory(self) -> None:
+    def test_rendered_overlay_rewrites_infra_base_paths(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
+            app = Path(temp) / "app"
+            shutil.copytree(K3D / "origin", app / "deploy" / "k3d" / "origin")
+            infra_base = app / "deploy" / ".infra" / "sharewise-infra" / "cluster" / "base"
+            infra_base.mkdir(parents=True)
+            (infra_base / "kustomization.yaml").write_text(
+                "kind: Kustomization\n", encoding="utf-8"
+            )
+            (infra_base / "postgres.yaml").write_text("kind: StatefulSet\n", encoding="utf-8")
+            (infra_base / "networkpolicy.yaml").write_text(
+                "kind: NetworkPolicy\n", encoding="utf-8"
+            )
+            initdb = infra_base / "initdb"
+            initdb.mkdir()
+            (initdb / "10-create-roles.sh").write_text("#!/bin/sh\n", encoding="utf-8")
             dest = Path(temp) / "origin"
-            disposable._render_overlay(ROOT, dest, "smoke-test")
+            disposable._render_overlay(app, dest, "smoke-test")
             text = (dest / "kustomization.yaml").read_text(encoding="utf-8")
             ingress = (dest / "ingress.yaml").read_text(encoding="utf-8")
             self.assertIn("base/postgres.yaml", text)
@@ -183,9 +214,18 @@ class CompatibilityTests(unittest.TestCase):
             self.assertIn("namespace: sharewise-smoke", text)
             self.assertIn("smokewebsecure", ingress)
             self.assertFalse(list(dest.rglob("certificate.yaml")))
-            kubectl = shutil.which("kubectl")
-            if kubectl is None:
-                return
+
+    def test_rendered_overlay_kustomizes_when_checkout_is_present(self) -> None:
+        try:
+            infra.cluster_dir(ROOT)
+        except launch.LaunchError:
+            self.skipTest("nested infrastructure checkout is not present")
+        kubectl = shutil.which("kubectl")
+        if kubectl is None:
+            self.skipTest("kubectl is not available")
+        with tempfile.TemporaryDirectory() as temp:
+            dest = Path(temp) / "origin"
+            disposable._render_overlay(ROOT, dest, "smoke-test")
             rendered = subprocess.run(
                 [kubectl, "kustomize", str(dest)],
                 check=True, capture_output=True, text=True,
@@ -405,7 +445,12 @@ class DisposableOwnershipTests(unittest.TestCase):
     def test_origin_plan_records_the_application_checkout(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             checkout = Path(temp) / "app"
-            shutil.copytree(ROOT / "deploy", checkout / "deploy")
+            shutil.copytree(
+                ROOT / "deploy",
+                checkout / "deploy",
+                ignore=shutil.ignore_patterns(".infra", ".k3d", "__pycache__"),
+            )
+            write_infra_marker(checkout)
             document = disposable.origin_plan(checkout=checkout)
         self.assertEqual(document["harness"], str(checkout.resolve()))
         self.assertEqual(document["checkout"], str(checkout.resolve()))

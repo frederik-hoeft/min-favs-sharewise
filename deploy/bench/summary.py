@@ -129,6 +129,8 @@ def summarize(
     revision: str,
     dirty: bool,
     parameters: Mapping[str, Any],
+    infra_revision: str | None = None,
+    infra_dirty: bool = False,
 ) -> dict[str, Any]:
     """Build a report whose throughput, latency and error rate use measured samples only."""
     duration = float(parameters["duration_seconds"])
@@ -144,6 +146,9 @@ def summarize(
         "percentile_method": PERCENTILE_METHOD,
         "parameters": dict(parameters),
     }
+    if infra_revision is not None:
+        report["infra_revision"] = infra_revision
+        report["infra_dirty"] = bool(infra_dirty)
     ok = True
     for name in series_names:
         series = _summarize_series(_measured(samples, name), duration, ceiling)

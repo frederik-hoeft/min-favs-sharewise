@@ -128,6 +128,10 @@ def main() -> int:
     parameters = accounting.parse_parameters()
     report_path.parent.mkdir(parents=True, exist_ok=True)
     launcher = os.environ.get("SHAREWISE_BENCH_LAUNCHER", "compose")
+    infra_revision = os.environ.get("SHAREWISE_INFRA_REVISION")
+    infra_dirty = os.environ.get("SHAREWISE_INFRA_DIRTY", "false").lower() == "true"
+    if launcher == "k3d" and not infra_revision:
+        raise RuntimeError("k3d benchmark client requires SHAREWISE_INFRA_REVISION")
     connect_host = os.environ.get("SHAREWISE_BENCH_CONNECT_HOST", "frontend")
     connect_port = os.environ.get("SHAREWISE_BENCH_CONNECT_PORT", "443")
     with tempfile.TemporaryDirectory(prefix="sharewise-bench-cookies-") as cookie_home:
@@ -144,6 +148,8 @@ def main() -> int:
                 launcher=launcher,
                 revision=revision,
                 dirty=dirty,
+                infra_revision=infra_revision,
+                infra_dirty=infra_dirty,
             )
         except workload.WorkloadError as error:
             if error.report is not None:

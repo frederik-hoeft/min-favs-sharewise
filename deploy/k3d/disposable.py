@@ -22,6 +22,14 @@ if str(_K3D) not in sys.path:
     sys.path.insert(0, str(_K3D))
 
 from appstate import require_developer_tls  # noqa: E402
+from infra import cluster_dir, describe_identity, resolve_infra_checkout  # noqa: E402
+from launch import (  # noqa: E402
+    DISPOSABLE_CLIENT_NAMESPACE,
+    DISPOSABLE_NAMESPACE,
+    IMAGE_REGISTRY,
+    LaunchError,
+    plan as launch_plan,
+)
 from pki import ensure_cert_manager, ensure_namespace_cas, wait_certificates  # noqa: E402
 from runtime import (  # noqa: E402
     ClusterError,
@@ -40,18 +48,11 @@ from runtime import (  # noqa: E402
     unique_image_refs,
     wait_app_workloads,
 )
-from launch import (  # noqa: E402
-    DISPOSABLE_CLIENT_NAMESPACE,
-    DISPOSABLE_NAMESPACE,
-    IMAGE_REGISTRY,
-    plan as launch_plan,
-)
 
 
 def compatible_checkout(checkout: Path) -> None:
     """Refuse a checkout that cannot supply the k3d disposable workload tree."""
     required = (
-        checkout / "deploy" / "cluster" / "base" / "kustomization.yaml",
         checkout / "deploy" / "k3d" / "origin" / "kustomization.yaml",
         checkout / "deploy" / "k3d" / "cluster.py",
         checkout / "deploy" / "k3d" / "traefik-disposable-ports.yaml",
@@ -63,6 +64,10 @@ def compatible_checkout(checkout: Path) -> None:
             "This checkout is not compatible with the k3d origin; missing "
             + ", ".join(missing)
         )
+    try:
+        cluster_dir(checkout)
+    except LaunchError as error:
+        raise ClusterError(str(error)) from error
 
 
 def occupied_namespaces(
@@ -288,10 +293,9 @@ def _render_overlay(checkout: Path, dest: Path, tag: str) -> Path:
     if dest.exists():
         shutil.rmtree(dest)
     shutil.copytree(checkout / "deploy" / "k3d" / "origin", dest)
-    shutil.copytree(checkout / "deploy" / "cluster" / "base", dest / "base")
+    shutil.copytree(cluster_dir(checkout) / "base", dest / "base")
     kustomization = dest / "kustomization.yaml"
     text = kustomization.read_text(encoding="utf-8")
-    text = text.replace("../../cluster/base/", "base/")
     text = text.replace("newTag: dev", f"newTag: {tag}")
     kustomization.write_text(text, encoding="utf-8")
     return dest
@@ -358,6 +362,10 @@ def deploy(
 ) -> str:
     """Create a fresh disposable stack. Returns the image tag applied."""
     compatible_checkout(Path(str(plan["checkout"])))
+    progress(
+        "Using infrastructure "
+        + describe_identity(resolve_infra_checkout(Path(str(plan["checkout"]))))
+    )
     require_docker_socket(environ)
     tools = require_tool_versions(plan, environ, run)
     kubeconfig = Path(str(plan["kubeconfig"]))

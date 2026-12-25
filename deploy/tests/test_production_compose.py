@@ -134,6 +134,7 @@ class ProductionComposeContractTests(unittest.TestCase):
         self.assertIn("\n**\n", dockerignore)
         self.assertIn("!deploy/postgres/10-create-roles.sh", dockerignore)
         self.assertNotIn("!deploy/.local", dockerignore)
+        self.assertNotIn("!deploy/.infra", dockerignore)
         script = BOOTSTRAP.read_text()
         self.assertIn('--dbname "$POSTGRES_DB"', script)
         self.assertIn("CREATE ROLE sharewise_migrator", script)

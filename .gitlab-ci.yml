@@ -303,8 +303,8 @@ test-image-registry-contract:
 # before any image is built. No Docker daemon or PostgreSQL is needed: the
 # Compose/image smoke scripts are exercised with isolated Docker CLI fixtures.
 # Use the SAME Nginx release as the frontend runtime, not the host's nginx.
-# Pinned kubectl is for `kubectl kustomize` overlay renders only; this job
-# does not start a cluster.
+# Pinned kubectl remains available for disposable overlay kustomize when a
+# nested infrastructure checkout is present. This job does not start a cluster.
 test-deployment-contract:
   image: nginx:1.31.11-trixie
   stage: pre-build

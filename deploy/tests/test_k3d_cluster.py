@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import io
 import os
@@ -65,174 +66,37 @@ sys.exit(0)
 '''
 
 
-class OverlayContractTests(unittest.TestCase):
-    def test_shared_overlays_keep_topology_and_explicit_environment_differences(self) -> None:
-        base = (ROOT / "deploy/cluster/base/kustomization.yaml").read_text(encoding="utf-8")
-        local = (ROOT / "deploy/cluster/overlays/local/kustomization.yaml").read_text(encoding="utf-8")
-        production = (ROOT / "deploy/cluster/overlays/production/kustomization.yaml").read_text(encoding="utf-8")
-        local_ingress = (ROOT / "deploy/cluster/overlays/local/ingress.yaml").read_text(encoding="utf-8")
-        production_ingress = (ROOT / "deploy/cluster/overlays/production/ingress.yaml").read_text(encoding="utf-8")
-        certificate = (ROOT / "deploy/cluster/overlays/production/certificate.yaml").read_text(encoding="utf-8")
-        for required in (
-            "postgres.yaml",
-            "backend.yaml",
-            "frontend.yaml",
-            "networkpolicy.yaml",
-            "pki/issuers.yaml",
-            "pki/certificates.yaml",
-        ):
-            self.assertIn(required, base)
-        self.assertNotIn("iam-key-init.yaml", base)
-        backend = (ROOT / "deploy/cluster/base/backend.yaml").read_text(encoding="utf-8")
-        self.assertIn("secretName: iam-signing", backend)
-        self.assertIn("name: credential-signing-ca", backend)
-        self.assertNotIn("iam-signing-private", backend)
-        certificates = (ROOT / "deploy/cluster/base/pki/certificates.yaml").read_text(encoding="utf-8")
-        self.assertIn("rotationPolicy: Always", certificates)
-        self.assertIn("urn:sharewise:signer:iam:access:iam-local-1", certificates)
-        self.assertIn("urn:sharewise:signer:service:finance:finance-shard-0", certificates)
-        self.assertIn("../../base", local)
-        self.assertIn("namespace: sharewise", local)
-        self.assertIn("../../base", production)
-        self.assertIn("namespace: sharewise", production)
-        self.assertIn("api-body-limit", local_ingress)
-        self.assertIn("maxRequestBodyBytes: 1048576", local_ingress)
-        self.assertIn("sharewise-db-backend", (ROOT / "deploy/cluster/base/backend.yaml").read_text(encoding="utf-8"))
-        self.assertNotIn("secretName: sharewise-db\n", (ROOT / "deploy/cluster/base/backend.yaml").read_text(encoding="utf-8"))
-        self.assertIn("Host(`localhost`)", local_ingress)
-        self.assertIn("localhost:28443", local_ingress)
-        self.assertIn("PathPrefix(`/api`)", local_ingress)
-        self.assertIn("secretName: sharewise-tls", local_ingress)
-        self.assertIn("sharewise.hoeft.foo", production_ingress)
-        self.assertIn("PathPrefix(`/api`)", production_ingress)
-        self.assertIn("secretName: sharewise-tls", production_ingress)
-        self.assertIn("sharewise.hoeft.foo", certificate)
-        self.assertIn("secretName: sharewise-tls", certificate)
-        self.assertIn("kind: Certificate", certificate)
-        self.assertIn("registry.example.invalid/sharewise-backend", production)
-        self.assertNotIn("sharewise-postgres", production)
-        self.assertIn('Host: "sharewise.hoeft.foo"', production_ingress)
-        self.assertIn('X-Forwarded-Prefix: ""', production_ingress)
-        staging = (ROOT / "deploy/cluster/overlays/staging/kustomization.yaml").read_text(encoding="utf-8")
-        staging_ingress = (ROOT / "deploy/cluster/overlays/staging/ingress.yaml").read_text(encoding="utf-8")
-        self.assertIn("https://sharewise-staging.hoeft.foo", staging)
-        self.assertIn("Host(`sharewise-staging.hoeft.foo`)", staging_ingress)
-        self.assertNotIn("sharewise.hoeft.foo", staging)
-        self.assertNotIn("localhost:28447", staging)
-        cluster_init = ROOT / "deploy/cluster/base/initdb/10-create-roles.sh"
-        compose_init = ROOT / "deploy/postgres/10-create-roles.sh"
+POSTGRES_PIN = (
+    "postgres:18-trixie@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579"
+)
+CREATE_ROLES_SHA256 = (
+    "1ea231b3738691d24821afbe7de822d493ad7eba8a1b45c9b5ecb853e4a85bbc"
+)
+
+
+class PostgresPinTests(unittest.TestCase):
+    def test_launcher_pins_official_postgres_by_digest(self) -> None:
+        self.assertEqual(launch.POSTGRES_IMAGE, POSTGRES_PIN)
+
+    def test_compose_init_script_matches_the_shared_digest(self) -> None:
+        digest = hashlib.sha256(
+            (ROOT / "deploy" / "postgres" / "10-create-roles.sh").read_bytes()
+        ).hexdigest()
+        self.assertEqual(digest, CREATE_ROLES_SHA256)
+
+    def test_compose_and_infra_init_scripts_match_when_checkout_is_present(self) -> None:
+        nested = (
+            ROOT / "deploy" / ".infra" / "sharewise-infra" / "cluster" / "base"
+            / "initdb" / "10-create-roles.sh"
+        )
+        alt = ROOT / "deploy" / ".infra" / "cluster" / "base" / "initdb" / "10-create-roles.sh"
+        cluster_init = nested if nested.is_file() else alt if alt.is_file() else None
+        if cluster_init is None:
+            self.skipTest("nested infrastructure checkout is not present")
+        compose_init = ROOT / "deploy" / "postgres" / "10-create-roles.sh"
         self.assertEqual(cluster_init.read_bytes(), compose_init.read_bytes())
-        postgres = (ROOT / "deploy/cluster/base/postgres.yaml").read_text(encoding="utf-8")
-        self.assertIn("kind: StatefulSet", postgres)
-        self.assertIn("claimName: postgres-data", postgres)
-        self.assertIn(launch.POSTGRES_IMAGE, postgres)
-        self.assertNotIn("prod.invalid", local_ingress)
-        self.assertNotIn("sharewise.hoeft.foo", local_ingress)
-        self.assertNotIn("host.docker.internal", production_ingress)
-        self.assertNotIn("host.docker.internal", local_ingress)
-        kubectl = shutil.which("kubectl")
-        if kubectl is None:
-            return
-        local_render = subprocess.run(
-            [kubectl, "kustomize", str(ROOT / "deploy/cluster/overlays/local")],
-            check=True, capture_output=True, text=True,
-        ).stdout
-        production_render = subprocess.run(
-            [kubectl, "kustomize", str(ROOT / "deploy/cluster/overlays/production")],
-            check=True, capture_output=True, text=True,
-        ).stdout
-        self.assertIn("kind: Deployment", local_render)
-        self.assertIn("kind: StatefulSet", local_render)
-        self.assertIn("kind: NetworkPolicy", local_render)
-        self.assertIn(launch.POSTGRES_IMAGE, local_render)
-        self.assertNotIn("dev.sharewise.local/postgres", local_render)
-        self.assertIn("namespace: sharewise", local_render)
-        self.assertIn("Host(`localhost`)", local_render)
-        self.assertIn("kind: Certificate", local_render)
-        self.assertIn("iam-signing", local_render)
-        self.assertIn("urn:sharewise:signer:iam:access:iam-local-1", local_render)
-        self.assertNotIn("urn:sharewise:signer:iam:access:iam-main", local_render)
-        self.assertIn("kind: Certificate", production_render)
-        self.assertIn("kind: StatefulSet", production_render)
-        self.assertNotIn("backend-fixture", production_render)
-        self.assertIn(launch.POSTGRES_IMAGE, production_render)
-        self.assertIn("sharewise.hoeft.foo", production_render)
-        self.assertIn("name: transport-ca", certificate)
-        self.assertIn("secretName: sharewise-tls", production_render)
-        self.assertIn("urn:sharewise:signer:iam:access:iam-main", production_render)
-        self.assertNotIn("finance-service-signing", production_render)
-        self.assertNotIn("groups-service-signing", production_render)
-        origin = (ROOT / "deploy/k3d/origin/kustomization.yaml").read_text(encoding="utf-8")
-        origin_ingress = (ROOT / "deploy/k3d/origin/ingress.yaml").read_text(encoding="utf-8")
-        self.assertIn("namespace: sharewise-smoke", origin)
-        self.assertIn("smokewebsecure", origin_ingress)
-        self.assertIn("https://localhost:28445", origin)
-        self.assertIn("Host(`localhost`)", origin_ingress)
-        self.assertNotIn("smokeweb", local_ingress)
-        self.assertNotIn("sharewise-smoke", local)
-        self.assertNotIn("sharewise-smoke", production)
-        self.assertNotIn("fixturewebsecure", local_ingress)
-        staging_render = subprocess.run(
-            [kubectl, "kustomize", str(ROOT / "deploy/cluster/overlays/staging")],
-            check=True, capture_output=True, text=True,
-        ).stdout
-        self.assertIn("kind: StatefulSet", staging_render)
-        self.assertIn(launch.POSTGRES_IMAGE, staging_render)
-        self.assertIn("https://sharewise-staging.hoeft.foo", staging_render)
-        self.assertIn("Host(`sharewise-staging.hoeft.foo`)", staging_render)
-        self.assertIn("kind: Certificate", staging_render)
-        self.assertIn("secretName: sharewise-tls", staging_render)
-        self.assertIn("commonName: sharewise-staging.hoeft.foo", staging_render)
-        self.assertIn("gitlab-registry", staging_render)
-        self.assertIn("gitlab-registry", production_render)
-        self.assertIn("imagePullSecrets", production_render)
-        self.assertRegex(
-            staging_render,
-            r"docker\.gitlab\.gwdg\.de/min-favs/sharewise/backend@sha256:[0-9a-f]{64}",
-        )
-        self.assertRegex(
-            staging_render,
-            r"docker\.gitlab\.gwdg\.de/min-favs/sharewise/frontend@sha256:[0-9a-f]{64}",
-        )
-        self.assertNotIn("localhost:28447", staging_render)
-        self.assertNotIn("finance-service-signing", staging_render)
-        self.assertNotIn("groups-service-signing", staging_render)
-        self.assertNotIn("kind: Deployment\nmetadata:\n  name: cloudflared", staging_render)
-        self.assertNotIn("secrets.example.yaml", staging_render)
-        self.assertRegex(staging_render, r"name: sharewise-origin-[a-z0-9]+")
-        self.assertIn("name: postgres-init\n", staging_render)
-        self.assertNotRegex(staging_render, r"name: postgres-init-[a-z0-9]+")
-        hashed = None
-        for line in staging_render.splitlines():
-            stripped = line.strip()
-            if stripped.startswith("name: sharewise-origin-"):
-                hashed = stripped.split(": ", 1)[1]
-                break
-        self.assertIsNotNone(hashed)
-        self.assertGreaterEqual(staging_render.count(str(hashed)), 2)
-        local_origin = None
-        for line in local_render.splitlines():
-            stripped = line.strip()
-            if stripped.startswith("name: sharewise-origin-"):
-                local_origin = stripped.split(": ", 1)[1]
-                break
-        self.assertIsNotNone(local_origin)
-        self.assertIn(f"name: {local_origin}", local_render)
-        certificate_staging = (ROOT / "deploy/cluster/overlays/staging/certificate.yaml").read_text(encoding="utf-8")
-        self.assertIn("dnsNames:\n    - sharewise-staging.hoeft.foo\n", certificate_staging)
-        self.assertIn("commonName: sharewise-staging.hoeft.foo", certificate_staging)
-        cloudflared_render = subprocess.run(
-            [kubectl, "kustomize", str(ROOT / "deploy/cluster/overlays/cloudflared")],
-            check=True, capture_output=True, text=True,
-        ).stdout
-        self.assertIn("kind: Deployment", cloudflared_render)
-        self.assertIn("name: cloudflared", cloudflared_render)
-        self.assertIn("key: TUNNEL_TOKEN", cloudflared_render)
-        self.assertIn("TUNNEL_ORIGIN_CA_POOL", cloudflared_render)
-        self.assertIn("--metrics", cloudflared_render)
-        self.assertIn("0.0.0.0:2000", cloudflared_render)
-        self.assertNotIn("credentials.json", cloudflared_render)
-        self.assertNotIn("noTLSVerify", cloudflared_render)
+        postgres = cluster_init.parents[1] / "postgres.yaml"
+        self.assertIn(POSTGRES_PIN, postgres.read_text(encoding="utf-8"))
 
 
 class ProbeManifestTests(unittest.TestCase):
@@ -371,6 +235,13 @@ class FailedBuildTests(unittest.TestCase):
             directory = Path(temp)
             checkout = directory / "checkout"
             shutil.copytree(ROOT / "deploy" / "k3d", checkout / "deploy" / "k3d")
+            infra_base = (
+                checkout / "deploy" / ".infra" / "sharewise-infra" / "cluster" / "base"
+            )
+            infra_base.mkdir(parents=True)
+            (infra_base / "kustomization.yaml").write_text(
+                "kind: Kustomization\n", encoding="utf-8"
+            )
             calls = directory / "calls"
             calls.write_text("", encoding="utf-8")
             sock_path = directory / "docker.sock"

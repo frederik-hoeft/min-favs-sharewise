@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-import re
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -30,6 +29,19 @@ def write_versions(directory: Path) -> Path:
         encoding="utf-8",
     )
     return path
+
+
+def write_infra(root: Path) -> Path:
+    infra_root = root / "deploy" / ".infra" / "sharewise-infra"
+    base = infra_root / "cluster" / "base"
+    base.mkdir(parents=True, exist_ok=True)
+    (base / "kustomization.yaml").write_text("kind: Kustomization\n", encoding="utf-8")
+    (base / "namespace.yaml").write_text("kind: Namespace\n", encoding="utf-8")
+    for name in ("staging", "cloudflared", "local"):
+        overlay = infra_root / "cluster" / "overlays" / name
+        overlay.mkdir(parents=True, exist_ok=True)
+        (overlay / "kustomization.yaml").write_text("kind: Kustomization\n", encoding="utf-8")
+    return infra_root
 
 
 class StagingClusterNameTests(unittest.TestCase):
@@ -75,8 +87,8 @@ class StagingPlanTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / "checkout"
             (root / "deploy" / "k3d").mkdir(parents=True)
-            (root / "deploy" / "cluster" / "overlays" / "staging").mkdir(parents=True)
             write_versions(root / "deploy" / "k3d")
+            write_infra(root)
             document = staging.plan(
                 "up",
                 checkout=root,
@@ -96,18 +108,19 @@ class StagingPlanTests(unittest.TestCase):
             )
             self.assertNotEqual(document["kubeconfig"], document["developer_kubeconfig"])
             self.assertFalse(document["kubeconfig_update_default"])
+            infra_root = root / "deploy" / ".infra" / "sharewise-infra"
             self.assertEqual(
                 document["overlay"],
-                str(root / "deploy" / "cluster" / "overlays" / "staging"),
+                str(infra_root / "cluster" / "overlays" / "staging"),
             )
             self.assertEqual(document["reset_command"], "staging-k3d.sh destroy --yes")
             self.assertEqual(
                 document["secrets"],
-                str(root / "deploy" / "cluster" / "overlays" / "staging" / "secrets.enc.yaml"),
+                str(infra_root / "cluster" / "overlays" / "staging" / "secrets.enc.yaml"),
             )
             self.assertEqual(
                 document["connector_overlay"],
-                str(root / "deploy" / "cluster" / "overlays" / "cloudflared"),
+                str(infra_root / "cluster" / "overlays" / "cloudflared"),
             )
             self.assertEqual(
                 document["age_key"],
@@ -139,6 +152,7 @@ class StagingConfigTests(unittest.TestCase):
             root = Path(temp) / "checkout"
             (root / "deploy" / "k3d").mkdir(parents=True)
             write_versions(root / "deploy" / "k3d")
+            write_infra(root)
             document = staging.plan(
                 "up",
                 checkout=root,
@@ -158,129 +172,27 @@ class StagingConfigTests(unittest.TestCase):
 
 
 class StagingIsolationSourceTests(unittest.TestCase):
-    def test_staging_overlay_declares_the_canonical_origin_and_digest_pins(self) -> None:
-        overlay = (ROOT / "deploy/cluster/overlays/staging/kustomization.yaml").read_text(
-            encoding="utf-8"
-        )
-        self.assertIn("https://sharewise-staging.hoeft.foo", overlay)
-        self.assertIn("docker.gitlab.gwdg.de/min-favs/sharewise/backend", overlay)
-        self.assertIn("docker.gitlab.gwdg.de/min-favs/sharewise/frontend", overlay)
-        self.assertRegex(overlay, r"digest:\s+sha256:[0-9a-f]{64}")
-        self.assertNotIn("localhost:28447", overlay)
-        self.assertNotIn("cloudflared", overlay)
-        self.assertNotIn("registry.example.invalid", overlay)
-        self.assertFalse((ROOT / "deploy/cluster/overlays/staging-tunnel").exists())
-        self.assertFalse((ROOT / "deploy/k3d/cloudflared.yaml").exists())
-        self.assertTrue(
-            (ROOT / "deploy/cluster/components/cloudflared/cloudflared.yaml").is_file()
-        )
-        component = (
-            ROOT / "deploy/cluster/components/cloudflared/kustomization.yaml"
-        ).read_text(encoding="utf-8")
-        self.assertIn("kind: Component", component)
-        selector = (ROOT / "deploy/cluster/overlays/cloudflared/kustomization.yaml").read_text(
-            encoding="utf-8"
-        )
-        self.assertIn("kind: Kustomization", selector)
-        self.assertIn("../../components/cloudflared", selector)
-        self.assertNotIn("../../base", selector)
-
-    def test_optional_cloudflared_uses_a_native_tunnel_token(self) -> None:
-        manifest = (
-            ROOT / "deploy/cluster/components/cloudflared/cloudflared.yaml"
-        ).read_text(encoding="utf-8")
-        self.assertIn("name: TUNNEL_TOKEN", manifest)
-        self.assertIn("secretKeyRef:", manifest)
-        self.assertIn("name: cloudflared-tunnel", manifest)
-        self.assertIn("key: TUNNEL_TOKEN", manifest)
-        self.assertIn("TUNNEL_ORIGIN_CA_POOL", manifest)
-        self.assertIn("/run/origin-ca/ca.pem", manifest)
-        self.assertIn("--metrics", manifest)
-        self.assertIn("0.0.0.0:2000", manifest)
-        self.assertIn("port: 2000", manifest)
-        self.assertLess(manifest.find("--metrics"), manifest.find("path: /ready"))
-        self.assertIn("name: transport-ca", manifest)
-        versions = launch.load_versions(ROOT / "deploy" / "k3d" / "versions.env")
-        self.assertIn(f"image: {versions['CLOUDFLARED_IMAGE']}", manifest)
-        self.assertNotIn("credentials.json", manifest)
-        self.assertNotIn("config.yml", manifest)
-        self.assertNotIn("noTLSVerify: true", manifest)
-        self.assertNotIn("caPool:", manifest)
-        example = (ROOT / "deploy/cluster/overlays/staging/secrets.example.yaml").read_text(
-            encoding="utf-8"
-        )
-        self.assertIn("name: cloudflared-tunnel", example)
-        self.assertIn("TUNNEL_TOKEN:", example)
-        self.assertIn("name: gitlab-registry", example)
-        self.assertIn("name: sharewise-db-postgres", example)
-        overlay = (ROOT / "deploy/cluster/overlays/staging/kustomization.yaml").read_text(
-            encoding="utf-8"
-        )
-        self.assertNotIn("secrets.example.yaml", overlay)
-        self.assertNotIn("secrets.enc.yaml", overlay)
-        sops = (ROOT / "deploy/cluster/.sops.yaml").read_text(encoding="utf-8")
-        self.assertIn("overlays/staging/secrets\\.enc\\.yaml$", sops)
-        self.assertIn("overlays/production/secrets\\.enc\\.yaml$", sops)
-        self.assertNotIn("overlays/(staging|production)/secrets", sops)
-        runtime = (ROOT / "deploy/k3d/runtime.py").read_text(encoding="utf-8")
+    def test_application_tree_does_not_keep_cluster_manifests(self) -> None:
+        self.assertFalse((ROOT / "deploy" / "cluster").exists())
+        self.assertFalse((ROOT / "deploy" / "k3d" / "cloudflared.yaml").exists())
+        runtime = (ROOT / "deploy" / "k3d" / "runtime.py").read_text(encoding="utf-8")
         self.assertIn("--cascade=foreground", runtime)
         self.assertIn("--wait=true", runtime)
 
+    def test_cloudflared_image_is_digest_pinned_in_versions(self) -> None:
+        versions = launch.load_versions(ROOT / "deploy" / "k3d" / "versions.env")
+        self.assertRegex(
+            versions["CLOUDFLARED_IMAGE"],
+            r"^docker\.io/cloudflare/cloudflared:[^@]+@sha256:[0-9a-f]{64}$",
+        )
 
-class StagingSecretExampleTests(unittest.TestCase):
-    def test_example_documents_secret_shape_without_usable_passwords(self) -> None:
-        text = (ROOT / "deploy/cluster/overlays/staging/secrets.example.yaml").read_text(
-            encoding="utf-8"
-        )
-        hex_secret = re.compile(r"^[0-9a-f]{64,128}$")
-        documents: list[dict[str, str]] = []
-        current: dict[str, str] = {}
-        name = ""
-        for line in text.splitlines():
-            stripped = line.strip()
-            if stripped == "---":
-                if name:
-                    documents.append({"name": name, **current})
-                current = {}
-                name = ""
-                continue
-            if stripped.startswith("name: "):
-                name = stripped.split(": ", 1)[1]
-            if stripped.startswith("sharewise.database.") or stripped.startswith("postgres_admin_password:"):
-                key, value = stripped.split(":", 1)
-                current[key] = value.strip()
-        if name:
-            documents.append({"name": name, **current})
-        postgres = next(doc for doc in documents if doc["name"] == "sharewise-db-postgres")
-        backend = next(doc for doc in documents if doc["name"] == "sharewise-db-backend")
-        self.assertFalse(hex_secret.fullmatch(postgres["postgres_admin_password"]))
-        self.assertFalse(hex_secret.fullmatch(postgres["sharewise.database.app-password"]))
-        self.assertFalse(hex_secret.fullmatch(postgres["sharewise.database.migrator-password"]))
-        self.assertNotEqual(
-            postgres["sharewise.database.app-password"],
-            postgres["sharewise.database.migrator-password"],
-        )
-        self.assertEqual(
-            postgres["sharewise.database.app-password"],
-            backend["sharewise.database.app-password"],
-        )
-        self.assertEqual(
-            postgres["sharewise.database.migrator-password"],
-            backend["sharewise.database.migrator-password"],
-        )
-        self.assertIn("openssl rand -hex 32", text)
-        self.assertIn("staging-k3d.sh encrypt", text)
-        self.assertIn("staging-k3d.sh secrets", text)
-        self.assertIn("sharewise-db-postgres and sharewise-db-backend", text)
-        readme = (ROOT / "deploy/README.md").read_text(encoding="utf-8")
+    def test_readme_documents_sops_and_origin_ca(self) -> None:
+        readme = (ROOT / "deploy" / "README.md").read_text(encoding="utf-8")
         self.assertIn("staging-k3d.sh encrypt", readme)
         self.assertIn("staging-k3d.sh secrets", readme)
         self.assertIn("Certificate Authority Pool", readme)
         self.assertIn("/run/origin-ca/ca.pem", readme)
-        self.assertNotIn('"auth":', text)
-        self.assertIn("username and password", text)
-        sops = (ROOT / "deploy/cluster/.sops.yaml").read_text(encoding="utf-8")
-        self.assertIn("age-keygen -pq=false", sops)
+        self.assertIn("SHAREWISE_INFRA_CHECKOUT", readme)
 
 
 class StagingRunnerGuardTests(unittest.TestCase):
@@ -289,6 +201,7 @@ class StagingRunnerGuardTests(unittest.TestCase):
             root = Path(temp) / "checkout"
             (root / "deploy" / "k3d").mkdir(parents=True)
             write_versions(root / "deploy" / "k3d")
+            write_infra(root)
             document = staging.plan(
                 "status",
                 checkout=root,
@@ -324,6 +237,7 @@ class StagingRunnerGuardTests(unittest.TestCase):
             root = Path(temp) / "checkout"
             (root / "deploy" / "k3d").mkdir(parents=True)
             write_versions(root / "deploy" / "k3d")
+            write_infra(root)
             document = staging.plan(
                 "destroy",
                 checkout=root,
@@ -357,20 +271,15 @@ class StagingRunnerGuardTests(unittest.TestCase):
     def test_apply_uses_the_tracked_overlay_path(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / "checkout"
-            overlay = root / "deploy" / "cluster" / "overlays" / "staging"
-            overlay.mkdir(parents=True)
-            (overlay / "kustomization.yaml").write_text("kind: Kustomization\n", encoding="utf-8")
-            (root / "deploy" / "cluster" / "base").mkdir(parents=True)
-            (root / "deploy" / "cluster" / "base" / "namespace.yaml").write_text(
-                "kind: Namespace\n", encoding="utf-8"
-            )
             (root / "deploy" / "k3d").mkdir(parents=True)
             write_versions(root / "deploy" / "k3d")
+            write_infra(root)
             document = staging.plan(
                 "apply",
                 checkout=root,
                 versions_file=root / "deploy" / "k3d" / "versions.env",
             )
+            overlay = Path(str(document["overlay"]))
             kubeconfig = Path(str(document["kubeconfig"]))
             kubeconfig.parent.mkdir(parents=True, exist_ok=True)
             kubeconfig.write_text("staging-kubeconfig\n", encoding="utf-8")
@@ -403,15 +312,9 @@ class StagingRunnerGuardTests(unittest.TestCase):
     def test_apply_refuses_an_established_cluster_without_postgres_data(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / "checkout"
-            overlay = root / "deploy" / "cluster" / "overlays" / "staging"
-            overlay.mkdir(parents=True)
-            (overlay / "kustomization.yaml").write_text("kind: Kustomization\n", encoding="utf-8")
-            (root / "deploy" / "cluster" / "base").mkdir(parents=True)
-            (root / "deploy" / "cluster" / "base" / "namespace.yaml").write_text(
-                "kind: Namespace\n", encoding="utf-8"
-            )
             (root / "deploy" / "k3d").mkdir(parents=True)
             write_versions(root / "deploy" / "k3d")
+            write_infra(root)
             document = staging.plan(
                 "apply",
                 checkout=root,
@@ -435,8 +338,8 @@ class StagingRunnerGuardTests(unittest.TestCase):
     def test_encrypt_uses_the_local_age_key_without_sops_yaml_recipients(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / "checkout"
-            secrets = root / "deploy" / "cluster" / "overlays" / "staging" / "secrets.enc.yaml"
-            secrets.parent.mkdir(parents=True)
+            write_infra(root)
+            secrets = root / "deploy" / ".infra" / "sharewise-infra" / "cluster" / "overlays" / "staging" / "secrets.enc.yaml"
             secrets.write_text("apiVersion: v1\nkind: Secret\n", encoding="utf-8")
             key = root / "deploy" / ".k3d" / "sops-age-staging.key"
             key.parent.mkdir(parents=True)
@@ -469,8 +372,8 @@ class StagingRunnerGuardTests(unittest.TestCase):
     def test_encrypt_refuses_a_post_quantum_age_recipient(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / "checkout"
-            secrets = root / "deploy" / "cluster" / "overlays" / "staging" / "secrets.enc.yaml"
-            secrets.parent.mkdir(parents=True)
+            write_infra(root)
+            secrets = root / "deploy" / ".infra" / "sharewise-infra" / "cluster" / "overlays" / "staging" / "secrets.enc.yaml"
             secrets.write_text("apiVersion: v1\nkind: Secret\n", encoding="utf-8")
             key = root / "deploy" / ".k3d" / "sops-age-staging.key"
             key.parent.mkdir(parents=True)
@@ -500,19 +403,19 @@ class StagingRunnerGuardTests(unittest.TestCase):
     def test_secrets_applies_decrypted_yaml_server_side(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / "checkout"
-            secrets = root / "deploy" / "cluster" / "overlays" / "staging" / "secrets.enc.yaml"
-            secrets.parent.mkdir(parents=True)
-            secrets.write_text("sops:\n  version: 3.13.3\n", encoding="utf-8")
             key = root / "deploy" / ".k3d" / "sops-age-staging.key"
             key.parent.mkdir(parents=True)
             key.write_text("AGE-SECRET-KEY-1TEST\n", encoding="utf-8")
             (root / "deploy" / "k3d").mkdir(parents=True)
             write_versions(root / "deploy" / "k3d")
+            write_infra(root)
             document = staging.plan(
                 "secrets",
                 checkout=root,
                 versions_file=root / "deploy" / "k3d" / "versions.env",
             )
+            secrets = Path(str(document["secrets"]))
+            secrets.write_text("sops:\n  version: 3.13.3\n", encoding="utf-8")
             Path(str(document["kubeconfig"])).parent.mkdir(parents=True, exist_ok=True)
             Path(str(document["kubeconfig"])).write_text("staging-kubeconfig\n", encoding="utf-8")
             Path(str(document["state_dir"])).mkdir(parents=True, exist_ok=True)
@@ -538,16 +441,15 @@ class StagingRunnerGuardTests(unittest.TestCase):
     def test_connector_applies_the_cloudflared_overlay(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / "checkout"
-            overlay = root / "deploy" / "cluster" / "overlays" / "cloudflared"
-            overlay.mkdir(parents=True)
-            (overlay / "kustomization.yaml").write_text("kind: Kustomization\n", encoding="utf-8")
             (root / "deploy" / "k3d").mkdir(parents=True)
             write_versions(root / "deploy" / "k3d")
+            write_infra(root)
             document = staging.plan(
                 "connector",
                 checkout=root,
                 versions_file=root / "deploy" / "k3d" / "versions.env",
             )
+            overlay = Path(str(document["connector_overlay"]))
             Path(str(document["kubeconfig"])).parent.mkdir(parents=True, exist_ok=True)
             Path(str(document["kubeconfig"])).write_text("staging-kubeconfig\n", encoding="utf-8")
             calls: list[list[str]] = []
@@ -566,6 +468,7 @@ class StagingRunnerGuardTests(unittest.TestCase):
             root = Path(temp) / "checkout"
             (root / "deploy" / "k3d").mkdir(parents=True)
             write_versions(root / "deploy" / "k3d")
+            write_infra(root)
             document = staging.plan(
                 "restart",
                 checkout=root,

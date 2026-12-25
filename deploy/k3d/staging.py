@@ -20,6 +20,7 @@ _K3D = Path(__file__).resolve().parent
 if str(_K3D) not in sys.path:
     sys.path.insert(0, str(_K3D))
 
+from infra import cluster_dir  # noqa: E402
 from launch import (  # noqa: E402
     APPLICATION_CONNECT_HOST,
     API_BIND,
@@ -51,6 +52,9 @@ COMMANDS = (
     "restart",
 )
 DESTRUCTIVE_COMMANDS = frozenset({"destroy"})
+WORKLOAD_COMMANDS = frozenset(
+    {"up", "apply", "encrypt", "secrets", "connector", "restart"}
+)
 APPLICATION_NAMESPACE = "sharewise"
 STAGING_ORIGIN_HOST = "sharewise-staging.hoeft.foo"
 STAGING_ORIGIN = f"https://{STAGING_ORIGIN_HOST}"
@@ -74,11 +78,11 @@ def developer_kubeconfig_path(checkout: Path) -> Path:
 
 
 def overlay_path(checkout: Path) -> Path:
-    return checkout.resolve() / "deploy" / "cluster" / "overlays" / "staging"
+    return cluster_dir(checkout) / "overlays" / "staging"
 
 
 def connector_overlay_path(checkout: Path) -> Path:
-    return checkout.resolve() / "deploy" / "cluster" / "overlays" / "cloudflared"
+    return cluster_dir(checkout) / "overlays" / "cloudflared"
 
 
 def secrets_path(checkout: Path) -> Path:
@@ -137,6 +141,13 @@ def plan(
     bindings = host_bindings()
     validate_host_ports(bindings, reserved=staging_reserved_ports())
     versions = load_versions(versions_path(root) if versions_file is None else versions_file)
+    overlay = ""
+    connector_overlay = ""
+    secrets = ""
+    if admitted_command in WORKLOAD_COMMANDS:
+        overlay = str(overlay_path(root))
+        connector_overlay = str(connector_overlay_path(root))
+        secrets = str(secrets_path(root))
     return {
         "command": admitted_command,
         "checkout": str(root),
@@ -152,9 +163,9 @@ def plan(
         "kubeconfig": str(kubeconfig_path(root)),
         "developer_kubeconfig": str(developer_kubeconfig_path(root)),
         "state_dir": str(state_dir(root)),
-        "overlay": str(overlay_path(root)),
-        "connector_overlay": str(connector_overlay_path(root)),
-        "secrets": str(secrets_path(root)),
+        "overlay": overlay,
+        "connector_overlay": connector_overlay,
+        "secrets": secrets,
         "age_key": str(age_key_path(root)),
         "reset_command": "staging-k3d.sh destroy --yes",
         "k3d_version": versions["K3D_VERSION"],

@@ -24,7 +24,7 @@ Defaults are a 60-second discarded warmup, a 180-second measured window and four
 SHAREWISE_BENCH_WARMUP_SECONDS=5 SHAREWISE_BENCH_DURATION_SECONDS=15 ./deploy/scripts/bench-k3d.sh
 ```
 
-Check out the revision you want to measure and run this tree's `bench-k3d.sh`. The client Job, disposable manifests and application images all come from that same checkout. To compare revisions, check out each revision and run its own tooling. The report records the application Git revision and whether the worktree was dirty.
+Check out the revision you want to measure and run this tree's `bench-k3d.sh` with a compatible infrastructure checkout (`deploy/.infra/` or `SHAREWISE_INFRA_CHECKOUT`). The client Job, disposable manifests and application images all come from that same application checkout. To compare revisions, check out each application revision and run its own tooling against the corresponding infrastructure revision. The report records the application Git revision, the infrastructure Git revision, and whether each worktree was dirty.
 
 The disposable origin uses `https://localhost:28445` on host ports `18181`/`28445`. See the [local k3d cluster](../../deploy/README.md#local-k3d-cluster) notes for status, logs and occupancy.
 
@@ -56,7 +56,7 @@ A scenario that needs more groups or users than an override supplies fails befor
 
 ## Reports
 
-Each run writes `deploy/.local/bench/<scenario>.result.json` in this checkout. `.local/` is gitignored. The report records the launcher (`k3d`), the scenario, the application Git revision, whether that tree was dirty, the resolved parameters, and, for each series, request counts, error and timeout rate, throughput, and nearest-rank latency percentiles of the measured window. It omits passwords, cookies, access tokens, attestation JWTs and invitation tokens.
+Each run writes `deploy/.local/bench/<scenario>.result.json` in this checkout. `.local/` is gitignored. The report records the launcher (`k3d`), the scenario, the application Git revision, whether that tree was dirty, the infrastructure Git revision and dirty flag, the resolved parameters, and, for each series, request counts, error and timeout rate, throughput, and nearest-rank latency percentiles of the measured window. It omits passwords, cookies, access tokens, attestation JWTs and invitation tokens.
 
 A dirty tree is recorded and does not fail the run by itself. Image build and stack startup are outside the measured window. There is no throughput or latency target. The error ceiling (default 1 percent) is a validity check: a run that mostly fails is not a performance sample.
 

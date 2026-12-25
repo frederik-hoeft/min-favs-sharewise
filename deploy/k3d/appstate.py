@@ -15,6 +15,7 @@ _K3D = Path(__file__).resolve().parent
 if str(_K3D) not in sys.path:
     sys.path.insert(0, str(_K3D))
 
+from infra import cluster_dir, describe_identity, resolve_infra_checkout  # noqa: E402
 from pki import ensure_namespace_cas, namespace_cas_present, wait_certificates  # noqa: E402
 from runtime import (  # noqa: E402
     ClusterError,
@@ -257,7 +258,7 @@ def _ensure_local_secrets(
     ns = str(plan["developer_namespace"])
     checkout = Path(str(plan["checkout"]))
     state = Path(str(plan["state_dir"]))
-    namespace_file = checkout / "deploy" / "cluster" / "base" / "namespace.yaml"
+    namespace_file = cluster_dir(checkout) / "base" / "namespace.yaml"
     _kubectl(plan, tools, run, ["apply", "-f", str(namespace_file)])
     assets = state / "assets"
     generate = checkout / "deploy" / "scripts" / "generate-assets.sh"
@@ -277,7 +278,12 @@ def _apply_modulith(
     dest = Path(str(plan["state_dir"])) / "cluster"
     if dest.exists():
         shutil.rmtree(dest)
-    shutil.copytree(checkout / "deploy" / "cluster", dest)
+    progress(f"Using infrastructure {describe_identity(resolve_infra_checkout(checkout))}")
+    shutil.copytree(
+        cluster_dir(checkout),
+        dest,
+        ignore=shutil.ignore_patterns("secrets.enc.yaml"),
+    )
     kustomization = dest / "overlays" / "local" / "kustomization.yaml"
     text = kustomization.read_text(encoding="utf-8")
     text = text.replace("newTag: dev", f"newTag: {build_id}")

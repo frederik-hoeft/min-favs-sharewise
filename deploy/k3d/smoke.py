@@ -444,12 +444,12 @@ def main(argv: list[str] | None = None) -> int:
         print("test-k3d.sh does not publish a browser fixture; use --keep to inspect the disposable namespaces.", file=sys.stderr)
         return 2
     checkout = Path(__file__).resolve().parents[2]
-    document = origin_plan(checkout=checkout)
     environ = os.environ
     keep = args.keep
     created = False
     handoff: CredentialHandoff | None = None
     try:
+        document = origin_plan(checkout=checkout)
         tools = tools_for(document, environ)
         refuse_if_occupied(document, tools, execute)
         before = developer_fingerprint(document, tools, execute)

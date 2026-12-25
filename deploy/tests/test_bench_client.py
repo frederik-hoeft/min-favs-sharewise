@@ -1,6 +1,7 @@
 """Daemon-free curl transport tests."""
 
 import importlib.util
+import os
 import sys
 import tempfile
 import unittest
@@ -90,6 +91,26 @@ class CurlTransportTests(unittest.TestCase):
         self.assertIn("--cacert", argv)
         self.assertIn(str(ca), argv)
         self.assertNotIn("--insecure", argv)
+
+    def test_k3d_launcher_requires_infra_revision(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            report = Path(temp) / "result.json"
+            env = {
+                key: value
+                for key, value in os.environ.items()
+                if key != "SHAREWISE_INFRA_REVISION"
+            }
+            env.update(
+                {
+                    "SHAREWISE_PUBLIC_HOST": "localhost",
+                    "SHAREWISE_BENCH_REPORT": str(report),
+                    "SHAREWISE_BENCH_LAUNCHER": "k3d",
+                }
+            )
+            with patch.dict("os.environ", env, clear=True):
+                with self.assertRaises(RuntimeError) as raised:
+                    client.main()
+        self.assertIn("SHAREWISE_INFRA_REVISION", str(raised.exception))
 
     def test_ca_file_is_used_even_without_k3d_launcher_env(self) -> None:
         transport = client.CurlTransport("localhost", "28445", Path("/tmp"))

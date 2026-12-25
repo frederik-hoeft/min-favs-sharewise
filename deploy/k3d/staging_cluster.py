@@ -20,6 +20,7 @@ if str(_K3D) not in sys.path:
     sys.path.insert(0, str(_K3D))
 
 from appstate import persistence_state  # noqa: E402
+from infra import cluster_dir, describe_identity, resolve_infra_checkout  # noqa: E402
 from cluster import (  # noqa: E402
     _cluster_exists,
     _start_existing_cluster,
@@ -267,14 +268,15 @@ def _apply_staging_overlay(
 ) -> None:
     overlay = Path(str(plan["overlay"]))
     if not (overlay / "kustomization.yaml").is_file():
-        raise ClusterError(f"Tracked staging overlay is missing at {overlay}")
+        raise ClusterError(f"Staging overlay is missing at {overlay}")
     kubeconfig = Path(str(plan["kubeconfig"]))
     if not kubeconfig.is_file():
         raise ClusterError(
             f"Staging kubeconfig not found at {kubeconfig}. Run staging-k3d.sh up first."
         )
     checkout = Path(str(plan["checkout"]))
-    namespace_file = checkout / "deploy" / "cluster" / "base" / "namespace.yaml"
+    progress(f"Using infrastructure {describe_identity(resolve_infra_checkout(checkout))}")
+    namespace_file = cluster_dir(checkout) / "base" / "namespace.yaml"
     _kubectl(plan, tools, run, ["apply", "-f", str(namespace_file)])
     ns = APPLICATION_NAMESPACE
     state = persistence_state(plan, tools, run, ns)
@@ -341,8 +343,8 @@ def _encrypt_secrets(
     secrets = Path(str(plan["secrets"]))
     if not secrets.is_file():
         raise ClusterError(
-            f"Missing {secrets}. Copy deploy/cluster/overlays/staging/secrets.example.yaml there, "
-            "replace placeholders, then encrypt."
+            f"Missing {secrets}. Copy cluster/overlays/staging/secrets.example.yaml from the "
+            "infrastructure checkout, replace placeholders, then encrypt."
         )
     if "sops:" in secrets.read_text(encoding="utf-8"):
         raise ClusterError(

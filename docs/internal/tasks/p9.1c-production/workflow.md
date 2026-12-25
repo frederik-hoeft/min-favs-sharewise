@@ -2,7 +2,7 @@
 
 **Status:** authorized. **Specification:** [specification.md](specification.md). **Plan:** [plan.md](plan.md).
 
-The human approved autonomous implementation of Stage A on 2026-12-24, stopping at the plan's human gates. At H1 the human reported successful staging deployment and manual smoke through Access, and directed a focused scope correction. This file records the delegated scope; it does not replace the specification or the AI development workflow.
+The human approved autonomous implementation of Stage A on 2026-12-24, stopping at the plan's human gates. H1 accepted A4, recorded remaining T04–T07 evidence for B2/H2, and provided the nested infrastructure checkout at `deploy/.infra/sharewise-infra`. Stage B is authorized through H2. This file records the delegated scope; it does not replace the specification or the AI development workflow.
 
 ## Baseline and publication
 
@@ -20,16 +20,18 @@ Authorized without routine intermediate human approval, each with the plan's two
 2. A1 complete Kubernetes release set (backend + static frontend)
 3. A2 production-shaped workloads
 4. A3 isolated staging k3d (initial experiment)
-5. A4 targeted scope correction per the revised specification and plan, upon approval of this revision; stop at H1 before transferring workloads or introducing Flux.
+5. A4 targeted scope correction (complete)
+6. B1 transfer workload ownership into the nested infrastructure checkout
+7. B2 Flux bootstrap and reviewed staging promotion; stop at H2
 
 Stop and wait for the human at:
 
 | Gate | Why |
 | --- | --- |
-| H1 | Accept A4 correction and focused evidence; record any bounded B2/H2 verification deferrals; provide the real GitLab infra repo and compatible handoff inputs before authorizing Stage B. Positive tunnel smoke is already reported, not a pass of all security/operational tests. |
-| Before A3 (historical) | If A1 has no real GitLab preview descriptor, do not deploy staging against an unpublished release |
+| H1 | Complete. Nested infra checkout provided; T04–T07 remain B2/H2. |
+| H2 | Accept Flux staging rollout, recovery, persisted state and developer smoke; close outstanding T04–T07 against the reconciled topology. |
 | Material defect or contract change | Revised specification/plan required |
-| H2, H3, H4, H5 | As in the plan; Stage B and C are not in this autonomous slice |
+| H3, H4, H5 | As in the plan; Stage C is not in this autonomous slice |
 
 H0 does not rerun product Maven suites. The unchanged-baseline full suite runs before A1 implementation.
 

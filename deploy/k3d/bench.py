@@ -16,6 +16,7 @@ if str(_K3D) not in sys.path:
 import importlib.util
 
 from cluster import ClusterError, execute, progress  # noqa: E402
+from infra import infra_identity, resolve_infra_checkout  # noqa: E402
 from disposable import (  # noqa: E402
     DISPOSABLE_NAMESPACE,
     claim_disposable_origin,
@@ -98,6 +99,10 @@ def run_one(*, scenario: str | None, keep: bool) -> int:
             "SHAREWISE_BENCH_DIRTY": "true" if dirty else "false",
             "SHAREWISE_BENCH_SCENARIO": str(bench_plan["scenario"]),
         }
+        infra_root = resolve_infra_checkout(checkout)
+        infra_revision, infra_dirty = infra_identity(infra_root)
+        extra_env["SHAREWISE_INFRA_REVISION"] = infra_revision
+        extra_env["SHAREWISE_INFRA_DIRTY"] = "true" if infra_dirty else "false"
         for name in (
             "SHAREWISE_BENCH_GROUPS",
             "SHAREWISE_BENCH_USERS",
