@@ -6,8 +6,8 @@ import java.net.URI;
 import java.time.Duration;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
-import org.springframework.context.annotation.Configuration;
 
 /**
  * Verifies {@link MessagingGatewayProperties} YAML/kebab-case binding and fail-closed validation.
@@ -17,7 +17,7 @@ class MessagingGatewayPropertiesTests {
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
             .withUserConfiguration(PropsConfig.class);
 
-    @Configuration
+    @TestConfiguration
     @EnableConfigurationProperties(MessagingGatewayProperties.class)
     static class PropsConfig {
     }
@@ -26,7 +26,8 @@ class MessagingGatewayPropertiesTests {
     void bindsHttpsTargetWithDefaults() {
         runner.withPropertyValues(
                         "sharewise.messaging-gateway.management-port=8082",
-                        "sharewise.messaging-gateway.finance-base-url=https://finance-routing-gateway.sharewise.svc.cluster.local:8443")
+                        "sharewise.messaging-gateway.finance-base-url=https://finance-routing-gateway.sharewise.svc.cluster.local:8443",
+                        "sharewise.messaging-gateway.tls.outbound-ssl-bundle=finance-outbound")
                 .run(context -> {
                     assertThat(context).hasNotFailed();
                     MessagingGatewayProperties props = context.getBean(MessagingGatewayProperties.class);
@@ -34,8 +35,10 @@ class MessagingGatewayPropertiesTests {
                     assertThat(props.financeBaseUrl())
                             .isEqualTo(URI.create("https://finance-routing-gateway.sharewise.svc.cluster.local:8443"));
                     assertThat(props.allowPlaintextTarget()).isFalse();
+                    assertThat(props.authEnabled()).isTrue();
                     assertThat(props.connectTimeout()).isEqualTo(Duration.ofSeconds(2));
                     assertThat(props.readTimeout()).isEqualTo(Duration.ofSeconds(10));
+                    assertThat(props.tls().outboundSslBundle()).isEqualTo("finance-outbound");
                 });
     }
 

@@ -19,6 +19,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import javax.net.ssl.SSLException;
 import tools.jackson.core.JacksonException;
@@ -54,7 +55,7 @@ public final class FinanceProjectionHttpClient {
     private final URI normalizedBaseUri;
     private final Duration readTimeout;
     private final ServiceCredentialProvider credentialProvider;
-    private final HttpClient httpClient;
+    private final Supplier<HttpClient> httpClientSupplier;
 
     public FinanceProjectionHttpClient(
             URI financeBaseUri,
@@ -76,13 +77,28 @@ public final class FinanceProjectionHttpClient {
             boolean allowPlaintextTarget,
             ServiceCredentialProvider credentialProvider,
             HttpClient httpClient) {
+        this(
+                financeBaseUri,
+                readTimeout,
+                allowPlaintextTarget,
+                credentialProvider,
+                () -> Objects.requireNonNull(httpClient, "httpClient"));
+        Objects.requireNonNull(httpClient, "httpClient");
+    }
+
+    public FinanceProjectionHttpClient(
+            URI financeBaseUri,
+            Duration readTimeout,
+            boolean allowPlaintextTarget,
+            ServiceCredentialProvider credentialProvider,
+            Supplier<HttpClient> httpClientSupplier) {
         this.normalizedBaseUri = validateAndNormalizeBaseUri(financeBaseUri, allowPlaintextTarget);
         if (readTimeout == null || readTimeout.isZero() || readTimeout.isNegative()) {
             throw new IllegalArgumentException("readTimeout must be positive: " + readTimeout);
         }
         this.readTimeout = readTimeout;
         this.credentialProvider = Objects.requireNonNull(credentialProvider, "credentialProvider");
-        this.httpClient = Objects.requireNonNull(httpClient, "httpClient");
+        this.httpClientSupplier = Objects.requireNonNull(httpClientSupplier, "httpClientSupplier");
     }
 
     private static HttpClient buildDefaultHttpClient(Duration connectTimeout) {
@@ -150,7 +166,7 @@ public final class FinanceProjectionHttpClient {
 
         HttpResponse<InputStream> response;
         try {
-            response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
+            response = httpClientSupplier.get().send(request, HttpResponse.BodyHandlers.ofInputStream());
         } catch (HttpTimeoutException ex) {
             return new ProjectionAttemptResult.TransportFailure("timeout");
         } catch (SSLException ex) {

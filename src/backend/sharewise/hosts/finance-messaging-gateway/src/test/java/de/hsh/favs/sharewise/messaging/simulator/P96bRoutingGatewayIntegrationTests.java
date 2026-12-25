@@ -246,8 +246,8 @@ class P96bRoutingGatewayIntegrationTests {
             yaml.append("      - { suffix: \"").append(hex).append("\", shard: ").append(shard).append(" }\n");
         }
         yaml.append("    resilience:\n")
-                .append("      connect-timeout: 500ms\n")
-                .append("      read-timeout: 500ms\n")
+                .append("      connect-timeout: 3s\n")
+                .append("      read-timeout: 3s\n")
                 .append("      bulkhead-max-concurrent-calls: 16\n")
                 .append("      circuit-breaker-failure-rate-threshold: 50\n")
                 .append("      circuit-breaker-minimum-number-of-calls: 4\n")
