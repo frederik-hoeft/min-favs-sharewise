@@ -280,7 +280,8 @@ def _admit_staging_state(
     _kubectl(plan, tools, run, ["apply", "-f", str(namespace_file)])
     ns = APPLICATION_NAMESPACE
     state = persistence_state(plan, tools, run, ns)
-    retained = state.keys or state.ready or state.postgres_secret or state.backend_secret
+    retained_app = state.ready or state.postgres_secret or state.backend_secret
+    retained = state.keys or retained_app
     if retained and not state.pvc:
         raise ClusterError(
             "Established deployment is missing postgres-data; refusing to initialize an empty database. "
@@ -295,7 +296,7 @@ def _admit_staging_state(
             )
         progress("Applying one-time postgres-data claim")
         _kubectl(plan, tools, run, ["apply", "-f", str(pvc_file)])
-    ensure_namespace_cas(plan, tools, run, ns, established=state.keys)
+    ensure_namespace_cas(plan, tools, run, ns, established=retained_app)
     _export_transport_ca(plan, tools, run)
 
 

@@ -592,6 +592,57 @@ class StagingRunnerGuardTests(unittest.TestCase):
             cas.assert_called_once()
             self.assertFalse(cas.call_args.kwargs["established"])
 
+    def test_bootstrap_refuses_to_replace_cas_when_database_secrets_remain(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "checkout"
+            (root / "deploy" / "k3d").mkdir(parents=True)
+            write_versions(root / "deploy" / "k3d")
+            write_infra(root)
+            document = staging.plan(
+                "bootstrap",
+                checkout=root,
+                versions_file=root / "deploy" / "k3d" / "versions.env",
+            )
+            kubeconfig = Path(str(document["kubeconfig"]))
+            kubeconfig.parent.mkdir(parents=True, exist_ok=True)
+            kubeconfig.write_text("staging-kubeconfig\n", encoding="utf-8")
+            calls: list[list[str]] = []
+            missing = (
+                "credential-signing-ca",
+                "transport-ca",
+                "iam-signing-private",
+                "iam-verification-public",
+                "groups-signing-private",
+                "groups-verification-public",
+            )
+
+            def run(argv):
+                calls.append(list(argv))
+                if "get" in argv and any(name in argv for name in missing):
+                    return SimpleNamespace(
+                        returncode=1, stdout="", stderr="Error from server (NotFound): not found",
+                    )
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            with patch("staging_cluster.require_tool_versions", return_value={"kubectl": "kubectl"}):
+                with patch("staging_cluster.bootstrap_flux") as flux:
+                    with patch("staging_cluster.persistence_state") as persistence:
+                        persistence.return_value = SimpleNamespace(
+                            established=True,
+                            pvc=True,
+                            keys=False,
+                            ready=False,
+                            postgres_secret=True,
+                            backend_secret=True,
+                        )
+                        with self.assertRaises(staging_cluster.ClusterError) as raised:
+                            staging_cluster.run_plan(document, environ={}, run=run)
+            self.assertIn("refusing to generate replacement roots", str(raised.exception))
+            self.assertIn("staging-k3d.sh destroy --yes", str(raised.exception))
+            flux.assert_not_called()
+            joined = [" ".join(call) for call in calls]
+            self.assertFalse(any("postgres-data.yaml" in item for item in joined))
+
 
 if __name__ == "__main__":
     unittest.main()
