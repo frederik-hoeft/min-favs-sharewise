@@ -2,6 +2,9 @@ package de.hsh.favs.sharewise.routing;
 
 import io.github.resilience4j.bulkhead.Bulkhead;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import java.io.IOException;
 import java.net.SocketTimeoutException;
 import java.net.http.HttpTimeoutException;
@@ -24,15 +27,23 @@ import org.springframework.web.servlet.function.ServerResponse;
 public final class ShardResilienceFilter implements HandlerFilterFunction<ServerResponse, ServerResponse> {
 
     private static final Logger LOG = LoggerFactory.getLogger(ShardResilienceFilter.class);
+    private static final String REQUEST_COUNTER_NAME = "sharewise.gateway.requests";
+    private static final String REQUEST_DURATION_NAME = "sharewise.gateway.request.duration";
 
     private final String shardId;
     private final CircuitBreaker circuitBreaker;
     private final Bulkhead bulkhead;
+    private final MeterRegistry meterRegistry;
 
-    public ShardResilienceFilter(String shardId, CircuitBreaker circuitBreaker, Bulkhead bulkhead) {
+    public ShardResilienceFilter(
+            String shardId,
+            CircuitBreaker circuitBreaker,
+            Bulkhead bulkhead,
+            MeterRegistry meterRegistry) {
         this.shardId = Objects.requireNonNull(shardId, "shardId");
         this.circuitBreaker = Objects.requireNonNull(circuitBreaker, "circuitBreaker");
         this.bulkhead = Objects.requireNonNull(bulkhead, "bulkhead");
+        this.meterRegistry = Objects.requireNonNull(meterRegistry, "meterRegistry");
     }
 
     @Override
@@ -121,7 +132,26 @@ public final class ShardResilienceFilter implements HandlerFilterFunction<Server
     }
 
     private void logOutcome(String routeClass, String method, int status, String outcome, long startNanos) {
-        long latencyMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+        long elapsedNanos = System.nanoTime() - startNanos;
+        String statusClass = statusClassLabel(status);
+        Counter.builder(REQUEST_COUNTER_NAME)
+                .tag("shard", shardId)
+                .tag("route_class", routeClass)
+                .tag("method", method)
+                .tag("status_class", statusClass)
+                .tag("outcome", outcome)
+                .register(meterRegistry)
+                .increment();
+        Timer.builder(REQUEST_DURATION_NAME)
+                .tag("shard", shardId)
+                .tag("route_class", routeClass)
+                .tag("method", method)
+                .tag("status_class", statusClass)
+                .tag("outcome", outcome)
+                .register(meterRegistry)
+                .record(elapsedNanos, TimeUnit.NANOSECONDS);
+
+        long latencyMs = TimeUnit.NANOSECONDS.toMillis(elapsedNanos);
         if (status >= 502) {
             LOG.warn("route_class={} shard={} method={} status={} outcome={} latency_ms={}",
                     routeClass, shardId, method, status, outcome, latencyMs);
@@ -129,5 +159,13 @@ public final class ShardResilienceFilter implements HandlerFilterFunction<Server
             LOG.debug("route_class={} shard={} method={} status={} outcome={} latency_ms={}",
                     routeClass, shardId, method, status, outcome, latencyMs);
         }
+    }
+
+    private static String statusClassLabel(int status) {
+        int hundreds = status / 100;
+        if (hundreds >= 1 && hundreds <= 5) {
+            return hundreds + "xx";
+        }
+        return "other";
     }
 }

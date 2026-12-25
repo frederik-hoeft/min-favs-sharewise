@@ -58,13 +58,13 @@ P9.6a does not depend on RabbitMQ (P9.3a) or on an extracted Finance service (P9
 
 **Covers:** D7; INV-6; P96A-T10, P96A-T12, P96A-T13.
 
-- [ ] Spring Boot SSL bundles for outbound shard HTTPS and inbound connectors; fail closed without trust material unless the plaintext flag is set.
-- [ ] Actuator probes on the management port; bounded Micrometer and Resilience4j metrics.
-- [ ] Component tests P96A-T10 (test CA) and P96A-T12 (tags and redaction).
-- [ ] Reproducible Dockerfile without fixtures or secrets, following P9.4a packaging conventions.
-- [ ] P96A-T13: disposable k3d namespace with the gateway in front of the modulith on a single-shard map; run Finance journeys and `bench-k3d.sh --scenario hot-spread` with and without the gateway; record the overhead. The developer and production topologies stay unchanged until P9.2c1/P9.6c.
+- [x] Spring Boot SSL bundles for outbound shard HTTPS and inbound connectors; fail closed without trust material unless the plaintext flag is set.
+- [x] Actuator probes on the management port; bounded Micrometer and Resilience4j metrics.
+- [x] Component tests P96A-T10 (test CA) and P96A-T12 (tags and redaction).
+- [x] Reproducible Dockerfile without fixtures or secrets, following P9.4a packaging conventions. *(Built `sharewise-finance-routing-gateway:p96a-check` cleanly on 2026-12-25: `379.5 MB`, `openjdk 25.0.5.1+2-1~deb13u1-Debian`, user `10001:10001`, ports `8080/8443/8081`, `/app/app.jar` only (`32.9 MB`), exits `1` fail-closed without configuration.)*
+- [x] P96A-T13: disposable k3d namespace with the gateway in front of the modulith on a single-shard map; run Finance journeys and `bench-k3d.sh --scenario hot-spread` with and without the gateway; record the overhead. The developer and production topologies stay unchanged until P9.2c1/P9.6c. *(Verified 2026-12-25 on `sharewise-local-k3d` after WSL update to kernel `6.18.58.1` / `CgroupVersion=2` / Docker Engine `29.10.2`: `PRIVATE_EVENT` on public port rejected with `404 route_not_found`, UUIDv4 rejected with `400 invalid_routing_path`, `api-http-smoke.py` passed all Finance journeys with `10` gateway requests recorded, `sharewise.gateway.requests` stayed strictly bounded with `12,223` total requests recorded across smoke + benchmark, and disposable namespaces were removed. `hot-spread` (60s warmup, 180s measured, concurrency 4, 0% errors/timeouts): **hot** `5,650 -> 4,025` reqs, `31.39 -> 22.36 req/s` (`-28.8%`), p50 `34.37 -> 57.02 ms` (`+22.65 ms`), p95 `181.65 -> 218.94 ms` (`+37.29 ms`), p99 `220.58 -> 269.72 ms` (`+49.14 ms`); **spread** `7,828 -> 5,267` reqs, `43.49 -> 29.26 req/s` (`-32.7%`), p50 `32.83 -> 55.13 ms` (`+22.30 ms`), p95 `98.46 -> 125.46 ms` (`+27.00 ms`), p99 `121.98 -> 154.76 ms` (`+32.78 ms`). Note: the ~22 ms p50 extra hop warrants profiling during P9.4e tuning.)*
 
-**Gate:** TLS, observability and redaction tests pass; the image builds; T13 evidence is recorded, or its unavailability is reported explicitly.
+**Gate:** TLS, observability and redaction tests pass; the image builds; T13 evidence is recorded, or its unavailability is reported explicitly. *(Verified 2026-12-25: `hosts/finance-routing-gateway` `-Punit-tests -DtestParallelism=2 clean verify` passed 65/65 tests incl. `P96A-T10` and `P96A-T12`; Dockerfile image built and inspected; `P96A-T13` Finance journeys and baseline vs. gateway `hot-spread` benchmark completed on local k3d.)*
 
 ## Phase D - Integration with P9.6b and aggregate acceptance (H1)
 

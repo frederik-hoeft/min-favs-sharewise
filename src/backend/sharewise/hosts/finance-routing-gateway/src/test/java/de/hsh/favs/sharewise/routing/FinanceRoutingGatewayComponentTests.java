@@ -5,11 +5,17 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
+import io.micrometer.core.instrument.Meter;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Tag;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
@@ -22,6 +28,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -33,6 +40,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -63,6 +71,9 @@ class FinanceRoutingGatewayComponentTests {
 
     @Autowired
     private CircuitBreakerRegistry circuitBreakerRegistry;
+
+    @Autowired
+    private MeterRegistry meterRegistry;
 
     @DynamicPropertySource
     static void configureGateway(DynamicPropertyRegistry registry) {
@@ -340,6 +351,82 @@ class FinanceRoutingGatewayComponentTests {
         HttpResponse<String> health = get(MANAGEMENT_PORT, "/actuator/health");
         assertEquals(200, health.statusCode());
         assertFalse(health.body().isBlank());
+    }
+
+    @Test
+    void p96aT12ExposesBoundedMetricsProbesAndRedactsSecretsAndGroupIds() throws Exception {
+        String secretBearer = "super-secret-jwt-p96a-t12";
+        String secretAttestation = "super-secret-attestation-p96a-t12";
+        SHARD_A.respondStatic(200, "{\"ok\":true}");
+        SHARD_B.respondStatic(503, "{\"error\":\"down\"}");
+
+        Logger routingLogger = (Logger) LoggerFactory.getLogger("de.hsh.favs.sharewise.routing");
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        routingLogger.addAppender(appender);
+        try {
+            HttpRequest okRequest = HttpRequest.newBuilder()
+                    .uri(URI.create("http://127.0.0.1:" + PUBLIC_PORT + "/api/finance/v1/groups/" + GROUP_A + "/expenses"))
+                    .header("Authorization", "Bearer " + secretBearer)
+                    .header("ShareWise-Attestation", secretAttestation)
+                    .GET()
+                    .build();
+            assertEquals(200, client.send(okRequest, HttpResponse.BodyHandlers.ofString()).statusCode());
+
+            for (int attempt = 0; attempt < 5; attempt++) {
+                HttpRequest failingRequest = HttpRequest.newBuilder()
+                        .uri(URI.create("http://127.0.0.1:" + PUBLIC_PORT + "/api/finance/v1/groups/" + GROUP_B + "/expenses"))
+                        .header("Authorization", "Bearer " + secretBearer)
+                        .header("ShareWise-Attestation", secretAttestation)
+                        .GET()
+                        .build();
+                HttpResponse<String> response = client.send(failingRequest, HttpResponse.BodyHandlers.ofString());
+                assertEquals(503, response.statusCode());
+                assertFalse(response.body().contains(secretBearer));
+                assertFalse(response.body().contains(secretAttestation));
+                assertFalse(response.body().contains(GROUP_B));
+            }
+        } finally {
+            routingLogger.detachAppender(appender);
+            appender.stop();
+        }
+
+        // Readiness stays UP even while shard B's circuit breaker is OPEN.
+        assertEquals(CircuitBreaker.State.OPEN, circuitBreakerRegistry.circuitBreaker("shard-b").getState());
+        HttpResponse<String> liveness = get(MANAGEMENT_PORT, "/actuator/health/liveness");
+        assertEquals(200, liveness.statusCode());
+        assertTrue(liveness.body().contains("\"UP\""));
+        HttpResponse<String> readiness = get(MANAGEMENT_PORT, "/actuator/health/readiness");
+        assertEquals(200, readiness.statusCode());
+        assertTrue(readiness.body().contains("\"UP\""));
+
+        assertEquals(200, get(MANAGEMENT_PORT, "/actuator/metrics/sharewise.gateway.requests").statusCode());
+        assertEquals(200, get(MANAGEMENT_PORT, "/actuator/metrics/sharewise.gateway.request.duration").statusCode());
+        assertEquals(200, get(MANAGEMENT_PORT, "/actuator/metrics/resilience4j.circuitbreaker.state").statusCode());
+        assertEquals(200, get(MANAGEMENT_PORT, "/actuator/metrics/resilience4j.bulkhead.available.concurrent.calls").statusCode());
+
+        Set<String> allowedGatewayTags = Set.of("shard", "route_class", "method", "status_class", "outcome");
+        for (Meter meter : meterRegistry.getMeters()) {
+            String meterName = meter.getId().getName();
+            for (Tag tag : meter.getId().getTags()) {
+                assertFalse(tag.getValue().contains(GROUP_A), () -> "Group ID leaked in metric tag: " + meter.getId());
+                assertFalse(tag.getValue().contains(GROUP_B), () -> "Group ID leaked in metric tag: " + meter.getId());
+                assertFalse(tag.getValue().contains(secretBearer), () -> "Bearer leaked in metric tag: " + meter.getId());
+                assertFalse(tag.getValue().contains(secretAttestation), () -> "Attestation leaked in metric tag: " + meter.getId());
+                if (meterName.startsWith("sharewise.gateway.")) {
+                    assertTrue(allowedGatewayTags.contains(tag.getKey()),
+                            () -> "Unexpected tag key '" + tag.getKey() + "' on " + meterName);
+                }
+            }
+        }
+
+        for (ILoggingEvent event : appender.list) {
+            String message = event.getFormattedMessage();
+            assertFalse(message.contains(secretBearer), () -> "Bearer leaked in log: " + message);
+            assertFalse(message.contains(secretAttestation), () -> "Attestation leaked in log: " + message);
+            assertFalse(message.contains(GROUP_A), () -> "Group ID leaked in log: " + message);
+            assertFalse(message.contains(GROUP_B), () -> "Group ID leaked in log: " + message);
+        }
     }
 
     private HttpResponse<String> getPublic(String pathAndQuery) throws Exception {

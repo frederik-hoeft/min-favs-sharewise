@@ -7,6 +7,7 @@ import io.github.resilience4j.bulkhead.Bulkhead;
 import io.github.resilience4j.bulkhead.BulkheadConfig;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.net.ConnectException;
 import java.net.http.HttpTimeoutException;
 import java.time.Duration;
@@ -26,7 +27,7 @@ class ShardResilienceFilterTests {
     void mapsConnectAndTlsFailuresTo502AndRecordsBreakerFailure() throws Exception {
         CircuitBreaker breaker = newBreaker(2);
         Bulkhead bulkhead = newBulkhead(2);
-        ShardResilienceFilter filter = new ShardResilienceFilter("shard-a", breaker, bulkhead);
+        ShardResilienceFilter filter = new ShardResilienceFilter("shard-a", breaker, bulkhead, new SimpleMeterRegistry());
 
         ServerResponse connectResponse = filter.filter(sampleRequest(), request -> {
             throw new ResourceAccessException("refused", new ConnectException("Connection refused"));
@@ -46,7 +47,7 @@ class ShardResilienceFilterTests {
     void mapsTimeoutsTo504AndRecordsBreakerFailure() throws Exception {
         CircuitBreaker breaker = newBreaker(2);
         Bulkhead bulkhead = newBulkhead(2);
-        ShardResilienceFilter filter = new ShardResilienceFilter("shard-a", breaker, bulkhead);
+        ShardResilienceFilter filter = new ShardResilienceFilter("shard-a", breaker, bulkhead, new SimpleMeterRegistry());
 
         ServerResponse response = filter.filter(sampleRequest(), request -> {
             throw new ResourceAccessException("timeout", new HttpTimeoutException("request timed out"));
@@ -60,7 +61,7 @@ class ShardResilienceFilterTests {
         CircuitBreaker breaker = newBreaker(2);
         Bulkhead bulkhead = newBulkhead(1);
         assertTrue(bulkhead.tryAcquirePermission());
-        ShardResilienceFilter filter = new ShardResilienceFilter("shard-a", breaker, bulkhead);
+        ShardResilienceFilter filter = new ShardResilienceFilter("shard-a", breaker, bulkhead, new SimpleMeterRegistry());
 
         ServerResponse response = filter.filter(sampleRequest(), request -> ServerResponse.ok().build());
         assertEquals(503, response.statusCode().value());

@@ -10,7 +10,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 /**
  * Immutable routing configuration bound from {@code sharewise.routing.*}.
  * Covers the three distinct listener ports (public, internal, management), the plaintext upstream flag,
- * allowlisted shards, partition rules and per-shard resilience defaults. Validation is enforced fail-closed at startup.
+ * optional TLS SSL bundle names, allowlisted shards, partition rules and per-shard resilience defaults.
+ * Validation is enforced fail-closed at startup.
  */
 @ConfigurationProperties("sharewise.routing")
 public record RoutingProperties(
@@ -20,7 +21,8 @@ public record RoutingProperties(
         boolean allowPlaintextUpstreams,
         Map<String, ShardConfig> shards,
         List<PartitionRule> partitions,
-        ResilienceConfig resilience) {
+        ResilienceConfig resilience,
+        TlsConfig tls) {
 
     public RoutingProperties {
         validatePort("publicPort", publicPort);
@@ -36,6 +38,7 @@ public record RoutingProperties(
         shards = shards == null ? Map.of() : Map.copyOf(shards);
         partitions = partitions == null ? List.of() : List.copyOf(partitions);
         resilience = resilience == null ? ResilienceConfig.defaults() : resilience;
+        tls = tls == null ? TlsConfig.empty() : tls;
     }
 
     private static void validatePort(String name, int port) {
@@ -123,6 +126,27 @@ public record RoutingProperties(
             if (value <= 0) {
                 throw new IllegalArgumentException(name + " must be positive: " + value);
             }
+        }
+    }
+
+    /**
+     * Spring Boot SSL bundle names for outbound shard HTTPS and the internal application connector (D7).
+     * When {@code allowPlaintextUpstreams} is {@code false}, {@code outboundSslBundle} is required and must
+     * resolve to a bundle containing trust anchors.
+     */
+    public record TlsConfig(String outboundSslBundle, String internalSslBundle) {
+
+        public TlsConfig {
+            outboundSslBundle = normalizeBlank(outboundSslBundle);
+            internalSslBundle = normalizeBlank(internalSslBundle);
+        }
+
+        public static TlsConfig empty() {
+            return new TlsConfig(null, null);
+        }
+
+        private static String normalizeBlank(String value) {
+            return value == null || value.isBlank() ? null : value.trim();
         }
     }
 }
