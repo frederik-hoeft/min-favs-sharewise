@@ -35,14 +35,14 @@
 
 **Covers:** D1–D5, D8; INV-1–INV-5; P96B-T01–T06.
 
-- [ ] Add `hosts/finance-messaging-gateway` to the reactor with Spring Boot WebMVC (for the management port), Actuator and Jackson. `spring-boot-starter-amqp` follows in Phase D.
-- [ ] Implement the canonical RFC 9562 UUIDv7 check locally inside `hosts/finance-messaging-gateway` (matching P9.6a's rule, with no dependency on `shared`).
-- [ ] `IncomingGroupMessage`, the three fact commands and `StrictGroupFactDecoder` per D2.
-- [ ] `ServiceCredentialProvider` port and `FinanceProjectionHttpClient` over the JDK `HttpClient`: bounded timeouts, no retries, one target URL, strict correlation.
-- [ ] `ProjectionDeliveryService` with the D5 classification.
-- [ ] Unit and mock-HTTP component tests P96B-T01–T06.
+- [x] Add `hosts/finance-messaging-gateway` to the reactor with Spring Boot WebMVC (for the management port), Actuator and Jackson. `spring-boot-starter-amqp` follows in Phase D.
+- [x] Implement the canonical RFC 9562 UUIDv7 check locally inside `hosts/finance-messaging-gateway` (matching P9.6a's rule, with no dependency on `shared`).
+- [x] `IncomingGroupMessage`, the three fact commands and `StrictGroupFactDecoder` per D2.
+- [x] `ServiceCredentialProvider` port and `FinanceProjectionHttpClient` over the JDK `HttpClient`: bounded timeouts, no retries, one target URL, strict correlation.
+- [x] `ProjectionDeliveryService` with the D5 classification.
+- [x] Unit and mock-HTTP component tests P96B-T01–T06.
 
-**Gate:** Tests pass offline; the module has no partition logic, circuit breaker or business module dependency.
+**Gate:** Tests pass offline; the module has no partition logic, circuit breaker or business module dependency. *(Verified 2026-12-25: `hosts/finance-messaging-gateway` `-Punit-tests -DtestParallelism=2 clean verify` passed 37/37 offline tests with zero deprecation warnings and zero `var` usages; `BOOT-INF/lib/` contains 42 JARs with zero `sharewise-*`, security/OAuth, database/JPA/jOOQ/JDBC, Modulith, AMQP, Spring Cloud or Resilience4j dependencies.)*
 
 ## Phase B - CLI simulator
 

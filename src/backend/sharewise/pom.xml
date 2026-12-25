@@ -23,6 +23,7 @@
         <module>finance</module>
         <module>hosts/modulith</module>
         <module>hosts/finance-routing-gateway</module>
+        <module>hosts/finance-messaging-gateway</module>
     </modules>
     <description>sharewise</description>
     <url/>

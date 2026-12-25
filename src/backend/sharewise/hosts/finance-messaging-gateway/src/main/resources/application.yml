@@ -1,0 +1,17 @@
+spring:
+  application:
+    name: finance-messaging-gateway
+
+server:
+  port: ${sharewise.messaging-gateway.management-port}
+  shutdown: graceful
+
+management:
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
