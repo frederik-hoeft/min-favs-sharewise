@@ -231,7 +231,7 @@ Self-review: first candidate’s HTTPS backoff test sampled the first attempt; r
 
 Independent review: two adversarial passes on the first candidate (`01a2b386-c67f-7f23-b54d-4ae59bcba02b`, `01a2b386-c67f-7f23-b54d-4af127b9d9a3`); two close-reviews of the revised candidate (`01a2b390-5aa1-7440-b254-026ff6423900`, `01a2b390-5aa1-7440-b254-02797c37234e`). Close-reviews reported no demonstrated production defects.
 
-Dispositions deferred to later F-increments: `httpRequest` exceptions still classified as transport (F7); request timeout is copied onto the `HttpRequest` and the exchange wait from the same destination setting (F7/F9); concurrent HALF_OPEN accounting (F3); remaining C6–C9 facade gaps (F9). Handler-level UNCERTAIN/real-HALF_OPEN cases remain covered by `InterServiceHttpClientTests`.
+Dispositions deferred to later F-increments: `httpRequest` exceptions still classified as transport (F7); concurrent HALF_OPEN accounting (F3). Dual request timeout and remaining C6–C9 facade gaps closed in F9. Handler-level UNCERTAIN/real-HALF_OPEN cases remain covered by `InterServiceHttpClientTests`.
 
 ### F2 - Logical recipient audience at the capability
 
@@ -328,7 +328,7 @@ Self-review: first candidate treated `IllegalStateException`/`ClosedChannelExcep
 
 Independent review: two adversarial passes (`01a2b447-d8c9-7313-b265-fda4ca1f0b1a`, `01a2b447-d8c9-7313-b265-fdb8010f4160`); two close-reviews of the revised candidate (`01a2b450-0d8d-7fe1-b512-bdd7a62f5074`, `01a2b450-0d8d-7fe1-b512-bdeeafbd47b2`). Close-reviews reported no demonstrated production defects.
 
-Dispositions: stub `HttpClient` instances in handler tests are F8 resource lifetime. Dual request timeout on `HttpRequest` and `future.get` remains F9. `RequestPreparation`/`JdkHttpExchange` are package-private and non-final for test overrides.
+Dispositions: stub `HttpClient` instances in handler tests are F8 resource lifetime. Dual request timeout on `HttpRequest` and `future.get` is closed in F9. `RequestPreparation`/`JdkHttpExchange` are package-private and non-final for test overrides.
 
 ### F8 - Close client-owned executors and test servers on every path
 
@@ -345,6 +345,22 @@ Self-review: first candidate’s `@AfterEach` stopped at the first `close()` thr
 Independent review: two adversarial passes (`01a2b46b-9ba9-7991-8ea4-357257be1935`, `01a2b46b-9ba9-7991-8ea4-3580095157cd`); two close-reviews of the revised candidate (`01a2b475-c77d-70b0-9b6f-23cac2c994c8`, `01a2b475-c77d-70b0-9b6f-23d8bf3be294`). Close-reviews reported no demonstrated production defects.
 
 Dispositions: `DestinationRuntime` construction is not itself try/finally-wrapped. Duplicate-destination tests assert the exception, not live thread death. Shared `STUB_HTTP` selector daemon is process-lifetime. F11 still owns consolidating HTTPS fixtures.
+
+### F9 - C6–C9 cancellation, accounting and logical-call isolation
+
+- [x] Bound each network attempt with `sendAsync`, a cancellable wait, and `cancel(true)` rather than a duplicate JDK `HttpRequest` timeout. Prove timeout and interrupt abort a paced chunked body, interrupt does not retry, timeout is a breaker failure, slow signing is excluded from the attempt budget, one bulkhead permit covers retry backoff, and concurrent HALF_OPEN admits a single inner attempt.
+
+**Agent-verified F9 (2026-12-26):** Predecessor `ae377db7`. Resulting `c7fbc95d`. `RequestPreparation` no longer copies `requestTimeout` onto `HttpRequest`; `JdkHttpExchange` owns the attempt bound. Facade tests cover paced stream timeout/interrupt abort, timeout-as-FAILURE, signing excluded from the request timeout, and bulkhead held after the first signed attempt. Handler tests latch concurrent HALF_OPEN to one inner attempt.
+
+Verification:
+- `./mvnw -B -ntp -pl shared -Punit-tests -Dtest=InterServiceHttpClientTests,DispatchHandlerTests,JdkHttpExchangeFailureTests -DtestParallelism=24 test` from `src/backend/sharewise` — BUILD SUCCESS, 53 tests (38 client, 12 handler, 3 exchange).
+- `git diff --check` — clean.
+
+Self-review: first candidate sampled bulkhead after the server write, interrupted before the stream wrote, required unpaced overflow peer abort, and disabled retries on the interrupt test. Follow-up latches backoff after the first sign, waits for `streamWriting`, restores client-side overflow bounds, and keeps default `maxRetries` so `hits == 1` falsifies retry.
+
+Independent review: two adversarial passes on the first candidate (`01a2b486-6b85-74b3-8302-286025660bad`, `01a2b486-6b85-74b3-8302-287f65751757`); follow-up reviews (`01a2b49a-cfa2-7233-8f6e-a7ec276ab43f`, `01a2b49a-cfa2-7233-8f6e-a7f04962b98c`); two close-reviews of the revised candidate (`01a2b4a4-314b-79d0-83c8-74b011090c50`, `01a2b4a4-314b-79d0-83c8-74c7a7c42ba7`). Close-reviews reported no demonstrated production defects.
+
+Dispositions: facade concurrent HALF_OPEN still uses a timed probe rather than a held inner attempt (handler test is latched). Facade backoff uniqueness depends on `RetryHandler`'s unused `clock.instant()` read; handler `Wait` remains the robust seam. C8 “successful second attempt does not erase first” is structural. Unused `/v1/slow` abort flags and C7 stalled-connect remain residual.
 
 ## E - Documentation reconciliation (after H1 acceptance)
 
@@ -386,4 +402,6 @@ Dispositions: `DestinationRuntime` construction is not itself try/finally-wrappe
 
 **H1 F7 closed 2026-12-26** at `717ff4dd`. Local preparation and closed destinations do not count as transport.
 
-**H1 F8 closed 2026-12-26** at `35da7738`. HTTP clients and test HTTPS executors are closed on every path. Remaining PR #69 P2 findings F9–F11 are still open. Phase E still waits for human H1 acceptance.
+**H1 F8 closed 2026-12-26** at `35da7738`. HTTP clients and test HTTPS executors are closed on every path.
+
+**H1 F9 closed 2026-12-26** at `c7fbc95d`. Per-attempt timeout is the cancellable exchange wait; C6–C9 cancel/accounting/isolation evidence is in place. Remaining PR #69 P2 findings F10–F11 are still open. Phase E still waits for human H1 acceptance.
