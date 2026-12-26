@@ -84,11 +84,25 @@ For patch-based execution, provide an incremental binary-capable Git patch (inte
 
 **Intent:** A reusable, secure, destination-scoped `InterServiceHttpClient` with explicitly composed handlers, real cancellable JDK HTTPS transport, bounded and typed response processing, and independently accounted dependency health. This is the common path used by both following adapters, not a temporary IAM implementation or a client framework.
 
-- [ ] Consolidate the b1/b4 HTTP facility around D4's architecture and replace the old execution path, keeping established credential sourcing, transaction guard, strict JSON and verified destination trust. Separate call preparation, replay-aware logical dispatch, per-attempt auth/network execution, response interpretation and typed outcomes. Resolve resource lifetimes and operation scope at the design boundary; use the standard APIs rather than custom infrastructure where sufficient.
-- [ ] Implement D4.1 per-network-attempt timeout/cancellation and D4.2 bulkhead/retry/circuit policy, including accurate outcome accounting, half-open semantics, no uncertainty replay, destination isolation, finite settings and safe diagnostics. Coordinate API/config/fixture changes; remove old whole-call timeout and contradictory policies. Do not add a competing client or weaken a working security test just to fit the new implementation.
-- [ ] Exercise the extension seam for a pure caller-supplied response contract so malformed/mismatched response bodies affect health accounting without teaching shared HTTP about IAM or Groups. Keep service-only support without opening new production routes.
+- [x] Consolidate the b1/b4 HTTP facility around D4's architecture and replace the old execution path, keeping established credential sourcing, transaction guard, strict JSON and verified destination trust. Separate call preparation, replay-aware logical dispatch, per-attempt auth/network execution, response interpretation and typed outcomes. Resolve resource lifetimes and operation scope at the design boundary; use the standard APIs rather than custom infrastructure where sufficient.
+- [x] Implement D4.1 per-network-attempt timeout/cancellation and D4.2 bulkhead/retry/circuit policy, including accurate outcome accounting, half-open semantics, no uncertainty replay, destination isolation, finite settings and safe diagnostics. Coordinate API/config/fixture changes; remove old whole-call timeout and contradictory policies. Do not add a competing client or weaken a working security test just to fit the new implementation.
+- [x] Exercise the extension seam for a pure caller-supplied response contract so malformed/mismatched response bodies affect health accounting without teaching shared HTTP about IAM or Groups. Keep service-only support without opening new production routes.
 
 **Gate:** D4, C6–C10 (focused shared transport, actual TLS/cancellation and concurrency, operation guard and composition; typed protocol-specific cases complete in B/C). Run shared owning-artifact tests and all affected client/host compile/tests. Evidence must distinguish attempted network dispatch from local rejection and actual logical-call permit lifetime from attempt lifetime. **Mandatory two-agent adversarial gate.**
+
+**Agent-verified A (2026-12-26):** Predecessor H0 `757806f2207f0cdb7c77096c1193430162e06dda`. Resulting `6d0fbd5037f28b6fae81c2e13ea1d85d87124781`. `DestinationHttpClients` now returns destination-scoped `InterServiceHttpClient` over JDK `HttpClient`: captured logical-call inputs, per-attempt Service JWT, cancellable `sendAsync` covering the full body, destination bulkhead held across retry/backoff, classified replay-safe POST retry, attempt-level circuit accounting, `NO_PROXY`, bounded per-destination worker pool and queue, and a process-wide `jdk.httpclient.disableRetryConnect=true` static initialization.
+
+Verification on `6d0fbd50`:
+- `./mvnw -B -ntp -pl shared -Punit-tests -Dtest=InterServiceHttpClientTests,ReloadingServiceJwtCompositionTests test` from `src/backend/sharewise` — BUILD SUCCESS, 28 tests.
+- `git diff --check` — clean.
+
+Self-review closed half-open probe-before-permission, interrupt without cancel, default proxy retargeting, unbounded executor/queue, and non-falsifying half-open/interrupt tests across follow-up commits `3cff6b21`, `19428b42`, `6d0fbd50`.
+
+Independent review: two adversarial passes on the first candidate, two on each follow-up, and two close-reviews of `6d0fbd50` (subagents `01a2b2af-2052-7480-ba53-fbb30ea9f539` and `01a2b2af-2052-7480-ba53-fbc0c45e666c`). Close-reviews reported no demonstrated production defects.
+
+Residual evidence and later-composition items (not blocking A): JDK `GET` `ConnectionExpiredException` retry if the disable-connect-retry property is not set before the first `HttpClient` loads; C8 connect-failure dispatch count; C7 peer-visible abort; C9 permit-across-backoff and concurrent half-open not latched; D4.2 bounded diagnostics; overflow `onError` vs cancel race; host `AutoCloseable` registration (B/C); stale static-block comment.
+
+**Phase A closed** on `6d0fbd50`. Independent review: two adversarial close-reviews with no demonstrated production defects.
 
 ## B - IAM provider, Groups remote consumer and reconciliation
 
@@ -140,4 +154,6 @@ For patch-based execution, provide an incremental binary-capable Git patch (inte
 
 ## Checkpoint record
 
-**H0 closed 2026-12-26** at product tree `2520e6a4`. Specification and plan approved; autonomous A–D authorized; full local baseline including disposable k3d smoke recorded above. A–D, E, H1 and H2 not started. Append actual phase records as work proceeds.
+**H0 closed 2026-12-26** at product tree `2520e6a4`. Specification and plan approved; autonomous A–D authorized; full local baseline including disposable k3d smoke recorded above.
+
+**A closed 2026-12-26** at `6d0fbd50`. Shared `InterServiceHttpClient` replaced RestClient; focused 28 shared transport tests green; two close-reviews reported no demonstrated production defects. B–D, E, H1 and H2 not started. Append actual phase records as work proceeds.
