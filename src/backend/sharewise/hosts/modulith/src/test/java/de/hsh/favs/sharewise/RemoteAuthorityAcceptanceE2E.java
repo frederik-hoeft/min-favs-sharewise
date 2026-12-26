@@ -76,9 +76,15 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.io.IOException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.net.ssl.SSLContext;
+import jakarta.servlet.Filter;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import javax.net.ssl.TrustManagerFactory;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -118,6 +124,8 @@ class RemoteAuthorityAcceptanceE2E {
     private static final AtomicReference<CredentialCertificates.Authority> CREDENTIAL_CA = new AtomicReference<>();
     private static final AtomicInteger IAM_DISPATCHES = new AtomicInteger();
     private static final AtomicInteger GROUPS_DISPATCHES = new AtomicInteger();
+    private static final AtomicReference<String> IAM_DELEGATED = new AtomicReference<>();
+    private static final AtomicReference<String> GROUPS_DELEGATED = new AtomicReference<>();
 
     @TempDir Path directory;
 
@@ -129,19 +137,25 @@ class RemoteAuthorityAcceptanceE2E {
              IntegrationTestContext finance = financeConsumer(material, groups);
              HttpClient client = httpsClient(material.transportAnchor())) {
             AuthenticationResult caller = register(iam, "c11-remote@example.test");
+            String iamCompact = caller.accessToken().value();
             IAM_DISPATCHES.set(0);
+            IAM_DELEGATED.set(null);
             HttpResponse<String> created = send(client, groupsBase(groups), "POST", "/api/groups/v1/groups",
-                    "Bearer " + caller.accessToken().value(), "{\"name\":\"C11 Trip\"}", Map.of());
+                    "Bearer " + iamCompact, "{\"name\":\"C11 Trip\"}", Map.of());
             assertEquals(201, created.statusCode(), created.statusCode() + " " + created.body());
             assertEquals(1, IAM_DISPATCHES.get());
+            assertEquals("Bearer " + iamCompact, IAM_DELEGATED.get());
             UUID group = UUID.fromString(JsonPath.read(created.body(), "$.id"));
 
             FinanceTestFixture.seedRoot(finance, group, FinancialGroupState.OPEN, 0);
             FinanceTestFixture.seedActor(finance,
                     new FinancialActor(group, caller.userId(), MembershipState.ACTIVE, 1));
             GROUPS_DISPATCHES.set(0);
+            GROUPS_DELEGATED.set(null);
             LifecycleSnapshot archived = ok(archive(finance, material, group, caller));
             assertEquals(1, GROUPS_DISPATCHES.get());
+            assertEquals(1, IAM_DISPATCHES.get());
+            assertEquals("Bearer " + iamCompact, GROUPS_DELEGATED.get());
             assertEquals(new LifecycleSnapshot(group, ZERO.next(), FinancialGroupState.ARCHIVED), archived);
             assertEquals(new FinancialGroup(group, FinancialGroupState.ARCHIVED, ZERO.next()),
                     FinanceTestFixture.root(finance, group).orElseThrow());
@@ -180,6 +194,18 @@ class RemoteAuthorityAcceptanceE2E {
                     Map.of(DelegatedAuthorizationTransport.HEADER, iamBearer));
             assertEquals(200, iamAdmitted.statusCode(), iamAdmitted.body());
             assertEquals(caller.userId().toString(), JsonPath.read(iamAdmitted.body(), "$.userId"));
+            assertEquals(caller.sessionId().toString(), JsonPath.read(iamAdmitted.body(), "$.sessionId"));
+
+            HttpResponse<String> delegatedCreate = send(client, groupsBase(groups), "POST", "/api/groups/v1/groups",
+                    financeOnGroups, "{\"name\":\"C11 Nested\"}",
+                    Map.of(DelegatedAuthorizationTransport.HEADER, iamBearer));
+            assertEquals(403, delegatedCreate.statusCode(), delegatedCreate.body());
+            assertEquals("access_denied", JsonPath.read(delegatedCreate.body(), "$.code"));
+
+            HttpResponse<String> iamServiceOnly = send(client, iamBase(iam), "POST",
+                    IamIdentityVerificationProtocol.PATH, groupsOnIam, identity, Map.of());
+            assertEquals(403, iamServiceOnly.statusCode(), iamServiceOnly.body());
+            assertEquals("access_denied", JsonPath.read(iamServiceOnly.body(), "$.code"));
 
             HttpResponse<String> wrongGroupsAudience = send(client, groupsBase(groups), "POST",
                     GroupMembershipVerificationProtocol.PATH,
@@ -227,7 +253,7 @@ class RemoteAuthorityAcceptanceE2E {
         settings.put("sharewise.service.inbound.trust-anchor-file", material.credentialAnchor().toString());
         return IntegrationTestContext.startServlet(
                 PostgresTestDatabase.ConnectionSettings.fromEnvironment(), database -> { }, settings,
-                ShareWiseApplication.class, ProductionEntityScanConfiguration.class);
+                ShareWiseApplication.class, ProductionEntityScanConfiguration.class, IamCaptureWiring.class);
     }
 
     private IntegrationTestContext groupsConsumer(Material material, IntegrationTestContext iam) {
@@ -417,10 +443,23 @@ class RemoteAuthorityAcceptanceE2E {
     }
 
     @TestConfiguration(proxyBeanMethods = false)
+    static class IamCaptureWiring {
+        @Bean
+        Filter iamDelegatedHeaderCaptureFilter() {
+            return capture(IamIdentityVerificationProtocol.PATH, IAM_DELEGATED);
+        }
+    }
+
+    @TestConfiguration(proxyBeanMethods = false)
     static class GroupsRemoteWiring {
         @Bean
         IamCredentialEntrySecurityContribution iamCredentialEntrySecurityContribution() {
             return http -> http.csrf(csrf -> csrf.disable());
+        }
+
+        @Bean
+        Filter groupsDelegatedHeaderCaptureFilter() {
+            return capture(GroupMembershipVerificationProtocol.PATH, GROUPS_DELEGATED);
         }
 
         @Bean(destroyMethod = "close")
@@ -459,6 +498,19 @@ class RemoteAuthorityAcceptanceE2E {
                     Clock.systemUTC()),
                     GROUPS_DISPATCHES);
         }
+    }
+
+    private static Filter capture(String path, AtomicReference<String> delegated) {
+        return new org.springframework.web.filter.OncePerRequestFilter() {
+            @Override
+            protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
+                    FilterChain chain) throws ServletException, IOException {
+                if (request.getRequestURI().contains(path)) {
+                    delegated.set(request.getHeader(DelegatedAuthorizationTransport.HEADER));
+                }
+                chain.doFilter(request, response);
+            }
+        };
     }
 
     private static InterServiceHttpClient counting(InterServiceHttpClient delegate, AtomicInteger dispatches) {

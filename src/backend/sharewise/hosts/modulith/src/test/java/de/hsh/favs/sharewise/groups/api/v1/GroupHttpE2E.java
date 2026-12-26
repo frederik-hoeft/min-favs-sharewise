@@ -68,6 +68,9 @@ class GroupHttpE2E {
             HttpResponse<String> member = server.send("POST", "/api/groups/v1/domain-principal/verify", BOB,
                     "{\"kind\":\"membership\",\"scope\":\"" + group + "\"}");
             assertEquals(200, member.statusCode(), member.body());
+            assertEquals("no-store", member.headers().firstValue("Cache-Control").orElseThrow());
+            assertEquals(BOB.toString(), JsonPath.read(member.body(), "$.userId"));
+            assertEquals(group.toString(), JsonPath.read(member.body(), "$.groupId"));
             assertEquals("MEMBER", JsonPath.read(member.body(), "$.role"));
             HttpResponse<String> stranger = server.send("POST", "/api/groups/v1/domain-principal/verify", CAROL,
                     "{\"kind\":\"membership\",\"scope\":\"" + group + "\"}");
