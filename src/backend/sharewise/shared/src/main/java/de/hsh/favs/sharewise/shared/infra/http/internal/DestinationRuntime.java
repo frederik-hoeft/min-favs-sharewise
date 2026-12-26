@@ -14,8 +14,12 @@ import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.Optional;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import javax.net.ssl.SSLContext;
 import org.springframework.http.MediaType;
 import tools.jackson.databind.JsonNode;
@@ -32,6 +36,7 @@ final class DestinationRuntime {
 
     private final DestinationEndpoint endpoint;
     private final HttpClient http;
+    private final ExecutorService workers;
     private final CircuitBreaker breaker;
     private final Semaphore bulkhead;
     private final ServiceAudienceSigner signer;
@@ -40,10 +45,18 @@ final class DestinationRuntime {
         this.endpoint = endpoint;
         this.signer = signer;
         DestinationResilience resilience = endpoint.resilience();
+        AtomicInteger workerIndex = new AtomicInteger();
+        ThreadFactory threads = runnable -> {
+            Thread thread = new Thread(runnable, "inter-service-" + endpoint.id().name() + "-" + workerIndex.incrementAndGet());
+            thread.setDaemon(true);
+            return thread;
+        };
+        this.workers = Executors.newFixedThreadPool(resilience.bulkheadPermits() + 1, threads);
         this.http = HttpClient.newBuilder()
             .connectTimeout(resilience.connectTimeout())
             .followRedirects(HttpClient.Redirect.NEVER)
             .proxy(HttpClient.Builder.NO_PROXY)
+            .executor(workers)
             .sslContext(trust)
             .version(HttpClient.Version.HTTP_1_1)
             .build();
@@ -75,6 +88,7 @@ final class DestinationRuntime {
 
     void close() {
         http.close();
+        workers.shutdownNow();
     }
 
     private <T> Result<T, DestinationHttpFailure> retry(PreparedCall<T> call) {

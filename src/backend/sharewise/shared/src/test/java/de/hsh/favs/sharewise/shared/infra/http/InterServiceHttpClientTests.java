@@ -629,10 +629,10 @@ class InterServiceHttpClientTests {
             false, testResilience());
         InterServiceHttpClient mismatched = DestinationHttpClients.create(List.of(loopback), FINANCE,
             serviceLeaf.signing(credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
-            trustFile, provider(() -> () -> Optional.empty()), CLOCK);
+            trustFile, provider(() -> Optional::empty), CLOCK);
+        int beforeTls = hits.get();
         Result<Probe, DestinationHttpFailure> tls = mismatched.execute(GROUPS, DestinationCall.get("/v1/verify"),
             Probe.class);
-        int beforeTls = hits.get();
         assertEquals("tls", ((DestinationHttpFailure.Unavailable) tls.fold(value -> {
             throw new AssertionError(value);
         }, failure -> failure)).reason());
@@ -666,7 +666,7 @@ class InterServiceHttpClientTests {
     @Test
     void halfOpenRetryableFailureDoesNotRetry() throws Exception {
         DestinationEndpoint endpoint = new DestinationEndpoint(GROUPS, URI.create("https://localhost:" + port()),
-            "urn:sharewise:api:groups", false, testResilience().withMaxRetries(0).withBreakerWait(Duration.ofMillis(50)));
+            "urn:sharewise:api:groups", false, testResilience().withBreakerWait(Duration.ofMillis(50)));
         InterServiceHttpClient client = DestinationHttpClients.create(List.of(endpoint), FINANCE,
             serviceLeaf.signing(credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
             trustFile, provider(() -> Optional::empty), CLOCK);
@@ -713,8 +713,7 @@ class InterServiceHttpClientTests {
         CountDownLatch done = new CountDownLatch(1);
         Thread worker = new Thread(() -> {
             try {
-                outcome.set(client.execute(GROUPS, DestinationCall.uncertain(HttpMethod.POST, "/v1/slow"),
-                    Probe.class));
+                outcome.set(client.execute(GROUPS, DestinationCall.get("/v1/slow"), Probe.class));
             } finally {
                 done.countDown();
             }
@@ -731,6 +730,7 @@ class InterServiceHttpClientTests {
             outcome.get().fold(value -> { throw new AssertionError(value); }, failure -> failure));
         assertEquals("interrupted", unavailable.reason());
         assertEquals(1, hits.get());
+        assertTrue(worker.isInterrupted());
     }
 
     @Test
@@ -760,11 +760,9 @@ class InterServiceHttpClientTests {
         assertInstanceOf(DestinationHttpFailure.Unavailable.class,
             failed.fold(value -> { throw new AssertionError(value); }, failure -> failure));
         InterServiceHttpClient client = client(true, Optional::empty);
-        try {
-            client.execute(new DestinationId("finance"), DestinationCall.get("/v1/verify"), Probe.class);
-        } catch (IllegalArgumentException unknown) {
-            assertTrue(unknown.getMessage().contains("Unknown HTTP destination"));
-        }
+        IllegalArgumentException unknown = assertThrows(IllegalArgumentException.class,
+            () -> client.execute(new DestinationId("finance"), DestinationCall.get("/v1/verify"), Probe.class));
+        assertTrue(unknown.getMessage().contains("Unknown HTTP destination"));
     }
 
     private DestinationHttpFailure.Unavailable problem(int status, byte[] body) {
