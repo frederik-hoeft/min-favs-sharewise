@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Resolve, validate and query ShareWise release descriptors for the host tooling.
+"""Resolve, validate and query ShareWise Kubernetes release descriptors.
 
 A release is named by its version: MAJOR.MINOR.<pipeline IID> for a protected main
 pipeline, or MAJOR.MINOR.<pipeline IID>-<slug> for a protected dev-<slug> preview
@@ -13,7 +13,6 @@ Commands:
   resolve --version V [--preview] --token-file F --output O
   validate --version V [--preview] --file F
   get --file F <version|commit|backend|frontend>
-  check-compose --file F --env-file E      (Compose JSON on standard input)
 """
 
 import argparse
@@ -175,22 +174,6 @@ def load(path: str) -> object:
         raise ReleaseError(f"cannot read release descriptor {path}") from None
 
 
-def read_env(path: str) -> dict:
-    values = {}
-    for line in Path(path).read_text(encoding="utf-8").splitlines():
-        if line and not line.startswith("#") and "=" in line:
-            key, value = line.split("=", 1)
-            values[key] = value
-    return values
-
-
-def check_compose(descriptor: dict, env: dict, compose: object) -> None:
-    """Compose is not a consumer of Kubernetes releases on this branch."""
-    raise ReleaseError(
-        "this release uses the cluster static frontend; Compose is not a consumer of Kubernetes releases"
-    )
-
-
 def write_atomically(path: str, content: str) -> None:
     target = Path(path)
     descriptor, temporary = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.")
@@ -215,9 +198,6 @@ def main() -> int:
     get_parser = commands.add_parser("get")
     get_parser.add_argument("--file", required=True)
     get_parser.add_argument("field", choices=("version", "commit", "backend", "frontend"))
-    compose_parser = commands.add_parser("check-compose")
-    compose_parser.add_argument("--file", required=True)
-    compose_parser.add_argument("--env-file", required=True)
     args = parser.parse_args()
     try:
         if args.command == "resolve":
@@ -229,20 +209,11 @@ def main() -> int:
             write_atomically(args.output, json.dumps(descriptor, indent=2, sort_keys=True) + "\n")
         elif args.command == "validate":
             validate_descriptor(load(args.file), args.version, args.preview)
-        elif args.command == "get":
-            data = load(args.file)
-            version = data.get("version", "") if isinstance(data, dict) else ""
-            descriptor = validate_descriptor(data, version, "-" in version)
-            print(descriptor["images"][args.field]["ref"] if args.field in ROLES else descriptor[args.field])
         else:
             data = load(args.file)
             version = data.get("version", "") if isinstance(data, dict) else ""
             descriptor = validate_descriptor(data, version, "-" in version)
-            try:
-                compose = json.load(sys.stdin)
-            except ValueError:
-                raise ReleaseError("the release's Compose configuration is not valid JSON") from None
-            check_compose(descriptor, read_env(args.env_file), compose)
+            print(descriptor["images"][args.field]["ref"] if args.field in ROLES else descriptor[args.field])
     except ReleaseError as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1

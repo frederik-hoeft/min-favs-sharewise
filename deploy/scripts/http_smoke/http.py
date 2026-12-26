@@ -20,8 +20,6 @@ def edge_options(host: str, port: str) -> list[str]:
     connect = os.environ.get("SHAREWISE_SMOKE_CONNECT")
     if connect:
         options += ["--connect-to", connect]
-    elif os.environ.get("SHAREWISE_SMOKE_TRANSPORT") != "host":
-        options += ["--connect-to", f"{host}:{port}:frontend:443"]
     return options
 
 

@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Resolve benchmark Compose project, paths and client-network attachment.
+"""Resolve benchmark scenario, report path and client timeout.
 
-Decisions live here so the launcher shell cannot reimplement them. A rejected
-project name fails before any container CLI invocation is possible.
+Decisions live here so the launcher shell cannot reimplement them.
 """
 
 from __future__ import annotations
@@ -10,9 +9,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from pathlib import Path
 
 _BENCH = Path(__file__).resolve().parent
@@ -24,15 +22,8 @@ from scenarios import CATALOG, DEFAULT as DEFAULT_SCENARIO  # noqa: E402
 from scenarios import UnknownScenario, load as load_scenario  # noqa: E402
 
 
-DEFAULT_PROJECT = "sharewise-local-bench"
-PROJECT_PATTERN = re.compile(r"^sharewise-local-bench[a-z0-9_-]*$")
-EDGE_NETWORK = "edge"
-FORBIDDEN_SERVICES = ("backend", "frontend", "postgres")
-FORBIDDEN_NETWORKS = ("data",)
-
-
 class LaunchError(ValueError):
-    """The requested benchmark project or checkout cannot be used."""
+    """The requested benchmark scenario or checkout cannot be used."""
 
 
 def catalog_names() -> list[str]:
@@ -57,117 +48,35 @@ def resolve_scenario(name: str | None, environ: Mapping[str, str] | None = None)
         raise LaunchError(str(error)) from error
 
 
-def resolve_project(name: str | None) -> str:
-    """Admit only the dedicated bench prefix. Smoke, local and other names fail."""
-    project = DEFAULT_PROJECT if name is None or name == "" else name
-    if not PROJECT_PATTERN.fullmatch(project):
-        raise LaunchError(
-            f"Benchmark project must use the reserved {DEFAULT_PROJECT} prefix: {project}"
-        )
-    return project
-
-
 def resolve_paths(harness: Path) -> dict[str, Path]:
-    """Compose files and reports come from the same application checkout."""
+    """Reports come from the same application checkout as the launcher."""
     harness_root = harness.resolve()
     return {
         "harness": harness_root,
-        "compose_dir": harness_root / "deploy",
         "report_dir": harness_root / "deploy" / ".local" / "bench",
-    }
-
-
-def client_attachment(project: str) -> dict[str, object]:
-    """Attach a new client container to the project's edge network only."""
-    admitted = resolve_project(project)
-    return {
-        "project": admitted,
-        "network_labels": {
-            "com.docker.compose.project": admitted,
-            "com.docker.compose.network": EDGE_NETWORK,
-        },
-        "forbidden_services": list(FORBIDDEN_SERVICES),
-        "forbidden_networks": list(FORBIDDEN_NETWORKS),
-        "teardown_project": admitted,
-        "invoke_sut_cleanup": False,
     }
 
 
 def plan(
     *,
     harness: Path,
-    project: str | None = None,
     scenario: str | None = None,
     environ: Mapping[str, str] | None = None,
 ) -> dict[str, object]:
     env = os.environ if environ is None else environ
-    name = project if project is not None else env.get("SHAREWISE_COMPOSE_BENCH_PROJECT")
-    admitted = resolve_project(name)
     admitted_scenario = resolve_scenario(scenario, env)
     try:
         parameters = accounting.parse_parameters({**dict(env), "SHAREWISE_BENCH_SCENARIO": admitted_scenario})
     except accounting.ParameterError as error:
         raise LaunchError(str(error)) from error
     paths = resolve_paths(harness)
-    attachment = client_attachment(admitted)
     return {
-        "project": admitted,
         "scenario": admitted_scenario,
         "report_file": report_file(admitted_scenario),
         "client_timeout_seconds": int(parameters["client_timeout_seconds"]),
-        "compose_dir": str(paths["compose_dir"]),
         "report_dir": str(paths["report_dir"]),
         "harness": str(paths["harness"]),
-        **attachment,
     }
-
-
-def compose_volume_names(document: Mapping[str, object]) -> list[str]:
-    """Resolved volume names from `docker compose config --format json`."""
-    volumes = document.get("volumes")
-    if not isinstance(volumes, Mapping) or not volumes:
-        raise LaunchError("Compose configuration did not declare named volumes")
-    names: list[str] = []
-    for key, spec in volumes.items():
-        if isinstance(spec, Mapping):
-            name = spec.get("name")
-            if isinstance(name, str) and name:
-                names.append(name)
-                continue
-        if isinstance(key, str) and key:
-            names.append(key)
-    if not names:
-        raise LaunchError("Compose configuration did not resolve named volumes")
-    return names
-
-
-def compose_identity(document: Mapping[str, object]) -> tuple[str, str]:
-    """Project name and public host from `docker compose config --format json`."""
-    name = document.get("name")
-    project = name if isinstance(name, str) else ""
-    services = document.get("services")
-    host = ""
-    if isinstance(services, Mapping):
-        for service in services.values():
-            if not isinstance(service, Mapping):
-                continue
-            environment = service.get("environment")
-            found = _environment_value(environment, "SHAREWISE_PUBLIC_HOST")
-            if found:
-                host = found
-    return project, host
-
-
-def _environment_value(environment: object, key: str) -> str:
-    if isinstance(environment, Mapping):
-        value = environment.get(key)
-        return value if isinstance(value, str) else ""
-    if isinstance(environment, Sequence) and not isinstance(environment, (str, bytes)):
-        prefix = f"{key}="
-        for item in environment:
-            if isinstance(item, str) and item.startswith(prefix):
-                return item[len(prefix):]
-    return ""
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -188,29 +97,10 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Print catalog names in declaration order and exit.",
     )
-    parser.add_argument(
-        "--compose-identity",
-        action="store_true",
-        help="Read compose config JSON on stdin and print project name and public host.",
-    )
-    parser.add_argument(
-        "--compose-volumes",
-        action="store_true",
-        help="Read compose config JSON on stdin and print resolved volume names.",
-    )
     try:
         args = parser.parse_args(argv)
         if args.list_scenarios:
             sys.stdout.write("\n".join(catalog_names()) + "\n")
-            return 0
-        if args.compose_identity:
-            project_name, public_host = compose_identity(json.load(sys.stdin))
-            sys.stdout.write(f"{project_name}\n{public_host}\n")
-            return 0
-        if args.compose_volumes:
-            names = compose_volume_names(json.load(sys.stdin))
-            if names:
-                sys.stdout.write("\n".join(names) + "\n")
             return 0
         document = plan(harness=args.harness, scenario=args.scenario)
     except LaunchError as error:

@@ -14,7 +14,7 @@ From the repository root:
 ./deploy/scripts/bench-k3d.sh
 ```
 
-The default scenario is `hot-spread`: several groups, one busy group beside a spread set, mixed Finance writes and reads. Pass `--scenario NAME` for another catalog entry. Unknown names fail before deploy. `--run-all` runs every catalog name in declaration order, each with its own report file. It cannot be combined with `--scenario` or `SHAREWISE_BENCH_SCENARIO`. A failed name stops the remainder. `./deploy/scripts/bench-compose.sh` exits non-zero and points here.
+The default scenario is `hot-spread`: several groups, one busy group beside a spread set, mixed Finance writes and reads. Pass `--scenario NAME` for another catalog entry. Unknown names fail before deploy. `--run-all` runs every catalog name in declaration order, each with its own report file. It cannot be combined with `--scenario` or `SHAREWISE_BENCH_SCENARIO`. A failed name stops the remainder.
 
 Each run starts a fresh `sharewise-smoke` namespace, seeds it only through the public API, discards warmup, measures a timed window, copies a report and removes the namespaces. Occupied disposable namespaces are refused. `--keep` retains that run's namespaces; with `--run-all` it applies only to the last child.
 

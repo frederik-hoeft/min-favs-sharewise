@@ -54,6 +54,14 @@ class FakeIam:
         if args[:2] == ("rm", "-f"):
             self.cleaned.append(args[2])
             return ""
+        if args[0] == "curl":
+            url = args[-1]
+            config = input_body or ""
+            if "A" * 16385 in config:
+                return "\n413"
+            if "/api/smoke/v1/effects" in url:
+                return "\n404"
+            return "{}\n200"
         raise AssertionError(f"Unexpected command: {args[0]}")
 
     def curl(self, host, port, cookie_file, path, origin=None, payload=None, csrf=None):
@@ -99,15 +107,20 @@ PUBLIC_PEM = "-----BEGIN CERTIFICATE-----\nfixture\n-----END CERTIFICATE-----\n"
 
 
 class IamHttpSmokeTests(unittest.TestCase):
-    def run_smoke(self, fake, fixture_status=404, project="sharewise-local-smoke"):
+    def run_smoke(self, fake, fixture_status=404):
+        pem = Path(tempfile.mkstemp(suffix=".pem")[1])
+        pem.write_text(PUBLIC_PEM, encoding="utf-8")
         with (patch.object(runtime, "compose_exec", side_effect=fake.compose_exec),
               patch.object(smoke, "compose_exec", side_effect=fake.compose_exec),
               patch.object(http, "curl", side_effect=fake.curl),
               patch.object(credentials, "verify_es256", return_value={"sid": SESSION_ID, "sub": SESSION_ID}),
               patch.object(smoke, "exercise_groups") as groups,
               patch.object(smoke, "json_request", return_value=(fixture_status, {})),
-              patch.dict(os.environ, {"COMPOSE_PROJECT_NAME": project, "COMPOSE_FILE": "compose.yaml"}),
-              patch.object(smoke.subprocess, "run", return_value=SimpleNamespace(stdout=PUBLIC_PEM)),
+              patch.dict(os.environ, {
+                  "SHAREWISE_SMOKE_TRANSPORT": "host",
+                  "SHAREWISE_K3D_SMOKE_NAMESPACE": "sharewise-smoke",
+                  "SHAREWISE_SMOKE_IAM_PUBLIC_KEY": str(pem),
+              }),
               patch.object(sys, "argv", ["api-http-smoke.py", "--host", "localhost", "--port", "18443",
                                          "--issuer", "https://localhost:18443", "--audience", "sw-api-v1"])):
             output = io.StringIO()
@@ -143,19 +156,6 @@ class IamHttpSmokeTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "unexpected result after logout"):
             self.run_smoke(FakeIam(deny_after_logout=False))
 
-    def test_standalone_execution_refuses_non_disposable_project(self):
-        for project, compose_file in (("sharewise-local", "compose.yaml"), ("sharewise", "compose.yaml"),
-                                      ("sharewise-rehearsal-2", "compose.yaml"), ("", "compose.yaml"),
-                                      ("sharewise-rehearsal", "compose.override.yaml")):
-            with (self.subTest(project=project, compose_file=compose_file),
-                  patch.dict(os.environ, {"COMPOSE_PROJECT_NAME": project, "COMPOSE_FILE": compose_file}, clear=False),
-                  patch.object(sys, "argv", ["api-http-smoke.py", "--host", "localhost", "--port", "18443",
-                                             "--issuer", "https://localhost:18443", "--audience", "sw-api-v1"]),
-                  patch.object(smoke, "compose_exec") as compose):
-                with self.assertRaisesRegex(RuntimeError, "disposable Compose project"):
-                    smoke.main()
-                compose.assert_not_called()
-
     def test_k3d_host_transport_requires_the_disposable_namespace(self):
         with (patch.dict(os.environ, {"SHAREWISE_SMOKE_TRANSPORT": "host", "SHAREWISE_K3D_SMOKE_NAMESPACE": "sharewise"}, clear=False),
               patch.object(sys, "argv", ["api-http-smoke.py", "--host", "localhost", "--port", "28445",
@@ -164,10 +164,6 @@ class IamHttpSmokeTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "disposable namespace"):
                 smoke.main()
             compose.assert_not_called()
-
-    def test_rehearsal_project_is_admitted(self):
-        output = self.run_smoke(FakeIam(), project="sharewise-rehearsal")
-        self.assertIn("ES256 verification passed", output)
 
     def test_host_transport_edge_uses_the_public_ca(self):
         with patch.dict(os.environ, {"SHAREWISE_SMOKE_TRANSPORT": "host", "SHAREWISE_SMOKE_CA": "/tmp/ca.pem"}):
@@ -206,7 +202,7 @@ INVITATION_TOKEN = INVITATION_ID + ".fixture-secret"
 
 class GroupHttpSmokeTests(unittest.TestCase):
     def scenario(self):
-        name = "Compose smoke group"
+        name = "k3d smoke group"
         path = f"/groups/{GROUP_ID}"
         workspace = path + "/workspace"
         invitations = path + "/invitations"
@@ -285,7 +281,7 @@ class GroupHttpSmokeTests(unittest.TestCase):
                 "/invitations/preview", {"token": INVITATION_TOKEN}), (200, {"groupName": "Trip"}))
         args = invoke.call_args.args
         config = invoke.call_args.kwargs["input_body"]
-        self.assertIn("localhost:18443:frontend:443", args)
+        self.assertFalse(any("frontend:443" in str(item) for item in args))
         self.assertEqual(args[-1], "https://localhost:18443/api/groups/v1/invitations/preview")
         self.assertEqual(args[args.index("--config") + 1], "-")
         self.assertNotIn("jwt-fixture", " ".join(args))
@@ -379,154 +375,6 @@ class GroupHttpSmokeTests(unittest.TestCase):
         self.assertIn("range(4)", host)
 
 
-LOSSY_DOCKER = r"""#!/bin/sh
-# `compose ps -q <service>` names a container; `exec [-i] <id> cmd...` runs cmd here, but drops
-# the stdout of every second exec, as Docker Desktop did intermittently.
-if [ "$1" = compose ] && [ "$2" = ps ]; then echo container-id; exit 0; fi
-[ "$1" = exec ] || exit 1
-shift; [ "$1" = -i ] && shift; shift
-count=$(($(cat "$LOSSY_COUNTER" 2>/dev/null || echo 0) + 1)); echo "$count" > "$LOSSY_COUNTER"
-if [ $((count % 2)) -eq 0 ]; then "$@" > /dev/null; else "$@"; fi
-"""
-
-
-class ContainerExecTests(unittest.TestCase):
-    def setUp(self):
-        runtime._service_containers.clear()
-        self.addCleanup(runtime._service_containers.clear)
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name)
-        cli = self.root / "docker"
-        cli.write_text(LOSSY_DOCKER)
-        cli.chmod(0o755)
-        self.env = patch.dict(os.environ, {"CONTAINER_CLI": str(cli), "LOSSY_COUNTER": str(self.root / "count")})
-        self.env.start()
-        self.addCleanup(self.env.stop)
-        self.prefix = patch.object(runtime.secrets, "token_hex", return_value="feed")
-        self.prefix.start()
-        self.addCleanup(self.prefix.stop)
-
-    def leftovers(self):
-        return sorted(Path("/tmp").glob("sharewise-exec-feed*"))
-
-    def test_results_survive_lost_exec_output(self):
-        for _ in range(4):
-            self.assertEqual(runtime.compose_exec("echo", "hi"), "hi\n")
-            self.assertEqual(runtime.compose_exec("sh", "-c", 'cat; printf "\\n201"', input_body='{"secret":"x"}'),
-                             '{"secret":"x"}\n201')
-        self.assertEqual(self.leftovers(), [])
-
-    def test_failures_are_reported_and_files_removed(self):
-        with self.assertRaisesRegex(RuntimeError, "Compose smoke command failed in backend"):
-            runtime.compose_exec("false")
-        with self.assertRaisesRegex(RuntimeError, "Compose smoke command failed in postgres"):
-            runtime.compose_exec("sh", "-c", "cat > /dev/null; exit 3", input_body="SELECT 1;", service="postgres")
-        self.assertEqual(self.leftovers(), [])
-
-    def test_an_incomplete_staged_body_is_detected(self):
-        with tempfile.TemporaryDirectory() as directory:
-            prefix = Path(directory) / "p"
-            prefix.with_suffix(".in").write_text("bod")
-            subprocess.run(["sh", "-c", runtime.RUN_TO_FILES, "sh", str(prefix), "4", "cat"], check=True)
-            self.assertEqual(Path(str(prefix) + ".status").read_text().strip(), "97")
-            self.assertFalse(prefix.with_suffix(".in").exists())
-
-    def test_a_missing_service_container_fails_without_running_the_command(self):
-        with (patch.object(runtime.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout="")) as run):
-            with self.assertRaisesRegex(RuntimeError, "No running Compose container for backend"):
-                runtime.compose_exec("true")
-        self.assertEqual(run.call_count, 1)
-
-
-# `exec` behaves like LOSSY_DOCKER without losses, except for the stages named by $FAKE_MODE:
-# "stall-launch" hangs the launching exec before the command runs, "stall-after-launch" runs the
-# command and then hangs, "fail-cleanup" makes the removal exec fail, "stall-cleanup" hangs it.
-# Every launch is counted in $FAKE_LAUNCHES.
-FAKE_DOCKER = r"""#!/bin/sh
-if [ "$1" = compose ] && [ "$2" = ps ]; then echo container-id; exit 0; fi
-[ "$1" = exec ] || exit 1
-shift; [ "$1" = -i ] && shift; shift
-case "$3" in
-  *'p="$1"'*)
-    echo x >> "$FAKE_LAUNCHES"
-    [ "$FAKE_MODE" = stall-launch ] && exec sleep 30
-    if [ "$FAKE_MODE" = stall-after-launch ]; then "$@"; exec sleep 30; fi ;;
-  *'for f;'*)
-    [ "$FAKE_MODE" = fail-cleanup ] && exit 1
-    [ "$FAKE_MODE" = stall-cleanup ] && exec sleep 30 ;;
-esac
-exec "$@"
-"""
-
-
-class BoundedExecTests(unittest.TestCase):
-    def setUp(self):
-        runtime._service_containers.clear()
-        self.addCleanup(runtime._service_containers.clear)
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name)
-        cli = self.root / "docker"
-        cli.write_text(FAKE_DOCKER)
-        cli.chmod(0o755)
-        self.launches = self.root / "launches"
-        for patcher in (patch.dict(os.environ, {"CONTAINER_CLI": str(cli), "FAKE_LAUNCHES": str(self.launches)}),
-                        patch.object(runtime.secrets, "token_hex", return_value="bead"),
-                        patch.object(runtime, "CLI_TIMEOUT", 1.0)):
-            patcher.start()
-            self.addCleanup(patcher.stop)
-
-    def mode(self, mode):
-        patcher = patch.dict(os.environ, {"FAKE_MODE": mode})
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
-    def launch_count(self):
-        return len(self.launches.read_text().splitlines()) if self.launches.exists() else 0
-
-    def leftovers(self):
-        return sorted(Path("/tmp").glob("sharewise-exec-bead*"))
-
-    def test_a_stalled_launch_ends_by_the_deadline_without_relaunching(self):
-        self.mode("stall-launch")
-        started = time.monotonic()
-        with self.assertRaisesRegex(RuntimeError, "could not collect a command result in backend"):
-            runtime.compose_exec("echo", "hi", timeout=2.0)
-        self.assertLess(time.monotonic() - started, 8)
-        self.assertEqual(self.launch_count(), 1)
-        self.assertEqual(self.leftovers(), [])
-
-    def test_a_command_whose_launch_stalls_afterwards_is_collected_not_repeated(self):
-        self.mode("stall-after-launch")
-        self.assertEqual(runtime.compose_exec("sh", "-c", 'cat; printf "\\n201"', input_body='{"secret":"x"}',
-                                            timeout=5.0), '{"secret":"x"}\n201')
-        self.assertEqual(self.launch_count(), 1)
-        self.assertEqual(self.leftovers(), [])
-
-    def test_a_failed_cleanup_fails_an_otherwise_successful_command(self):
-        self.mode("fail-cleanup")
-        self.addCleanup(lambda: [path.unlink() for path in self.leftovers()])
-        with self.assertRaises(RuntimeError) as failure:
-            runtime.compose_exec("echo", "secret-value")
-        self.assertIn("could not remove its temporary files in backend", str(failure.exception))
-        self.assertNotIn("secret-value", str(failure.exception))
-
-    def test_a_stalled_cleanup_is_bounded_and_reported(self):
-        self.mode("stall-cleanup")
-        self.addCleanup(lambda: [path.unlink() for path in self.leftovers()])
-        started = time.monotonic()
-        with self.assertRaisesRegex(RuntimeError, "could not remove its temporary files"):
-            runtime.compose_exec("echo", "hi")
-        self.assertLess(time.monotonic() - started, 8)
-
-    def test_a_cleanup_failure_does_not_mask_the_original_failure(self):
-        self.mode("fail-cleanup")
-        self.addCleanup(lambda: [path.unlink() for path in self.leftovers()])
-        with self.assertRaisesRegex(RuntimeError, "Compose smoke command failed in backend"):
-            runtime.compose_exec("false")
-
-
 class CookieJarCleanupTests(unittest.TestCase):
     def test_every_jar_is_attempted_and_a_failure_is_reported(self):
         removed = []
@@ -546,50 +394,6 @@ class CookieJarCleanupTests(unittest.TestCase):
                     raise ValueError("original")
                 finally:
                     runtime.remove_cookie_jars("jar")
-
-    def test_workspace_cleanup_does_not_mask_the_original_failure(self):
-        with patch.object(runtime, "compose_exec", side_effect=RuntimeError("workspace-rm-failed")):
-            with self.assertRaisesRegex(ValueError, "original"):
-                try:
-                    raise ValueError("original")
-                finally:
-                    runtime.close_workspace("/tmp/fake-smoke-workspace")
-
-
-class ResultFileTests(unittest.TestCase):
-    def setUp(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.prefix = str(Path(directory.name) / "p")
-
-    def read(self):
-        return subprocess.run(["sh", "-c", runtime.READ_RESULT, "sh", self.prefix], text=True, capture_output=True)
-
-    def test_legitimately_empty_stdout_is_complete(self):
-        subprocess.run(["sh", "-c", runtime.RUN_TO_FILES, "sh", self.prefix, "-1", "true"], check=True)
-        read = self.read()
-        self.assertEqual(read.returncode, 0)
-        self.assertEqual(read.stdout, "0\n" + runtime.RESULT_END)
-
-    def test_missing_output_with_a_success_status_is_incomplete(self):
-        Path(self.prefix + ".status").write_text("0\n")
-        read = self.read()
-        self.assertNotEqual(read.returncode, 0)
-        self.assertFalse(read.stdout.endswith(runtime.RESULT_END))
-
-    def test_missing_staged_input_publishes_a_complete_result(self):
-        subprocess.run(["sh", "-c", runtime.RUN_TO_FILES, "sh", self.prefix, "4", "touch", self.prefix + ".ran"],
-                       check=True)
-        self.assertFalse(Path(self.prefix + ".ran").exists())
-        self.assertEqual(self.read().stdout, "%d\n%s" % (runtime.INPUT_TRANSFER_INCOMPLETE, runtime.RESULT_END))
-
-    def test_incomplete_staged_input_publishes_a_complete_result(self):
-        Path(self.prefix + ".in").write_text("bod")
-        subprocess.run(["sh", "-c", runtime.RUN_TO_FILES, "sh", self.prefix, "4", "touch", self.prefix + ".ran"],
-                       check=True)
-        self.assertFalse(Path(self.prefix + ".ran").exists(), "the command must not run on an incomplete body")
-        self.assertFalse(Path(self.prefix + ".in").exists())
-        self.assertEqual(self.read().stdout, "%d\n%s" % (runtime.INPUT_TRANSFER_INCOMPLETE, runtime.RESULT_END))
 
 
 if __name__ == "__main__":

@@ -64,6 +64,15 @@ class OriginOverlayTests(unittest.TestCase):
         self.assertIn("smokewebsecure", ingress)
         self.assertIn('port: "28445"', ingress)
         self.assertIn("Host(`localhost`)", ingress)
+        self.assertIn("PathPrefix(`/api`)", ingress)
+        self.assertIn("name: backend-forwarded", ingress)
+        self.assertIn('X-Forwarded-Proto: "https"', ingress)
+        self.assertIn('X-Forwarded-Ssl: ""', ingress)
+        self.assertIn('X-Forwarded-Prefix: ""', ingress)
+        self.assertIn('Forwarded: ""', ingress)
+        self.assertIn("name: api-body-limit", ingress)
+        self.assertIn("maxRequestBodyBytes: 1048576", ingress)
+        self.assertIn("secretName: sharewise-tls", ingress)
         self.assertIn("https://localhost:28445", origin)
         self.assertIn("fixturewebsecure", fixture)
         self.assertIn("backend-fixture", fixture)
@@ -744,6 +753,67 @@ class OriginHealthWaitTests(unittest.TestCase):
                 )
         self.assertIn("did not recover", str(raised.exception))
         self.assertIn("connect failed", str(raised.exception))
+
+
+class OriginChecksTests(unittest.TestCase):
+    def _completed(self, stdout: str, returncode: int = 0) -> SimpleNamespace:
+        return SimpleNamespace(returncode=returncode, stdout=stdout, stderr="")
+
+    def _origin_curl(self, *, health_code: str = "404", body_code: str = "413"):
+        calls: list[tuple[str, list[str], str | None]] = []
+
+        def curl_https(url, *, extra=None, body=None, **_kwargs):
+            extra = list(extra or [])
+            calls.append((url, extra, body))
+            if "Host: forged.invalid" in extra:
+                return self._completed("404")
+            if url.endswith("/api/system/v1/health") and "-X" not in extra:
+                if any("X-ShareWise-Size-Probe" in item for item in extra):
+                    size = next((item for item in extra if "X-ShareWise-Size-Probe" in item), "")
+                    if "A" * 65536 in size:
+                        return self._completed("431")
+                    return self._completed("200")
+                if extra == ["--output", "/dev/null", "--write-out", "%{http_code}"]:
+                    return self._completed("200")
+                return self._completed('{"status":"UP"}')
+            if url.endswith("/health") and "/api/" not in url:
+                return self._completed(health_code)
+            if "-X" in extra:
+                return self._completed(body_code)
+            return self._completed("200")
+
+        redirect = self._completed("308 https://localhost:28445/example")
+        return calls, curl_https, redirect
+
+    def test_origin_checks_require_unpublished_health_and_one_mib_body_limit(self) -> None:
+        calls, curl_https, redirect = self._origin_curl()
+        with patch.object(smoke, "curl_https", side_effect=curl_https), patch.object(
+            smoke.subprocess, "run", return_value=redirect
+        ):
+            smoke.origin_checks(Path("/tmp/ca.pem"))
+        urls = [url for url, _, _ in calls]
+        self.assertTrue(any(url.endswith("/health") for url in urls))
+        body_calls = [body for url, extra, body in calls if "-X" in extra]
+        self.assertEqual(len(body_calls), 1)
+        self.assertEqual(len(body_calls[0] or ""), 1048577)
+
+    def test_origin_checks_fail_when_public_health_is_exposed(self) -> None:
+        _calls, curl_https, redirect = self._origin_curl(health_code="200")
+        with patch.object(smoke, "curl_https", side_effect=curl_https), patch.object(
+            smoke.subprocess, "run", return_value=redirect
+        ):
+            with self.assertRaises(smoke.ClusterError) as raised:
+                smoke.origin_checks(Path("/tmp/ca.pem"))
+        self.assertIn("/health was published", str(raised.exception))
+
+    def test_origin_checks_fail_when_oversize_body_is_accepted(self) -> None:
+        _calls, curl_https, redirect = self._origin_curl(body_code="200")
+        with patch.object(smoke, "curl_https", side_effect=curl_https), patch.object(
+            smoke.subprocess, "run", return_value=redirect
+        ):
+            with self.assertRaises(smoke.ClusterError) as raised:
+                smoke.origin_checks(Path("/tmp/ca.pem"))
+        self.assertIn("larger than 1 MiB", str(raised.exception))
 
 
 class ProjectedLeafMountTests(unittest.TestCase):

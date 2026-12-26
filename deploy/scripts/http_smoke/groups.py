@@ -40,7 +40,7 @@ def group_lifecycle(host: str, port: str, owner: str, owner_id: str,
             raise RuntimeError(f"Group smoke {method} {path}: missing response body")
         return body
 
-    name = "Compose smoke group"
+    name = "k3d smoke group"
     created = expect(owner, "POST", "/groups", 201, payload={"name": name})
     group_id = credentials.canonical_uuid(created.get("id"), "group ID")
     credentials.require(created.get("name") == name and created.get("callerRole") == "admin"

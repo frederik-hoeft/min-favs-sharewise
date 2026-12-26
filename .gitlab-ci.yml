@@ -299,12 +299,12 @@ test-image-registry-contract:
   script:
     - python3 -m unittest discover -s scripts/ci/tests -p 'test_image_registry.py' -v
 
-# Validate the production Nginx/TLS, proxy and local-deployment contracts
-# before any image is built. No Docker daemon or PostgreSQL is needed: the
-# Compose/image smoke scripts are exercised with isolated Docker CLI fixtures.
-# Use the SAME Nginx release as the frontend runtime, not the host's nginx.
-# Pinned kubectl remains available for disposable overlay kustomize when a
-# nested infrastructure checkout is present. This job does not start a cluster.
+# Validate static Nginx, image-smoke CLI fixtures and local-deployment
+# contracts before any image is built. No Docker daemon or PostgreSQL is
+# needed. Use the SAME Nginx release as the frontend static image, not the
+# host's nginx. Pinned kubectl remains available for disposable overlay
+# kustomize when a nested infrastructure checkout is present. This job does
+# not start a cluster.
 test-deployment-contract:
   image: nginx:1.31.11-trixie
   stage: pre-build
@@ -314,7 +314,7 @@ test-deployment-contract:
     - apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 openssl git curl ca-certificates
     - bash deploy/k3d/install-clients.sh deploy/k3d/versions.env /usr/local --kubectl-only
     - |
-      for tool in python3 nginx openssl envsubst tar bash git kubectl; do
+      for tool in python3 nginx openssl tar bash git kubectl; do
         command -v "$tool" >/dev/null || { echo "Missing deployment test prerequisite: $tool" >&2; exit 1; }
       done
   script:

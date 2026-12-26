@@ -125,6 +125,7 @@ def curl_https(
     host: str = APPLICATION_HOST,
     connect_port: int | None = None,
     config: str | None = None,
+    body: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     https_port = port or DISPOSABLE_HTTPS_PORT
     argv = [
@@ -134,7 +135,8 @@ def curl_https(
         *(extra or []),
         url,
     ]
-    return subprocess.run(argv, text=True, capture_output=True, check=False, input=config)
+    stdin = config if config is not None else body
+    return subprocess.run(argv, text=True, capture_output=True, check=False, input=stdin)
 
 
 def _wait_origin_health(
@@ -249,6 +251,38 @@ def origin_checks(
     oversized_code = oversized.stdout.strip()
     if oversized.returncode == 0 and oversized_code == "200":
         raise ClusterError("A 64KiB header was accepted beyond server.max-http-request-header-size")
+    public_health = curl_https(
+        f"{origin}/health",
+        ca=ca,
+        port=https,
+        host=host,
+        connect_port=connect_https,
+        extra=["--output", "/dev/null", "--write-out", "%{http_code}"],
+    )
+    if public_health.stdout.strip() != "404":
+        raise ClusterError(
+            "Frontend loopback /health was published on the origin "
+            f"(HTTP {public_health.stdout.strip() or public_health.stderr})"
+        )
+    too_large = curl_https(
+        f"{origin}/api/system/v1/health",
+        ca=ca,
+        port=https,
+        host=host,
+        connect_port=connect_https,
+        extra=[
+            "-X", "POST",
+            "--data-binary", "@-",
+            "--output", "/dev/null",
+            "--write-out", "%{http_code}",
+        ],
+        body="x" * (1048576 + 1),
+    )
+    if too_large.stdout.strip() != "413":
+        raise ClusterError(
+            "Traefik did not reject a request body larger than 1 MiB "
+            f"(HTTP {too_large.stdout.strip() or too_large.stderr})"
+        )
 
 
 def postgres_sql(

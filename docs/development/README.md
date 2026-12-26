@@ -8,8 +8,7 @@ Start with the [development environment](../development.md) to configure the too
 - [Frontend development](frontend.md): Frontend conventions, API integration, component tests and authorization diagnostics.
 - [Local k3d deployment](../../deploy/README.md#local-k3d-cluster): Developer cluster, smoke, benchmark, browser access and diagnosis.
 - [Modulith performance benchmark](benchmark.md): Disposable public-ingress Finance workload, named scenarios and local reports.
-- [University Compose stack](production-compose.md): Pointer to the host Compose topology still used on the course VM.
-- [Host operator runbook](../../deploy/host/README.md): University-host provisioning, releases and recovery.
+- [Deployment guide](../../deploy/README.md): Local k3d, staging Flux and the deferred native university rollout.
 
 ## Contribute and review
 

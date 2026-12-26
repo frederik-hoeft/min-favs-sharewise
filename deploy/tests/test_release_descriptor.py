@@ -162,37 +162,5 @@ class ReleaseDescriptorTests(unittest.TestCase):
         self.assertNotEqual(self.tool("get", "--file", str(path), "commit").returncode, 0)
 
 
-class ComposeCheckTests(unittest.TestCase):
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        base = Path(self.temp.name)
-        self.data = descriptor("0.1.80", 9)
-        self.file = base / "release.json"
-        self.file.write_text(json.dumps(self.data))
-        self.env_file = base / ".env"
-        self.env_file.write_text("COMPOSE_PROJECT_NAME=sharewise\nSHAREWISE_HTTP_BIND=192.168.180.2\n"
-                                 "SHAREWISE_HTTP_PORT=80\nSHAREWISE_HTTPS_BIND=192.168.180.2\nSHAREWISE_HTTPS_PORT=443\n")
-        self.env = {**os.environ, "SHAREWISE_REGISTRY_HOST": REGISTRY}
-
-    def test_kubernetes_static_frontend_is_refused(self):
-        model = {
-            "name": "sharewise",
-            "services": {
-                "backend": {"image": self.data["images"]["backend"]["ref"]},
-                "frontend": {"image": self.data["images"]["frontend"]["ref"], "ports": [
-                    {"host_ip": "192.168.180.2", "published": "80", "target": 80},
-                    {"host_ip": "192.168.180.2", "published": "443", "target": 443}]},
-                "postgres": {"image": "sharewise-postgres:local"},
-            },
-        }
-        completed = subprocess.run(
-            ["python3", str(TOOL), "check-compose", "--file", str(self.file), "--env-file", str(self.env_file)],
-            input=json.dumps(model), capture_output=True, text=True, env=self.env, timeout=30,
-        )
-        self.assertNotEqual(completed.returncode, 0)
-        self.assertIn("cluster static frontend", completed.stderr)
-
-
 if __name__ == "__main__":
     unittest.main()

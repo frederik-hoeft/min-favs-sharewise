@@ -7,9 +7,8 @@ import json
 import os
 from pathlib import Path
 import secrets
-import subprocess
 
-from .constants import CLI_TIMEOUT, DISPOSABLE_PROJECT, SMOKE_DISPLAY_NAME
+from .constants import SMOKE_DISPLAY_NAME
 from .credentials import authenticated_response, canonical_uuid, require
 from .groups import exercise_groups, provision_group_users
 from .http import api_request, edge_options, json_request, mutate, refresh_cookie
@@ -22,15 +21,11 @@ def main() -> None:
     parser.add_argument("--issuer", required=True)
     parser.add_argument("--audience", required=True)
     args = parser.parse_args()
-    # The probe creates permanent accounts and writes groups.users directly, so it runs
-    # only on a disposable Compose project, the rehearsal host, or test-k3d.sh's namespace.
-    if os.environ.get("SHAREWISE_SMOKE_TRANSPORT") == "host":
-        if os.environ.get("SHAREWISE_K3D_SMOKE_NAMESPACE") != "sharewise-smoke":
-            raise RuntimeError("Run the API smoke through test-k3d.sh on the disposable namespace")
-    elif (not DISPOSABLE_PROJECT.fullmatch(os.environ.get("COMPOSE_PROJECT_NAME", ""))
-            or os.environ.get("COMPOSE_FILE") != "compose.yaml"):
-        raise RuntimeError("Run the API smoke through test-compose.sh or in the rehearsal, "
-                           "on a disposable Compose project")
+    # The probe creates permanent accounts and writes groups.users directly, so it
+    # runs only on test-k3d.sh's disposable namespace.
+    if (os.environ.get("SHAREWISE_SMOKE_TRANSPORT") != "host"
+            or os.environ.get("SHAREWISE_K3D_SMOKE_NAMESPACE") != "sharewise-smoke"):
+        raise RuntimeError("Run the API smoke through test-k3d.sh on the disposable namespace")
     workspace = open_workspace()
     cookie_file = None
     retained_cookie_file = None
@@ -42,14 +37,11 @@ def main() -> None:
         origin = f"https://{args.host}:{args.port}"
         public_file = os.environ.get("SHAREWISE_SMOKE_IAM_PUBLIC_KEY")
         try:
-            if public_file:
-                public = Path(public_file).read_text(encoding="utf-8")
-            else:
-                public = subprocess.run([str(Path(__file__).resolve().parents[1] / "iam-keys.sh"), "export"],
-                                        capture_output=True, text=True, check=True, timeout=2 * CLI_TIMEOUT).stdout
-        except subprocess.TimeoutExpired:
-            raise RuntimeError("IAM public key export did not finish in time") from None
-        # The export also runs through the Compose CLI; fail clearly if its output was lost.
+            if not public_file:
+                raise RuntimeError("SHAREWISE_SMOKE_IAM_PUBLIC_KEY is required")
+            public = Path(public_file).read_text(encoding="utf-8")
+        except OSError as error:
+            raise RuntimeError(f"cannot read IAM trust-anchor file: {error}") from error
         require("-----BEGIN CERTIFICATE-----" in public, "IAM trust-anchor export returned no PEM certificate")
         registered_user_id = None
         for operation, expected in (("register", 201), ("login", 200)):

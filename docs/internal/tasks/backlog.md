@@ -157,7 +157,7 @@ Framework introductions that modify the Maven POM or npm lockfile require **refr
 **P2.6 follow-ups** from the [P2.6c/d acceptance](p2.6cd-deployment/plan.md#phase-f---production-deployment-acceptance-maintainer):
 
 - [ ] **Second operator login:** a second team member logs in to the VM from their own machine through their own HsH account and uses `sudo` (C-06). The check was skipped as low risk, because the host tooling changes no accounts or SSH settings.
-- [ ] **Standard input in `deploy.sh`:** the script's `docker compose exec` calls read the operator's terminal, so piping `deploy.sh` through `sudo` hangs at the backup, and a pasted command block can be consumed. Redirect standard input in those calls; the tooling change requires a new rehearsal before it reaches the VM. Until then, the runbook warns against both.
+- [x] **Standard input in `deploy.sh`:** superseded by P9.1c C2 source retirement of `deploy.sh`; the frozen university host is not operated from this tree.
 
 **Numbering:** The former **P2.3 frontend-only epic is retired**. Its authentication/session UI and browser concurrency requirements are assigned to P2.1, group/member/invitation UI to P2.2, attestation UX to P2.5b, and shared frontend design/tooling to P2.0e. This avoids a cross-team frontend handoff while retaining traceability to the prior backlog.
 

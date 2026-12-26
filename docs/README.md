@@ -15,8 +15,7 @@ Start with the [architecture overview](architecture-overview.md) to understand t
 
 - [Development environment](development.md): Toolchains, devcontainer, local configuration and builds.
 - [Development guides](development/README.md): Backend tests, frontend development, deployment acceptance and contribution workflows.
-- [Deployment guide](../deploy/README.md): Local k3d cluster, smoke, benchmark and university Compose pointers.
-- [Production host runbook](../deploy/host/README.md): Host setup, release deployment, rollback and recovery for the existing deployment.
+- [Deployment guide](../deploy/README.md): Local k3d cluster, staging Flux, smoke and benchmark. Native university cutover is a separate rollout task.
 
 ## Plan and review changes
 
