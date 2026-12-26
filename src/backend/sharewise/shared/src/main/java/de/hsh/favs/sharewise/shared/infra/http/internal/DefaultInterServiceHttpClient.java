@@ -53,15 +53,22 @@ public final class DefaultInterServiceHttpClient implements InterServiceHttpClie
         this.clock = Objects.requireNonNull(clock, "clock");
         JdkHttpClientProcessPolicy.require();
         Map<DestinationId, DestinationRuntime> bound = new LinkedHashMap<>();
-        for (DestinationEndpoint endpoint : endpoints) {
-            if (bound.putIfAbsent(endpoint.id(), new DestinationRuntime(endpoint, trust, signer)) != null) {
-                throw new IllegalStateException("Duplicate HTTP destination: " + endpoint.id().name());
+        try {
+            for (DestinationEndpoint endpoint : endpoints) {
+                DestinationRuntime runtime = new DestinationRuntime(endpoint, trust, signer);
+                if (bound.putIfAbsent(endpoint.id(), runtime) != null) {
+                    runtime.close();
+                    throw new IllegalStateException("Duplicate HTTP destination: " + endpoint.id().name());
+                }
             }
+            if (bound.isEmpty()) {
+                throw new IllegalStateException("At least one HTTP destination is required");
+            }
+            this.destinations = Map.copyOf(bound);
+        } catch (RuntimeException | Error failure) {
+            closeAll(bound.values());
+            throw failure;
         }
-        if (bound.isEmpty()) {
-            throw new IllegalStateException("At least one HTTP destination is required");
-        }
-        this.destinations = Map.copyOf(bound);
     }
 
     @Override
@@ -89,8 +96,24 @@ public final class DefaultInterServiceHttpClient implements InterServiceHttpClie
 
     @Override
     public void close() {
-        for (DestinationRuntime runtime : destinations.values()) {
-            runtime.close();
+        closeAll(destinations.values());
+    }
+
+    private static void closeAll(Iterable<DestinationRuntime> runtimes) {
+        RuntimeException failure = null;
+        for (DestinationRuntime runtime : runtimes) {
+            try {
+                runtime.close();
+            } catch (RuntimeException exception) {
+                if (failure == null) {
+                    failure = exception;
+                } else {
+                    failure.addSuppressed(exception);
+                }
+            }
+        }
+        if (failure != null) {
+            throw failure;
         }
     }
 

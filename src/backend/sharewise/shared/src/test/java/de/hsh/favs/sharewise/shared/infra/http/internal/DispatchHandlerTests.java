@@ -552,8 +552,10 @@ class DispatchHandlerTests {
         return countingExchange(sends, failure, null);
     }
 
+    private static final HttpClient STUB_HTTP = HttpClient.newBuilder().executor(Runnable::run).build();
+
     private static JdkHttpExchange countingExchange(AtomicInteger sends, Throwable failure, AtomicBoolean closed) {
-        return new JdkHttpExchange(HttpClient.newHttpClient(), Duration.ofSeconds(1)) {
+        return new JdkHttpExchange(STUB_HTTP, Duration.ofSeconds(1)) {
             @Override
             WireResponse send(HttpRequest request) throws Exception {
                 sends.incrementAndGet();

@@ -33,9 +33,12 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.Base64;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import javax.net.ssl.KeyManagerFactory;
@@ -63,6 +66,8 @@ class ReloadingServiceJwtCompositionTests {
 
     @TempDir Path directory;
     private HttpsServer server;
+    private ExecutorService serverWorkers;
+    private final List<InterServiceHttpClient> clients = new ArrayList<>();
     private Path trustFile;
     private PkixTestCertificates.Authority credentialCa;
     private final AtomicReference<ServiceCredentialVerifier> inboundServices = new AtomicReference<>();
@@ -79,6 +84,8 @@ class ReloadingServiceJwtCompositionTests {
         inboundServices.set(verifier(credentialCa));
         SSLContext serverTls = serverContext(tls);
         server = HttpsServer.create(new InetSocketAddress("localhost", 0), 0);
+        serverWorkers = Executors.newCachedThreadPool();
+        server.setExecutor(serverWorkers);
         server.setHttpsConfigurator(new HttpsConfigurator(serverTls));
         server.createContext("/v1/verify", exchange -> {
             authorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
@@ -108,8 +115,30 @@ class ReloadingServiceJwtCompositionTests {
 
     @AfterEach
     void stopServer() {
-        if (server != null) {
-            server.stop(0);
+        RuntimeException failure = null;
+        for (InterServiceHttpClient client : clients) {
+            try {
+                client.close();
+            } catch (RuntimeException exception) {
+                if (failure == null) {
+                    failure = exception;
+                } else {
+                    failure.addSuppressed(exception);
+                }
+            }
+        }
+        clients.clear();
+        try {
+            if (server != null) {
+                server.stop(0);
+            }
+        } finally {
+            if (serverWorkers != null) {
+                serverWorkers.shutdownNow();
+            }
+        }
+        if (failure != null) {
+            throw failure;
         }
     }
 
@@ -206,8 +235,10 @@ class ReloadingServiceJwtCompositionTests {
     private InterServiceHttpClient client(ReloadingJwtSigner signer, Clock clock) {
         DestinationEndpoint endpoint = new DestinationEndpoint(GROUPS, URI.create("https://localhost:" + port()),
             "urn:sharewise:api:groups", false, InterServiceHttpClientTests.testResilience());
-        return DestinationHttpClients.create(List.of(endpoint), FINANCE, signer, trustFile,
+        InterServiceHttpClient client = DestinationHttpClients.create(List.of(endpoint), FINANCE, signer, trustFile,
             provider(() -> Optional::empty), clock);
+        clients.add(client);
+        return client;
     }
 
     private ServiceCredentialVerifier verifier(PkixTestCertificates.Authority ca) {

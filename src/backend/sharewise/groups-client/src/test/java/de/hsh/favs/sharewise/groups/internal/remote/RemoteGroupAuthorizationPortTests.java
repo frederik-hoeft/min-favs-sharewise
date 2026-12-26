@@ -49,6 +49,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -78,6 +79,7 @@ class RemoteGroupAuthorizationPortTests {
 
     @TempDir Path directory;
     private HttpsServer server;
+    private ExecutorService serverWorkers;
     private InterServiceHttpClient http;
     private String iamCompact;
     private final AtomicInteger hits = new AtomicInteger();
@@ -108,7 +110,8 @@ class RemoteGroupAuthorizationPortTests {
         status.set(200);
         hits.set(0);
         server = HttpsServer.create(new InetSocketAddress("localhost", 0), 0);
-        server.setExecutor(Executors.newCachedThreadPool());
+        serverWorkers = Executors.newCachedThreadPool();
+        server.setExecutor(serverWorkers);
         server.setHttpsConfigurator(new HttpsConfigurator(serverContext(tls)));
         server.createContext(GroupMembershipVerificationProtocol.PATH, exchange -> {
             hits.incrementAndGet();
@@ -135,11 +138,20 @@ class RemoteGroupAuthorizationPortTests {
 
     @AfterEach
     void stop() {
-        if (http != null) {
-            http.close();
-        }
-        if (server != null) {
-            server.stop(0);
+        try {
+            if (http != null) {
+                http.close();
+            }
+        } finally {
+            try {
+                if (server != null) {
+                    server.stop(0);
+                }
+            } finally {
+                if (serverWorkers != null) {
+                    serverWorkers.shutdownNow();
+                }
+            }
         }
     }
 

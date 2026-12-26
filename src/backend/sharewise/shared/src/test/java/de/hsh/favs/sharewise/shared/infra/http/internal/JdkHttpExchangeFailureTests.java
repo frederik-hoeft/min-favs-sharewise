@@ -40,12 +40,13 @@ class JdkHttpExchangeFailureTests {
 
     @Test
     void closedHttpClientSendIsIoExceptionClassifiedAsTransport() throws Exception {
-        HttpClient http = HttpClient.newHttpClient();
-        JdkHttpExchange exchange = new JdkHttpExchange(http, Duration.ofSeconds(2));
-        http.close();
-        Exception thrown = assertThrows(Exception.class, () -> exchange.send(
-            HttpRequest.newBuilder(URI.create("https://127.0.0.1:1/")).GET().build()));
-        assertEquals(JdkHttpExchange.Failure.TRANSPORT, JdkHttpExchange.Failure.classify(thrown));
+        try (HttpClient http = HttpClient.newHttpClient()) {
+            JdkHttpExchange exchange = new JdkHttpExchange(http, Duration.ofSeconds(2));
+            http.close();
+            Exception thrown = assertThrows(Exception.class, () -> exchange.send(
+                HttpRequest.newBuilder(URI.create("https://127.0.0.1:1/")).GET().build()));
+            assertEquals(JdkHttpExchange.Failure.TRANSPORT, JdkHttpExchange.Failure.classify(thrown));
+        }
     }
 
     @Test

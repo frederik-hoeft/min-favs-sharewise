@@ -78,6 +78,8 @@ class InterServiceHttpClientTests {
 
     @TempDir Path directory;
     private HttpsServer server;
+    private ExecutorService serverWorkers;
+    private final List<InterServiceHttpClient> clients = new CopyOnWriteArrayList<>();
     private final AtomicReference<String> authorization = new AtomicReference<>();
     private final AtomicReference<String> delegated = new AtomicReference<>();
     private final AtomicInteger hits = new AtomicInteger();
@@ -134,7 +136,8 @@ class InterServiceHttpClientTests {
         serviceTokens.clear();
         SSLContext serverTls = serverContext(tls);
         server = HttpsServer.create(new InetSocketAddress("localhost", 0), 0);
-        server.setExecutor(Executors.newCachedThreadPool());
+        serverWorkers = Executors.newCachedThreadPool();
+        server.setExecutor(serverWorkers);
         server.setHttpsConfigurator(new HttpsConfigurator(serverTls));
         server.createContext("/v1/verify", exchange -> {
             hits.incrementAndGet();
@@ -261,11 +264,30 @@ class InterServiceHttpClientTests {
 
     @AfterEach
     void stopServer() {
-        if (server != null) {
-            server.stop(0);
-            if (server.getExecutor() instanceof ExecutorService service) {
-                service.shutdownNow();
+        RuntimeException failure = null;
+        for (InterServiceHttpClient client : clients) {
+            try {
+                client.close();
+            } catch (RuntimeException exception) {
+                if (failure == null) {
+                    failure = exception;
+                } else {
+                    failure.addSuppressed(exception);
+                }
             }
+        }
+        clients.clear();
+        try {
+            if (server != null) {
+                server.stop(0);
+            }
+        } finally {
+            if (serverWorkers != null) {
+                serverWorkers.shutdownNow();
+            }
+        }
+        if (failure != null) {
+            throw failure;
         }
     }
 
@@ -683,35 +705,38 @@ class InterServiceHttpClientTests {
         DestinationId iam = new DestinationId("iam");
         DestinationEndpoint iamEndpoint = new DestinationEndpoint(iam, URI.create("https://localhost:" + port()),
             "urn:sharewise:api:iam", false, tight);
-        InterServiceHttpClient client = DestinationHttpClients.create(List.of(groups, iamEndpoint), FINANCE,
+        InterServiceHttpClient client = register(DestinationHttpClients.create(List.of(groups, iamEndpoint), FINANCE,
             serviceLeaf.signing(credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
-            trustFile, provider(() -> Optional::empty), CLOCK);
+            trustFile, provider(() -> Optional::empty), CLOCK));
         ExecutorService pool = Executors.newSingleThreadExecutor();
-        CountDownLatch started = new CountDownLatch(1);
-        Future<Result<Probe, DestinationHttpFailure>> slow = pool.submit(() -> {
-            started.countDown();
-            return client.execute(GROUPS, DestinationCall.get("/v1/slow"), Probe.class);
-        });
-        assertTrue(started.await(1, TimeUnit.SECONDS));
-        Thread.sleep(80);
-        Result<Probe, DestinationHttpFailure> shed = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
-            Probe.class);
-        assertEquals("bulkhead", ((DestinationHttpFailure.Unavailable) shed.fold(value -> {
-            throw new AssertionError(value);
-        }, failure -> failure)).reason());
-        Result<Probe, DestinationHttpFailure> other = client.execute(iam, DestinationCall.get("/v1/echo"), Probe.class);
-        assertEquals("true", other.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
-        assertEquals("true", slow.get().fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
-        pool.shutdownNow();
+        try {
+            CountDownLatch started = new CountDownLatch(1);
+            Future<Result<Probe, DestinationHttpFailure>> slow = pool.submit(() -> {
+                started.countDown();
+                return client.execute(GROUPS, DestinationCall.get("/v1/slow"), Probe.class);
+            });
+            assertTrue(started.await(1, TimeUnit.SECONDS));
+            Thread.sleep(80);
+            Result<Probe, DestinationHttpFailure> shed = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
+                Probe.class);
+            assertEquals("bulkhead", ((DestinationHttpFailure.Unavailable) shed.fold(value -> {
+                throw new AssertionError(value);
+            }, failure -> failure)).reason());
+            Result<Probe, DestinationHttpFailure> other = client.execute(iam, DestinationCall.get("/v1/echo"), Probe.class);
+            assertEquals("true", other.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
+            assertEquals("true", slow.get().fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     @Test
     void uncertainTimeoutDoesNotRetry() {
         DestinationEndpoint endpoint = new DestinationEndpoint(GROUPS, URI.create("https://localhost:" + port()),
             "urn:sharewise:api:groups", false, testResilience().withRequestTimeout(Duration.ofMillis(200)));
-        InterServiceHttpClient client = DestinationHttpClients.create(List.of(endpoint), FINANCE,
+        InterServiceHttpClient client = register(DestinationHttpClients.create(List.of(endpoint), FINANCE,
             serviceLeaf.signing(credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
-            trustFile, provider(() -> Optional::empty), CLOCK);
+            trustFile, provider(() -> Optional::empty), CLOCK));
         hits.set(0);
         Result<Probe, DestinationHttpFailure> timedOut = client.execute(GROUPS,
             DestinationCall.uncertain(HttpMethod.POST, "/v1/slow"), Probe.class);
@@ -749,9 +774,9 @@ class InterServiceHttpClientTests {
         DestinationEndpoint loopback = new DestinationEndpoint(GROUPS,
             URI.create("https://127.0.0.1:" + port()), "urn:sharewise:api:groups",
             false, testResilience());
-        InterServiceHttpClient mismatched = DestinationHttpClients.create(List.of(loopback), FINANCE,
+        InterServiceHttpClient mismatched = register(DestinationHttpClients.create(List.of(loopback), FINANCE,
             serviceLeaf.signing(credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
-            trustFile, provider(() -> Optional::empty), CLOCK);
+            trustFile, provider(() -> Optional::empty), CLOCK));
         int beforeTls = hits.get();
         Result<Probe, DestinationHttpFailure> tls = mismatched.execute(GROUPS, DestinationCall.get("/v1/verify"),
             Probe.class);
@@ -789,9 +814,9 @@ class InterServiceHttpClientTests {
     void halfOpenRetryableFailureDoesNotRetry() throws Exception {
         DestinationEndpoint endpoint = new DestinationEndpoint(GROUPS, URI.create("https://localhost:" + port()),
             "urn:sharewise:api:groups", false, testResilience().withBreakerWait(Duration.ofMillis(50)));
-        InterServiceHttpClient client = DestinationHttpClients.create(List.of(endpoint), FINANCE,
+        InterServiceHttpClient client = register(DestinationHttpClients.create(List.of(endpoint), FINANCE,
             serviceLeaf.signing(credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
-            trustFile, provider(() -> Optional::empty), CLOCK);
+            trustFile, provider(() -> Optional::empty), CLOCK));
         status.set(503);
         for (int i = 0; i < 4; i++) {
             client.execute(GROUPS, DestinationCall.get("/v1/verify"), Probe.class);
@@ -817,9 +842,9 @@ class InterServiceHttpClientTests {
         flakyRemaining.set(1);
         DestinationEndpoint endpoint = new DestinationEndpoint(GROUPS, URI.create("https://localhost:" + port()),
             "urn:sharewise:api:groups", false, testResilience().withRequestTimeout(Duration.ofMillis(200)));
-        InterServiceHttpClient client = DestinationHttpClients.create(List.of(endpoint), FINANCE,
+        InterServiceHttpClient client = register(DestinationHttpClients.create(List.of(endpoint), FINANCE,
             serviceLeaf.signing(credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
-            trustFile, provider(() -> Optional::empty), CLOCK);
+            trustFile, provider(() -> Optional::empty), CLOCK));
         hits.set(0);
         Result<Probe, DestinationHttpFailure> recovered = client.execute(GROUPS, DestinationCall.get("/v1/slow-body"),
             Probe.class);
@@ -876,6 +901,7 @@ class InterServiceHttpClientTests {
         InterServiceHttpClient client = client(false, Optional::empty);
         hits.set(0);
         client.close();
+        client.close();
         for (int i = 0; i < 4; i++) {
             Result<Probe, DestinationHttpFailure> closed = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
                 Probe.class);
@@ -896,9 +922,9 @@ class InterServiceHttpClientTests {
         DestinationEndpoint endpoint = new DestinationEndpoint(GROUPS,
             URI.create("https://127.0.0.1:1"), "urn:sharewise:api:groups", false,
             testResilience().withMaxRetries(0));
-        try (InterServiceHttpClient client = DestinationHttpClients.create(List.of(endpoint), FINANCE,
+        try (InterServiceHttpClient client = register(DestinationHttpClients.create(List.of(endpoint), FINANCE,
                 serviceLeaf.signing(credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
-                trustFile, provider(() -> Optional::empty), CLOCK)) {
+                trustFile, provider(() -> Optional::empty), CLOCK))) {
             Result<Probe, DestinationHttpFailure> get = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
                 Probe.class);
             DestinationHttpFailure.Unavailable getFailure = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
@@ -942,6 +968,19 @@ class InterServiceHttpClientTests {
         IllegalArgumentException unknown = assertThrows(IllegalArgumentException.class,
             () -> client.execute(new DestinationId("finance"), DestinationCall.get("/v1/verify"), Probe.class));
         assertTrue(unknown.getMessage().contains("Unknown HTTP destination"));
+    }
+
+    @Test
+    void duplicateDestinationIsRejectedWithoutLeakingTheSecondRuntime() {
+        DestinationEndpoint first = new DestinationEndpoint(GROUPS, URI.create("https://localhost:" + port()),
+            "urn:sharewise:api:groups", false, testResilience());
+        DestinationEndpoint duplicate = new DestinationEndpoint(GROUPS, URI.create("https://127.0.0.1:" + port()),
+            "urn:sharewise:api:groups", false, testResilience());
+        IllegalStateException failure = assertThrows(IllegalStateException.class,
+            () -> DestinationHttpClients.create(List.of(first, duplicate), FINANCE,
+                serviceLeaf.signing(credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
+                trustFile, provider(() -> Optional::empty), CLOCK));
+        assertTrue(failure.getMessage().contains("Duplicate HTTP destination"));
     }
 
     private DestinationHttpFailure.Unavailable problem(int status, byte[] body) {
@@ -1014,9 +1053,14 @@ class InterServiceHttpClientTests {
             boolean delegate, Supplier<Optional<OpaqueCredential>> user) {
         DestinationEndpoint endpoint = new DestinationEndpoint(GROUPS, URI.create("https://localhost:" + port()),
             "urn:sharewise:api:groups", delegate, testResilience());
-        return DestinationHttpClients.create(List.of(endpoint), identity,
+        return register(DestinationHttpClients.create(List.of(endpoint), identity,
             leaf.signing(credentialCa.trust(JwtSignerPolicy.service(identity.principal())), CLOCK),
-            trust, provider(() -> user::get), CLOCK);
+            trust, provider(() -> user::get), CLOCK));
+    }
+
+    private InterServiceHttpClient register(InterServiceHttpClient client) {
+        clients.add(client);
+        return client;
     }
 
     private static Path trustFile(Path path) {

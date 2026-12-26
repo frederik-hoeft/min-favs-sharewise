@@ -88,8 +88,13 @@ final class DestinationRuntime {
     }
 
     void close() {
-        closed.set(true);
-        http.close();
-        workers.shutdownNow();
+        if (!closed.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            http.close();
+        } finally {
+            workers.shutdownNow();
+        }
     }
 }

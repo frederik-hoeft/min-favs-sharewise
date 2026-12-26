@@ -49,6 +49,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -77,6 +78,7 @@ class RemoteIdentityPortTests {
 
     @TempDir Path directory;
     private HttpsServer server;
+    private ExecutorService serverWorkers;
     private Path trustFile;
     private CredentialCertificates.Issued serviceLeaf;
     private CredentialCertificates.Authority credentialCa;
@@ -110,7 +112,8 @@ class RemoteIdentityPortTests {
         status.set(200);
         hits.set(0);
         server = HttpsServer.create(new InetSocketAddress("localhost", 0), 0);
-        server.setExecutor(Executors.newCachedThreadPool());
+        serverWorkers = Executors.newCachedThreadPool();
+        server.setExecutor(serverWorkers);
         server.setHttpsConfigurator(new HttpsConfigurator(serverContext(tls)));
         server.createContext(IamIdentityVerificationProtocol.PATH, exchange -> {
             hits.incrementAndGet();
@@ -137,11 +140,20 @@ class RemoteIdentityPortTests {
 
     @AfterEach
     void stop() {
-        if (http != null) {
-            http.close();
-        }
-        if (server != null) {
-            server.stop(0);
+        try {
+            if (http != null) {
+                http.close();
+            }
+        } finally {
+            try {
+                if (server != null) {
+                    server.stop(0);
+                }
+            } finally {
+                if (serverWorkers != null) {
+                    serverWorkers.shutdownNow();
+                }
+            }
         }
     }
 
