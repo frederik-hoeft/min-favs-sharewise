@@ -95,9 +95,9 @@ class SourceEncodingTests(unittest.TestCase):
         # text attribute. An extension allowlist misses them.
         for name in (
             "src/frontend/tests/vitest.config.mts",
-            "src/frontend/nginx/production.conf.template",
+            "src/frontend/nginx/static.conf",
             "docs/assets/src/domain-model.graphml",
-            "deploy/postgres/Dockerfile.dockerignore",
+            "deploy/k3d/install-clients.sh",
         ):
             with self.subTest(name=name):
                 self.write(name, b"A\x00B\x00")

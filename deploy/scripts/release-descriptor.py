@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Resolve, validate and query ShareWise release descriptors for the host tooling.
+"""Resolve, validate and query ShareWise Kubernetes release descriptors.
 
 A release is named by its version: MAJOR.MINOR.<pipeline IID> for a protected main
 pipeline, or MAJOR.MINOR.<pipeline IID>-<slug> for a protected dev-<slug> preview
@@ -13,7 +13,6 @@ Commands:
   resolve --version V [--preview] --token-file F --output O
   validate --version V [--preview] --file F
   get --file F <version|commit|backend|frontend>
-  check-compose --file F --env-file E      (Compose JSON on standard input)
 """
 
 import argparse
@@ -33,6 +32,7 @@ PROJECT_PATH = "min-favs/sharewise"
 RELEASE_JOB = "release-images"
 ARTIFACT_PATH = "image-release/release.json"
 ROLES = ("backend", "frontend")
+IMAGE_TARGETS = {"backend": "production", "frontend": "static"}
 
 NUMBER = r"(?:0|[1-9][0-9]*)"
 SLUG = r"[a-z0-9]+(?:-[a-z0-9]+)*"
@@ -76,8 +76,13 @@ def validate_descriptor(data: object, version: str, preview: bool) -> dict:
         raise ReleaseError("release descriptor must name exactly the backend and frontend images")
     for role in ROLES:
         image = images[role]
-        if not isinstance(image, dict) or set(image) != {"ref"} or not isinstance(image["ref"], str):
+        if not isinstance(image, dict) or set(image) != {"ref", "target"} or not isinstance(image["ref"], str):
             raise ReleaseError(f"release descriptor has a malformed {role} image")
+        expected_target = IMAGE_TARGETS[role]
+        if image["target"] != expected_target:
+            raise ReleaseError(
+                f"release descriptor {role} image target must be {expected_target!r}"
+            )
         prefix = f"{REGISTRY_HOST}/{PROJECT_PATH}/{role}@sha256:"
         ref = image["ref"]
         if not (ref.startswith(prefix) and re.fullmatch(r"[0-9a-f]{64}", ref[len(prefix):])):
@@ -169,37 +174,6 @@ def load(path: str) -> object:
         raise ReleaseError(f"cannot read release descriptor {path}") from None
 
 
-def read_env(path: str) -> dict:
-    values = {}
-    for line in Path(path).read_text(encoding="utf-8").splitlines():
-        if line and not line.startswith("#") and "=" in line:
-            key, value = line.split("=", 1)
-            values[key] = value
-    return values
-
-
-def check_compose(descriptor: dict, env: dict, compose: object) -> None:
-    """The release's resolved Compose model must run exactly the described images."""
-    if not isinstance(compose, dict) or not isinstance(compose.get("services"), dict):
-        raise ReleaseError("the release's Compose configuration is unreadable")
-    if compose.get("name") != env.get("COMPOSE_PROJECT_NAME"):
-        raise ReleaseError("the release's Compose project name differs from the host configuration")
-    services = compose["services"]
-    for role in ROLES:
-        if services.get(role, {}).get("image") != descriptor["images"][role]["ref"]:
-            raise ReleaseError(f"the release's Compose file does not run the described {role} image")
-    publishing = sorted(name for name, service in services.items() if service.get("ports"))
-    if publishing != ["frontend"]:
-        raise ReleaseError(f"only Nginx may publish ports; publishing services: {', '.join(publishing) or 'none'}")
-    published = sorted((port.get("host_ip"), str(port.get("published")), port.get("target"))
-                       for port in services["frontend"]["ports"])
-    expected = sorted([(env.get("SHAREWISE_HTTP_BIND"), env.get("SHAREWISE_HTTP_PORT"), 80),
-                       (env.get("SHAREWISE_HTTPS_BIND"), env.get("SHAREWISE_HTTPS_PORT"), 443)])
-    if published != expected:
-        raise ReleaseError("Nginx does not publish exactly the configured address and ports; "
-                           "the release lacks production-capable Compose support")
-
-
 def write_atomically(path: str, content: str) -> None:
     target = Path(path)
     descriptor, temporary = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.")
@@ -224,9 +198,6 @@ def main() -> int:
     get_parser = commands.add_parser("get")
     get_parser.add_argument("--file", required=True)
     get_parser.add_argument("field", choices=("version", "commit", "backend", "frontend"))
-    compose_parser = commands.add_parser("check-compose")
-    compose_parser.add_argument("--file", required=True)
-    compose_parser.add_argument("--env-file", required=True)
     args = parser.parse_args()
     try:
         if args.command == "resolve":
@@ -238,20 +209,11 @@ def main() -> int:
             write_atomically(args.output, json.dumps(descriptor, indent=2, sort_keys=True) + "\n")
         elif args.command == "validate":
             validate_descriptor(load(args.file), args.version, args.preview)
-        elif args.command == "get":
-            data = load(args.file)
-            version = data.get("version", "") if isinstance(data, dict) else ""
-            descriptor = validate_descriptor(data, version, "-" in version)
-            print(descriptor["images"][args.field]["ref"] if args.field in ROLES else descriptor[args.field])
         else:
             data = load(args.file)
             version = data.get("version", "") if isinstance(data, dict) else ""
             descriptor = validate_descriptor(data, version, "-" in version)
-            try:
-                compose = json.load(sys.stdin)
-            except ValueError:
-                raise ReleaseError("the release's Compose configuration is not valid JSON") from None
-            check_compose(descriptor, read_env(args.env_file), compose)
+            print(descriptor["images"][args.field]["ref"] if args.field in ROLES else descriptor[args.field])
     except ReleaseError as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1

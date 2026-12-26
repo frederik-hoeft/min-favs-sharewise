@@ -65,81 +65,12 @@ sys.exit(0)
 '''
 
 
-class OverlayContractTests(unittest.TestCase):
-    def test_shared_overlays_keep_topology_and_explicit_environment_differences(self) -> None:
-        base = (ROOT / "deploy/cluster/base/kustomization.yaml").read_text(encoding="utf-8")
-        local = (ROOT / "deploy/cluster/overlays/local/kustomization.yaml").read_text(encoding="utf-8")
-        production = (ROOT / "deploy/cluster/overlays/production/kustomization.yaml").read_text(encoding="utf-8")
-        local_ingress = (ROOT / "deploy/cluster/overlays/local/ingress.yaml").read_text(encoding="utf-8")
-        production_ingress = (ROOT / "deploy/cluster/overlays/production/ingress.yaml").read_text(encoding="utf-8")
-        certificate = (ROOT / "deploy/cluster/overlays/production/certificate.yaml").read_text(encoding="utf-8")
-        for required in ("postgres.yaml", "backend.yaml", "frontend.yaml", "pki/issuers.yaml", "pki/certificates.yaml"):
-            self.assertIn(required, base)
-        self.assertNotIn("iam-key-init.yaml", base)
-        backend = (ROOT / "deploy/cluster/base/backend.yaml").read_text(encoding="utf-8")
-        self.assertIn("secretName: iam-signing", backend)
-        self.assertIn("name: credential-signing-ca", backend)
-        self.assertNotIn("iam-signing-private", backend)
-        certificates = (ROOT / "deploy/cluster/base/pki/certificates.yaml").read_text(encoding="utf-8")
-        self.assertIn("rotationPolicy: Always", certificates)
-        self.assertIn("urn:sharewise:signer:iam:access:iam-local-1", certificates)
-        self.assertIn("urn:sharewise:signer:service:finance:finance-shard-0", certificates)
-        self.assertIn("../../base", local)
-        self.assertIn("namespace: sharewise", local)
-        self.assertIn("../../base", production)
-        self.assertIn("namespace: sharewise", production)
-        self.assertIn("api-body-limit", local_ingress)
-        self.assertIn("maxRequestBodyBytes: 1048576", local_ingress)
-        self.assertIn("sharewise-db-backend", (ROOT / "deploy/cluster/base/backend.yaml").read_text(encoding="utf-8"))
-        self.assertNotIn("secretName: sharewise-db\n", (ROOT / "deploy/cluster/base/backend.yaml").read_text(encoding="utf-8"))
-        self.assertIn("Host(`localhost`)", local_ingress)
-        self.assertIn("localhost:28443", local_ingress)
-        self.assertIn("PathPrefix(`/api`)", local_ingress)
-        self.assertIn("secretName: sharewise-tls", local_ingress)
-        self.assertIn("prod.invalid", production_ingress)
-        self.assertIn("PathPrefix(`/api`)", production_ingress)
-        self.assertIn("secretName: sharewise-tls", production_ingress)
-        self.assertIn("prod.invalid", certificate)
-        self.assertIn("secretName: sharewise-tls", certificate)
-        self.assertIn("kind: Certificate", certificate)
-        self.assertIn("registry.example.invalid/sharewise-backend", production)
-        self.assertNotIn("prod.invalid", local_ingress)
-        self.assertNotIn("host.docker.internal", production_ingress)
-        self.assertNotIn("host.docker.internal", local_ingress)
-        kubectl = shutil.which("kubectl")
-        if kubectl is None:
-            return
-        local_render = subprocess.run(
-            [kubectl, "kustomize", str(ROOT / "deploy/cluster/overlays/local")],
-            check=True, capture_output=True, text=True,
-        ).stdout
-        production_render = subprocess.run(
-            [kubectl, "kustomize", str(ROOT / "deploy/cluster/overlays/production")],
-            check=True, capture_output=True, text=True,
-        ).stdout
-        self.assertIn("kind: Deployment", local_render)
-        self.assertIn("namespace: sharewise", local_render)
-        self.assertIn("Host(`localhost`)", local_render)
-        self.assertIn("kind: Certificate", local_render)
-        self.assertIn("iam-signing", local_render)
-        self.assertIn("urn:sharewise:signer:iam:access:iam-local-1", local_render)
-        self.assertNotIn("urn:sharewise:signer:iam:access:iam-main", local_render)
-        self.assertIn("kind: Certificate", production_render)
-        self.assertIn("prod.invalid", production_render)
-        self.assertIn("secretName: sharewise-tls", production_render)
-        self.assertIn("urn:sharewise:signer:iam:access:iam-main", production_render)
-        self.assertNotIn("finance-service-signing", production_render)
-        self.assertNotIn("groups-service-signing", production_render)
-        origin = (ROOT / "deploy/k3d/origin/kustomization.yaml").read_text(encoding="utf-8")
-        origin_ingress = (ROOT / "deploy/k3d/origin/ingress.yaml").read_text(encoding="utf-8")
-        self.assertIn("namespace: sharewise-smoke", origin)
-        self.assertIn("smokewebsecure", origin_ingress)
-        self.assertIn("https://localhost:28445", origin)
-        self.assertIn("Host(`localhost`)", origin_ingress)
-        self.assertNotIn("smokeweb", local_ingress)
-        self.assertNotIn("sharewise-smoke", local)
-        self.assertNotIn("sharewise-smoke", production)
-        self.assertNotIn("fixturewebsecure", local_ingress)
+class PostgresPinTests(unittest.TestCase):
+    def test_launcher_does_not_pin_or_pull_cluster_postgres(self) -> None:
+        self.assertFalse(hasattr(launch, "POSTGRES_IMAGE"))
+        source = CLUSTER_MODULE.read_text(encoding="utf-8")
+        self.assertNotIn("ensure_pinned_postgres", source)
+        self.assertNotIn("docker pull", source)
 
 
 class ProbeManifestTests(unittest.TestCase):
@@ -186,6 +117,7 @@ class RegistryConfigTests(unittest.TestCase):
         text = cluster.k3d_config_text(document)
         self.assertIn("dev.sharewise.local", text)
         self.assertIn("k3d-sharewise-local-registry:5000", text)
+        self.assertNotIn('"docker.io":', text)
         self.assertNotIn("/var/run/docker.sock", text)
         self.assertNotIn("registries:\n  create:", text)
         self.assertIn("@sha256:", str(document["registry_image"]))
@@ -277,6 +209,13 @@ class FailedBuildTests(unittest.TestCase):
             directory = Path(temp)
             checkout = directory / "checkout"
             shutil.copytree(ROOT / "deploy" / "k3d", checkout / "deploy" / "k3d")
+            infra_base = (
+                checkout / "deploy" / ".infra" / "sharewise-infra" / "cluster" / "base"
+            )
+            infra_base.mkdir(parents=True)
+            (infra_base / "kustomization.yaml").write_text(
+                "kind: Kustomization\n", encoding="utf-8"
+            )
             calls = directory / "calls"
             calls.write_text("", encoding="utf-8")
             sock_path = directory / "docker.sock"
@@ -299,6 +238,7 @@ class FailedBuildTests(unittest.TestCase):
                 "K3D_BIN": str(fake_dir / "k3d"),
                 "KUBECTL_BIN": str(fake_dir / "kubectl"),
             }
+            environ.pop("SHAREWISE_INFRA_CHECKOUT", None)
             stdout = io.StringIO()
             stderr = io.StringIO()
             with patch.dict(os.environ, environ, clear=True):
@@ -338,6 +278,34 @@ def _lookup_run(present: set[tuple[str, str]], errors: dict[tuple[str, str], str
 
 
 class PersistenceGuardTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._infra_dir = tempfile.TemporaryDirectory()
+        marker = Path(self._infra_dir.name)
+        base = marker / "cluster" / "base"
+        base.mkdir(parents=True)
+        (base / "kustomization.yaml").write_text("kind: Kustomization\n", encoding="utf-8")
+        namespace = marker / "cluster" / "namespace"
+        namespace.mkdir(parents=True)
+        (namespace / "kustomization.yaml").write_text(
+            "apiVersion: kustomize.config.k8s.io/v1beta1\n"
+            "kind: Kustomization\n"
+            "resources:\n"
+            "  - namespace.yaml\n",
+            encoding="utf-8",
+        )
+        (namespace / "namespace.yaml").write_text(
+            "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: sharewise\n",
+            encoding="utf-8",
+        )
+        self._infra_env = patch.dict(
+            os.environ, {"SHAREWISE_INFRA_CHECKOUT": str(marker)},
+        )
+        self._infra_env.start()
+
+    def tearDown(self) -> None:
+        self._infra_env.stop()
+        self._infra_dir.cleanup()
+
     def test_not_found_is_missing_and_api_errors_refuse(self) -> None:
         document = launch.plan("up", checkout=ROOT)
         tools = {"kubectl": "kubectl"}
@@ -388,6 +356,7 @@ class PersistenceGuardTests(unittest.TestCase):
         with patch("appstate._prepare_application_tls"):
             with patch("appstate._apply_tls_secret"):
                 cluster._ensure_local_secrets(document, {"kubectl": "kubectl"}, run)
+        self.assertTrue(any("apply -k" in item and "cluster/namespace" in item for item in created))
         self.assertTrue(any("sharewise-db-backend" in item and "create" in item for item in created))
         self.assertFalse(any("refusing" in item for item in created))
 
@@ -563,7 +532,7 @@ class CredentialFileTests(unittest.TestCase):
                     cluster.run_plan(document, environ=os.environ, run=run)
             joined = [" ".join(call) for call in calls]
             self.assertTrue(any("docker rmi" in item and "dev.sharewise.local/backend:oldbuild" in item for item in joined))
-            self.assertTrue(any("docker rmi" in item and "dev.sharewise.local/postgres:oldbuild-staged" in item for item in joined))
+            self.assertFalse(any("dev.sharewise.local/postgres:" in item for item in joined if "docker rmi" in item))
             self.assertTrue(any("docker rmi" in item and "dev.sharewise.local/backend:smoke-abc" in item for item in joined))
             self.assertFalse(any(item.endswith(":dev") or item.endswith(":dev-staged") for item in joined if "docker rmi" in item))
             self.assertFalse((state / "last-build-id").exists())
@@ -588,10 +557,15 @@ class BuildIdentityTests(unittest.TestCase):
         with patch.dict(os.environ, {"SHAREWISE_K3D_BUILD_ID": "repeated"}):
             with patch.object(cluster.uuid, "uuid4", return_value=fake_uuid):
                 with patch.object(cluster, "invoke", side_effect=lambda run, argv, stream=False: run(argv)):
-                    build_id = cluster._build_images(document, {"docker": "docker"}, run)
+                    build_id = cluster._build_images(
+                        document, {"docker": "docker", "k3d": "k3d"}, run,
+                    )
         self.assertEqual(build_id, "generatedid")
         self.assertTrue(any(":generatedid" in " ".join(call) for call in calls if "tag" in call))
         self.assertFalse(any(":repeated" in " ".join(call) for call in calls))
+        self.assertFalse(any("docker pull" in " ".join(call) for call in calls))
+        self.assertFalse(any("k3d image import" in " ".join(call) for call in calls))
+        self.assertFalse(any("docker save" in " ".join(call) for call in calls))
 
 
 class RegistryLifecycleTests(unittest.TestCase):
@@ -791,6 +765,59 @@ class RegistryLifecycleTests(unittest.TestCase):
             )
             self.assertTrue(waited["value"])
 
+    def test_wait_nodes_ready_retries_fail_fast_api_errors(self) -> None:
+        document = launch.plan("up", checkout=ROOT)
+        with tempfile.TemporaryDirectory() as temp:
+            kubeconfig = Path(temp) / "kubeconfig"
+            kubeconfig.write_text("apiVersion: v1\n", encoding="utf-8")
+            document["kubeconfig"] = str(kubeconfig)
+            clock = SimpleNamespace(now=0.0)
+            waits = {"n": 0}
+
+            def run(argv):
+                waits["n"] += 1
+                if waits["n"] < 3:
+                    return SimpleNamespace(
+                        returncode=1, stdout="", stderr="Unable to connect to the server\n",
+                    )
+                return SimpleNamespace(
+                    returncode=0, stdout="node/k3d-sharewise-local-k3d-server-0 condition met\n", stderr="",
+                )
+
+            def pause(delay: float) -> None:
+                clock.now += delay
+
+            self.assertTrue(
+                cluster._wait_nodes_ready(
+                    document, {"kubectl": "kubectl"}, run,
+                    timeout_seconds=30, pause=pause, clock=lambda: clock.now,
+                )
+            )
+            self.assertEqual(waits["n"], 3)
+
+    def test_wait_nodes_ready_gives_up_after_timeout(self) -> None:
+        document = launch.plan("up", checkout=ROOT)
+        with tempfile.TemporaryDirectory() as temp:
+            kubeconfig = Path(temp) / "kubeconfig"
+            kubeconfig.write_text("apiVersion: v1\n", encoding="utf-8")
+            document["kubeconfig"] = str(kubeconfig)
+            clock = SimpleNamespace(now=0.0)
+
+            def run(argv):
+                return SimpleNamespace(
+                    returncode=1, stdout="", stderr="Unable to connect to the server\n",
+                )
+
+            def pause(delay: float) -> None:
+                clock.now += 30
+
+            self.assertFalse(
+                cluster._wait_nodes_ready(
+                    document, {"kubectl": "kubectl"}, run,
+                    timeout_seconds=20, pause=pause, clock=lambda: clock.now,
+                )
+            )
+
 
 class UniqueTagGcTests(unittest.TestCase):
     def test_unique_refs_never_include_dev_tag(self) -> None:
@@ -808,7 +835,7 @@ class UniqueTagGcTests(unittest.TestCase):
         self.assertEqual(document["images"], [])
         refs = cluster.unique_image_refs(document, "oldbuild")
         self.assertIn("dev.sharewise.local/backend:oldbuild", refs)
-        self.assertIn("dev.sharewise.local/postgres:oldbuild", refs)
+        self.assertNotIn("dev.sharewise.local/postgres:oldbuild", refs)
         self.assertIn("dev.sharewise.local/backend:oldbuild-staged", refs)
 
 

@@ -89,6 +89,11 @@ next-env.d.ts
 # Local k3d cluster state, including kubeconfig.
 deploy/.k3d/
 
+# Nested checkout of the infrastructure repository.
+deploy/.infra/
+
+# Nested infrastructure ciphertext is gitignored in that repository.
+
 # Downloaded toolchain archives for the offline handoff generator.
 /.offline-handoff-cache/
 

@@ -7,8 +7,8 @@ fail() { printf 'Image publishing: %s\n' "$1" >&2; exit 1; }
 [ "$#" -eq 1 ] || fail 'expected backend or frontend'
 [ -n "${CI_PROJECT_DIR:-}" ] || fail 'missing CI_PROJECT_DIR'
 case "$1" in
-    backend) context="$CI_PROJECT_DIR/src/backend/sharewise" ;;
-    frontend) context="$CI_PROJECT_DIR/src/frontend" ;;
+    backend) context="$CI_PROJECT_DIR/src/backend/sharewise"; target=production ;;
+    frontend) context="$CI_PROJECT_DIR/src/frontend"; target=static ;;
     *) fail 'unknown image role' ;;
 esac
 role=$1
@@ -42,6 +42,7 @@ ref="$CI_REGISTRY_IMAGE/$role:$version"
 "$executor" \
     --context="dir://$context" \
     --dockerfile="$context/Dockerfile" \
+    --target="$target" \
     --destination="$ref" \
     --digest-file="$out.digest" \
     --image-name-with-digest-file="$out.ref" \

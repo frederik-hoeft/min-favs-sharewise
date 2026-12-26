@@ -14,6 +14,14 @@ from pathlib import Path
 DEFAULT_SOCKET = "unix:///var/run/docker.sock"
 
 
+def reset_command(plan: Mapping[str, object]) -> str:
+    """Operator command that resets this cluster's retained state."""
+    value = plan.get("reset_command")
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return "k3d.sh destroy --yes"
+
+
 class ClusterError(RuntimeError):
     """A cluster command cannot proceed."""
 
@@ -108,9 +116,14 @@ def require_tool_versions(
 LAUNCHER_IMAGE_NAMES = (
     "probe-server",
     "probe-client",
-    "postgres",
     "backend",
     "frontend",
+)
+POSTGRES_CONTROLLER = "statefulset/postgres"
+APP_CONTROLLERS = (
+    POSTGRES_CONTROLLER,
+    "deployment/backend",
+    "deployment/frontend",
 )
 
 
@@ -257,8 +270,17 @@ def _kubectl_apply_text(
     run: Execute,
     yaml_text: str,
     label: str,
+    extra_args: Sequence[str] = (),
 ) -> str:
-    argv = [tools["kubectl"], "--kubeconfig", str(plan["kubeconfig"]), "apply", "-f", "-"]
+    argv = [
+        tools["kubectl"],
+        "--kubeconfig",
+        str(plan["kubeconfig"]),
+        "apply",
+        *list(extra_args),
+        "-f",
+        "-",
+    ]
     if run is execute:
         completed = subprocess.run(
             argv, input=yaml_text, text=True, capture_output=True, check=False,
@@ -267,6 +289,45 @@ def _kubectl_apply_text(
     path = Path(str(plan["state_dir"])) / ".apply-stdin.yaml"
     _write_private_text(path, yaml_text)
     try:
-        return _kubectl(plan, tools, run, ["apply", "-f", str(path)])
+        return _kubectl(plan, tools, run, ["apply", *list(extra_args), "-f", str(path)])
     finally:
         path.unlink(missing_ok=True)
+
+
+def retire_postgres_deployment(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+    namespace: str,
+) -> None:
+    """Drop a leftover Deployment so the StatefulSet can own postgres without two writers."""
+    _kubectl(
+        plan,
+        tools,
+        run,
+        [
+            "delete",
+            "deployment",
+            "postgres",
+            "-n",
+            namespace,
+            "--cascade=foreground",
+            "--wait=true",
+            "--ignore-not-found=true",
+        ],
+    )
+
+
+def wait_app_workloads(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+    namespace: str,
+) -> None:
+    for name in APP_CONTROLLERS:
+        _kubectl(
+            plan,
+            tools,
+            run,
+            ["rollout", "status", name, "-n", namespace, "--timeout=300s"],
+        )

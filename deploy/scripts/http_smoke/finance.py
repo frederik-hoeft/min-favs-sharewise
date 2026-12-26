@@ -43,7 +43,7 @@ def finance_lifecycle(host: str, port: str, owner: str, owner_id: str,
                     f"Finance smoke: timed out waiting for {description}; last observed {observed}")
             time.sleep(1)
 
-    created = expect(owner, "POST", "/groups/v1/groups", 201, payload={"name": "Compose finance smoke"})
+    created = expect(owner, "POST", "/groups/v1/groups", 201, payload={"name": "k3d finance smoke"})
     group_id = canonical_uuid(created.get("id"), "group ID")
     issued = expect(owner, "POST", f"/groups/v1/groups/{group_id}/invitations", 201, payload={"maxUses": 1})
     redeemed = expect(guest, "POST", "/groups/v1/invitations/redeem", 200, payload={"token": issued.get("token")})

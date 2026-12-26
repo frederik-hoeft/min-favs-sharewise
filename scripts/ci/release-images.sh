@@ -18,8 +18,12 @@ for role in backend frontend; do
     [ "$remote_digest" = "$digest" ] || registry_fail "$role tag digest mismatches Kaniko evidence"
     remote_ref_digest=$(crane digest "$digest_ref") || registry_fail "cannot pull $role by digest"
     [ "$remote_ref_digest" = "$digest" ] || registry_fail "$role digest reference changed unexpectedly"
-    registry_verify_config "$digest_ref" "$image_version" "$CI_COMMIT_SHA"
-    case "$role" in backend) backend_ref=$digest_ref ;; frontend) frontend_ref=$digest_ref ;; esac
+    case "$role" in
+        backend) title='ShareWise backend'; target=production; backend_ref=$digest_ref ;;
+        frontend) title='ShareWise frontend static'; target=static; frontend_ref=$digest_ref ;;
+    esac
+    registry_verify_config "$digest_ref" "$image_version" "$CI_COMMIT_SHA" "$title"
+    case "$role" in backend) backend_target=$target ;; frontend) frontend_target=$target ;; esac
 done
 mkdir -p image-release
 # Only write the complete descriptor after BOTH remote images were verified.
@@ -27,7 +31,8 @@ tmp=$(mktemp image-release/.release.XXXXXX)
 jq -n --arg version "$image_version" --arg sha "$CI_COMMIT_SHA" \
     --arg id "$CI_PIPELINE_ID" --arg iid "$CI_PIPELINE_IID" \
     --arg backend "$backend_ref" --arg frontend "$frontend_ref" \
-    '{version:$version,commit:$sha,pipeline_id:$id,pipeline_iid:$iid,images:{backend:{ref:$backend},frontend:{ref:$frontend}}}' > "$tmp"
+    --arg backend_target "$backend_target" --arg frontend_target "$frontend_target" \
+    '{version:$version,commit:$sha,pipeline_id:$id,pipeline_iid:$iid,images:{backend:{ref:$backend,target:$backend_target},frontend:{ref:$frontend,target:$frontend_target}}}' > "$tmp"
 mv "$tmp" image-release/release.json
-printf 'Verified complete image pair: %s\n' "$image_version"
-printf 'Backend: %s\nFrontend: %s\n' "$backend_ref" "$frontend_ref"
+printf 'Verified complete image set: %s\n' "$image_version"
+printf 'Backend: %s (%s)\nFrontend: %s (%s)\n' "$backend_ref" "$backend_target" "$frontend_ref" "$frontend_target"

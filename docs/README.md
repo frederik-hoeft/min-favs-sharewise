@@ -6,7 +6,7 @@ Start with the [architecture overview](architecture-overview.md) to understand t
 
 - [Domain model and financial history](data-model-design.md): Business ownership, group membership, expenses, settlements, accounting and revision semantics.
 - [Application architecture](architecture.md): Module boundaries, hexagonal architecture and operation-oriented service composition.
-- [Architecture topics](architecture/README.md): Detailed explanations of credentials, authorization, transactions, persistence, messaging, frontend and tests.
+- [Architecture topics](architecture/README.md): Detailed explanations of credentials, authorization, transactions, persistence, messaging, frontend, tests and deployment topology.
 - [Technical stack and design decisions](stack/README.md): Technology selection, target contracts and supporting alternatives.
 - [Visual design](design/README.md): The selected visual direction and its presentation conventions.
 - [Diagrams and editable sources](assets/README.md): System topology, domain and relational models, and authorization flows.
@@ -15,8 +15,8 @@ Start with the [architecture overview](architecture-overview.md) to understand t
 
 - [Development environment](development.md): Toolchains, devcontainer, local configuration and builds.
 - [Development guides](development/README.md): Backend tests, frontend development, deployment acceptance and contribution workflows.
-- [Deployment guide](../deploy/README.md): Local k3d cluster, smoke, benchmark and university Compose pointers.
-- [Production host runbook](../deploy/host/README.md): Host setup, release deployment, rollback and recovery for the existing deployment.
+- [Deployment topology](architecture/deployment.md): Shared Kubernetes workload graph, profiles, GitOps ownership and the pending native host gate.
+- [Deployment guide](../deploy/README.md): Operator commands for local k3d, staging Flux, smoke and benchmark. Native university cutover is a separate rollout task.
 
 ## Plan and review changes
 

@@ -3,12 +3,10 @@ kind: Kustomization
 namespace: sharewise-smoke
 resources:
   - namespace.yaml
-  - ../../cluster/base/postgres.yaml
-  - ../../cluster/base/backend.yaml
-  - ../../cluster/base/frontend.yaml
-  - ../../cluster/base/pki/issuers.yaml
-  - ../../cluster/base/pki/certificates.yaml
+  - bootstrap
+  - base
   - ingress.yaml
+  - fixture-networkpolicy.yaml
 configMapGenerator:
   - name: sharewise-origin
     literals:
@@ -18,8 +16,6 @@ configMapGenerator:
 generatorOptions:
   disableNameSuffixHash: true
 images:
-  - name: dev.sharewise.local/postgres
-    newTag: dev
   - name: dev.sharewise.local/backend
     newTag: dev
   - name: dev.sharewise.local/frontend

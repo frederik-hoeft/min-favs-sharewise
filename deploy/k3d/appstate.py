@@ -15,6 +15,7 @@ _K3D = Path(__file__).resolve().parent
 if str(_K3D) not in sys.path:
     sys.path.insert(0, str(_K3D))
 
+from infra import cluster_dir, describe_identity, resolve_infra_checkout  # noqa: E402
 from pki import ensure_namespace_cas, namespace_cas_present, wait_certificates  # noqa: E402
 from runtime import (  # noqa: E402
     ClusterError,
@@ -24,6 +25,9 @@ from runtime import (  # noqa: E402
     _require_ok,
     inspect_namespaced,
     progress,
+    reset_command,
+    retire_postgres_deployment,
+    wait_app_workloads,
 )
 
 
@@ -184,25 +188,21 @@ def _recreate_backend_secret_from_postgres(
         shutil.rmtree(state, ignore_errors=True)
 
 
-def _ensure_local_secrets(
+def ensure_database_secrets(
     plan: Mapping[str, object],
     tools: Mapping[str, str],
     run: Execute,
+    namespace: str,
+    assets: Path,
 ) -> None:
-    ns = str(plan["developer_namespace"])
-    checkout = Path(str(plan["checkout"]))
-    state = Path(str(plan["state_dir"]))
-    namespace_file = checkout / "deploy" / "cluster" / "base" / "namespace.yaml"
-    _kubectl(plan, tools, run, ["apply", "-f", str(namespace_file)])
-    assets = state / "assets"
-    generate = checkout / "deploy" / "scripts" / "generate-assets.sh"
-    _prepare_application_tls(assets, str(plan["application_host"]), generate, run)
+    """Create or restore database Secrets. Refuses regeneration of established state."""
     kube = ["--kubeconfig", str(plan["kubeconfig"])]
-    state = persistence_state(plan, tools, run, ns)
+    reset = reset_command(plan)
+    state = persistence_state(plan, tools, run, namespace)
     if state.established and not state.pvc:
         raise ClusterError(
             "Established deployment is missing postgres-data; refusing to initialize an empty database. "
-            "Restore the volume or run k3d.sh destroy --yes to reset database data, credentials and signing keys."
+            f"Restore the volume or run {reset} to reset database data, credentials and signing keys."
         )
     if state.pvc and not state.postgres_secret:
         raise ClusterError(
@@ -213,17 +213,17 @@ def _ensure_local_secrets(
             raise ClusterError(
                 "sharewise-db-backend exists without sharewise-db-postgres or postgres-data; "
                 "refusing to initialize a new database against leftover application credentials. "
-                "Run k3d.sh destroy --yes to reset."
+                f"Run {reset} to reset."
             )
         if state.established:
             raise ClusterError(
                 "Established deployment is missing sharewise-db-postgres; refusing to generate replacements. "
-                "Restore the secret or run k3d.sh destroy --yes."
+                f"Restore the secret or run {reset}."
             )
         _require_ok(
             run([
                 tools["kubectl"], *kube, "create", "secret", "generic", "sharewise-db-postgres",
-                "-n", ns,
+                "-n", namespace,
                 "--from-file", str(assets / "secrets" / "postgres_admin_password"),
                 "--from-file", str(assets / "secrets" / "sharewise.database.app-password"),
                 "--from-file", str(assets / "secrets" / "sharewise.database.migrator-password"),
@@ -232,22 +232,43 @@ def _ensure_local_secrets(
         )
     if not state.backend_secret:
         if state.postgres_secret:
-            _recreate_backend_secret_from_postgres(plan, tools, run, ns)
+            _recreate_backend_secret_from_postgres(plan, tools, run, namespace)
         elif state.established:
             raise ClusterError(
                 "Established deployment is missing sharewise-db-backend and sharewise-db-postgres; "
-                "restore credentials or run k3d.sh destroy --yes."
+                f"restore credentials or run {reset}."
             )
         else:
             _require_ok(
                 run([
                     tools["kubectl"], *kube, "create", "secret", "generic", "sharewise-db-backend",
-                    "-n", ns,
+                    "-n", namespace,
                     "--from-file", str(assets / "secrets" / "sharewise.database.app-password"),
                     "--from-file", str(assets / "secrets" / "sharewise.database.migrator-password"),
                 ]),
                 "create sharewise-db-backend secret",
             )
+
+
+def _ensure_local_secrets(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+) -> None:
+    ns = str(plan["developer_namespace"])
+    checkout = Path(str(plan["checkout"]))
+    state = Path(str(plan["state_dir"]))
+    namespace_dir = cluster_dir(checkout) / "namespace"
+    if not (namespace_dir / "kustomization.yaml").is_file():
+        raise ClusterError(
+            f"Missing namespace Kustomization at {namespace_dir}. "
+            "The infrastructure checkout must include cluster/namespace."
+        )
+    _kubectl(plan, tools, run, ["apply", "-k", str(namespace_dir)])
+    assets = state / "assets"
+    generate = checkout / "deploy" / "scripts" / "generate-assets.sh"
+    _prepare_application_tls(assets, str(plan["application_host"]), generate, run)
+    ensure_database_secrets(plan, tools, run, ns, assets)
     _apply_tls_secret(plan, tools, run, ns, assets)
 
 
@@ -262,7 +283,12 @@ def _apply_modulith(
     dest = Path(str(plan["state_dir"])) / "cluster"
     if dest.exists():
         shutil.rmtree(dest)
-    shutil.copytree(checkout / "deploy" / "cluster", dest)
+    progress(f"Using infrastructure {describe_identity(resolve_infra_checkout(checkout))}")
+    shutil.copytree(
+        cluster_dir(checkout),
+        dest,
+        ignore=shutil.ignore_patterns("secrets.enc.yaml"),
+    )
     kustomization = dest / "overlays" / "local" / "kustomization.yaml"
     text = kustomization.read_text(encoding="utf-8")
     text = text.replace("newTag: dev", f"newTag: {build_id}")
@@ -270,15 +296,16 @@ def _apply_modulith(
     state = persistence_state(plan, tools, run, ns)
     ensure_namespace_cas(plan, tools, run, ns, established=state.established)
     progress("Deploying the modulith")
+    retire_postgres_deployment(plan, tools, run, ns)
     _kubectl(plan, tools, run, ["apply", "-k", str(dest / "overlays" / "local")])
+    _kubectl(
+        plan,
+        tools,
+        run,
+        ["delete", "configmap", "sharewise-origin", "-n", ns, "--ignore-not-found=true"],
+    )
     wait_certificates(plan, tools, run, ns)
-    for name in ("postgres", "backend", "frontend"):
-        _kubectl(
-            plan,
-            tools,
-            run,
-            ["rollout", "status", f"deployment/{name}", "-n", ns, "--timeout=300s"],
-        )
+    wait_app_workloads(plan, tools, run, ns)
     created = run([
         tools["kubectl"],
         "--kubeconfig",
