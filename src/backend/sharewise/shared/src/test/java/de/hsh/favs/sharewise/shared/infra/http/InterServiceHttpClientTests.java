@@ -88,6 +88,7 @@ class InterServiceHttpClientTests {
     private final AtomicInteger problemStatus = new AtomicInteger(403);
     private final AtomicReference<byte[]> problemBody = new AtomicReference<>(
         "{\"code\":\"access_denied\"}".getBytes(StandardCharsets.UTF_8));
+    private final AtomicReference<String> problemContentType = new AtomicReference<>("application/problem+json");
     private final AtomicReference<String> posted = new AtomicReference<>();
     private final AtomicLong chunkedBytesWritten = new AtomicLong();
     private final AtomicReference<byte[]> successBody = new AtomicReference<>(
@@ -106,6 +107,7 @@ class InterServiceHttpClientTests {
     void startServer() throws Exception {
         successBody.set("{\"ok\":\"true\"}".getBytes(StandardCharsets.UTF_8));
         successContentType.set("application/json");
+        problemContentType.set("application/problem+json");
         chunkedBytesWritten.set(0);
         PkixTestCertificates.Authority transportCa = PkixTestCertificates.ca(CERT_NBF, CERT_EXP);
         PkixTestCertificates.Issued tls = PkixTestCertificates.dnsServer(transportCa, "localhost", CERT_NBF, CERT_EXP);
@@ -186,7 +188,7 @@ class InterServiceHttpClientTests {
         server.createContext("/v1/problem", exchange -> {
             hits.incrementAndGet();
             byte[] body = problemBody.get();
-            exchange.getResponseHeaders().set("Content-Type", "application/problem+json");
+            exchange.getResponseHeaders().set("Content-Type", problemContentType.get());
             exchange.sendResponseHeaders(problemStatus.get(), body.length);
             try (OutputStream output = exchange.getResponseBody()) {
                 output.write(body);
@@ -440,6 +442,7 @@ class InterServiceHttpClientTests {
 
         DestinationHttpFailure.Unavailable numeric = problem(403, utf8("{\"code\":123}"));
         assertEquals(Optional.empty(), numeric.problemCode());
+        assertEquals("http_error", numeric.reason());
 
         DestinationHttpFailure.Unavailable oversize = problem(403, oversizeInvalidCredential());
         assertEquals("http_error", oversize.reason());
@@ -448,6 +451,54 @@ class InterServiceHttpClientTests {
 
         DestinationHttpFailure.Unavailable exactLimit = problem(403, paddedProblem("access_denied", 8_192));
         assertEquals(Optional.of("access_denied"), exactLimit.problemCode());
+    }
+
+    @Test
+    void textPlainJsonDoesNotEstablishDenial() {
+        problemStatus.set(404);
+        problemContentType.set("text/plain");
+        problemBody.set(utf8("{\"code\":\"group_not_found\"}"));
+        InterServiceHttpClient client = client(false, Optional::empty);
+        ResponseContract<Probe> contract = new ResponseContract<>() {
+            @Override
+            public Result<Probe, String> readSuccess(CompletedHttpResponse response) {
+                return Result.err("unused");
+            }
+
+            @Override
+            public Optional<DestinationHttpFailure.Denied> denial(
+                    DestinationId destination, int status, Optional<String> problemCode) {
+                if (status == 404 && problemCode.filter("group_not_found"::equals).isPresent()) {
+                    return Optional.of(DestinationHttpFailure.denied(destination, status, "group_not_found"));
+                }
+                return Optional.empty();
+            }
+        };
+        hits.set(0);
+        Result<Probe, DestinationHttpFailure> result = client.execute(GROUPS, DestinationCall.get("/v1/problem"),
+            contract);
+        DestinationHttpFailure.Unavailable unavailable = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+            result.fold(value -> { throw new AssertionError(value); }, err -> err));
+        assertEquals("http_error", unavailable.reason());
+        assertEquals(Optional.of(404), unavailable.status());
+        assertEquals(Optional.empty(), unavailable.problemCode());
+        assertEquals(1, hits.get());
+    }
+
+    @Test
+    void malformedClaimedProblemOnTransientStatusIsNotRetried() {
+        problemStatus.set(503);
+        problemBody.set(utf8("{\"code\":123}"));
+        InterServiceHttpClient client = client(false, Optional::empty);
+        hits.set(0);
+        Result<Probe, DestinationHttpFailure> failed = client.execute(GROUPS, DestinationCall.get("/v1/problem"),
+            Probe.class);
+        DestinationHttpFailure.Unavailable unavailable = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+            failed.fold(value -> { throw new AssertionError(value); }, err -> err));
+        assertEquals("http_error", unavailable.reason());
+        assertEquals(Optional.of(503), unavailable.status());
+        assertEquals(Optional.empty(), unavailable.problemCode());
+        assertEquals(1, hits.get());
     }
 
     @Test

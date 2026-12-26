@@ -177,6 +177,24 @@ class RemoteGroupAuthorizationPortTests {
     }
 
     @Test
+    void textPlainGroupNotFoundIsUnavailable() {
+        status.set(404);
+        contentType.set("text/plain");
+        body.set(utf8("{\"code\":\"group_not_found\"}"));
+        assertEquals(Result.err(GroupAuthorizationVerificationFailure.UNAVAILABLE), port().verifyCurrent(GROUP));
+        assertEquals(1, hits.get());
+    }
+
+    @Test
+    void numericProblemCodeOnOutageIsUnavailableWithoutRetry() {
+        status.set(503);
+        contentType.set("application/problem+json");
+        body.set(utf8("{\"code\":123}"));
+        assertEquals(Result.err(GroupAuthorizationVerificationFailure.UNAVAILABLE), port().verifyCurrent(GROUP));
+        assertEquals(1, hits.get());
+    }
+
+    @Test
     void ordinaryNotFoundIsUnavailable() {
         status.set(404);
         contentType.set("application/problem+json");

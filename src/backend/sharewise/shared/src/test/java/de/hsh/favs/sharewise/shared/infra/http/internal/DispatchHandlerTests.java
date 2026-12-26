@@ -320,6 +320,49 @@ class DispatchHandlerTests {
         assertEquals(AttemptOutcome.RetryClass.NOT_RETRYABLE, plain.retry());
     }
 
+    @Test
+    void problemDocumentsRequireProblemJsonAndValidCode() {
+        ResponseProcessor processor = new ResponseProcessor();
+        byte[] denial = "{\"code\":\"group_not_found\"}".getBytes(StandardCharsets.UTF_8);
+        AttemptOutcome<String> textPlain = processor.classify(GROUPS, BODY,
+            new JdkHttpExchange.WireResponse(404, denial, false, Optional.of("text/plain")));
+        assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+            textPlain.result().fold(value -> { throw new AssertionError(value); }, error -> error));
+        assertEquals(AttemptOutcome.BreakerClass.NEUTRAL, textPlain.breaker());
+        assertEquals(AttemptOutcome.RetryClass.NOT_RETRYABLE, textPlain.retry());
+
+        AttemptOutcome<String> problemJson = processor.classify(GROUPS, BODY,
+            new JdkHttpExchange.WireResponse(404, denial, false,
+                Optional.of("application/problem+json;charset=utf-8")));
+        assertInstanceOf(DestinationHttpFailure.Denied.class,
+            problemJson.result().fold(value -> { throw new AssertionError(value); }, error -> error));
+        assertEquals(AttemptOutcome.BreakerClass.SUCCESS, problemJson.breaker());
+
+        byte[] numeric = "{\"code\":123}".getBytes(StandardCharsets.UTF_8);
+        AttemptOutcome<String> malformed503 = processor.classify(GROUPS, BODY,
+            new JdkHttpExchange.WireResponse(503, numeric, false, Optional.of("application/problem+json")));
+        assertEquals(AttemptOutcome.BreakerClass.FAILURE, malformed503.breaker());
+        assertEquals(AttemptOutcome.RetryClass.NOT_RETRYABLE, malformed503.retry());
+
+        byte[] blank = "{\"code\":\"  \"}".getBytes(StandardCharsets.UTF_8);
+        AttemptOutcome<String> blank503 = processor.classify(GROUPS, BODY,
+            new JdkHttpExchange.WireResponse(503, blank, false, Optional.of("application/problem+json")));
+        assertEquals(AttemptOutcome.RetryClass.NOT_RETRYABLE, blank503.retry());
+
+        byte[] unknown = "{\"code\":\"proxy_timeout\"}".getBytes(StandardCharsets.UTF_8);
+        AttemptOutcome<String> transientProblem = processor.classify(GROUPS, BODY,
+            new JdkHttpExchange.WireResponse(503, unknown, false, Optional.of("application/problem+json")));
+        assertEquals(AttemptOutcome.BreakerClass.FAILURE, transientProblem.breaker());
+        assertEquals(AttemptOutcome.RetryClass.RETRYABLE, transientProblem.retry());
+        DestinationHttpFailure.Unavailable unavailable = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+            transientProblem.result().fold(value -> { throw new AssertionError(value); }, error -> error));
+        assertEquals(Optional.of("proxy_timeout"), unavailable.problemCode());
+
+        AttemptOutcome<String> emptyTransient = processor.classify(GROUPS, BODY,
+            new JdkHttpExchange.WireResponse(503, new byte[0], false, Optional.of("text/html")));
+        assertEquals(AttemptOutcome.RetryClass.RETRYABLE, emptyTransient.retry());
+    }
+
     private record OkBody(String ok) {
     }
 

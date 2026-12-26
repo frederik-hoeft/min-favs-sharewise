@@ -23,9 +23,8 @@ final class ResponseProcessor {
     <T> AttemptOutcome<T> classify(
             DestinationId destination, ResponseContract<T> contract, JdkHttpExchange.WireResponse wire) {
         int status = wire.status();
-        Optional<String> problemCode = problemCode(wire);
         if (wire.overflow()) {
-            return protocol(destination, status, problemCode);
+            return protocol(destination, status, Optional.empty());
         }
         if (status >= 200 && status < 300) {
             CompletedHttpResponse response = new CompletedHttpResponse(
@@ -43,18 +42,22 @@ final class ResponseProcessor {
         }
         if (status >= 300 && status < 400) {
             return new AttemptOutcome<>(
-                Result.err(statusFailure(destination, "redirect", status, problemCode)),
+                Result.err(statusFailure(destination, "redirect", status, Optional.empty())),
                 AttemptOutcome.BreakerClass.FAILURE,
                 AttemptOutcome.RetryClass.NOT_RETRYABLE, false);
         }
+        ProblemDocument problem = problem(wire);
+        if (problem instanceof ProblemDocument.Malformed) {
+            return protocol(destination, status, Optional.empty());
+        }
+        Optional<String> problemCode = problem instanceof ProblemDocument.Valid valid
+            ? valid.code()
+            : Optional.empty();
         Optional<DestinationHttpFailure.Denied> denied = contract.denial(destination, status, problemCode);
         if (denied.isPresent()) {
             return new AttemptOutcome<>(
                 Result.err(denied.get()), AttemptOutcome.BreakerClass.SUCCESS,
                 AttemptOutcome.RetryClass.NOT_RETRYABLE, false);
-        }
-        if (malformedProblem(wire)) {
-            return protocol(destination, status, Optional.empty());
         }
         if (status == 502 || status == 503 || status == 504) {
             return new AttemptOutcome<>(
@@ -97,21 +100,41 @@ final class ResponseProcessor {
         return DestinationHttpFailure.unavailable(destination, reason, status);
     }
 
-    private static boolean malformedProblem(JdkHttpExchange.WireResponse wire) {
-        Optional<String> contentType = wire.contentType();
-        if (contentType.isEmpty() || !contentType.get().toLowerCase().contains(MediaType.APPLICATION_PROBLEM_JSON_VALUE)) {
-            return false;
+    private static ProblemDocument problem(JdkHttpExchange.WireResponse wire) {
+        Optional<MediaType> type = mediaType(wire.contentType());
+        if (type.filter(MediaType.APPLICATION_PROBLEM_JSON::equalsTypeAndSubtype).isEmpty()) {
+            return new ProblemDocument.None();
         }
         byte[] body = wire.body();
         if (body == null || body.length == 0) {
-            return false;
+            return new ProblemDocument.None();
         }
         try {
             JsonNode root = JSON.readTree(body);
-            return root == null || !root.isObject();
+            if (root == null || !root.isObject()) {
+                return new ProblemDocument.Malformed();
+            }
+            if (!root.has(ApiProblems.CODE_PROPERTY)) {
+                return new ProblemDocument.Valid(Optional.empty());
+            }
+            JsonNode code = root.get(ApiProblems.CODE_PROPERTY);
+            if (code == null || !code.isString()) {
+                return new ProblemDocument.Malformed();
+            }
+            String value = code.asString();
+            if (value == null || value.isBlank()) {
+                return new ProblemDocument.Malformed();
+            }
+            return new ProblemDocument.Valid(Optional.of(value));
         } catch (RuntimeException invalid) {
-            return true;
+            return new ProblemDocument.Malformed();
         }
+    }
+
+    private sealed interface ProblemDocument {
+        record None() implements ProblemDocument {}
+        record Valid(Optional<String> code) implements ProblemDocument {}
+        record Malformed() implements ProblemDocument {}
     }
 
     private static Optional<MediaType> mediaType(Optional<String> raw) {
@@ -125,30 +148,6 @@ final class ResponseProcessor {
         try {
             return Optional.of(MediaType.parseMediaType(value));
         } catch (InvalidMediaTypeException invalid) {
-            return Optional.empty();
-        }
-    }
-
-    private static Optional<String> problemCode(JdkHttpExchange.WireResponse wire) {
-        byte[] body = wire.body();
-        if (body == null || body.length == 0) {
-            return Optional.empty();
-        }
-        try {
-            JsonNode root = JSON.readTree(body);
-            if (root == null || !root.isObject()) {
-                return Optional.empty();
-            }
-            JsonNode code = root.get(ApiProblems.CODE_PROPERTY);
-            if (code == null || !code.isString()) {
-                return Optional.empty();
-            }
-            String value = code.asString();
-            if (value == null || value.isBlank()) {
-                return Optional.empty();
-            }
-            return Optional.of(value);
-        } catch (RuntimeException invalid) {
             return Optional.empty();
         }
     }

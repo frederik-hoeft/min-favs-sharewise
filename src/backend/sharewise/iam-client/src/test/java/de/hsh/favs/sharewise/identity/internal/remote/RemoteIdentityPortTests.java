@@ -170,6 +170,24 @@ class RemoteIdentityPortTests {
     }
 
     @Test
+    void textPlainIneligibleCodeIsUnavailable() {
+        status.set(403);
+        contentType.set("text/plain");
+        body.set(utf8("{\"code\":\"iam_identity_ineligible\"}"));
+        assertEquals(Result.err(IdentityVerificationFailure.UNAVAILABLE), port().verifyCurrent());
+        assertEquals(1, hits.get());
+    }
+
+    @Test
+    void numericProblemCodeOnOutageIsUnavailableWithoutRetry() {
+        status.set(503);
+        contentType.set("application/problem+json");
+        body.set(utf8("{\"code\":123}"));
+        assertEquals(Result.err(IdentityVerificationFailure.UNAVAILABLE), port().verifyCurrent());
+        assertEquals(1, hits.get());
+    }
+
+    @Test
     void ordinaryForbiddenIsUnavailable() {
         status.set(403);
         contentType.set("application/problem+json");
