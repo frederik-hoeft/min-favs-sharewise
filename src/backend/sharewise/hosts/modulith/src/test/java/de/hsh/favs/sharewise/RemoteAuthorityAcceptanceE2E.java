@@ -92,7 +92,9 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
+import org.springframework.context.annotation.ComponentScan;
+import org.springframework.context.annotation.Configuration;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.web.server.servlet.context.ServletWebServerApplicationContext;
 import org.springframework.context.annotation.Bean;
@@ -428,14 +430,18 @@ class RemoteAuthorityAcceptanceE2E {
             Path credentialAnchor, CredentialCertificates.Issued groupsLeaf, CredentialCertificates.Issued financeLeaf) {
     }
 
-    @SpringBootApplication(scanBasePackages = "de.hsh.favs.sharewise.identity.events")
+    @Configuration(proxyBeanMethods = false)
+    @EnableAutoConfiguration
+    @ComponentScan(basePackages = "de.hsh.favs.sharewise.identity.events")
     @Import({SharedInfrastructureConfiguration.class, IamClientConfiguration.class,
         IamRemoteIdentityPortConfiguration.class, GroupAuthorityConfiguration.class,
         ApiHttpSecurityConfiguration.class})
     static class GroupsRemoteHost {
     }
 
-    @SpringBootApplication(scanBasePackages = "de.hsh.favs.sharewise.identity.events")
+    @Configuration(proxyBeanMethods = false)
+    @EnableAutoConfiguration
+    @ComponentScan(basePackages = "de.hsh.favs.sharewise.identity.events")
     @Import({SharedInfrastructureConfiguration.class, IamClientConfiguration.class,
         GroupClientConfiguration.class, GroupRemoteAuthorizationPortConfiguration.class,
         FinanceConfiguration.class})

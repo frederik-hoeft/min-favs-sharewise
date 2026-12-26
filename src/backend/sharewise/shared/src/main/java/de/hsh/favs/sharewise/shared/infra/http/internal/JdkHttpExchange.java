@@ -126,8 +126,8 @@ final class JdkHttpExchange {
                 int remaining = item.remaining();
                 if (buffer.size() + remaining > MAX_BODY_BYTES) {
                     overflow = true;
-                    subscription.cancel();
                     future.complete(new Body(null, true));
+                    subscription.cancel();
                     return;
                 }
                 byte[] chunk = new byte[remaining];
@@ -138,6 +138,10 @@ final class JdkHttpExchange {
 
         @Override
         public void onError(Throwable throwable) {
+            if (overflow) {
+                future.complete(new Body(null, true));
+                return;
+            }
             future.completeExceptionally(throwable);
         }
 

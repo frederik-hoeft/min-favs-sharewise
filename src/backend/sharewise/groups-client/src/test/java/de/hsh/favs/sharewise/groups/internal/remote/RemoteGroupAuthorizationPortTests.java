@@ -260,6 +260,9 @@ class RemoteGroupAuthorizationPortTests {
         body.set(utf8("{\"userId\":\"" + USER + "\",\"groupId\":\"" + GROUP
                 + "\",\"role\":\"MEMBER\",\"verifiedAt\":\"not-an-instant\"}"));
         assertEquals(Result.err(GroupAuthorizationVerificationFailure.UNAVAILABLE), port().verifyCurrent(GROUP));
+        body.set(utf8("{\"userId\":\"" + USER + "\",\"groupId\":\"" + GROUP
+                + "\",\"role\":\"MEMBER\",\"verifiedAt\":1730000000}"));
+        assertEquals(Result.err(GroupAuthorizationVerificationFailure.UNAVAILABLE), port().verifyCurrent(GROUP));
     }
 
     @Test

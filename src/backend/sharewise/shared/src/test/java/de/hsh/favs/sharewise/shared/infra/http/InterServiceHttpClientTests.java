@@ -466,11 +466,14 @@ class InterServiceHttpClientTests {
     void oversizedSuccessJsonIsUnavailableWithoutPublishingTheBody() {
         successBody.set(paddedOk(8_193));
         InterServiceHttpClient client = client(false, Optional::empty);
-        Result<Probe, DestinationHttpFailure> oversize = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
+        hits.set(0);
+        Result<Probe, DestinationHttpFailure> oversize = client.execute(GROUPS,
+            DestinationCall.replaySafePost("/v1/verify", Map.of("kind", "identity"), DestinationCallAuth.SERVICE_ONLY),
             Probe.class);
         DestinationHttpFailure.Unavailable failure = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
             oversize.fold(value -> { throw new AssertionError(value); }, err -> err));
         assertEquals("http_error", failure.reason());
+        assertEquals(1, hits.get());
     }
 
     @Test

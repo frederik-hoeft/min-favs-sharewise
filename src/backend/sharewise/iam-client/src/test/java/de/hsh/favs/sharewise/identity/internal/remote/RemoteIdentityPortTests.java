@@ -236,6 +236,13 @@ class RemoteIdentityPortTests {
     }
 
     @Test
+    void numericCheckedAtIsUnavailable() {
+        body.set(utf8("{\"userId\":\"" + USER + "\",\"sessionId\":\"" + SESSION
+                + "\",\"checkedAt\":1730000000}"));
+        assertEquals(Result.err(IdentityVerificationFailure.UNAVAILABLE), port().verifyCurrent());
+    }
+
+    @Test
     void extraSuccessPropertyIsUnavailable() {
         body.set(utf8("{\"userId\":\"" + USER + "\",\"sessionId\":\"" + SESSION
                 + "\",\"checkedAt\":\"" + NOW + "\",\"role\":\"ADMIN\"}"));
