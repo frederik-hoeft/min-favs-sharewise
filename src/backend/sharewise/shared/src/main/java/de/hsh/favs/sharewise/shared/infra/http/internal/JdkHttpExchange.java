@@ -1,6 +1,7 @@
 package de.hsh.favs.sharewise.shared.infra.http.internal;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -15,6 +16,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Flow;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import javax.net.ssl.SSLException;
@@ -25,7 +27,7 @@ import javax.net.ssl.SSLException;
  * <p>The request timeout covers connect remainder, headers and complete body
  * consumption. Overflow cancels the subscription instead of draining.
  */
-final class JdkHttpExchange {
+class JdkHttpExchange {
     static final int MAX_BODY_BYTES = 8_192;
 
     private final HttpClient http;
@@ -65,18 +67,58 @@ final class JdkHttpExchange {
         return failure;
     }
 
-    static String transportKind(Throwable failure) {
-        Throwable current = failure;
-        while (current != null) {
-            if (current instanceof SSLException) {
-                return "tls";
-            }
-            if (current instanceof HttpTimeoutException || current instanceof TimeoutException) {
-                return "timeout";
-            }
-            current = current.getCause();
+    /**
+     * Classifies an exchange exception. TLS, timeout and I/O (including
+     * {@code ClosedChannelException}) are upstream dependency faults. Rejected
+     * executors, illegal arguments and unknown local errors stay off the breaker.
+     * A closed destination is handled as an execution stage, not inferred from
+     * {@code IOException("closed")}.
+     */
+    enum Failure {
+        TIMEOUT,
+        TLS,
+        TRANSPORT,
+        LOCAL;
+
+        String reason() {
+            return switch (this) {
+                case TIMEOUT -> "timeout";
+                case TLS -> "tls";
+                case TRANSPORT -> "transport";
+                case LOCAL -> "local";
+            };
         }
-        return "transport";
+
+        AttemptOutcome.BreakerClass breaker() {
+            return this == LOCAL ? AttemptOutcome.BreakerClass.NEUTRAL : AttemptOutcome.BreakerClass.FAILURE;
+        }
+
+        AttemptOutcome.RetryClass retry() {
+            return this == TIMEOUT || this == TRANSPORT
+                ? AttemptOutcome.RetryClass.RETRYABLE
+                : AttemptOutcome.RetryClass.NOT_RETRYABLE;
+        }
+
+        static Failure classify(Throwable failure) {
+            for (Throwable current = failure; current != null; current = current.getCause()) {
+                if (current instanceof SSLException) {
+                    return TLS;
+                }
+                if (current instanceof HttpTimeoutException || current instanceof TimeoutException) {
+                    return TIMEOUT;
+                }
+            }
+            for (Throwable current = failure; current != null; current = current.getCause()) {
+                if (current instanceof RejectedExecutionException
+                        || current instanceof IllegalArgumentException) {
+                    return LOCAL;
+                }
+                if (current instanceof IOException) {
+                    return TRANSPORT;
+                }
+            }
+            return LOCAL;
+        }
     }
 
     record WireResponse(int status, byte[] body, boolean overflow, Optional<String> contentType) {

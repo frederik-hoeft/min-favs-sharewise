@@ -5,6 +5,7 @@ import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpFailure;
 import de.hsh.favs.sharewise.shared.result.Result;
 import java.net.http.HttpRequest;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * One attempt: sign, exchange, then classify the completed response.
@@ -14,67 +15,80 @@ final class PreparedAttemptHandler implements AttemptDispatch {
     private final RequestPreparation preparation;
     private final JdkHttpExchange transport;
     private final ResponseProcessor responses;
+    private final AtomicBoolean closed;
 
     PreparedAttemptHandler(
             DestinationEndpoint endpoint,
             RequestPreparation preparation,
             JdkHttpExchange transport,
-            ResponseProcessor responses) {
+            ResponseProcessor responses,
+            AtomicBoolean closed) {
         this.endpoint = Objects.requireNonNull(endpoint, "endpoint");
         this.preparation = Objects.requireNonNull(preparation, "preparation");
         this.transport = Objects.requireNonNull(transport, "transport");
         this.responses = Objects.requireNonNull(responses, "responses");
+        this.closed = Objects.requireNonNull(closed, "closed");
     }
 
     @Override
     public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
+        if (closed.get()) {
+            return local("local", null);
+        }
+        String serviceToken;
         try {
-            String serviceToken;
-            try {
-                serviceToken = preparation.serviceToken();
-            } catch (RuntimeException signing) {
-                return new AttemptOutcome<>(
-                    Result.err(DestinationHttpFailure.unavailable(endpoint.id(), "signing")),
-                    AttemptOutcome.BreakerClass.NEUTRAL,
-                    AttemptOutcome.RetryClass.NOT_RETRYABLE,
-                    false,
-                    signing);
-            }
-            HttpRequest request = preparation.httpRequest(call, serviceToken);
-            JdkHttpExchange.WireResponse wire = transport.send(request);
-            try {
-                return responses.classify(endpoint.id(), call.contract(), wire);
-            } catch (RuntimeException invalid) {
-                return new AttemptOutcome<>(
-                    Result.err(DestinationHttpFailure.unavailable(endpoint.id(), "http_error", wire.status())),
-                    AttemptOutcome.BreakerClass.FAILURE,
-                    AttemptOutcome.RetryClass.NOT_RETRYABLE,
-                    false,
-                    invalid);
-            }
+            serviceToken = preparation.serviceToken();
+        } catch (RuntimeException signing) {
+            return local("signing", signing);
+        }
+        if (closed.get()) {
+            return local("local", null);
+        }
+        HttpRequest request;
+        try {
+            request = preparation.httpRequest(call, serviceToken);
+        } catch (RuntimeException preparationFailure) {
+            return local("preparation", preparationFailure);
+        }
+        if (closed.get()) {
+            return local("local", null);
+        }
+        JdkHttpExchange.WireResponse wire;
+        try {
+            wire = transport.send(request);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
-            return new AttemptOutcome<>(
-                Result.err(DestinationHttpFailure.unavailable(endpoint.id(), "interrupted")),
-                AttemptOutcome.BreakerClass.NEUTRAL,
-                AttemptOutcome.RetryClass.NOT_RETRYABLE,
-                false,
-                interrupted);
+            return local("interrupted", interrupted);
         } catch (Exception failure) {
-            String kind = JdkHttpExchange.transportKind(failure);
-            AttemptOutcome.BreakerClass breakerClass = "timeout".equals(kind) || "tls".equals(kind)
-                || "transport".equals(kind)
-                ? AttemptOutcome.BreakerClass.FAILURE
-                : AttemptOutcome.BreakerClass.NEUTRAL;
-            AttemptOutcome.RetryClass retry = ("timeout".equals(kind) || "transport".equals(kind))
-                ? AttemptOutcome.RetryClass.RETRYABLE
-                : AttemptOutcome.RetryClass.NOT_RETRYABLE;
+            if (closed.get()) {
+                return local("local", failure);
+            }
+            JdkHttpExchange.Failure kind = JdkHttpExchange.Failure.classify(failure);
             return new AttemptOutcome<>(
-                Result.err(DestinationHttpFailure.unavailable(endpoint.id(), kind)),
-                breakerClass,
-                retry,
+                Result.err(DestinationHttpFailure.unavailable(endpoint.id(), kind.reason())),
+                kind.breaker(),
+                kind.retry(),
                 false,
                 failure);
         }
+        try {
+            return responses.classify(endpoint.id(), call.contract(), wire);
+        } catch (RuntimeException invalid) {
+            return new AttemptOutcome<>(
+                Result.err(DestinationHttpFailure.unavailable(endpoint.id(), "http_error", wire.status())),
+                AttemptOutcome.BreakerClass.FAILURE,
+                AttemptOutcome.RetryClass.NOT_RETRYABLE,
+                false,
+                invalid);
+        }
+    }
+
+    private <T> AttemptOutcome<T> local(String reason, Throwable cause) {
+        return new AttemptOutcome<>(
+            Result.err(DestinationHttpFailure.unavailable(endpoint.id(), reason)),
+            AttemptOutcome.BreakerClass.NEUTRAL,
+            AttemptOutcome.RetryClass.NOT_RETRYABLE,
+            false,
+            cause);
     }
 }

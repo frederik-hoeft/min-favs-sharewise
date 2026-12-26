@@ -7,21 +7,30 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import de.hsh.favs.sharewise.shared.infra.http.CompletedHttpResponse;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationCall;
+import de.hsh.favs.sharewise.shared.infra.http.DestinationCallAuth;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationEndpoint;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationId;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationResilience;
 import de.hsh.favs.sharewise.shared.infra.http.JsonResponseContract;
 import de.hsh.favs.sharewise.shared.infra.http.ResponseContract;
+import de.hsh.favs.sharewise.shared.infra.security.JwtSignatureService;
+import de.hsh.favs.sharewise.shared.infra.security.ServiceIdentity;
 import de.hsh.favs.sharewise.shared.result.Result;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
+import java.io.IOException;
+import java.net.ConnectException;
 import java.net.URI;
+import java.nio.channels.ClosedChannelException;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -29,8 +38,11 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtClaimsSet;
 
 class DispatchHandlerTests {
     private static final DestinationId GROUPS = new DestinationId("groups");
@@ -363,6 +375,130 @@ class DispatchHandlerTests {
         assertEquals(AttemptOutcome.RetryClass.RETRYABLE, emptyTransient.retry());
     }
 
+    @Test
+    void preparationFailureDoesNotSendRetryOrOpenTheBreaker() {
+        AtomicInteger sends = new AtomicInteger();
+        AtomicInteger prepared = new AtomicInteger();
+        RequestPreparation preparation = new RequestPreparation(unusedSigner(), ENDPOINT) {
+            @Override
+            String serviceToken() {
+                return "token";
+            }
+
+            @Override
+            HttpRequest httpRequest(PreparedCall<?> call, String serviceToken) {
+                prepared.incrementAndGet();
+                throw new IllegalArgumentException("invalid request");
+            }
+        };
+        PreparedAttemptHandler attempts = preparedAttempt(preparation, countingExchange(sends));
+        DestinationEndpoint retrying = new DestinationEndpoint(
+            GROUPS, URI.create("https://groups.test"), "urn:sharewise:api:groups", false,
+            DestinationResilience.defaults().withRetryBackoff(Duration.ZERO));
+        PreparedCall<String> call = new PreparedCall<>(retrying,
+            DestinationCall.replaySafePost("/v1/verify", Map.of("kind", "identity"), DestinationCallAuth.SERVICE_ONLY),
+            URI.create("https://groups.test/v1/verify"), Optional.of("{}".getBytes(StandardCharsets.UTF_8)),
+            Optional.empty(), BODY, CLOCK);
+        DestinationHttpFailure.Unavailable unavailable = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+            new RetryHandler(retrying, attempts).dispatch(call)
+                .fold(value -> { throw new AssertionError(value); }, error -> error));
+        assertEquals("preparation", unavailable.reason());
+        assertEquals(1, prepared.get());
+        assertEquals(0, sends.get());
+
+        CircuitBreakerConfig config = CircuitBreakerConfig.custom()
+            .failureRateThreshold(50.0f)
+            .slidingWindowSize(4)
+            .minimumNumberOfCalls(4)
+            .waitDurationInOpenState(Duration.ofSeconds(5))
+            .permittedNumberOfCallsInHalfOpenState(1)
+            .build();
+        CircuitBreaker breaker = CircuitBreaker.of("local-prep", config);
+        CircuitBreakerHandler handler = new CircuitBreakerHandler(GROUPS, breaker, attempts);
+        for (int i = 0; i < 4; i++) {
+            AttemptOutcome<String> recorded = handler.attempt(call);
+            assertEquals(AttemptOutcome.BreakerClass.NEUTRAL, recorded.breaker());
+            assertEquals(AttemptOutcome.RetryClass.NOT_RETRYABLE, recorded.retry());
+        }
+        assertEquals(0, sends.get());
+        assertEquals(CircuitBreaker.State.CLOSED, breaker.getState());
+    }
+
+    @Test
+    void closedDuringSendIsLocalAndChannelAbortStillRetries() throws Exception {
+        AtomicInteger sends = new AtomicInteger();
+        AtomicBoolean closed = new AtomicBoolean();
+        DestinationEndpoint retrying = new DestinationEndpoint(
+            GROUPS, URI.create("https://groups.test"), "urn:sharewise:api:groups", false,
+            DestinationResilience.defaults().withRetryBackoff(Duration.ZERO));
+        PreparedCall<String> call = new PreparedCall<>(retrying,
+            DestinationCall.replaySafePost("/v1/verify", Map.of("kind", "identity"), DestinationCallAuth.SERVICE_ONLY),
+            URI.create("https://groups.test/v1/verify"), Optional.of("{}".getBytes(StandardCharsets.UTF_8)),
+            Optional.empty(), BODY, CLOCK);
+        JdkHttpExchange closing = countingExchange(sends, new IOException("closed"), closed);
+        RetryHandler closedRetry = new RetryHandler(retrying, preparedAttempt(tokenPreparation(), closing, closed));
+        DestinationHttpFailure.Unavailable local = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+            closedRetry.dispatch(call).fold(value -> { throw new AssertionError(value); }, error -> error));
+        assertEquals("local", local.reason());
+        assertEquals(1, sends.get());
+
+        sends.set(0);
+        RetryHandler channel = new RetryHandler(retrying,
+            preparedAttempt(tokenPreparation(), countingExchange(sends, new ClosedChannelException())));
+        DestinationHttpFailure.Unavailable aborted = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+            channel.dispatch(call).fold(value -> { throw new AssertionError(value); }, error -> error));
+        assertEquals("transport", aborted.reason());
+        assertEquals(2, sends.get());
+
+        sends.set(0);
+        RetryHandler transport = new RetryHandler(retrying,
+            preparedAttempt(tokenPreparation(), countingExchange(sends, new ConnectException("refused"))));
+        DestinationHttpFailure.Unavailable refused = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+            transport.dispatch(call).fold(value -> { throw new AssertionError(value); }, error -> error));
+        assertEquals("transport", refused.reason());
+        assertEquals(2, sends.get());
+    }
+
+    @Test
+    void signingFailureDoesNotSendRetryOrOpenTheBreaker() {
+        AtomicInteger sends = new AtomicInteger();
+        AtomicInteger signs = new AtomicInteger();
+        RequestPreparation preparation = new RequestPreparation(unusedSigner(), ENDPOINT) {
+            @Override
+            String serviceToken() {
+                signs.incrementAndGet();
+                throw new IllegalStateException("JWT signing material is unavailable");
+            }
+        };
+        PreparedAttemptHandler attempts = preparedAttempt(preparation, countingExchange(sends));
+        DestinationEndpoint retrying = new DestinationEndpoint(
+            GROUPS, URI.create("https://groups.test"), "urn:sharewise:api:groups", false,
+            DestinationResilience.defaults().withRetryBackoff(Duration.ZERO));
+        PreparedCall<String> call = new PreparedCall<>(retrying,
+            DestinationCall.replaySafePost("/v1/verify", Map.of("kind", "identity"), DestinationCallAuth.SERVICE_ONLY),
+            URI.create("https://groups.test/v1/verify"), Optional.of("{}".getBytes(StandardCharsets.UTF_8)),
+            Optional.empty(), BODY, CLOCK);
+        DestinationHttpFailure.Unavailable unavailable = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+            new RetryHandler(retrying, attempts).dispatch(call)
+                .fold(value -> { throw new AssertionError(value); }, error -> error));
+        assertEquals("signing", unavailable.reason());
+        assertEquals(1, signs.get());
+        assertEquals(0, sends.get());
+        CircuitBreakerConfig config = CircuitBreakerConfig.custom()
+            .failureRateThreshold(50.0f)
+            .slidingWindowSize(4)
+            .minimumNumberOfCalls(4)
+            .waitDurationInOpenState(Duration.ofSeconds(5))
+            .permittedNumberOfCallsInHalfOpenState(1)
+            .build();
+        CircuitBreaker breaker = CircuitBreaker.of("local-sign", config);
+        CircuitBreakerHandler handler = new CircuitBreakerHandler(GROUPS, breaker, attempts);
+        for (int i = 0; i < 4; i++) {
+            assertEquals(AttemptOutcome.BreakerClass.NEUTRAL, handler.attempt(call).breaker());
+        }
+        assertEquals(CircuitBreaker.State.CLOSED, breaker.getState());
+    }
+
     private record OkBody(String ok) {
     }
 
@@ -383,5 +519,70 @@ class DispatchHandlerTests {
     private static <T> AttemptOutcome<T> recovered() {
         return (AttemptOutcome<T>) new AttemptOutcome<String>(Result.ok("ok"), AttemptOutcome.BreakerClass.SUCCESS,
             AttemptOutcome.RetryClass.NOT_RETRYABLE, false);
+    }
+
+    private static PreparedAttemptHandler preparedAttempt(RequestPreparation preparation, JdkHttpExchange transport) {
+        return preparedAttempt(preparation, transport, new AtomicBoolean());
+    }
+
+    private static PreparedAttemptHandler preparedAttempt(
+            RequestPreparation preparation, JdkHttpExchange transport, AtomicBoolean closed) {
+        return new PreparedAttemptHandler(ENDPOINT, preparation, transport, new ResponseProcessor(), closed);
+    }
+
+    private static RequestPreparation tokenPreparation() {
+        return new RequestPreparation(unusedSigner(), ENDPOINT) {
+            @Override
+            String serviceToken() {
+                return "token";
+            }
+
+            @Override
+            HttpRequest httpRequest(PreparedCall<?> call, String serviceToken) {
+                return HttpRequest.newBuilder(call.target()).GET().build();
+            }
+        };
+    }
+
+    private static JdkHttpExchange countingExchange(AtomicInteger sends) {
+        return countingExchange(sends, new AssertionError("local preparation must not send"), null);
+    }
+
+    private static JdkHttpExchange countingExchange(AtomicInteger sends, Throwable failure) {
+        return countingExchange(sends, failure, null);
+    }
+
+    private static JdkHttpExchange countingExchange(AtomicInteger sends, Throwable failure, AtomicBoolean closed) {
+        return new JdkHttpExchange(HttpClient.newHttpClient(), Duration.ofSeconds(1)) {
+            @Override
+            WireResponse send(HttpRequest request) throws Exception {
+                sends.incrementAndGet();
+                if (closed != null) {
+                    closed.set(true);
+                }
+                if (failure instanceof Error error) {
+                    throw error;
+                }
+                if (failure instanceof Exception exception) {
+                    throw exception;
+                }
+                throw new IllegalStateException(failure);
+            }
+        };
+    }
+
+    private static ServiceAudienceSigner unusedSigner() {
+        JwtSignatureService signatures = new JwtSignatureService() {
+            @Override
+            public String sign(String tokenType, JwtClaimsSet claims) {
+                throw new IllegalStateException("unused");
+            }
+
+            @Override
+            public Jwt verify(String token, String expectedType) {
+                throw new IllegalStateException("unused");
+            }
+        };
+        return new ServiceAudienceSigner(new ServiceIdentity("groups", "groups-main"), signatures, CLOCK);
     }
 }

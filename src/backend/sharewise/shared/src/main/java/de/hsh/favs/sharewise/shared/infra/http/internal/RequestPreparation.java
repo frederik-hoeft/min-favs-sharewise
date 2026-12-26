@@ -12,7 +12,7 @@ import org.springframework.http.MediaType;
  * Per-attempt Service JWT and HTTP request for the destination audience.
  * Delegated IAM proof is captured with the logical call and is not re-resolved.
  */
-final class RequestPreparation {
+class RequestPreparation {
     private final DestinationEndpoint endpoint;
     private final ServiceAudienceSigner signer;
 

@@ -874,11 +874,21 @@ class InterServiceHttpClientTests {
     @Test
     void closeStopsFurtherDispatch() {
         InterServiceHttpClient client = client(false, Optional::empty);
+        hits.set(0);
         client.close();
-        Result<Probe, DestinationHttpFailure> closed = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
-            Probe.class);
-        assertInstanceOf(DestinationHttpFailure.Unavailable.class,
-            closed.fold(value -> { throw new AssertionError(value); }, failure -> failure));
+        for (int i = 0; i < 4; i++) {
+            Result<Probe, DestinationHttpFailure> closed = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
+                Probe.class);
+            DestinationHttpFailure.Unavailable unavailable = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+                closed.fold(value -> { throw new AssertionError(value); }, failure -> failure));
+            assertEquals("local", unavailable.reason());
+        }
+        assertEquals(0, hits.get());
+        try (InterServiceHttpClient recoveredClient = client(false, Optional::empty)) {
+            Result<Probe, DestinationHttpFailure> recovered = recoveredClient.execute(GROUPS,
+                DestinationCall.get("/v1/verify"), Probe.class);
+            assertEquals("true", recovered.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
+        }
     }
 
     @Test

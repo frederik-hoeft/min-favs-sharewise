@@ -13,6 +13,7 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.net.ssl.SSLContext;
 
@@ -28,6 +29,7 @@ final class DestinationRuntime {
     private final HttpClient http;
     private final ExecutorService workers;
     private final LogicalDispatch pipeline;
+    private final AtomicBoolean closed = new AtomicBoolean();
 
     DestinationRuntime(DestinationEndpoint endpoint, SSLContext trust, ServiceAudienceSigner signer) {
         this.endpoint = endpoint;
@@ -67,7 +69,8 @@ final class DestinationRuntime {
         RequestPreparation preparation = new RequestPreparation(signer, endpoint);
         JdkHttpExchange transport = new JdkHttpExchange(http, resilience.requestTimeout());
         ResponseProcessor responses = new ResponseProcessor();
-        AttemptDispatch preparedAttempt = new PreparedAttemptHandler(endpoint, preparation, transport, responses);
+        AttemptDispatch preparedAttempt =
+            new PreparedAttemptHandler(endpoint, preparation, transport, responses, closed);
         AttemptDispatch attempts = new CircuitBreakerHandler(endpoint.id(), breaker, preparedAttempt);
         LogicalDispatch retry = new RetryHandler(endpoint, attempts);
         this.pipeline = new BulkheadHandler(endpoint.id(), bulkhead, retry);
@@ -78,10 +81,14 @@ final class DestinationRuntime {
     }
 
     <T> Result<T, DestinationHttpFailure> dispatch(PreparedCall<T> call) {
+        if (closed.get()) {
+            return Result.err(DestinationHttpFailure.unavailable(endpoint.id(), "local"));
+        }
         return pipeline.dispatch(call);
     }
 
     void close() {
+        closed.set(true);
         http.close();
         workers.shutdownNow();
     }
