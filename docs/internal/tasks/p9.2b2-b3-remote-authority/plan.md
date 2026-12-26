@@ -108,11 +108,27 @@ Residual evidence and later-composition items (not blocking A): JDK `GET` `Conne
 
 **Intent:** IAM supplies the existing live current-session decision to either direct user or explicitly Groups-delegated callers; Groups can select the remote port without depending on IAM implementations or changing when reconciliation occurs.
 
-- [ ] Establish the authority-owned IAM operation and self-scoped capability under D1–D3. Use existing eligibility and transaction semantics; integrate capability admission at the real route with exact audience/principal invariants and update route-inventory tests narrowly.
-- [ ] Own the IAM protocol/remote adapter in the client artifact; build on A, correlate the admitted identity, return typed denials/unavailability and integrate response validation into attempt accounting. Wire explicit host selection, preserve default local behavior, and avoid any provider resolution through its selectable consumer port.
-- [ ] Trace and validate the actual Groups reconciliation path from applicable local write, rollback/miss through remote IAM and independent provisioning/replay. Prove successful and denied/unavailable journeys with production adapter, receiving capability and PostgreSQL. Reuse shared HTTPS/certificate test support across phases; ensure no default local selection or stub can accidentally satisfy the remote test.
+- [x] Establish the authority-owned IAM operation and self-scoped capability under D1–D3. Use existing eligibility and transaction semantics; integrate capability admission at the real route with exact audience/principal invariants and update route-inventory tests narrowly.
+- [x] Own the IAM protocol/remote adapter in the client artifact; build on A, correlate the admitted identity, return typed denials/unavailability and integrate response validation into attempt accounting. Wire explicit host selection, preserve default local behavior, and avoid any provider resolution through its selectable consumer port.
+- [x] Trace and validate the actual Groups reconciliation path from applicable local write, rollback/miss through remote IAM and independent provisioning/replay. Prove successful and denied/unavailable journeys with production adapter, receiving capability and PostgreSQL. Reuse shared HTTPS/certificate test support across phases; ensure no default local selection or stub can accidentally satisfy the remote test.
 
 **Gate:** C1–C4, C10 and IAM/Groups portion of C11; relevant scope/admission/port and module tests; real PostgreSQL Integration/E2E for commit/rollback effects, actual wire evidence for delegation. Verify direct self-scope, expired/revoked current session behavior, no unintended lookup/replay and unchanged Group/attestation behavior. **Mandatory two-agent adversarial gate.**
+
+**Agent-verified B (2026-12-26):** Predecessor `bdf2c4e65a1c27e5122864aa730f3bd4d21eded9`. Candidates `711ee0c3`, follow-up `35443bda96e7faf8bee9b6267d1c8054600bc431`. IAM REST `POST /api/iam/v1/domain-principal/verify` dispatches `IamCurrentIdentityVerification` (not `IdentityPort`). Ordinary modulith imports `IamLocalIdentityPortConfiguration`. iam-client owns protocol DTOs and `RemoteIdentityPort` over `InterServiceHttpClient`. Identity/session correlation is in the per-call `ResponseContract` (mismatched 200 is protocol failure). Active consumer transaction throws, matching the local port. Groups miss reconciliation uses the production remote adapter against a real HTTPS IAM servlet and a separate PostgreSQL database.
+
+Verification:
+- `./mvnw -B -ntp -pl iam-client,iam,hosts/modulith -am -Punit-tests -Dtest=RemoteIdentityPortTests,IamRemoteIdentityCompositionTests,IamClientCompositionTests,IamAuthorityCompositionTests,IamIdentityVerificationServiceTests,LocalIdentityPortScopeTests,IamIdentityVerificationHttpTests,FullApplicationIamIngressTests,ModulithCompositionTests,ApplicationModuleStructureTests -Dsurefire.failIfNoSpecifiedTests=false -DrequireUnitTests=false -DtestParallelism=24 test` — BUILD SUCCESS (48 host tests on first candidate; RemoteIdentityPortTests 14 on follow-up).
+- `./mvnw -B -ntp -Pe2e-tests -DtestParallelism=4 -Dit.test=GroupRemoteIdentityReconciliationE2E,IdentityVerificationE2E,GroupReconciliationE2E verify` — BUILD SUCCESS (26 tests: 4 remote C4, 17 local reconciliation, IdentityVerificationE2E).
+- `./mvnw -B -ntp -Pe2e-tests -DtestParallelism=2 -Dit.test=IdentityVerificationE2E verify` on `35443bda` — BUILD SUCCESS, 6 tests including direct HTTP verify + revoked session.
+- `git diff --check` — clean.
+
+Self-review: first candidate correlated identity after HTTP success (breaker SUCCESS); follow-up moved correlation into `readSuccess`. Active-transaction `UNAVAILABLE` mapping now throws.
+
+Independent review of `711ee0c3`: both reviewers independently reported the mismatch-accounting P1 and C2/C1 evidence gaps. Follow-up `35443bda` closed the P1. Re-review of `35443bda` (subagents `01a2b2d5-b6e3-78e1-891c-07a308764f50` and `01a2b2d5-b6e3-78e1-891c-07ba17003118`): no demonstrated production defects.
+
+Residual evidence (Phase D / C11): C2 negatives on the production verify route with certified `urn:sharewise:api:iam` audience (MockMvc uses `TestServiceTokens`/`sw-api-v1`; C4 proves the happy path only); remote selection is `@Import` plus `sharewise.iam.remote-identity.enabled=true` as a scan guard; C4 does not re-run concurrent-insert or observe `TransactionSynchronizationManager` on the wrapper; `transaction_active` is still a reason string; C4 IAM receiver is full `ShareWiseApplication`.
+
+**Phase B closed** on `35443bda`. Independent review: two adversarial passes on `711ee0c3`, two on `35443bda`.
 
 ## C - Group provider, Finance remote consumer and authoritative archive
 
@@ -156,4 +172,6 @@ Residual evidence and later-composition items (not blocking A): JDK `GET` `Conne
 
 **H0 closed 2026-12-26** at product tree `2520e6a4`. Specification and plan approved; autonomous A–D authorized; full local baseline including disposable k3d smoke recorded above.
 
-**A closed 2026-12-26** at `6d0fbd50`. Shared `InterServiceHttpClient` replaced RestClient; focused 28 shared transport tests green; two close-reviews reported no demonstrated production defects. B–D, E, H1 and H2 not started. Append actual phase records as work proceeds.
+**A closed 2026-12-26** at `6d0fbd50`. Shared `InterServiceHttpClient` replaced RestClient; focused 28 shared transport tests green; two close-reviews reported no demonstrated production defects.
+
+**B closed 2026-12-26** at `35443bda`. IAM verify route and remote `IdentityPort` are selectable; Groups miss reconciliation is proven over HTTPS and PostgreSQL. C–D, E, H1 and H2 not started. Append actual phase records as work proceeds.
