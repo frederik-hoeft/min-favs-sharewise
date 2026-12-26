@@ -14,10 +14,11 @@ import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.Optional;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.net.ssl.SSLContext;
@@ -51,7 +52,15 @@ final class DestinationRuntime {
             thread.setDaemon(true);
             return thread;
         };
-        this.workers = Executors.newFixedThreadPool(resilience.bulkheadPermits() + 1, threads);
+        int permits = resilience.bulkheadPermits();
+        this.workers = new ThreadPoolExecutor(
+            permits,
+            permits,
+            0L,
+            TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<>(permits),
+            threads,
+            new ThreadPoolExecutor.AbortPolicy());
         this.http = HttpClient.newBuilder()
             .connectTimeout(resilience.connectTimeout())
             .followRedirects(HttpClient.Redirect.NEVER)

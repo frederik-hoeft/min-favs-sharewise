@@ -734,6 +734,32 @@ class InterServiceHttpClientTests {
     }
 
     @Test
+    void refusalsDoNotOpenTheBreaker() {
+        InterServiceHttpClient client = client(false, Optional::empty);
+        hits.set(0);
+        for (int i = 0; i < 8; i++) {
+            Result<Probe, DestinationHttpFailure> refused = client.execute(GROUPS, DestinationCall.get("/v1/unauth"),
+                Probe.class);
+            assertEquals("unauthorized", ((DestinationHttpFailure.Unavailable) refused.fold(value -> {
+                throw new AssertionError(value);
+            }, failure -> failure)).reason());
+        }
+        status.set(200);
+        Result<Probe, DestinationHttpFailure> ok = client.execute(GROUPS, DestinationCall.get("/v1/verify"), Probe.class);
+        assertEquals("true", ok.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
+    }
+
+    @Test
+    void closeStopsFurtherDispatch() {
+        InterServiceHttpClient client = client(false, Optional::empty);
+        client.close();
+        Result<Probe, DestinationHttpFailure> closed = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
+            Probe.class);
+        assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+            closed.fold(value -> { throw new AssertionError(value); }, failure -> failure));
+    }
+
+    @Test
     void activeTransactionIsRejectedBeforeTheWire() {
         InterServiceHttpClient client = client(false, Optional::empty);
         TransactionSynchronizationManager.setActualTransactionActive(true);
