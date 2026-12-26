@@ -282,6 +282,22 @@ Independent review: two adversarial passes (`01a2b400-7b9c-7462-9307-54d27156fd1
 
 Dispositions: `require()` cannot observe captured statics (properties only). `apply()` fail-closed paths need a forked JVM. Closed-port outcome does not prove JDK connect-attempt count. Residual GET/HEAD `ConnectionExpiredException` retry remains (production adapters POST; uncertain GET/HEAD are refused).
 
+### F5 - Authority success contract: exact status/media type and canonical UUID
+
+- [x] Give the caller-owned contract bounded status, parsed media type and body. Enforce HTTP 200 and `application/json` (type+subtype, charset allowed) before mapping. Accept only canonical lowercase hyphenated UUID strings in protocol JSON. Prove 202, non-JSON, uppercase and Base64 UUID through the actual adapters; those failures are non-retryable breaker failures.
+
+**Agent-verified F5 (2026-12-26):** Predecessor `5100bfe2`. Resulting `04a91dd5`. `ResponseProcessor` treats 2xx as a candidate and passes `CompletedHttpResponse`. `JsonResponseContract` requires 200 and `MediaType.APPLICATION_JSON.equalsTypeAndSubtype`. `CanonicalUuid` lives in `shared::identifiers`; StrictJson UUID deserialization uses it. Finance and JWT `sub` reuse the same parser.
+
+Verification:
+- `./mvnw -B -ntp -pl shared,iam-client,groups-client -am -Punit-tests -Dtest=JsonResponseContractTests,CanonicalUuidTests,StrictJsonTests,DispatchHandlerTests,InterServiceHttpClientTests,RemoteIdentityPortTests,RemoteGroupAuthorizationPortTests -Dsurefire.failIfNoSpecifiedTests=false -DrequireUnitTests=false -DtestParallelism=24 test` from `src/backend/sharewise` — BUILD SUCCESS, 43 shared + 21 IAM + 24 Groups.
+- `git diff --check` — clean.
+
+Self-review: first candidate used `isCompatibleWith`, which accepts `*/*`, `application/*` and `application/*+json`. Follow-up switched to `equalsTypeAndSubtype` and added wildcard regressions.
+
+Independent review: two adversarial passes (`01a2b420-597b-79d3-9d84-c81720fb2cd6`, `01a2b420-597b-79d3-9d84-c82f0dc6bc7c`); two close-reviews of the revised candidate (`01a2b427-ddd9-7cb2-8644-e2a08bec443e`, `01a2b427-ddd9-7cb2-8644-e2bd27b5476f`). Close-reviews reported no demonstrated production defects.
+
+Dispositions: remaining `UUID.fromString` round-trip copies (Groups request scope, membership evidence, some IAM parsers) are unchanged request/JWT paths. F6 still owns problem-document parsing.
+
 ## E - Documentation reconciliation (after H1 acceptance)
 
 **Intent:** The documented, supported system accurately reflects the implementation the human accepted.
@@ -314,4 +330,6 @@ Dispositions: `require()` cannot observe captured statics (properties only). `ap
 
 **H1 F3 closed 2026-12-26** at `58bbe80f`. HALF_OPEN trials wait until previously permitted attempts have settled.
 
-**H1 F4 closed 2026-12-26** at `bd0ea3d8`. JDK HTTP retry flags are pinned before `MultiExchange` loads. Remaining PR #69 P2 findings F5–F11 are still open. Phase E still waits for human H1 acceptance.
+**H1 F4 closed 2026-12-26** at `bd0ea3d8`. JDK HTTP retry flags are pinned before `MultiExchange` loads.
+
+**H1 F5 closed 2026-12-26** at `04a91dd5`. Authority success is exact 200 JSON with canonical UUID strings. Remaining PR #69 P2 findings F6–F11 are still open. Phase E still waits for human H1 acceptance.
