@@ -91,6 +91,11 @@ public record DestinationResilience(
             breakerSlidingWindowSize, breakerMinimumCalls, breakerFailureRateThreshold, breakerWait, breakerHalfOpenCalls);
     }
 
+    public DestinationResilience withMaxRetries(int maxRetries) {
+        return new DestinationResilience(connectTimeout, requestTimeout, maxRetries, retryBackoff, bulkheadPermits,
+            breakerSlidingWindowSize, breakerMinimumCalls, breakerFailureRateThreshold, breakerWait, breakerHalfOpenCalls);
+    }
+
     private static void requirePositive(Duration duration, String field) {
         if (duration.isNegative() || duration.isZero()) {
             throw new IllegalArgumentException(field + " must be positive");

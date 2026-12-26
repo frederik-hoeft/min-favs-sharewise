@@ -29,6 +29,14 @@ import tools.jackson.databind.json.JsonMapper;
  * bulkhead, classified retry and attempt-level circuit accounting.
  */
 public final class DefaultInterServiceHttpClient implements InterServiceHttpClient {
+    static {
+        // JDK retries ConnectException for every method unless this net property is true.
+        // One application attempt must be one dispatch (D4.1). Set only when unset.
+        if (System.getProperty("jdk.httpclient.disableRetryConnect") == null) {
+            System.setProperty("jdk.httpclient.disableRetryConnect", "true");
+        }
+    }
+
     private static final JsonMapper JSON = StrictJson.mapper();
 
     private final Map<DestinationId, DestinationRuntime> destinations;

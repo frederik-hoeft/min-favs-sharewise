@@ -19,7 +19,7 @@ public record DestinationCall(
         Objects.requireNonNull(auth, "auth");
         Objects.requireNonNull(body, "body");
         if (!path.startsWith("/") || path.startsWith("//") || path.contains("\\")
-                || path.contains(":") || path.contains("?")) {
+                || path.contains(":") || path.contains("?") || path.contains("#")) {
             throw new IllegalArgumentException("path must be a destination-relative absolute path");
         }
         if (body.isPresent() && method == HttpMethod.GET) {

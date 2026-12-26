@@ -60,6 +60,9 @@ final class JdkHttpExchange {
         } catch (TimeoutException timeout) {
             future.cancel(true);
             throw timeout;
+        } catch (InterruptedException interrupted) {
+            future.cancel(true);
+            throw interrupted;
         } catch (CompletionException | ExecutionException failure) {
             throw unwrap(failure);
         } catch (CancellationException cancelled) {

@@ -43,6 +43,7 @@ final class DestinationRuntime {
         this.http = HttpClient.newBuilder()
             .connectTimeout(resilience.connectTimeout())
             .followRedirects(HttpClient.Redirect.NEVER)
+            .proxy(HttpClient.Builder.NO_PROXY)
             .sslContext(trust)
             .version(HttpClient.Version.HTTP_1_1)
             .build();
@@ -106,7 +107,6 @@ final class DestinationRuntime {
     }
 
     private <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
-        boolean halfOpenProbe = breaker.getState() == CircuitBreaker.State.HALF_OPEN;
         long started = System.nanoTime();
         try {
             breaker.acquirePermission();
@@ -117,6 +117,7 @@ final class DestinationRuntime {
                 AttemptOutcome.RetryClass.NOT_RETRYABLE,
                 false);
         }
+        boolean halfOpenProbe = breaker.getState() == CircuitBreaker.State.HALF_OPEN;
         try {
             String serviceToken;
             try {
@@ -131,9 +132,18 @@ final class DestinationRuntime {
             }
             JdkHttpExchange.WireResponse wire = JdkHttpExchange.send(
                 http, call, serviceToken, endpoint.resilience().requestTimeout());
-            AttemptOutcome<T> classified = classify(call, wire, halfOpenProbe);
-            record(classified.breaker(), started, null);
-            return classified;
+            try {
+                AttemptOutcome<T> classified = classify(call, wire, halfOpenProbe);
+                record(classified.breaker(), started, null);
+                return classified;
+            } catch (RuntimeException invalid) {
+                record(AttemptOutcome.BreakerClass.FAILURE, started, invalid);
+                return new AttemptOutcome<>(
+                    Result.err(DestinationHttpFailure.unavailable(endpoint.id(), "http_error", wire.status())),
+                    AttemptOutcome.BreakerClass.FAILURE,
+                    AttemptOutcome.RetryClass.NOT_RETRYABLE,
+                    halfOpenProbe);
+            }
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             record(AttemptOutcome.BreakerClass.NEUTRAL, started, interrupted);
@@ -208,7 +218,7 @@ final class DestinationRuntime {
                 AttemptOutcome.BreakerClass.FAILURE,
                 AttemptOutcome.RetryClass.RETRYABLE, halfOpenProbe);
         }
-        if (status == 401 || problemCode.filter("invalid_credential"::equals).isPresent()) {
+        if (status == 401) {
             return new AttemptOutcome<>(
                 Result.err(statusFailure(destination, "unauthorized", status, problemCode)),
                 AttemptOutcome.BreakerClass.NEUTRAL,
