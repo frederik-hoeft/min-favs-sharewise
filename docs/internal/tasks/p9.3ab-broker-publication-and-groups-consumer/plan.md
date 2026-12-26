@@ -1,0 +1,84 @@
+# P9.3a/b - Implementation plan
+
+**Status:** Proposed for human review (H0). **Contract:** [Specification](specification.md). **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md), human-gated.
+
+Implement on `task/p9.3ab-broker-integration`, branched from `main` after the specification merge. Each phase produces one focused commit, reviewed by the maintainer before the next phase starts. Autonomous execution is not authorized.
+
+## How to execute a phase
+
+Before editing, read [AGENTS.md](../../../../AGENTS.md), the [engineering quality](../../../../.agents/skills/engineering-quality/SKILL.md) and [autonomous review](../../../../.agents/skills/autonomous-review/SKILL.md) skills, and the [documentation](../../../../.agents/skills/documentation/SKILL.md) skill for any documentation change. The specification is the authoritative contract; a change to a decision returns to the specification before dependent work continues.
+
+Select tests by the boundary a change can break, following the [backend test guide](../../../development/tests.md). Unit tests run in their owning artifact; E2E suites with PostgreSQL and RabbitMQ run from the reactor root with `-Dit.test`. Each phase report lists the covered decisions and test cases, the exact commands and outcomes, a self-review record and any unavailable checks.
+
+## H0 - Specification and plan approval
+
+- [x] Specification proposed and approved by the maintainer (MR !82).
+- [ ] Maintainer approves this plan.
+- [ ] Share the D2 wire contract and D3 queue names with P9.6b (Daniel) and P9.3c (Dennis); both may build against them before Phase C lands.
+
+## Phase A - Wire contract and codecs
+
+**Covers:** D2; P93A-T14. **Prerequisites:** H0. No broker needed.
+
+- [ ] Add one explicit codec per logical type next to the records in `iam-client` and `groups-client`: encode to the D2 body and properties, decode strictly (closed field set, canonical UUIDs, lossless 64-bit `membershipRevision` in `[1, 2^63-1]`, ISO-8601 `occurredAt`, 4 KiB limit, `message_id` equals `eventId`, no `__TypeId__`). Reuse the existing strict JSON support rather than a second mechanism.
+- [ ] Add the shared golden test vectors (valid and invalid messages as JSON files) under a test resource location that P9.6b can reuse.
+- [ ] Unit tests: round trip for all four types, every invalid vector rejected, `2^63-1` preserved.
+
+**Gate:** Focused Unit tests in `iam-client` and `groups-client`; `ApplicationModuleStructureTests`. Maintainer review.
+
+Suggested commit: `P9.3a-A: Add versioned wire codecs and golden vectors for integration facts`
+
+## Phase B - Broker topology, identities and readiness check
+
+**Covers:** D3, D4, D5, D7; P93A-T06, T07, T09, T11, T12, T13. **Prerequisites:** Phase A.
+
+- [ ] Add `deploy/rabbitmq/definitions.json` with vhost, exchanges, quorum queues, bindings (including `sharewise.redeliver` → `S`), users without passwords, permissions and topic permissions exactly as in D3/D4. Passwords come from mounted secrets.
+- [ ] Add the `topology-check` tool (small script or Java main in test-support) that compares the expected bindings with the management API and fails on any missing one.
+- [ ] Add RabbitMQ (digest-pinned 4.x image, management and Prometheus plugins, persistent volume) to the Compose development and rehearsal stacks, with the topology check as a completed-successfully dependency of the backend. Do not change the frozen live host stack.
+- [ ] Add a RabbitMQ StatefulSet, ConfigMap and Secrets to the k3d base, and the check as a Job.
+- [ ] Add a Testcontainers RabbitMQ fixture to `test-support` that loads the production definitions file.
+- [ ] Add the operator replay script and its runbook section.
+- [ ] E2E tests for T06, T07, T11, T12, T13; deployment test for T09.
+
+**Gate:** New broker E2E suites; Compose rehearsal stack starts with the check; k3d smoke; `git diff --check`. Maintainer review.
+
+Suggested commit: `P9.3a-B: Provision RabbitMQ topology, broker identities and readiness check`
+
+## Phase C - Confirm-aware externalization and publication gate
+
+**Covers:** D1; P93A-T01 to T05, T08, T10; resolves OQ-1 and OQ-4. **Prerequisites:** Phase B.
+
+- [ ] Spike first: verify with a real broker that a failed future from a `DelegatingEventExternalizer` leaves the Modulith publication incomplete and that it is retried, and on which thread the externalizer runs. Record the result in the specification. If it fails, stop and return to H0 with the Namastack Outbox fallback.
+- [ ] Implement the transport: per-producer `ConnectionFactory` and `RabbitTemplate` (correlated confirms, returns, mandatory), bounded executor, bounded timeouts, D2 properties via the Phase A codecs.
+- [ ] Register externalization for the four facts with routing by exchange and logical type; keep the local listeners unchanged.
+- [ ] Add the publication gate (`sharewise.messaging.publication.enabled`) and the separate resubmission budget for externalized publications, triggered immediately on gate opening or reconnect.
+- [ ] E2E tests for T01 to T05, T08, T10, including producer latency during the outage.
+
+**Gate:** Broker and registry E2E suites; existing delivery suites (`GroupFinanceDeliveryE2E`, `IamUserProjectionE2E`, `UserRegisteredPublicationE2E`) unchanged and green. Maintainer review. **After this phase, P9.6b and P9.3c can verify against real broker publication.**
+
+Suggested commit: `P9.3a-C: Externalize integration facts with confirmed routing and a publication gate`
+
+## Phase D - Groups broker consumer (overlap)
+
+**Covers:** D6 steps 1 and 2; P93B-T01 to T07. **Prerequisites:** Phase C.
+
+- [ ] Add `IamUserAmqpListener` in `groups.internal.events` with its own `ConnectionFactory`, manual ack, bounded prefetch and concurrency, and a configuration switch for the local listener (`IamUserEventListener` stays enabled by default).
+- [ ] Map outcomes as in D6: ack after `project` returns, confirmed dead-letter transfer on a separate channel (dropping `user_id`, adding `x-original-user-id`), `nack(requeue=false)` otherwise.
+- [ ] E2E tests for T01 to T07, including the lost-ack and database-outage cases.
+
+**Gate:** New consumer E2E suite; `IamUserProjectionE2E`, `GroupReconciliationE2E`; deployed smoke on k3d with the local listener disabled. Maintainer review.
+
+Suggested commit: `P9.3b-D: Consume IAM registration facts from RabbitMQ in Group Management`
+
+## Phase E - Local listener retirement and documentation
+
+**Covers:** D6 steps 3 to 5; P93B-T08; INV-8. **Prerequisites:** Phase D verified on k3d.
+
+- [ ] Release with `IamUserEventListener` disabled by configuration; run the drain check from the runbook until no incomplete `groups.iam-user-projection.v1` row remains.
+- [ ] Delete `IamUserEventListener` and the tests that are now obsolete; keep the broker path.
+- [ ] Reconcile documentation: messaging architecture (implemented broker path), stack messaging status, development guide (broker setup, drain check, replay), and the P9 foundation table only where it names now-final wire identifiers.
+- [ ] Mark P9.3a and P9.3b complete in the backlog.
+
+**Gate:** Full backend suite; Compose rehearsal and k3d smoke; `git grep` for the retired listener ID; maintainer acceptance.
+
+Suggested commit: `P9.3b-E: Retire the local IAM user listener and document the broker path`

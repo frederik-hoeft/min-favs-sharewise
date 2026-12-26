@@ -1,6 +1,6 @@
 # P9.3a/b - Broker publication and Groups broker consumer
 
-**Status:** Proposed for human review (H0). Not approved for implementation. **Scope:** [P9.3a and P9.3b](../backlog.md#p93---broker-backed-integration). **Plan:** follows after H0 feedback.
+**Status:** Proposed for human review (H0). Not approved for implementation. **Scope:** [P9.3a and P9.3b](../backlog.md#p93---broker-backed-integration). **Plan:** [Implementation plan](plan.md).
 
 Today IAM and Group Management deliver their integration facts in-process: the Spring Modulith Event Publication Registry records a delivery obligation per local listener, and `@Async @TransactionalEventListener`s invoke the consumers. The [Phase 9 foundation](../../integration/phase-9-foundation.md#broker-integration-and-recovery) replaces this with RabbitMQ so that producers and consumers can later run as separate services.
 
