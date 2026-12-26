@@ -8,8 +8,21 @@ record AttemptOutcome<T>(
     Result<T, DestinationHttpFailure> result,
     BreakerClass breaker,
     RetryClass retry,
-    boolean halfOpenProbe
+    boolean halfOpenProbe,
+    Throwable cause
 ) {
+    AttemptOutcome(
+            Result<T, DestinationHttpFailure> result,
+            BreakerClass breaker,
+            RetryClass retry,
+            boolean halfOpenProbe) {
+        this(result, breaker, retry, halfOpenProbe, null);
+    }
+
+    AttemptOutcome<T> withHalfOpenProbe(boolean halfOpenProbe) {
+        return new AttemptOutcome<>(result, breaker, retry, halfOpenProbe, cause);
+    }
+
     enum BreakerClass { SUCCESS, FAILURE, NEUTRAL }
 
     enum RetryClass { RETRYABLE, NOT_RETRYABLE }

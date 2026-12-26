@@ -1,6 +1,7 @@
 package de.hsh.favs.sharewise.shared.infra.http.internal;
 
 import de.hsh.favs.sharewise.shared.infra.http.DestinationCall;
+import de.hsh.favs.sharewise.shared.infra.http.DestinationEndpoint;
 import de.hsh.favs.sharewise.shared.infra.http.ResponseContract;
 import de.hsh.favs.sharewise.shared.infra.security.OpaqueCredential;
 import java.net.URI;
@@ -9,7 +10,7 @@ import java.util.Optional;
 
 /** Immutable logical-call inputs captured on the operation thread before dispatch. */
 final class PreparedCall<T> {
-    private final DestinationRuntime destination;
+    private final DestinationEndpoint endpoint;
     private final DestinationCall call;
     private final URI target;
     private final Optional<byte[]> body;
@@ -18,14 +19,14 @@ final class PreparedCall<T> {
     private final Clock clock;
 
     PreparedCall(
-            DestinationRuntime destination,
+            DestinationEndpoint endpoint,
             DestinationCall call,
             URI target,
             Optional<byte[]> body,
             Optional<OpaqueCredential> delegatedIam,
             ResponseContract<T> contract,
             Clock clock) {
-        this.destination = destination;
+        this.endpoint = endpoint;
         this.call = call;
         this.target = target;
         this.body = body;
@@ -34,8 +35,8 @@ final class PreparedCall<T> {
         this.clock = clock;
     }
 
-    DestinationRuntime destination() {
-        return destination;
+    DestinationEndpoint endpoint() {
+        return endpoint;
     }
 
     DestinationCall call() {
@@ -64,6 +65,6 @@ final class PreparedCall<T> {
 
     @Override
     public String toString() {
-        return "PreparedCall[" + destination.endpoint().id().name() + " " + call.method() + " " + call.path() + "]";
+        return "PreparedCall[" + endpoint.id().name() + " " + call.method() + " " + call.path() + "]";
     }
 }

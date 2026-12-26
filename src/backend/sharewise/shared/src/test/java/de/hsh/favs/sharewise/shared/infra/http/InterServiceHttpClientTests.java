@@ -2,6 +2,7 @@ package de.hsh.favs.sharewise.shared.infra.http;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -38,6 +39,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -79,6 +81,7 @@ class InterServiceHttpClientTests {
     private final AtomicReference<String> authorization = new AtomicReference<>();
     private final AtomicReference<String> delegated = new AtomicReference<>();
     private final AtomicInteger hits = new AtomicInteger();
+    private final CopyOnWriteArrayList<String> serviceTokens = new CopyOnWriteArrayList<>();
     private final AtomicInteger verifyHits = new AtomicInteger();
     private final AtomicInteger status = new AtomicInteger(200);
     private final AtomicInteger flakyRemaining = new AtomicInteger(0);
@@ -124,6 +127,7 @@ class InterServiceHttpClientTests {
             CLOCK)));
         admittedPrincipal.set(null);
         admittedUser.set(null);
+        serviceTokens.clear();
         SSLContext serverTls = serverContext(tls);
         server = HttpsServer.create(new InetSocketAddress("localhost", 0), 0);
         server.setExecutor(Executors.newCachedThreadPool());
@@ -235,6 +239,10 @@ class InterServiceHttpClientTests {
         });
         server.createContext("/v1/flaky", exchange -> {
             hits.incrementAndGet();
+            String bearer = exchange.getRequestHeaders().getFirst("Authorization");
+            if (bearer != null) {
+                serviceTokens.add(bearer);
+            }
             int remaining = flakyRemaining.getAndUpdate(value -> value > 0 ? value - 1 : 0);
             int code = remaining > 0 ? 503 : 200;
             byte[] body = "{\"ok\":\"true\"}".getBytes(StandardCharsets.UTF_8);
@@ -492,12 +500,18 @@ class InterServiceHttpClientTests {
     @Test
     void replaySafePostRetriesTransientFailure() {
         flakyRemaining.set(1);
-        InterServiceHttpClient client = client(false, Optional::empty);
-        Result<Probe, DestinationHttpFailure> recovered = client.execute(GROUPS,
-            DestinationCall.replaySafePost("/v1/flaky", Map.of("kind", "identity"), DestinationCallAuth.SERVICE_ONLY),
-            Probe.class);
-        assertEquals("true", recovered.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
-        assertEquals(2, hits.get());
+        try (InterServiceHttpClient client = client(false, Optional::empty)) {
+            Result<Probe, DestinationHttpFailure> recovered = client.execute(GROUPS,
+                DestinationCall.replaySafePost("/v1/flaky", Map.of("kind", "identity"), DestinationCallAuth.SERVICE_ONLY),
+                Probe.class);
+            assertEquals("true", recovered.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
+            assertEquals(2, hits.get());
+            assertEquals(2, serviceTokens.size());
+            assertTrue(serviceTokens.get(0).startsWith("Bearer "));
+            assertTrue(serviceTokens.get(1).startsWith("Bearer "));
+            assertNotEquals(serviceTokens.get(0), serviceTokens.get(1),
+                "retry must prepare a fresh Service JWT for the inner attempt");
+        }
     }
 
     @Test

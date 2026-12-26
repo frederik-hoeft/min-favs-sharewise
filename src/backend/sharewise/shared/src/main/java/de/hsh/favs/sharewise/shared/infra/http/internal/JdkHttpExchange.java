@@ -1,7 +1,5 @@
 package de.hsh.favs.sharewise.shared.infra.http.internal;
 
-import de.hsh.favs.sharewise.shared.infra.http.DestinationCallAuth;
-import de.hsh.favs.sharewise.shared.infra.web.DelegatedAuthorizationTransport;
 import java.io.ByteArrayOutputStream;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -10,6 +8,7 @@ import java.net.http.HttpTimeoutException;
 import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -19,8 +18,6 @@ import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import javax.net.ssl.SSLException;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
 
 /**
  * One cancellable JDK HTTPS exchange with a bounded body.
@@ -31,26 +28,16 @@ import org.springframework.http.MediaType;
 final class JdkHttpExchange {
     static final int MAX_BODY_BYTES = 8_192;
 
-    private JdkHttpExchange() {
+    private final HttpClient http;
+    private final Duration requestTimeout;
+
+    JdkHttpExchange(HttpClient http, Duration requestTimeout) {
+        this.http = Objects.requireNonNull(http, "http");
+        this.requestTimeout = Objects.requireNonNull(requestTimeout, "requestTimeout");
     }
 
-    static WireResponse send(HttpClient client, PreparedCall<?> call, String serviceToken, Duration requestTimeout)
-            throws Exception {
-        HttpRequest.Builder builder = HttpRequest.newBuilder(call.target())
-            .timeout(requestTimeout)
-            .header(HttpHeaders.AUTHORIZATION, "Bearer " + serviceToken)
-            .header(HttpHeaders.ACCEPT, MediaType.APPLICATION_JSON_VALUE + ", " + MediaType.APPLICATION_PROBLEM_JSON_VALUE);
-        if (call.body().isPresent()) {
-            builder.header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE);
-            builder.method(call.call().method().name(), HttpRequest.BodyPublishers.ofByteArray(call.body().get()));
-        } else {
-            builder.method(call.call().method().name(), HttpRequest.BodyPublishers.noBody());
-        }
-        if (call.call().auth() == DestinationCallAuth.DELEGATED) {
-            builder.header(DelegatedAuthorizationTransport.HEADER, "Bearer " + call.delegatedIam().orElseThrow().compact());
-        }
-        HttpRequest request = builder.build();
-        CompletableFuture<HttpResponse<Body>> future = client.sendAsync(request, new BoundedBodyHandler());
+    WireResponse send(HttpRequest request) throws Exception {
+        CompletableFuture<HttpResponse<Body>> future = http.sendAsync(request, new BoundedBodyHandler());
         try {
             HttpResponse<Body> response = future.get(requestTimeout.toMillis(), TimeUnit.MILLISECONDS);
             Body body = response.body();

@@ -118,7 +118,7 @@ public final class DefaultInterServiceHttpClient implements InterServiceHttpClie
             }
             delegated = user;
         }
-        return Result.ok(new PreparedCall<>(runtime, call, target, body, delegated, contract, clock));
+        return Result.ok(new PreparedCall<>(runtime.endpoint(), call, target, body, delegated, contract, clock));
     }
 
     private static boolean sameOrigin(URI base, URI target) {
