@@ -180,7 +180,22 @@ Residual evidence (H1 / later): C2 expired IAM, duplicate headers, and untrusted
 
 ## H1 - Human aggregate implementation acceptance (mandatory)
 
-- [ ] Before presenting the aggregate, perform cumulative self-review and two independent adversarial reviews of the full implementation diff relative to H0, not just the last phase. Resolve findings under the per-increment gate. Verify the complete applicable suites using the actual local worker count and the current [autonomous-review full-suite gate](../../../../.agents/skills/autonomous-review/SKILL.md#full-suite-gate). From `src/backend/sharewise`, run `./mvnw -B -ntp -Punit-tests -DtestParallelism=<n> clean verify`, then the corresponding `-Pintegration-tests` and `-Pe2e-tests` commands. From `src/frontend`, run `npm run lint`, `npm run typecheck`, `npm run test:typecheck`, `npm run test`, plus applicable build/export checks per the skill. Run affected deployment script tests and supported local live disposable k3d smoke (`./deploy/scripts/test-k3d.sh`, following deployment docs). Run the real remote acceptance compositions (C11) independently of the local smoke.
+- [x] Before presenting the aggregate, perform cumulative self-review and two independent adversarial reviews of the full implementation diff relative to H0, not just the last phase. Resolve findings under the per-increment gate. Verify the complete applicable suites using the actual local worker count and the current [autonomous-review full-suite gate](../../../../.agents/skills/autonomous-review/SKILL.md#full-suite-gate). From `src/backend/sharewise`, run `./mvnw -B -ntp -Punit-tests -DtestParallelism=<n> clean verify`, then the corresponding `-Pintegration-tests` and `-Pe2e-tests` commands. From `src/frontend`, run `npm run lint`, `npm run typecheck`, `npm run test:typecheck`, `npm run test`, plus applicable build/export checks per the skill. Run affected deployment script tests and supported local live disposable k3d smoke (`./deploy/scripts/test-k3d.sh`, following deployment docs). Run the real remote acceptance compositions (C11) independently of the local smoke.
+
+**Agent-verified H1 (2026-12-26):** Candidate `fb999646` vs H0 `757806f2`. Two aggregate adversarial reviews of A–D (`01a2b320-cf99-7ea3-a6a5-75568c9b58a3`, `01a2b320-cf99-7ea3-a6a5-7560bd7becac`) found no P1 defects and two P2 protocol issues: oversized HTTP bodies could be classified as retryable transport after JDK HTTP/1 cancel, and Instant JSON accepted numeric timestamps. Follow-up `2be018d3` completed overflow before cancel and restricted Instant to ISO-8601 strings; `fb999646` marked remote test hosts as `@TestConfiguration` so they do not collide with `ShareWiseApplicationPostgresE2E`. Two follow-up reviews of `2be018d3` (`01a2b332-a4e4-7531-a3fa-23bc41e0cfd0`, `01a2b332-a4e4-7531-a3fa-23c44e6d95d2`) reported no remaining demonstrated production defects. Local `testParallelism=24`. Frontend UI/routing did not change, so export/build checks were not required.
+
+| Command | Outcome |
+| --- | --- |
+| `./mvnw -B -ntp -Punit-tests -DtestParallelism=24 clean verify` from `src/backend/sharewise` | BUILD SUCCESS; host 509 Unit tests |
+| `./mvnw -B -ntp -Pintegration-tests -DtestParallelism=24 clean verify` | BUILD SUCCESS; 152 Integration tests |
+| `./mvnw -B -ntp -Pe2e-tests -DtestParallelism=24 clean verify` | BUILD SUCCESS; 339 E2E tests |
+| `npm run lint && npm run typecheck && npm run test:typecheck && npm run test` from `src/frontend` | exit 0; 4 lint warnings in `finance-pages.test.tsx`; 742 Vitest tests |
+| `./deploy/scripts/test-k3d.sh` | Disposable smoke, PKI replacement, private fixture and isolation checks passed |
+| `./mvnw -B -ntp -Pe2e-tests -DtestParallelism=2 -Dit.test=RemoteAuthorityAcceptanceE2E verify` | BUILD SUCCESS, 2 C11 tests |
+
+Human acceptance of this aggregate is still required. Do not start Phase E until H1 is accepted. Do not push.
+
+Residual evidence (not blocking this H1 presentation): C2 expired IAM / duplicate headers / untrusted cert on certified HTTPS verify routes; nested hop as a mediated Groups `IdentityPort` call; mediator principal inside the receiving operation snapshot (wire compact capture is proven); Finance C11 still dispatches `LifecycleService`; IAM C11 receiver is full `ShareWiseApplication`; Phase A leftovers (connect-retry class-init ordering, peer-visible abort, permit-across-backoff, concurrent half-open, bounded diagnostics); production hosts still register `InterServiceHttpClient` only in test wiring.
 - [ ] Supply exact commands/results, worker count, test case/contract coverage and actual limitations; any unavailable mandatory real environment must be explicitly resolved by the maintainer, not replaced with mocks. Supply focused checkpoints and aggregate diff, review record, clean replay and known unresolved items. Human reviews implementation, runs/reviews CI and real acceptance, including ordinary local workflows and remote verification journeys (eligible, denied, unavailable and no effects on rejected writes). Obtain explicit human acceptance before proceeding to steady-state documentation.
 - [ ] Treat accepted human review fixes as separate focused increments with **the same self-review and two independent adversarial gates**; rerun affected tests and aggregate gate before declaring H1 accepted. Keep feedback and dispositions reproducible. Material changes require specification revision/approval.
 
@@ -206,4 +221,6 @@ Residual evidence (H1 / later): C2 expired IAM, duplicate headers, and untrusted
 
 **C closed 2026-12-26** at `7841b96a`. Group current-membership is shared by local port, REST and issuance; Finance archive is proven over HTTPS and PostgreSQL.
 
-**D closed 2026-12-26** at `36e2be72`. Both remote consumers run against independently addressed HTTPS receivers with certified audiences. E waits for H1; H1 and H2 not started. Append actual phase records as work proceeds.
+**D closed 2026-12-26** at `36e2be72`. Both remote consumers run against independently addressed HTTPS receivers with certified audiences.
+
+**H1 agent-verified 2026-12-26** at `fb999646`. Full Unit/IT/E2E, frontend, k3d smoke and independent C11 ran green. Waiting for human aggregate acceptance before Phase E. H2 not started.
