@@ -7,6 +7,7 @@ import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationId;
 import de.hsh.favs.sharewise.shared.infra.http.DirectUserCredentialSource;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpClient;
+import de.hsh.favs.sharewise.shared.infra.http.JdkHttpClientProcessPolicy;
 import de.hsh.favs.sharewise.shared.infra.http.JsonResponseContract;
 import de.hsh.favs.sharewise.shared.infra.http.ResponseContract;
 import de.hsh.favs.sharewise.shared.infra.security.OpaqueCredential;
@@ -30,9 +31,7 @@ import tools.jackson.databind.json.JsonMapper;
  */
 public final class DefaultInterServiceHttpClient implements InterServiceHttpClient {
     static {
-        // JDK retries ConnectException for every method unless this net property is true.
-        // One application attempt must be one dispatch (D4.1). Set only when unset.
-        System.setProperty("jdk.httpclient.disableRetryConnect", "true");
+        JdkHttpClientProcessPolicy.apply();
     }
 
     private static final JsonMapper JSON = StrictJson.mapper();
@@ -52,6 +51,7 @@ public final class DefaultInterServiceHttpClient implements InterServiceHttpClie
         Objects.requireNonNull(trust, "trust");
         this.userCredentials = Objects.requireNonNull(userCredentials, "userCredentials");
         this.clock = Objects.requireNonNull(clock, "clock");
+        JdkHttpClientProcessPolicy.require();
         Map<DestinationId, DestinationRuntime> bound = new LinkedHashMap<>();
         for (DestinationEndpoint endpoint : endpoints) {
             if (bound.putIfAbsent(endpoint.id(), new DestinationRuntime(endpoint, trust, signer)) != null) {

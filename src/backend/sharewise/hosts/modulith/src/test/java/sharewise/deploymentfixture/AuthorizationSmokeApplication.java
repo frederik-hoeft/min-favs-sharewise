@@ -1,6 +1,7 @@
 package sharewise.deploymentfixture;
 
 import de.hsh.favs.sharewise.ShareWiseApplication;
+import de.hsh.favs.sharewise.shared.infra.http.JdkHttpClientProcessPolicy;
 import de.hsh.favs.sharewise.groups.GroupAuthorizationContext;
 import de.hsh.favs.sharewise.groups.GroupAuthorizationFailure;
 import de.hsh.favs.sharewise.groups.GroupRole;
@@ -57,6 +58,7 @@ public class AuthorizationSmokeApplication {
     private static final String PROFILE = "smoke-fixture";
 
     public static void main(String[] args) {
+        JdkHttpClientProcessPolicy.apply();
         String project = System.getenv("SHAREWISE_SMOKE_PROJECT");
         if (project == null || !project.matches("sharewise-local-smoke[a-z0-9_-]*")) {
             throw new IllegalStateException("Fixture requires a reserved disposable Compose project");

@@ -4,6 +4,7 @@ import de.hsh.favs.sharewise.finance.composition.FinanceConfiguration;
 import de.hsh.favs.sharewise.groups.composition.GroupAuthorityConfiguration;
 import de.hsh.favs.sharewise.groups.composition.GroupLocalAuthorizationPortConfiguration;
 import de.hsh.favs.sharewise.shared.composition.SharedInfrastructureConfiguration;
+import de.hsh.favs.sharewise.shared.infra.http.JdkHttpClientProcessPolicy;
 import de.hsh.favs.sharewise.identity.composition.IamAuthorityConfiguration;
 import de.hsh.favs.sharewise.identity.composition.IamLocalIdentityPortConfiguration;
 import org.springframework.boot.SpringApplication;
@@ -20,6 +21,7 @@ import org.springframework.context.annotation.Import;
 public class ShareWiseApplication {
 
     public static void main(String[] args) {
+        JdkHttpClientProcessPolicy.apply();
         SpringApplication.run(ShareWiseApplication.class, args);
     }
 

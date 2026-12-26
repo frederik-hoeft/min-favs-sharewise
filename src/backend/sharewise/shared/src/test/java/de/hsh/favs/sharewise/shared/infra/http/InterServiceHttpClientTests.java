@@ -289,6 +289,7 @@ class InterServiceHttpClientTests {
         assertEquals(verifyBeforeRedirect, verifyHits.get());
         assertThrows(IllegalArgumentException.class, () -> DestinationCall.get("//evil.example/steal"));
         assertThrows(IllegalArgumentException.class, () -> DestinationCall.get("/v1/verify#x"));
+        assertThrows(IllegalArgumentException.class, () -> DestinationCall.uncertain(HttpMethod.GET, "/v1/verify"));
     }
 
     @Test
@@ -774,6 +775,27 @@ class InterServiceHttpClientTests {
             Probe.class);
         assertInstanceOf(DestinationHttpFailure.Unavailable.class,
             closed.fold(value -> { throw new AssertionError(value); }, failure -> failure));
+    }
+
+    @Test
+    void closedPortConnectFailureDoesNotUseApplicationRetry() throws Exception {
+        DestinationEndpoint endpoint = new DestinationEndpoint(GROUPS,
+            URI.create("https://127.0.0.1:1"), "urn:sharewise:api:groups", false,
+            testResilience().withMaxRetries(0));
+        try (InterServiceHttpClient client = DestinationHttpClients.create(List.of(endpoint), FINANCE,
+                serviceLeaf.signing(credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
+                trustFile, provider(() -> Optional::empty), CLOCK)) {
+            Result<Probe, DestinationHttpFailure> get = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
+                Probe.class);
+            DestinationHttpFailure.Unavailable getFailure = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+                get.fold(value -> { throw new AssertionError(value); }, err -> err));
+            assertEquals("transport", getFailure.reason());
+            Result<Probe, DestinationHttpFailure> post = client.execute(GROUPS,
+                DestinationCall.uncertain(HttpMethod.POST, "/v1/verify"), Probe.class);
+            DestinationHttpFailure.Unavailable postFailure = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+                post.fold(value -> { throw new AssertionError(value); }, err -> err));
+            assertEquals("transport", postFailure.reason());
+        }
     }
 
     @Test

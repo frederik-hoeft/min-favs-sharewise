@@ -25,6 +25,11 @@ public record DestinationCall(
         if (body.isPresent() && method == HttpMethod.GET) {
             throw new IllegalArgumentException("GET calls cannot carry a request body");
         }
+        if (safety == DestinationCallSafety.UNCERTAIN
+                && (method == HttpMethod.GET || method == HttpMethod.HEAD)) {
+            throw new IllegalArgumentException(
+                "uncertain calls cannot use GET or HEAD; the JDK may retry those methods when a keep-alive connection expires");
+        }
     }
 
     public static DestinationCall get(String path) {
