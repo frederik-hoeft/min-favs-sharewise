@@ -298,6 +298,22 @@ Independent review: two adversarial passes (`01a2b420-597b-79d3-9d84-c81720fb2cd
 
 Dispositions: remaining `UUID.fromString` round-trip copies (Groups request scope, membership evidence, some IAM parsers) are unchanged request/JWT paths. F6 still owns problem-document parsing.
 
+### F6 - Parse and validate problem responses once before denial
+
+- [x] Parse problem documents once before denial. Valid `application/problem+json` (type+subtype, JSON object, optional non-blank string code) is distinct from ordinary non-protocol errors and from a malformed claimed protocol document. Denial requires the expected status/code pair. Malformed claimed problems are nonretryable dependency failures; empty/non-problem 502/503/504 stay retryable. Do not parse 2xx bodies as problems.
+
+**Agent-verified F6 (2026-12-26):** Predecessor `db1f12a8`. Resulting `f1a177e6`. `ResponseProcessor` classifies overflow and 2xx first, then parses a problem document once. `text/plain` JSON cannot establish denial. Numeric or blank `code` on claimed problem JSON is a protocol failure (no retry). Valid unrecognized codes follow wire-status classification with the diagnostic code preserved.
+
+Verification:
+- `./mvnw -B -ntp -pl shared,iam-client,groups-client -am -Punit-tests -Dtest=DispatchHandlerTests,InterServiceHttpClientTests,RemoteIdentityPortTests,RemoteGroupAuthorizationPortTests -Dsurefire.failIfNoSpecifiedTests=false -DrequireUnitTests=false -DtestParallelism=24 test` from `src/backend/sharewise` — BUILD SUCCESS, 8 handler + 32 client + 23 IAM + 26 Groups.
+- `git diff --check` — clean.
+
+Self-review: empty `application/problem+json` stays a non-document so 503 empty bodies remain retryable. Duplicate JSON keys fail closed via StrictJson duplicate detection.
+
+Independent review: two adversarial passes (`01a2b430-c0aa-7690-a776-bc2fc44b4693`, `01a2b430-c0aa-7690-a776-bc3846454125`). Both reported no demonstrated production defects.
+
+Dispositions: wildcard problem media types, production-shaped RFC 9457 fixtures, and malformed-4xx breaker FAILURE are extra evidence, not shown misclassification. F7 still owns local preparation vs transport.
+
 ## E - Documentation reconciliation (after H1 acceptance)
 
 **Intent:** The documented, supported system accurately reflects the implementation the human accepted.
@@ -332,4 +348,6 @@ Dispositions: remaining `UUID.fromString` round-trip copies (Groups request scop
 
 **H1 F4 closed 2026-12-26** at `bd0ea3d8`. JDK HTTP retry flags are pinned before `MultiExchange` loads.
 
-**H1 F5 closed 2026-12-26** at `04a91dd5`. Authority success is exact 200 JSON with canonical UUID strings. Remaining PR #69 P2 findings F6–F11 are still open. Phase E still waits for human H1 acceptance.
+**H1 F5 closed 2026-12-26** at `04a91dd5`. Authority success is exact 200 JSON with canonical UUID strings.
+
+**H1 F6 closed 2026-12-26** at `f1a177e6`. Problem documents are parsed once before denial. Remaining PR #69 P2 findings F7–F11 are still open. Phase E still waits for human H1 acceptance.
