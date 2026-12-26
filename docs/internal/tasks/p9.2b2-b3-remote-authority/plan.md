@@ -199,6 +199,40 @@ Residual evidence (not blocking this H1 presentation): C2 expired IAM / duplicat
 - [ ] Supply exact commands/results, worker count, test case/contract coverage and actual limitations; any unavailable mandatory real environment must be explicitly resolved by the maintainer, not replaced with mocks. Supply focused checkpoints and aggregate diff, review record, clean replay and known unresolved items. Human reviews implementation, runs/reviews CI and real acceptance, including ordinary local workflows and remote verification journeys (eligible, denied, unavailable and no effects on rejected writes). Obtain explicit human acceptance before proceeding to steady-state documentation.
 - [ ] Treat accepted human review fixes as separate focused increments with **the same self-review and two independent adversarial gates**; rerun affected tests and aggregate gate before declaring H1 accepted. Keep feedback and dispositions reproducible. Material changes require specification revision/approval.
 
+## H1 review follow-up (PR #69)
+
+Independent human H1 review of `c89e82cd` ([PR #69](https://github.com/frederik-hoeft/min-favs-sharewise/pull/69), review `6516071741`) requires the P2 findings below to be resolved before H1 acceptance and Phase E. P3 findings are tracked separately and are not in this sequence unless a later increment needs them.
+
+| ID | P2 finding |
+| --- | --- |
+| F1 | D4 dispatch-handler composition |
+| F2 | Logical recipient audience at the capability, using verified profile evidence |
+| F3 | Circuit-breaker permission/completion across HALF_OPEN transitions |
+| F4 | Transport retry policy established before JDK HTTP initialization |
+| F5 | Authority success contract: exact status/media type and canonical UUID |
+| F6 | Parse and validate problem responses once before denial |
+| F7 | Local preparation/execution failures are not upstream transport faults |
+| F8 | Close client-owned executors and test servers on every path |
+| F9 | C6–C9 evidence for cancellation, accounting and logical-call isolation |
+| F10 | C2/C11 mediator provenance and admitted multi-hop prevention |
+| F11 | Consolidate duplicated remote HTTPS fixtures |
+
+### F1 - Dispatch-handler composition
+
+- [x] Compose destination-scoped dispatch as D4 requires: runtime owns resources; bulkhead, retry, attempt-breaker, request-preparation, transport and response-processing are explicit components wired at construction. Retry invokes a fresh inner attempt. The logical-call permit covers backoff. Preserve classified retry/breaker/response behavior for later follow-ups.
+
+**Agent-verified F1 (2026-12-26):** Predecessor `c89e82cd`. First candidate extracted the handler pipeline; close-reviews independently reported unlatched C9 backoff evidence and a request-preparation seam that still built headers in transport. Follow-up moved `HttpRequest` assembly into `RequestPreparation`, latched permit-across-backoff in `DispatchHandlerTests`, and released breaker permission only when the inner attempt throws. Resulting `16bcf184`.
+
+Verification:
+- `./mvnw -B -ntp -pl shared -Punit-tests -Dtest=InterServiceHttpClientTests,ReloadingServiceJwtCompositionTests,DispatchHandlerTests test` from `src/backend/sharewise` — BUILD SUCCESS, 34 tests (26 client, 2 JWT reload, 6 handler).
+- `git diff --check` — clean.
+
+Self-review: first candidate’s HTTPS backoff test sampled the first attempt; replaced with a latched `Wait` around `BulkheadHandler`/`RetryHandler`. Request construction now lives in `RequestPreparation`; `JdkHttpExchange` sends a prepared request. Unexpected inner throws release breaker permission without double-completing a recorded outcome.
+
+Independent review: two adversarial passes on the first candidate (`01a2b386-c67f-7f23-b54d-4ae59bcba02b`, `01a2b386-c67f-7f23-b54d-4af127b9d9a3`); two close-reviews of the revised candidate (`01a2b390-5aa1-7440-b254-026ff6423900`, `01a2b390-5aa1-7440-b254-02797c37234e`). Close-reviews reported no demonstrated production defects.
+
+Dispositions deferred to later F-increments: `httpRequest` exceptions still classified as transport (F7); request timeout is copied onto the `HttpRequest` and the exchange wait from the same destination setting (F7/F9); concurrent HALF_OPEN accounting (F3); remaining C6–C9 facade gaps (F9). Handler-level UNCERTAIN/real-HALF_OPEN cases remain covered by `InterServiceHttpClientTests`.
+
 ## E - Documentation reconciliation (after H1 acceptance)
 
 **Intent:** The documented, supported system accurately reflects the implementation the human accepted.
@@ -224,3 +258,5 @@ Residual evidence (not blocking this H1 presentation): C2 expired IAM / duplicat
 **D closed 2026-12-26** at `36e2be72`. Both remote consumers run against independently addressed HTTPS receivers with certified audiences.
 
 **H1 agent-verified 2026-12-26** at `fb999646`. Full Unit/IT/E2E, frontend, k3d smoke and independent C11 ran green. Waiting for human aggregate acceptance before Phase E. H2 not started.
+
+**H1 F1 closed 2026-12-26** at `16bcf184`. Dispatch handlers are composed at destination construction. Remaining PR #69 P2 findings F2–F11 are still open. Phase E still waits for human H1 acceptance.
