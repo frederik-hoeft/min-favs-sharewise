@@ -227,6 +227,8 @@ class StagingIsolationSourceTests(unittest.TestCase):
         readme = (ROOT / "deploy" / "README.md").read_text(encoding="utf-8")
         self.assertIn("staging-k3d.sh encrypt", readme)
         self.assertIn("sops deploy/.infra/sharewise-infra/cluster/overlays/staging/secrets.enc.yaml", readme)
+        self.assertIn('SOPS_AGE_KEY_FILE="$PWD/deploy/.k3d/sops-age-staging.key"', readme)
+        self.assertNotIn("export SOPS_AGE_KEY_FILE=", readme)
         self.assertIn("Never copy `secrets.example.yaml` over a file that already exists", readme)
         self.assertIn("git -C deploy/.infra/sharewise-infra", readme)
         self.assertIn("docs/gitops-bootstrap.md", readme)

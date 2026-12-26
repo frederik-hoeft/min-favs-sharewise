@@ -175,11 +175,11 @@ Local staging's first encrypt of a new plaintext file, if you ever recreate it, 
 
 `encrypt` uses a local staging key as the `--age` recipient and does not require a populated `age:` field in git. It refuses a file that already contains `sops:` metadata. Put a recipient in the infrastructure repository's `cluster/.sops.yaml` only when it is the shared environment key that belongs in git. Encrypted manifests carry their own recipient metadata. Staging and production must not share a key. Do not use age 1.4.0 default post-quantum `age1pq` recipients until Flux supports them. Creation rules versus Flux decryption are documented in the [infrastructure README](https://gitlab.gwdg.de/min-favs/infrastructure).
 
-Routine edits of tracked ciphertext use the established age key and keep the file encrypted on disk:
+Routine edits of tracked ciphertext use the established age key and keep the file encrypted on disk. Scope the key to the `sops` command so a later production encrypt in the same shell cannot inherit it:
 
 ```sh
-export SOPS_AGE_KEY_FILE="$PWD/deploy/.k3d/sops-age-staging.key"
-sops deploy/.infra/sharewise-infra/cluster/overlays/staging/secrets.enc.yaml
+SOPS_AGE_KEY_FILE="$PWD/deploy/.k3d/sops-age-staging.key" \
+  sops deploy/.infra/sharewise-infra/cluster/overlays/staging/secrets.enc.yaml
 git -C deploy/.infra/sharewise-infra add cluster/overlays/staging/secrets.enc.yaml
 git -C deploy/.infra/sharewise-infra diff --cached -- cluster/overlays/staging/secrets.enc.yaml
 ```
@@ -247,7 +247,7 @@ CI publishes a complete backend `production` plus frontend `static` digest pair 
 
 Failed first PostgreSQL init with placeholder passwords dirties the PVC. Destroy that cluster rather than retrying init against the leftover volume. Recreating hashed `sharewise-origin` or image digests rolls backend and frontend; postgres PVC is kept and init does not rerun.
 
-Rotating compromised staging tokens: revoke the old GitLab deploy and Cloudflare connector credentials first. Edit the tracked ciphertext with `SOPS_AGE_KEY_FILE` and `sops deploy/.infra/sharewise-infra/cluster/overlays/staging/secrets.enc.yaml`; `staging-k3d.sh encrypt` refuses an already-encrypted file. Merge that ciphertext so Flux replaces `gitlab-registry` and `cloudflared-tunnel`. Replace `deploy/.k3d/flux-git` and run `bootstrap` so the `flux-git` Secret in `flux-system` is rewritten. Restart `deployment/cloudflared` after a tunnel-token change. `destroy --yes` wipes Postgres, CAs and database passwords and is unrelated to token rotation. If the tunnel UUID changes, retarget DNS/cfargotunnel.com; origin TLS stays `sharewise-staging.hoeft.foo` with CA pool `/run/origin-ca/ca.pem`.
+Rotating compromised staging tokens: revoke the old GitLab deploy and Cloudflare connector credentials first. Edit the tracked ciphertext with `SOPS_AGE_KEY_FILE="$PWD/deploy/.k3d/sops-age-staging.key" sops deploy/.infra/sharewise-infra/cluster/overlays/staging/secrets.enc.yaml`; `staging-k3d.sh encrypt` refuses an already-encrypted file. Merge that ciphertext so Flux replaces `gitlab-registry` and `cloudflared-tunnel`. Replace `deploy/.k3d/flux-git` and run `bootstrap` so the `flux-git` Secret in `flux-system` is rewritten. Restart `deployment/cloudflared` after a tunnel-token change. `destroy --yes` wipes Postgres, CAs and database passwords and is unrelated to token rotation. If the tunnel UUID changes, retarget DNS/cfargotunnel.com; origin TLS stays `sharewise-staging.hoeft.foo` with CA pool `/run/origin-ca/ca.pem`.
 
 ## State reset and root replacement
 
