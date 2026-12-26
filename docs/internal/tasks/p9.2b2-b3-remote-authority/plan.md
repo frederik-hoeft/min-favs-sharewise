@@ -1,6 +1,8 @@
 # P9.2b2/b3 - Implementation plan
 
-**Status:** Proposed; H0 pending. **Specification:** [Remote authority verification and inter-service HTTP](specification.md). **Reference baseline:** `9016e5866035ce365099a7edadd2731e10fe7480` (merged P9.2b1/b4). **Branch:** proposed `task/p9.2b2-b3-remote-authority`. **Workflow:** [AI-assisted development and quality assurance](../../../development/ai-development-workflow.md), including the [autonomous extension](../../../development/ai-development-workflow.md#autonomous-implementation-extension) only if explicitly authorized.
+**Status:** Approved at H0. **Specification:** [Remote authority verification and inter-service HTTP](specification.md). **Reference baseline:** `9016e5866035ce365099a7edadd2731e10fe7480` (merged P9.2b1/b4). **H0 product tree:** `2520e6a42c01e60808e54853f684170c60225181`. **Branch:** `task/p9.2b2+b3-remote-authority`. **Workflow:** [AI-assisted development and quality assurance](../../../development/ai-development-workflow.md) [autonomous implementation extension](../../../development/ai-development-workflow.md#autonomous-implementation-extension).
+
+On 2026-12-26 the maintainer approved the specification and plan, marked H0 complete, and authorized autonomous execution of Phases A–D. Agent self-review and two independent adversarial review subagents remain required after each implementation increment. Mandatory human gates are H1 (aggregate implementation acceptance) and H2 (final review and merge), plus any material specification change or blocking defect. Upstream push is deferred: local commits are the reviewable handoff; the maintainer pushes from the host at human review boundaries.
 
 ## Execution contract
 
@@ -17,9 +19,25 @@ For each phase, identify the affected contracts and callers/consumers first, the
 
 ### H0 - Specification, prerequisites and unchanged baseline
 
-- [ ] Human approves the specification and this plan, including the revised b1/b4 handoff; commit and push them to the task branch before dependent implementation. Record the approved exact revision and any material amendments here. Confirm whether the default per-increment human gate or explicitly authorized autonomous execution is intended. If autonomous, record authorization, phases delegated, mandatory gates and any explicit offline patch-exchange exception; do not infer authorization from a request for this plan.
-- [ ] Reproduce the baseline and prepare the toolchain/dependencies according to the repository's [development documentation](../../../development.md) and [hosted patch workflow](../../../development/chatgpt-development-workflow.md) where applicable. Read/create local gitignored `.agents/local.toml` with the maintainer's chosen positive `testParallelism`; if absent or invalid, ask and wait rather than using a guessed, default or CI value. Verify actual Java/Maven versions, dependencies, PostgreSQL and available TLS/k3d capabilities. Validate the unchanged baseline with the full applicable suites and supported local smoke. Record commands, exact revision, environment gaps and any real baseline failures; never change product code or dependencies simply to make the baseline pass. Obtain any missing essential prerequisite before dependent work.
-- [ ] Make the implementation-ready baseline and verification record available to the human. No code changes are authorized by this proposed planning commit.
+- [x] Human approves the specification and this plan, including the revised b1/b4 handoff; commit them to the task branch before dependent implementation. Record the approved exact revision and any material amendments here. Confirm whether the default per-increment human gate or explicitly authorized autonomous execution is intended. If autonomous, record authorization, phases delegated, mandatory gates and any explicit offline patch-exchange exception; do not infer authorization from a request for this plan.
+- [x] Reproduce the baseline and prepare the toolchain/dependencies according to the repository's [development documentation](../../../development.md). Read/create local gitignored `.agents/local.toml` with the maintainer's chosen positive `testParallelism`; if absent or invalid, ask and wait rather than using a guessed, default or CI value. Verify actual Java/Maven versions, dependencies, PostgreSQL and available TLS/k3d capabilities. Validate the unchanged baseline with the full applicable suites and supported local smoke. Record commands, exact revision, environment gaps and any real baseline failures; never change product code or dependencies simply to make the baseline pass. Obtain any missing essential prerequisite before dependent work.
+- [x] Make the implementation-ready baseline and verification record available to the human. No product code changes are authorized by this H0 recording commit.
+
+**Agent-verified H0 (2026-12-26):** Maintainer approved the specification and plan and authorized autonomous Phases A–D. Product tree is unchanged at `2520e6a42c01e60808e54853f684170c60225181` (`task/p9.2b2+b3-remote-authority`). Local `testParallelism=24` in gitignored `.agents/local.toml`. Toolchain: OpenJDK 25.0.5.1, Maven 3.10.0, Node from `src/frontend`. PostgreSQL 18 on `postgres:5432` (devcontainer, healthy). First `./deploy/scripts/test-k3d.sh` failed immediately because `deploy/.k3d/kubeconfig` was absent; `./deploy/scripts/k3d.sh up` started existing cluster `sharewise-local-k3d` and wrote that kubeconfig. No product code was changed for the baseline.
+
+| Command | Outcome |
+| --- | --- |
+| `./mvnw -B -ntp -Punit-tests -DtestParallelism=24 clean verify` from `src/backend/sharewise` | BUILD SUCCESS, 03:41; host 497 Unit tests |
+| `./mvnw -B -ntp -Pintegration-tests -DtestParallelism=24 clean verify` | BUILD SUCCESS, 01:59; 152 Integration tests |
+| `./mvnw -B -ntp -Pe2e-tests -DtestParallelism=24 clean verify` | BUILD SUCCESS, 04:16; 325 E2E tests |
+| `npm run lint && npm run typecheck && npm run test:typecheck && npm run test` from `src/frontend` | exit 0; 4 lint warnings (unused vars in `finance-pages.test.tsx`); 742 Vitest tests |
+| `./deploy/scripts/k3d.sh up` then `./deploy/scripts/test-k3d.sh` | Cluster ready at `https://localhost:28443`; disposable smoke, PKI replacement, private fixture and isolation checks passed |
+
+Self-review: No product code in this checkpoint.
+
+Independent review: Not required for H0 (no implementation).
+
+**Autonomous authorization:** Phases A–D, including per-increment two-agent adversarial review, focused verification, and local commits. Stop at H1 for aggregate human acceptance. Do not start Phase E until H1 is accepted. Do not push; the maintainer publishes from the host.
 
 ### Every implementation increment: mandatory independent adversarial review
 
@@ -120,6 +138,6 @@ For patch-based execution, provide an incremental binary-capable Git patch (inte
 - [ ] Follow the workflow's separate final merge-request review of the complete current revision. Obtain two independent adversarial reviews against the spec and integrated system per the prompt above, including the final documentation. Address confirmed findings with the same increment gates, reopen H1 for behavior changes, and rerun applicable verification including the full-suite gate before final handoff.
 - [ ] Reconcile review items and evidence to the exact final revision; no unresolved substantive defect or required test gap. Mark the b2/b3 backlog items complete only as part of verified completion, subject to human approval. Obtain human final acceptance and merge authorization; do not merge on agent approval or CI alone.
 
-## Checkpoint record (initial)
+## Checkpoint record
 
-H0 pending; A–E, H1 and H2 not started. No implementation authorization, verified runtime baseline, acceptance result or reviewer result is implied by this specification/plan patch. Append actual phase records (or link durable task-local records) as work proceeds.
+**H0 closed 2026-12-26** at product tree `2520e6a4`. Specification and plan approved; autonomous A–D authorized; full local baseline including disposable k3d smoke recorded above. A–D, E, H1 and H2 not started. Append actual phase records as work proceeds.
