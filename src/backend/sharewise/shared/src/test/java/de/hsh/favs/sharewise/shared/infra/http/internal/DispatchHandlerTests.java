@@ -188,6 +188,85 @@ class DispatchHandlerTests {
     }
 
     @Test
+    void halfOpenProbeWaitsForClosedAdmittedAttemptsIncludingNeutral() throws Exception {
+        CircuitBreakerConfig config = CircuitBreakerConfig.custom()
+            .failureRateThreshold(50.0f)
+            .slidingWindowSize(2)
+            .minimumNumberOfCalls(2)
+            .waitDurationInOpenState(Duration.ofMillis(50))
+            .permittedNumberOfCallsInHalfOpenState(1)
+            .build();
+        CircuitBreaker breaker = CircuitBreaker.of("half-open-settle", config);
+        AtomicInteger inner = new AtomicInteger();
+        CountDownLatch firstAcquired = new CountDownLatch(1);
+        CountDownLatch finishFirst = new CountDownLatch(1);
+        CircuitBreakerHandler handler = new CircuitBreakerHandler(GROUPS, breaker, new AttemptDispatch() {
+            @Override
+            public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
+                int n = inner.incrementAndGet();
+                if (n == 1) {
+                    firstAcquired.countDown();
+                    try {
+                        if (!finishFirst.await(2, TimeUnit.SECONDS)) {
+                            throw new IllegalStateException("first attempt was not released");
+                        }
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        throw new IllegalStateException(interrupted);
+                    }
+                    return new AttemptOutcome<>(
+                        Result.err(DestinationHttpFailure.unavailable(GROUPS, "signing")),
+                        AttemptOutcome.BreakerClass.NEUTRAL,
+                        AttemptOutcome.RetryClass.NOT_RETRYABLE,
+                        false);
+                }
+                return new AttemptOutcome<>(
+                    Result.err(DestinationHttpFailure.unavailable(GROUPS, "http_error", 503)),
+                    AttemptOutcome.BreakerClass.FAILURE,
+                    AttemptOutcome.RetryClass.RETRYABLE,
+                    false,
+                    new IllegalStateException("upstream"));
+            }
+        });
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<AttemptOutcome<String>> first = pool.submit(
+                () -> handler.attempt(prepared(DestinationCall.get("/v1/held"))));
+            assertTrue(firstAcquired.await(2, TimeUnit.SECONDS));
+            handler.attempt(prepared(DestinationCall.get("/v1/fail-a")));
+            handler.attempt(prepared(DestinationCall.get("/v1/fail-b")));
+            assertEquals(CircuitBreaker.State.OPEN, breaker.getState());
+            Thread.sleep(80);
+            AttemptOutcome<String> duringInFlight = handler.attempt(prepared(DestinationCall.get("/v1/premature")));
+            DestinationHttpFailure.Unavailable premature = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+                duringInFlight.result().fold(value -> { throw new AssertionError(value); }, error -> error));
+            assertEquals("circuit_open", premature.reason());
+            assertEquals(CircuitBreaker.State.OPEN, breaker.getState());
+            assertEquals(3, inner.get());
+            finishFirst.countDown();
+            AttemptOutcome<String> held = first.get(2, TimeUnit.SECONDS);
+            DestinationHttpFailure.Unavailable signing = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+                held.result().fold(value -> { throw new AssertionError(value); }, error -> error));
+            assertEquals("signing", signing.reason());
+            assertEquals(CircuitBreaker.State.OPEN, breaker.getState());
+            AttemptOutcome<String> probe = handler.attempt(prepared(DestinationCall.get("/v1/probe")));
+            DestinationHttpFailure.Unavailable probed = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+                probe.result().fold(value -> { throw new AssertionError(value); }, error -> error));
+            assertEquals("http_error", probed.reason());
+            assertTrue(probe.halfOpenProbe());
+            assertEquals(4, inner.get());
+            AttemptOutcome<String> secondProbe = handler.attempt(prepared(DestinationCall.get("/v1/second-probe")));
+            DestinationHttpFailure.Unavailable denied = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+                secondProbe.result().fold(value -> { throw new AssertionError(value); }, error -> error));
+            assertEquals("circuit_open", denied.reason());
+            assertEquals(4, inner.get());
+        } finally {
+            finishFirst.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
     void responseProcessorClassifiesSuccessDenialAndTransientFailure() {
         ResponseProcessor processor = new ResponseProcessor();
         AttemptOutcome<String> ok = processor.classify(GROUPS, BODY,
