@@ -249,6 +249,22 @@ Independent review: two adversarial passes (`01a2b3d1-03e6-7341-b5e1-95956d131ef
 
 Dispositions: SERVICE-only still ignores `audience` (no production SERVICE routes; F2 is delegated). Service profile `Id` uniqueness is `(issuer, audiences)` so one issuer can have IAM and Groups singleton profiles. Extra `sw-api-v1` refusal on verify is implied by exact set match.
 
+### F3 - Circuit-breaker permission across HALF_OPEN transitions
+
+- [x] Coordinate admission/completion with Resilience4j 2.2.0 state transitions. Do not start a HALF_OPEN trial until previously permitted attempts have settled. Retain Resilience4j. Prove no extra trial permission or stale trial result, including a neutral in-flight completion.
+
+**Agent-verified F3 (2026-12-26):** Predecessor `f77b1aa5`. Resulting `58bbe80f`. `CircuitBreakerHandler` tracks in-flight admits and refuses `acquirePermission()` while OPEN with outstanding attempts, so HALF_OPEN cannot start until those attempts have recorded. Completions of drained CLOSED admits land on OPEN. Callers fail fast with `circuit_open`.
+
+Verification:
+- `./mvnw -B -ntp -pl shared -Punit-tests -Dtest=DispatchHandlerTests,InterServiceHttpClientTests test` from `src/backend/sharewise` — BUILD SUCCESS, 33 tests (7 handler including latched NEUTRAL drain, 26 client).
+- `git diff --check` — clean.
+
+Self-review: first candidate’s drain test did not assert OPEN after the premature call. Follow-up synchronized `admit()`, recorded before decrementing in-flight, and asserted OPEN through the held NEUTRAL.
+
+Independent review: two adversarial passes (`01a2b3e6-ab92-79a3-874f-0aa82143949a`, `01a2b3e6-ab92-79a3-874f-0ab182578a68`); two close-reviews of the revised candidate (`01a2b3f1-f246-7512-adae-8fc9a5385964`, `01a2b3f1-f246-7512-adae-8fd57ab84c0a`). Close-reviews reported no demonstrated production defects.
+
+Dispositions: HALF_OPEN flag is still sampled after `admit()` unlocks (benign with `breakerHalfOpenCalls = 1`). Automatic OPEN→HALF_OPEN stays at the Resilience4j default false. Facade concurrent half-open remains F9.
+
 ## E - Documentation reconciliation (after H1 acceptance)
 
 **Intent:** The documented, supported system accurately reflects the implementation the human accepted.
@@ -277,4 +293,6 @@ Dispositions: SERVICE-only still ignores `audience` (no production SERVICE route
 
 **H1 F1 closed 2026-12-26** at `16bcf184`. Dispatch handlers are composed at destination construction.
 
-**H1 F2 closed 2026-12-26** at `692f9672`. Delegated verify admission is bound to each capability audience. Remaining PR #69 P2 findings F3–F11 are still open. Phase E still waits for human H1 acceptance.
+**H1 F2 closed 2026-12-26** at `692f9672`. Delegated verify admission is bound to each capability audience.
+
+**H1 F3 closed 2026-12-26** at `58bbe80f`. HALF_OPEN trials wait until previously permitted attempts have settled. Remaining PR #69 P2 findings F4–F11 are still open. Phase E still waits for human H1 acceptance.
