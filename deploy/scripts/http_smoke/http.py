@@ -38,7 +38,7 @@ def curl(host: str, port: str, cookie_file: str, path: str,
 
 
 def json_request(options: list[str], url: str, input_body: str | None) -> tuple[int, dict | None]:
-    output = runtime.compose_exec(*options, url, input_body=input_body)
+    output = runtime.host_exec(*options, url, input_body=input_body)
     body, separator, status = output.rpartition("\n")
     if not separator or not re.fullmatch(r"[1-5][0-9]{2}", status):
         raise RuntimeError("Smoke API returned an invalid HTTP status")
@@ -71,7 +71,7 @@ def mutate(host: str, port: str, cookie_file: str, operation: str,
 def refresh_cookie(cookie_file: str) -> str | None:
     """Inspect curl's Netscape cookie jar in the backend; never log its secret."""
     matches = []
-    for line in runtime.compose_exec("cat", cookie_file).splitlines():
+    for line in runtime.host_exec("cat", cookie_file).splitlines():
         if line.startswith("#") and not line.startswith("#HttpOnly_"):
             continue
         fields = line.split("\t")

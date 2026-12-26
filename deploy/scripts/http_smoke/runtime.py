@@ -26,16 +26,10 @@ def bounded_run(argv: list[str], timeout: float, input_body: str | None = None):
         raise CliTimeout("command did not answer in time") from None
 
 
-def compose_exec(*args: str, input_body: str | None = None, service: str = "backend",
-                 timeout: float = 45.0) -> str:
-    """Run a smoke helper on the k3d host transport (name kept for existing callers)."""
-    return host_exec(*args, input_body=input_body, service=service, timeout=timeout)
-
-
 def smoke_mktemp(prefix: str) -> str:
     directory = os.environ.get("SHAREWISE_SMOKE_TMPDIR")
     template = f"{directory}/{prefix}.XXXXXXXX" if directory else f"/tmp/{prefix}.XXXXXXXX"
-    return compose_exec("mktemp", template).strip()
+    return host_exec("mktemp", template).strip()
 
 
 def open_workspace() -> str:
@@ -58,7 +52,7 @@ def remove_cookie_jars(*cookie_files: str | None) -> None:
         if cookie_file is None:
             continue
         try:
-            compose_exec("rm", "-f", cookie_file)
+            host_exec("rm", "-f", cookie_file)
         except Exception:
             failed = True
     if failed and not pending:

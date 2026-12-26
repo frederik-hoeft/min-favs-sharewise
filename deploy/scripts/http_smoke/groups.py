@@ -18,7 +18,7 @@ def provision_group_users(*user_ids: str) -> None:
     # Temporary fixture seam until IAM-to-Group provisioning is implemented.
     # Never seed groups, memberships or invitations directly; exercise their APIs.
     values = ", ".join(f"('{credentials.canonical_uuid(user_id, 'fixture user ID')}')" for user_id in user_ids)
-    runtime.compose_exec("sh", "-ec", '''
+    runtime.host_exec("sh", "-ec", '''
         PGPASSWORD="$(cat /run/secrets/sharewise.database.app-password)"; export PGPASSWORD
         exec psql -X -h 127.0.0.1 -U sharewise_app -d sharewise -v ON_ERROR_STOP=1 -q
     ''',

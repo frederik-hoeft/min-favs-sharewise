@@ -45,7 +45,7 @@ class FakeIam:
         self.cleaned = []
         self.counter = 0
 
-    def compose_exec(self, *args, input_body=None):
+    def host_exec(self, *args, input_body=None):
         if args[0] == "sh" and any("mktemp -d" in str(arg) for arg in args):
             return "/tmp/fake-smoke-workspace"
         if args[0] == "rm" and args[1] == "-rf":
@@ -118,8 +118,8 @@ class IamHttpSmokeTests(unittest.TestCase):
     def run_smoke(self, fake, fixture_status=404):
         pem = Path(tempfile.mkstemp(suffix=".pem")[1])
         pem.write_text(PUBLIC_PEM, encoding="utf-8")
-        with (patch.object(runtime, "compose_exec", side_effect=fake.compose_exec),
-              patch.object(smoke, "compose_exec", side_effect=fake.compose_exec),
+        with (patch.object(runtime, "host_exec", side_effect=fake.host_exec),
+              patch.object(smoke, "host_exec", side_effect=fake.host_exec),
               patch.object(http, "curl", side_effect=fake.curl),
               patch.object(credentials, "verify_es256", return_value={"sid": SESSION_ID, "sub": SESSION_ID}),
               patch.object(smoke, "exercise_groups") as groups,
@@ -169,10 +169,10 @@ class IamHttpSmokeTests(unittest.TestCase):
         with (patch.dict(os.environ, {"SHAREWISE_SMOKE_TRANSPORT": "host", "SHAREWISE_K3D_SMOKE_NAMESPACE": "sharewise"}, clear=False),
               patch.object(sys, "argv", ["api-http-smoke.py", "--host", "localhost", "--port", "28445",
                                          "--issuer", "https://localhost:28445", "--audience", "sw-api-v1"]),
-              patch.object(smoke, "compose_exec") as compose):
+              patch.object(smoke, "host_exec") as invoke):
             with self.assertRaisesRegex(RuntimeError, "disposable namespace"):
                 smoke.main()
-            compose.assert_not_called()
+            invoke.assert_not_called()
 
     def test_host_transport_edge_uses_the_public_ca(self):
         ca = require_smoke_ca(self)
@@ -190,19 +190,19 @@ class IamHttpSmokeTests(unittest.TestCase):
 
     def test_empty_204_response_is_supported(self):
         with patch.dict(os.environ, {"SHAREWISE_SMOKE_CA": require_smoke_ca(self)}, clear=False):
-            with patch.object(runtime, "compose_exec", return_value="\n204") as invoke:
+            with patch.object(runtime, "host_exec", return_value="\n204") as invoke:
                 self.assertEqual(http.curl("localhost", "18443", "/tmp/jar", "logout", payload="{}"), (204, None))
                 argv = invoke.call_args.args
                 self.assertEqual(argv[argv.index("--write-out") + 1], r"\n%{http_code}")
 
     def test_cookie_jar_requires_secure_httponly_host_only_cookie(self):
         jar = f"#HttpOnly_localhost\tFALSE\t/\tTRUE\t2000000000\t{REFRESH_COOKIE}\tsecret\n"
-        with patch.object(runtime, "compose_exec", return_value=jar):
+        with patch.object(runtime, "host_exec", return_value=jar):
             self.assertEqual(http.refresh_cookie("/tmp/jar"), "secret")
-        with patch.object(runtime, "compose_exec", return_value=jar.replace("\tTRUE\t", "\tFALSE\t")):
+        with patch.object(runtime, "host_exec", return_value=jar.replace("\tTRUE\t", "\tFALSE\t")):
             with self.assertRaisesRegex(RuntimeError, "attributes"):
                 http.refresh_cookie("/tmp/jar")
-        with patch.object(runtime, "compose_exec", return_value=jar + jar):
+        with patch.object(runtime, "host_exec", return_value=jar + jar):
             with self.assertRaisesRegex(RuntimeError, "duplicate"):
                 http.refresh_cookie("/tmp/jar")
 
@@ -293,7 +293,7 @@ class GroupHttpSmokeTests(unittest.TestCase):
 
     def test_group_request_uses_same_https_edge_without_secrets_in_argv(self):
         with patch.dict(os.environ, {"SHAREWISE_SMOKE_CA": require_smoke_ca(self)}, clear=False):
-            with patch.object(runtime, "compose_exec", return_value='{"groupName":"Trip"}\n200') as invoke:
+            with patch.object(runtime, "host_exec", return_value='{"groupName":"Trip"}\n200') as invoke:
                 self.assertEqual(http.group_request("localhost", "18443", "jwt-fixture", "POST",
                     "/invitations/preview", {"token": INVITATION_TOKEN}), (200, {"groupName": "Trip"}))
         args = invoke.call_args.args
@@ -309,13 +309,13 @@ class GroupHttpSmokeTests(unittest.TestCase):
         self.assertEqual(json.loads(json.loads(encoded_body)), {"token": INVITATION_TOKEN})
 
     def test_malformed_status_diagnostic_does_not_include_response(self):
-        with patch.object(runtime, "compose_exec", return_value="\n" + INVITATION_TOKEN):
+        with patch.object(runtime, "host_exec", return_value="\n" + INVITATION_TOKEN):
             with self.assertRaisesRegex(RuntimeError, "invalid HTTP status") as failure:
                 http.json_request([], "fixture", None)
             self.assertNotIn(INVITATION_TOKEN, str(failure.exception))
 
     def test_provisioning_uses_application_role_and_only_validated_user_ids(self):
-        with patch.object(runtime, "compose_exec") as invoke:
+        with patch.object(runtime, "host_exec") as invoke:
             group_scenarios.provision_group_users(OWNER_ID, GUEST_ID)
             self.assertEqual(invoke.call_args.kwargs["service"], "postgres")
             self.assertIn("-U sharewise_app", invoke.call_args.args[2])
@@ -352,7 +352,7 @@ class GroupHttpSmokeTests(unittest.TestCase):
 
     def test_second_account_uses_separate_cookie_jar_and_cleans_up_on_failure(self):
         args = SimpleNamespace(host="localhost", port="18443", issuer="https://localhost:18443", audience="sw-api-v1")
-        with (patch.object(runtime, "compose_exec", return_value="/tmp/guest-jar") as compose,
+        with (patch.object(runtime, "host_exec", return_value="/tmp/guest-jar") as invoke,
               patch.object(http, "mutate", side_effect=[(201, {}), (204, None)]) as mutate,
               patch.object(credentials, "authenticated_response", return_value=("guest", SESSION_ID, GUEST_ID)),
               patch.object(group_scenarios, "profile_lifecycle") as profiles,
@@ -367,13 +367,13 @@ class GroupHttpSmokeTests(unittest.TestCase):
             lifecycle.assert_called_once_with("localhost", "18443", "owner", OWNER_ID, "guest", GUEST_ID)
             finance.assert_called_once_with("localhost", "18443", "owner", OWNER_ID, "guest", GUEST_ID)
             self.assertEqual(mutate.call_args_list[1].args[2:5], ("/tmp/guest-jar", "logout", args.issuer))
-            self.assertEqual(compose.call_args_list[-1].args, ("rm", "-f", "/tmp/guest-jar"))
+            self.assertEqual(invoke.call_args_list[-1].args, ("rm", "-f", "/tmp/guest-jar"))
             self.assertNotIn("guest-jar", output.getvalue())
             lifecycle.side_effect = RuntimeError("fixture failure")
             mutate.side_effect = [(201, {})]
             with self.assertRaisesRegex(RuntimeError, "fixture failure"):
                 group_scenarios.exercise_groups(args, args.issuer, "public.pem", "owner", OWNER_ID)
-            self.assertEqual(compose.call_args_list[-1].args, ("rm", "-f", "/tmp/guest-jar"))
+            self.assertEqual(invoke.call_args_list[-1].args, ("rm", "-f", "/tmp/guest-jar"))
 
     def test_cutover_account_file_omits_the_password(self):
         source = (SCRIPTS / "http_smoke" / "cli.py").read_text(encoding="utf-8")
@@ -399,13 +399,13 @@ class CookieJarCleanupTests(unittest.TestCase):
             removed.append(args[-1])
             if args[-1] == "first":
                 raise RuntimeError("boom")
-        with patch.object(runtime, "compose_exec", side_effect=exec_):
+        with patch.object(runtime, "host_exec", side_effect=exec_):
             with self.assertRaisesRegex(RuntimeError, "could not remove a cookie jar"):
                 runtime.remove_cookie_jars("first", None, "second")
         self.assertEqual(removed, ["first", "second"])
 
     def test_a_pending_failure_wins(self):
-        with patch.object(runtime, "compose_exec", side_effect=RuntimeError("cleanup")):
+        with patch.object(runtime, "host_exec", side_effect=RuntimeError("cleanup")):
             with self.assertRaisesRegex(ValueError, "original"):
                 try:
                     raise ValueError("original")

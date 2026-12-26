@@ -12,7 +12,7 @@ from .constants import SMOKE_DISPLAY_NAME
 from .credentials import authenticated_response, canonical_uuid, require
 from .groups import exercise_groups, provision_group_users
 from .http import api_request, edge_options, json_request, mutate, refresh_cookie
-from .runtime import close_workspace, compose_exec, open_workspace, remove_cookie_jars, smoke_mktemp
+from .runtime import close_workspace, host_exec, open_workspace, remove_cookie_jars, smoke_mktemp
 
 def main() -> None:
     parser = argparse.ArgumentParser()
@@ -92,7 +92,7 @@ def main() -> None:
         # Retain the current credential in a separate private jar so the test
         # verifies server-side revocation, not merely browser cookie removal.
         retained_cookie_file = smoke_mktemp("iam-retained")
-        compose_exec("cp", cookie_file, retained_cookie_file)
+        host_exec("cp", cookie_file, retained_cookie_file)
         status, body = mutate(args.host, args.port, cookie_file, "logout", origin,
                               {"expectedSessionId": session_id})
         if status != 204 or body is not None or refresh_cookie(cookie_file) is not None:
@@ -144,7 +144,7 @@ def main() -> None:
                     out.write(extra_attestation)
             cookie_out = os.environ.get("SHAREWISE_SMOKE_COOKIE_FILE")
             if cookie_out:
-                compose_exec("cp", cookie_file, cookie_out)
+                host_exec("cp", cookie_file, cookie_out)
                 os.chmod(cookie_out, 0o600)
     finally:
         try:
