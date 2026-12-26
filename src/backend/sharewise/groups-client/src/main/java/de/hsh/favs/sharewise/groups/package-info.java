@@ -7,7 +7,7 @@
  * are internal to the module.
  */
 @ApplicationModule(allowedDependencies = {
-    "identity", "identity::events", "shared::claims", "shared::di", "shared::jooq", "shared::result", "shared::security", "shared::transactions", "shared::validation",
+    "identity", "identity::events", "shared::claims", "shared::di", "shared::http", "shared::jooq", "shared::result", "shared::security", "shared::transactions", "shared::validation",
     "shared::web"})
 package de.hsh.favs.sharewise.groups;
 

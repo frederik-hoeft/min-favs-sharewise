@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-import de.hsh.favs.sharewise.groups.GroupAuthorizationPort;
 import de.hsh.favs.sharewise.groups.GroupAuthorizationVerificationFailure;
 import de.hsh.favs.sharewise.groups.GroupRole;
 import de.hsh.favs.sharewise.groups.VerifiedGroupMembership;
@@ -51,7 +50,7 @@ class GroupAttestationIssuerTests {
     private final MutableClock clock = new MutableClock();
     private final IdentityContext identity = mock(IdentityContext.class);
     private final AuthorizationContext authorization = mock(AuthorizationContext.class);
-    private final GroupAuthorizationPort memberships = mock(GroupAuthorizationPort.class);
+    private final GroupCurrentMembershipVerification memberships = mock(GroupCurrentMembershipVerification.class);
     private SigningFixture signer;
     private JwtCredentialCodec codec;
     private GroupAttestationIssuer issuer;
@@ -77,7 +76,7 @@ class GroupAttestationIssuerTests {
             Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
         when(authorization.findUniqueCredential(IAM, "iam-access"))
             .thenReturn(Optional.of(new AuthorizationCredential(origin, List.of())));
-        when(memberships.verifyCurrent(GROUP)).thenReturn(Result.ok(new VerifiedGroupMembership(USER, GROUP, GroupRole.MEMBER, OBSERVED)));
+        when(memberships.verifyAdmittedCaller(GROUP)).thenReturn(Result.ok(new VerifiedGroupMembership(USER, GROUP, GroupRole.MEMBER, OBSERVED)));
         issuer = new GroupAttestationIssuer(identity, authorization, memberships, signing, clock);
     }
 

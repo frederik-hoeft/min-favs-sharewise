@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import de.hsh.favs.sharewise.finance.composition.FinanceConfiguration;
 import de.hsh.favs.sharewise.groups.composition.GroupAuthorityConfiguration;
 import de.hsh.favs.sharewise.groups.composition.GroupClientConfiguration;
+import de.hsh.favs.sharewise.groups.composition.GroupLocalAuthorizationPortConfiguration;
+import de.hsh.favs.sharewise.groups.composition.GroupRemoteAuthorizationPortConfiguration;
 import de.hsh.favs.sharewise.groups.GroupAuthorizationContext;
 import de.hsh.favs.sharewise.groups.GroupAuthorizationFailure;
 import de.hsh.favs.sharewise.groups.GroupRole;
@@ -98,7 +100,7 @@ class ApplicationModuleStructureTests {
     void groupsDeclaresExactlyItsConsumedContractsAndPublishesAuthorizationApi() {
         ApplicationModule groups = modules.getModuleByName("groups")
                 .orElseThrow(() -> new AssertionError("module 'groups' must exist"));
-        assertEquals(List.of("identity", "identity::events", "shared::claims", "shared::di", "shared::jooq", "shared::result", "shared::security", "shared::transactions",
+        assertEquals(List.of("identity", "identity::events", "shared::claims", "shared::di", "shared::http", "shared::jooq", "shared::result", "shared::security", "shared::transactions",
                 "shared::validation", "shared::web"),
                 ApplicationModuleInformation.of(groups.getBasePackage()).getDeclaredDependencies(),
                 "groups may consume only the IAM identity contract, IAM integration events (P2.4a) and its declared "
@@ -187,7 +189,9 @@ class ApplicationModuleStructureTests {
             GroupClientConfiguration.class.getProtectionDomain().getCodeSource());
         assertEquals(List.of(
             "groups :: composition publishes " + GroupAuthorityConfiguration.class.getName(),
-            "groups :: composition publishes " + GroupClientConfiguration.class.getName()),
+            "groups :: composition publishes " + GroupClientConfiguration.class.getName(),
+            "groups :: composition publishes " + GroupLocalAuthorizationPortConfiguration.class.getName(),
+            "groups :: composition publishes " + GroupRemoteAuthorizationPortConfiguration.class.getName()),
             ModulePublications.publishedTypesIn(modules, GroupClientConfiguration.class.getPackageName()));
     }
 

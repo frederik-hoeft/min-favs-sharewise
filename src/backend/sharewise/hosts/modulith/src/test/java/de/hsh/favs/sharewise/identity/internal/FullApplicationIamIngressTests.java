@@ -14,6 +14,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import de.hsh.favs.sharewise.ShareWiseApplication;
 import de.hsh.favs.sharewise.identity.IdentityContext;
+import de.hsh.favs.sharewise.groups.protocol.GroupMembershipVerificationProtocol;
 import de.hsh.favs.sharewise.identity.protocol.IamIdentityVerificationProtocol;
 import de.hsh.favs.sharewise.shared.infra.web.ApiAccess;
 import de.hsh.favs.sharewise.shared.infra.web.ApiCustomAccessPolicy;
@@ -156,6 +157,15 @@ class FullApplicationIamIngressTests {
                     () -> "IAM identity verification admits only Groups delegation: " + handler);
                 assertEquals(List.of("groups"), List.of(declaration.principals()),
                     () -> "IAM identity verification admits only the Groups principal: " + handler);
+                continue;
+            }
+            if (isGroupMembershipVerification(mapping.getKey())) {
+                assertEquals(ApiAccess.Mode.AUTHENTICATED_IAM, declaration.value(),
+                    () -> "Group membership verification must remain a direct-user capability: " + handler);
+                assertEquals(List.of(ApiAccess.Mode.DELEGATED), List.of(declaration.also()),
+                    () -> "Group membership verification admits only Finance delegation: " + handler);
+                assertEquals(List.of("finance"), List.of(declaration.principals()),
+                    () -> "Group membership verification admits only the Finance principal: " + handler);
                 continue;
             }
             assertEquals(0, declaration.also().length,
@@ -358,6 +368,12 @@ class FullApplicationIamIngressTests {
 
     private static boolean isIamIdentityVerification(RequestMappingInfo mapping) {
         boolean path = mapping.getPatternValues().contains(IamIdentityVerificationProtocol.PATH);
+        boolean post = mapping.getMethodsCondition().getMethods().contains(RequestMethod.POST);
+        return path && post;
+    }
+
+    private static boolean isGroupMembershipVerification(RequestMappingInfo mapping) {
+        boolean path = mapping.getPatternValues().contains(GroupMembershipVerificationProtocol.PATH);
         boolean post = mapping.getMethodsCondition().getMethods().contains(RequestMethod.POST);
         return path && post;
     }

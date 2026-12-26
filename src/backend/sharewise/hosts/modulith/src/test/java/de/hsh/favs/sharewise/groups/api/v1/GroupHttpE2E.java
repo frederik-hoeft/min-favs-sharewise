@@ -53,6 +53,26 @@ class GroupHttpE2E {
     private static final UUID UNKNOWN = UUID.fromString("018f8706-7b6e-7acc-9061-c3e78a1be404");
 
     @Test
+    void currentMembershipVerifyAnswersTheAdmittedCallerAndHidesNonMembers() throws Exception {
+        withServer(server -> {
+            GroupTestFixture.provision(server.fixture(), ALICE, BOB);
+            UUID group = UUID.fromString(server.create(ALICE, "Verify"));
+            HttpResponse<String> member = server.send("POST", "/api/groups/v1/domain-principal/verify", ALICE,
+                    "{\"kind\":\"membership\",\"scope\":\"" + group + "\"}");
+            assertEquals(200, member.statusCode(), member.body());
+            assertEquals("no-store", member.headers().firstValue("Cache-Control").orElseThrow());
+            assertEquals(ALICE.toString(), JsonPath.read(member.body(), "$.userId"));
+            assertEquals(group.toString(), JsonPath.read(member.body(), "$.groupId"));
+            assertEquals("ADMIN", JsonPath.read(member.body(), "$.role"));
+            HttpResponse<String> stranger = server.send("POST", "/api/groups/v1/domain-principal/verify", CAROL,
+                    "{\"kind\":\"membership\",\"scope\":\"" + group + "\"}");
+            assertEquals(404, stranger.statusCode(), stranger.body());
+            assertEquals("group_not_found", JsonPath.read(stranger.body(), "$.code"));
+            assertEquals("no-store", stranger.headers().firstValue("Cache-Control").orElseThrow());
+        });
+    }
+
+    @Test
     void creationReturnsTheCommittedGroupWithTheCallerAsOnlyAdministrator() throws Exception {
         withServer(server -> {
             GroupTestFixture.provision(server.fixture(), ALICE, BOB);

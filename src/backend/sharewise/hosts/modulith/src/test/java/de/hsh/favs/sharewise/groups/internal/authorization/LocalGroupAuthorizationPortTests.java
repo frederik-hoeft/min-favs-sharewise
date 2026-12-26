@@ -32,8 +32,8 @@ class LocalGroupAuthorizationPortTests {
     private static final Instant NOW = Instant.parse("2026-11-26T12:00:00Z");
     private final IdentityContext identity = mock(IdentityContext.class);
     private final GroupAccess access = mock(GroupAccess.class);
-    private final LocalGroupAuthorizationPort port = new LocalGroupAuthorizationPort(identity, access,
-        new Transactions() {
+    private final LocalGroupAuthorizationPort port = new LocalGroupAuthorizationPort(
+        new GroupCurrentMembershipVerification(identity, access, new Transactions() {
             public <T> T execute(Supplier<TransactionOutcome<T>> action) {
                 TransactionOutcome<T> outcome = action.get();
                 assertEquals(TransactionDecision.ABSTAIN, outcome.decision());
@@ -41,7 +41,7 @@ class LocalGroupAuthorizationPortTests {
             }
             public void markRollbackOnly() { throw new UnsupportedOperationException(); }
             public boolean isRollbackOnly() { throw new UnsupportedOperationException(); }
-        }, Clock.fixed(NOW, ZoneOffset.UTC));
+        }, Clock.fixed(NOW, ZoneOffset.UTC)));
 
     @Test
     void authoritativeLookupReturnsTheObservedRoleAndClassifiesDenials() {
