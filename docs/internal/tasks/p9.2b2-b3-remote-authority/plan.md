@@ -233,6 +233,22 @@ Independent review: two adversarial passes on the first candidate (`01a2b386-c67
 
 Dispositions deferred to later F-increments: `httpRequest` exceptions still classified as transport (F7); request timeout is copied onto the `HttpRequest` and the exchange wait from the same destination setting (F7/F9); concurrent HALF_OPEN accounting (F3); remaining C6–C9 facade gaps (F9). Handler-level UNCERTAIN/real-HALF_OPEN cases remain covered by `InterServiceHttpClientTests`.
 
+### F2 - Logical recipient audience at the capability
+
+- [x] Bind delegated admission to each capability's required audience using trusted Service JWT profile evidence on `VerifiedJwtCredentialCandidate`. Preserve the single-audience host inbound model. Fail closed when the verified profile does not match. Apply to IAM and Groups verify. Same-host test: correct principal, token addressed to the other logical recipient.
+
+**Agent-verified F2 (2026-12-26):** Predecessor `348ff836`. Resulting `692f9672`. `@ApiAccess.audience` is required for DELEGATED; `ApiRouteAuthorizationManager` matches `candidate.profile().audiences()` exactly. IAM verify moved to method-level `@ApiAccess` with `urn:sharewise:api:iam`; Groups verify declares `urn:sharewise:api:groups`. `ServiceCredentialVerifier` selects among same-issuer singleton-audience profiles from untrusted issuer/audience hints, then fully verifies. Production inbound remains one configured audience.
+
+Verification:
+- `./mvnw -B -ntp -pl shared,iam-client,iam,groups,hosts/modulith -am -Punit-tests -Dtest=ServiceCredentialVerifierTests,IamIdentityVerificationHttpTests,GroupMembershipVerificationHttpTests,BearerSourceAdmissionTests,FullApplicationIamIngressTests -Dsurefire.failIfNoSpecifiedTests=false -DrequireUnitTests=false -DtestParallelism=24 test` — BUILD SUCCESS (2 verifier + 30 host tests).
+- `git diff --check` — clean.
+
+Self-review: first candidate omitted inventory lock on the new field and a blank-audience DELEGATED probe. Follow-up asserts other production handlers leave `audience` blank, refuses ANONYMOUS/CUSTOM with a non-blank audience, and probes DELEGATED without `audience`.
+
+Independent review: two adversarial passes (`01a2b3d1-03e6-7341-b5e1-95956d131ef1`, `01a2b3d1-03e6-7341-b5e1-95a65dc1bac9`); two close-reviews of the revised candidate (`01a2b3db-639e-7bd1-b0ab-42845bce5457`, `01a2b3db-639e-7bd1-b0ab-429b8199417d`). Close-reviews reported no demonstrated production defects.
+
+Dispositions: SERVICE-only still ignores `audience` (no production SERVICE routes; F2 is delegated). Service profile `Id` uniqueness is `(issuer, audiences)` so one issuer can have IAM and Groups singleton profiles. Extra `sw-api-v1` refusal on verify is implied by exact set match.
+
 ## E - Documentation reconciliation (after H1 acceptance)
 
 **Intent:** The documented, supported system accurately reflects the implementation the human accepted.
@@ -259,4 +275,6 @@ Dispositions deferred to later F-increments: `httpRequest` exceptions still clas
 
 **H1 agent-verified 2026-12-26** at `fb999646`. Full Unit/IT/E2E, frontend, k3d smoke and independent C11 ran green. Waiting for human aggregate acceptance before Phase E. H2 not started.
 
-**H1 F1 closed 2026-12-26** at `16bcf184`. Dispatch handlers are composed at destination construction. Remaining PR #69 P2 findings F2–F11 are still open. Phase E still waits for human H1 acceptance.
+**H1 F1 closed 2026-12-26** at `16bcf184`. Dispatch handlers are composed at destination construction.
+
+**H1 F2 closed 2026-12-26** at `692f9672`. Delegated verify admission is bound to each capability audience. Remaining PR #69 P2 findings F3–F11 are still open. Phase E still waits for human H1 acceptance.
