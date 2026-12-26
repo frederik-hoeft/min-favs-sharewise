@@ -2,7 +2,7 @@
 
 **Status:** Proposed for human review (H0). **Contract:** [Specification](specification.md). **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md), human-gated.
 
-Implement on `task/p9.3c-finance-projection-ingress`, branched from `main` at `ce21957b`. Each phase produces one focused commit, reviewed by the maintainer before the next phase starts. Autonomous execution is not authorized; if the maintainer opts in later, record the authorization, delegated phases and human gates here before continuing.
+Implement on `task/p9.3c-finance-projection-ingress`, branched from `main` at `ce21957b` and merged with `main` at `bdca77a6` (2026-12-26, bringing P9.2b1/b4 and the P9.3a/b specification). Each phase produces one focused commit, reviewed by the maintainer before the next phase starts. Autonomous execution is not authorized; if the maintainer opts in later, record the authorization, delegated phases and human gates here before continuing.
 
 ## How to execute a phase
 
@@ -22,9 +22,10 @@ Each phase report lists the covered decisions and test cases, the exact commands
 
 - [x] Maintainer decides [OQ-1](specification.md#open-questions-and-deferrals): no split; one branch, one merge (2026-12-23).
 - [x] Commit and push both documents and the backlog link to the task branch.
-- [ ] Wait until P9.3a and P9.6b each have a task branch with a specification and plan, then re-check this specification against their contracts and revise it if needed.
+- [ ] Wait until P9.3a and P9.6b each have a task branch with a specification and plan, then re-check this specification against their contracts and revise it if needed. *2026-12-26:* P9.6b is approved and implemented through Phase C; P9.3a has a proposed specification but no plan. The specification was re-checked against P9.3a/b, P9.6a/b, P9.2b2/b3 and P9.1c production and revised (D3 status codes and decoding, D4 audience, D5 edge, D6 retirement, OQ-2 to OQ-5). Re-check once P9.3a has a plan.
+- [ ] Maintainer decides [OQ-3](specification.md#open-questions-and-deferrals) (listener retirement under a single merge) and the ownership split of [OQ-5](specification.md#open-questions-and-deferrals).
 - [ ] Maintainer approves the specification and plan.
-- [ ] Record whether P9.2b1 has merged into `main`. Phase A proceeds either way; Phase B waits for it.
+- [x] Record whether P9.2b1 has merged into `main`: merged at `9016e586` and merged into this branch.
 
 ## Phase A - Simplified membership contract and recovery retirement
 
@@ -42,12 +43,13 @@ Suggested commit: `P9.3c-A: Treat non-newer membership facts as no-ops and retir
 
 ## Phase B - Private projection HTTP ingress
 
-**Covers:** D3, the route declaration of D4, the dual path of D6; P93C-T06 to T11. **Prerequisites:** Phase A accepted; P9.2b1 merged into `main` and this branch rebased onto it, with affected tests re-run.
+**Covers:** D3, the route declaration and audience binding of D4, the dual path of D6; P93C-T06 to T11 and the audience cases of T13. **Prerequisites:** Phase A accepted; P9.2b1 merged (done); P9.2b2/b3 merged into `main` and merged into this branch, with affected tests re-run.
 
-- [ ] Add the projection controller beside `GroupEventListener` in `finance.internal.events`, so that one package owns Group fact ingress and both adapters build the same commands. Declare `@ApiAccess(value = SERVICE, principals = "finance-messaging-gateway")` and explicit `@PostMapping` routes under the D3 prefix.
-- [ ] Implement strict request decoding with Finance-owned DTOs: closed field sets, canonical UUIDs, lossless positive 64-bit revision, RFC 3339 `occurredAt`, path/body group correlation. Reuse `CanonicalUuid` and the shared `validation_failed` problem rather than a second validation mechanism. Ensure unknown or duplicate fields fail regardless of the global JSON mapper configuration.
+- [ ] Add the projection controller beside `GroupEventListener` in `finance.internal.events`, so that one package owns Group fact ingress and both adapters build the same commands. Declare `@ApiAccess(value = SERVICE, principals = "finance-messaging-gateway", audience = "urn:sharewise:api:finance")` and explicit `@PostMapping` routes under the D3 prefix.
+- [ ] Implement strict request decoding with Finance-owned DTOs: closed field sets, canonical UUIDs, lossless positive 64-bit revision, UTC `Z` `occurredAt`, path/body group correlation. Reuse `CanonicalUuid` and the shared `validation_failed` problem rather than a second validation mechanism; check whether P9.2b1's `StrictJson` already provides the strict reader. Ensure unknown or duplicate fields fail regardless of the global JSON mapper configuration, and that malformed JSON yields `validation_failed`, not the framework's `malformed_request`.
 - [ ] Map operation outcomes to `COMMITTED` and `NO_OP`; return the correlated response with `no-store`. Let exceptions propagate to the existing problem handling so that they surface as `5xx` without a success claim.
-- [ ] Configure the modulith to admit Service JWTs for the Finance API audience from the Messaging Gateway principal, using the P9.2b1 profile configuration and its certificate test fixtures. Resolve [OQ-2](specification.md#open-questions-and-deferrals) with the P9.2b1 owner before relying on host-wide audience acceptance.
+- [ ] Extend `ApiRouteAuthorizationManager` so that `SERVICE` admission requires a non-blank `@ApiAccess.audience` that exactly matches the verified profile audience, reusing P9.2b2/b3's `DELEGATED` check. Update the admission tests that currently assert `SERVICE` without audience (`BearerSourceAdmissionTests` probe route) and the `FullApplicationIamIngressTests` inventory assertion that only the verify routes declare an audience.
+- [ ] Configure the modulith's test composition to verify Service JWTs for `urn:sharewise:api:finance` from the Messaging Gateway principal, using the P9.2b1 inbound configuration and `TestServiceTokens`. Cover a gateway token addressed to the Groups or IAM API on a host that verifies that audience.
 - [ ] Add Unit tests for decoding and outcome mapping, and HTTP E2E tests for T06 to T11, using real signed gateway credentials and the existing Finance HTTP and statement-log fixtures. Inject the commit failure with the existing projection failure hooks rather than a new mechanism.
 
 **Gate:** Focused Unit tests; E2E for the new HTTP suite, the projection suites and `FinanceRouteAuthorizationE2E` (which fails until Phase C classifies the routes, so Phases B and C may be reviewed together if the maintainer prefers a green intermediate state); `ApplicationModuleStructureTests`. Maintainer review.
@@ -56,13 +58,13 @@ Suggested commit: `P9.3c-B: Expose private Finance projection routes for the Mes
 
 ## Phase C - Exhaustive route policy and private exposure
 
-**Covers:** D4 inventory, D5; P93C-T12 to T15. **Prerequisites:** Phase B.
+**Covers:** D4 inventory, D5; P93C-T12 to T15. **Prerequisites:** Phase B; P9.1c production merged into `main` and into this branch, so the edge rules target the infrastructure repository (otherwise apply the D5 fallback).
 
 - [ ] Turn `FinanceRouteAuthorizationE2E` into the D4 policy inventory: reviewed route-to-policy map, declared `@ApiAccess` check per route, existing `GROUP_MEMBER` challenge proof, and cross-policy rejection in both directions with real direct, delegated and service credentials. Assert no `finance` statement and unchanged committed state for every rejection, plus a positive control per policy. Check whether other route inventories, such as `RestrictedCompositionRouteInventoryTests`, need the new routes.
-- [ ] Reject the private prefix at the Compose Nginx template and at every k3d Traefik route that forwards `/api` (including the fixture ingress), on the normalized path. Extend the existing deployment-contract tests and the k3d smoke with public requests to the private prefix, including encoded and duplicated separators.
+- [ ] Reject the private prefix at every Traefik route that forwards `/api`, on the normalized path: the developer, staging and production overlays in the infrastructure repository and `deploy/k3d/origin/ingress.yaml` and `fixture-ingress.yaml` here. Prefer excluding the prefix from the backend router so that the request falls through to the static frontend, which answers `404` for `/api/`; verify Traefik's path sanitization for encoded and duplicated separators. Deliver it as a compatible application/infrastructure pair. Extend the deployment-contract tests and the k3d smoke with public requests to the private prefix.
 - [ ] Confirm that the backend's cluster-internal Service remains the only path for the gateway and record the NetworkPolicy follow-up for P9.4a.
 
-**Gate:** `FinanceRouteAuthorizationE2E` and the other affected E2E suites; deployment-contract tests (`python3 -m unittest discover -s deploy/tests`); frontend Nginx tests if the template is covered there; `python3 scripts/ci/check-script-modes.py`; `git diff --check`. Maintainer review.
+**Gate:** `FinanceRouteAuthorizationE2E` and the other affected E2E suites; deployment-contract tests (`python3 -m unittest discover -s deploy/tests`) and the infrastructure repository's manifest checks for the paired revision; `python3 scripts/ci/check-script-modes.py`; `git diff --check`. Maintainer review.
 
 Suggested commit: `P9.3c-C: Classify every Finance route and keep projection ingress private`
 
@@ -73,11 +75,12 @@ Suggested commit: `P9.3c-C: Classify every Finance route and keep projection ing
 
 ## Phase D - Broker path verification and listener retirement
 
-**Covers:** D6; P93C-T16, T17. **Prerequisites:** P9.3a merged with Group facts externalized and the Finance subscription provisioned; P9.6b merged and deployable on k3d against the modulith with its signing identity provisioned; decisions on OQ-3 and OQ-4.
+**Covers:** D6; P93C-T16, T17. **Prerequisites:** P9.3a merged with Group facts externalized and the Finance subscription provisioned; P9.6b merged and deployable on k3d against the modulith, with its signing identity provisioned and its credential provider signing for `urn:sharewise:api:finance` (OQ-5); decision on OQ-3.
 
+- [ ] Enable `sharewise.service.inbound` for the deployed modulith (principal `finance-messaging-gateway`, audience `urn:sharewise:api:finance`, Credential Signing CA) in the infrastructure repository, as OQ-5 assigns it.
 - [ ] With both paths active, run the broker-backed journey on k3d: Group changes through the public API reach Finance through RabbitMQ and the gateway; a dropped response redelivers as `NO_OP`; a duplicate acknowledges without a second write.
-- [ ] Remove `GroupEventListener`, its tests and listener IDs, and the `groups::events` entry in Finance's `allowedDependencies`. Account for residual registry rows of the retired listener IDs as decided in OQ-3, and document the release procedure.
-- [ ] Update the deployment smoke so that Finance projection is verified through the broker path, and confirm that no deployment still relies on the local listener (OQ-4).
+- [ ] Remove `GroupEventListener`, its tests and listener IDs, and the `groups::events` entry in Finance's `allowedDependencies`. Account for residual registry rows of the retired listener IDs as decided in OQ-3 (proposed: the D6 precondition check in the runbook and a reviewed Flyway migration), and document the release procedure.
+- [ ] Update the deployment smoke so that Finance projection is verified through the broker path, and confirm that no deployment still relies on the local listener.
 
 **Gate:** Module structure tests; affected E2E suites; deployed k3d evidence for T16 and T17 recorded by the maintainer. Maintainer review.
 
