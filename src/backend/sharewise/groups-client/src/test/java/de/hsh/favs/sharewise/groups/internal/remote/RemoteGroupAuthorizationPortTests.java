@@ -256,6 +256,20 @@ class RemoteGroupAuthorizationPortTests {
     }
 
     @Test
+    void invalidVerifiedAtIsUnavailable() {
+        body.set(utf8("{\"userId\":\"" + USER + "\",\"groupId\":\"" + GROUP
+                + "\",\"role\":\"MEMBER\",\"verifiedAt\":\"not-an-instant\"}"));
+        assertEquals(Result.err(GroupAuthorizationVerificationFailure.UNAVAILABLE), port().verifyCurrent(GROUP));
+    }
+
+    @Test
+    void nullRoleIsUnavailable() {
+        body.set(utf8("{\"userId\":\"" + USER + "\",\"groupId\":\"" + GROUP
+                + "\",\"role\":null,\"verifiedAt\":\"" + NOW + "\"}"));
+        assertEquals(Result.err(GroupAuthorizationVerificationFailure.UNAVAILABLE), port().verifyCurrent(GROUP));
+    }
+
+    @Test
     void authorityOutageIsUnavailable() {
         status.set(503);
         contentType.set("application/problem+json");

@@ -55,15 +55,20 @@ class GroupHttpE2E {
     @Test
     void currentMembershipVerifyAnswersTheAdmittedCallerAndHidesNonMembers() throws Exception {
         withServer(server -> {
-            GroupTestFixture.provision(server.fixture(), ALICE, BOB);
+            GroupTestFixture.provision(server.fixture(), ALICE, BOB, CAROL);
             UUID group = UUID.fromString(server.create(ALICE, "Verify"));
-            HttpResponse<String> member = server.send("POST", "/api/groups/v1/domain-principal/verify", ALICE,
+            GroupTestFixture.addMember(server.fixture(), group, BOB, GroupRole.MEMBER);
+            HttpResponse<String> admin = server.send("POST", "/api/groups/v1/domain-principal/verify", ALICE,
+                    "{\"kind\":\"membership\",\"scope\":\"" + group + "\"}");
+            assertEquals(200, admin.statusCode(), admin.body());
+            assertEquals("no-store", admin.headers().firstValue("Cache-Control").orElseThrow());
+            assertEquals(ALICE.toString(), JsonPath.read(admin.body(), "$.userId"));
+            assertEquals(group.toString(), JsonPath.read(admin.body(), "$.groupId"));
+            assertEquals("ADMIN", JsonPath.read(admin.body(), "$.role"));
+            HttpResponse<String> member = server.send("POST", "/api/groups/v1/domain-principal/verify", BOB,
                     "{\"kind\":\"membership\",\"scope\":\"" + group + "\"}");
             assertEquals(200, member.statusCode(), member.body());
-            assertEquals("no-store", member.headers().firstValue("Cache-Control").orElseThrow());
-            assertEquals(ALICE.toString(), JsonPath.read(member.body(), "$.userId"));
-            assertEquals(group.toString(), JsonPath.read(member.body(), "$.groupId"));
-            assertEquals("ADMIN", JsonPath.read(member.body(), "$.role"));
+            assertEquals("MEMBER", JsonPath.read(member.body(), "$.role"));
             HttpResponse<String> stranger = server.send("POST", "/api/groups/v1/domain-principal/verify", CAROL,
                     "{\"kind\":\"membership\",\"scope\":\"" + group + "\"}");
             assertEquals(404, stranger.statusCode(), stranger.body());
