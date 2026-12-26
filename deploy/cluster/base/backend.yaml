@@ -38,30 +38,6 @@ spec:
         runAsUser: 10001
         runAsGroup: 10001
         fsGroup: 10001
-      initContainers:
-        - name: wait-keys
-          image: dev.sharewise.local/iam-key-init:dev
-          imagePullPolicy: Always
-          command:
-            - /bin/sh
-            - -c
-            - |
-              for path in /run/iam/private/active.pem /run/iam/public/active.pem /run/groups/private/active.pem /run/groups/public/active.pem; do
-                until [ -s "$path" ]; do sleep 2; done
-              done
-          volumeMounts:
-            - name: iam-private
-              mountPath: /run/iam/private
-              readOnly: true
-            - name: iam-public
-              mountPath: /run/iam/public
-              readOnly: true
-            - name: groups-private
-              mountPath: /run/groups/private
-              readOnly: true
-            - name: groups-public
-              mountPath: /run/groups/public
-              readOnly: true
       containers:
         - name: backend
           image: dev.sharewise.local/backend:dev
@@ -75,25 +51,21 @@ spec:
               value: "true"
             - name: SHAREWISE_IAM_AUTH_AUDIENCE
               value: sw-api-v1
-            - name: SHAREWISE_IAM_AUTH_ACTIVE_KEY_ID
-              value: iam-local-1
-            - name: SHAREWISE_IAM_AUTH_KEYS_0_ID
-              value: iam-local-1
-            - name: SHAREWISE_IAM_AUTH_KEYS_0_PUBLIC_KEY_FILE
-              value: /run/iam/public/active.pem
-            - name: SHAREWISE_IAM_AUTH_KEYS_0_PRIVATE_KEY_FILE
+            - name: SHAREWISE_IAM_AUTH_TRUST_ANCHOR_FILE
+              value: /run/iam/public/ca.pem
+            - name: SHAREWISE_IAM_AUTH_SIGNING_CERTIFICATE_FILE
+              value: /run/iam/private/leaf.pem
+            - name: SHAREWISE_IAM_AUTH_SIGNING_KEY_FILE
               value: /run/iam/private/active.pem
             - name: SHAREWISE_GROUPS_ATTESTATION_ENABLED
               value: "true"
             - name: SHAREWISE_GROUPS_ATTESTATION_AUDIENCE
               value: sw-api-v1
-            - name: SHAREWISE_GROUPS_ATTESTATION_ACTIVE_KEY_ID
-              value: groups-local-1
-            - name: SHAREWISE_GROUPS_ATTESTATION_KEYS_0_ID
-              value: groups-local-1
-            - name: SHAREWISE_GROUPS_ATTESTATION_KEYS_0_PUBLIC_KEY_FILE
-              value: /run/groups/public/active.pem
-            - name: SHAREWISE_GROUPS_ATTESTATION_KEYS_0_PRIVATE_KEY_FILE
+            - name: SHAREWISE_GROUPS_ATTESTATION_TRUST_ANCHOR_FILE
+              value: /run/groups/public/ca.pem
+            - name: SHAREWISE_GROUPS_ATTESTATION_SIGNING_CERTIFICATE_FILE
+              value: /run/groups/private/leaf.pem
+            - name: SHAREWISE_GROUPS_ATTESTATION_SIGNING_KEY_FILE
               value: /run/groups/private/active.pem
           envFrom:
             - configMapRef:
@@ -129,14 +101,32 @@ spec:
           secret:
             secretName: sharewise-db-backend
         - name: iam-private
-          persistentVolumeClaim:
-            claimName: iam-signing-private
+          secret:
+            secretName: iam-signing
+            defaultMode: 0440
+            items:
+              - key: tls.key
+                path: active.pem
+              - key: tls.crt
+                path: leaf.pem
         - name: iam-public
-          persistentVolumeClaim:
-            claimName: iam-verification-public
+          configMap:
+            name: credential-signing-ca
+            items:
+              - key: ca.pem
+                path: ca.pem
         - name: groups-private
-          persistentVolumeClaim:
-            claimName: groups-signing-private
+          secret:
+            secretName: groups-signing
+            defaultMode: 0440
+            items:
+              - key: tls.key
+                path: active.pem
+              - key: tls.crt
+                path: leaf.pem
         - name: groups-public
-          persistentVolumeClaim:
-            claimName: groups-verification-public
+          configMap:
+            name: credential-signing-ca
+            items:
+              - key: ca.pem
+                path: ca.pem

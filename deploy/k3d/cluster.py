@@ -24,6 +24,7 @@ from appstate import (  # noqa: E402
     _recreate_backend_secret_from_postgres,
     persistence_state,
 )
+from pki import ensure_cert_manager  # noqa: E402
 from launch import (  # noqa: E402
     LaunchError,
     SMOKE_ENTRYPOINT_HTTP,
@@ -338,6 +339,7 @@ def _up(plan: Mapping[str, object], tools: Mapping[str, str], run: Execute, sock
     config_path.write_text(k3d_config_text(plan), encoding="utf-8")
     _bring_up_cluster(plan, tools, run, socket_path, config_path)
     _write_kubeconfig(plan, tools, run)
+    ensure_cert_manager(plan, tools, run)
     build_id = _build_images(plan, tools, run)
     _apply_probes(plan, tools, run, build_id)
     namespace = str(plan["probe_namespace"])

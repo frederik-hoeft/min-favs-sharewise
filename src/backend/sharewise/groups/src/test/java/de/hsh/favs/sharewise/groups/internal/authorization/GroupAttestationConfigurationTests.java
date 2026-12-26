@@ -7,22 +7,19 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import de.hsh.favs.sharewise.shared.infra.security.Es256JwtSignatureService;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialException;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
-import de.hsh.favs.sharewise.shared.infra.security.JwtEcKey;
 import de.hsh.favs.sharewise.shared.infra.security.JwtIssueRequest;
+import de.hsh.favs.sharewise.shared.infra.security.JwtSignerName;
+import de.hsh.favs.sharewise.shared.infra.security.JwtSignerPolicy;
 import de.hsh.favs.sharewise.shared.infra.security.SupplementaryCredentialVerifier;
-import java.nio.file.Files;
+import de.hsh.favs.sharewise.testsupport.security.CredentialCertificates;
 import java.nio.file.Path;
-import java.security.KeyPair;
-import java.security.KeyPairGenerator;
-import java.security.spec.ECGenParameterSpec;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Base64;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -32,7 +29,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
-/** Exercises explicit verification-only configuration and local key overlap/removal. */
+/** Exercises verification-only configuration and certificate-backed rotation. */
 class GroupAttestationConfigurationTests {
     private static final String GROUP_ISSUER = "https://groups.sharewise.example";
     private static final String PRIMARY_ISSUER = "https://iam.sharewise.example";
@@ -50,87 +47,82 @@ class GroupAttestationConfigurationTests {
     }
 
     @Test
-    void configuredKeysAreVerificationOnlyWithBoundedDefaultProfileAndMatchingValidator() throws Exception {
-        KeyPair pair = keyPair();
-        Path publicKey = writePublic("first.pem", pair);
-        configured().withPropertyValues(PREFIX + "keys[0].id=first", PREFIX + "keys[0].public-key-file=" + publicKey)
-            .run(context -> {
-                assertNull(context.getStartupFailure());
-                assertTrue(context.containsBean("groupCredentialValidator"));
-                SupplementaryCredentialVerifier verifier = context.getBean(SupplementaryCredentialVerifier.class);
-                JwtCredentialProfile profile = verifier.profile();
-                assertEquals(Set.of("sw-api-v1"), profile.audiences());
-                assertEquals(Set.of(new JwtCredentialProfile.Id(PRIMARY_ISSUER, "iam-access")), profile.trustedPrimaryProfiles());
-                assertEquals(Duration.ofSeconds(120), profile.maximumLifetime());
-                assertEquals(Duration.ofSeconds(15), profile.clockSkew());
-                JwtIssueRequest request = request();
-                assertEquals(request.subject(), verifier.verify(signer(profile, "first", pair).sign(request)).userId());
-                assertThrows(IllegalStateException.class, () -> context.getBean(GroupMembershipTrust.class).codec().sign(request));
-                assertTrue(context.getBean(GroupAttestationSigning.class).codec().isEmpty());
-            });
+    void configuredTrustIsVerificationOnlyWithBoundedDefaultProfile() {
+        Instant notBefore = Instant.now().minus(Duration.ofDays(1));
+        Instant notAfter = Instant.now().plus(Duration.ofDays(7));
+        CredentialCertificates.Authority ca = CredentialCertificates.credentialCa(notBefore, notAfter);
+        CredentialCertificates.Issued issued = CredentialCertificates.issue(ca, CredentialCertificates.groupsSigner("groups-main"),
+            notBefore, notAfter);
+        List<String> properties = new ArrayList<>(CredentialCertificates.trustProperties(directory, "sharewise.groups.attestation",
+            ca, issued, false));
+        configured().withPropertyValues(properties.toArray(String[]::new)).run(context -> {
+            assertNull(context.getStartupFailure());
+            SupplementaryCredentialVerifier verifier = context.getBean(SupplementaryCredentialVerifier.class);
+            JwtCredentialProfile profile = verifier.profile();
+            assertEquals(Set.of("sw-api-v1"), profile.audiences());
+            assertEquals(Set.of(new JwtCredentialProfile.Id(PRIMARY_ISSUER, "iam-access")), profile.trustedPrimaryProfiles());
+            assertEquals(Duration.ofSeconds(120), profile.maximumLifetime());
+            JwtIssueRequest request = request();
+            JwtCredentialCodec signer = new JwtCredentialCodec(profile, issued.signer(
+                ca.trust(CredentialCertificates.groupsPolicy()), Clock.systemUTC()), Clock.systemUTC());
+            assertEquals(UUID.fromString(request.subject()), verifier.verify(signer.sign(request)).userId());
+            assertThrows(IllegalStateException.class, () -> context.getBean(GroupMembershipTrust.class).codec().sign(request));
+            assertTrue(context.getBean(GroupAttestationSigning.class).codec().isEmpty());
+        });
     }
 
     @Test
-    void keyOverlapAndRemovalAndExplicitAudienceDoNotIntroduceFallback() throws Exception {
-        KeyPair oldPair = keyPair();
-        KeyPair newPair = keyPair();
-        Path oldPublic = writePublic("old.pem", oldPair);
-        Path newPublic = writePublic("new.pem", newPair);
-        JwtCredentialProfile profile = GroupMembershipTrust.profile(GROUP_ISSUER, "sw-api-v1-finance", PRIMARY_ISSUER, Duration.ofSeconds(15));
+    void rotatingLeafUnderTheSameCaKeepsVerificationAndRejectsAForeignCa() {
+        Instant notBefore = Instant.now().minus(Duration.ofDays(1));
+        Instant notAfter = Instant.now().plus(Duration.ofDays(7));
+        CredentialCertificates.Authority ca = CredentialCertificates.credentialCa(notBefore, notAfter);
+        CredentialCertificates.Issued first = CredentialCertificates.issue(ca, CredentialCertificates.groupsSigner("groups-main"),
+            notBefore, notAfter);
+        CredentialCertificates.Issued second = CredentialCertificates.issue(ca, CredentialCertificates.groupsSigner("groups-main"),
+            notBefore, notAfter);
         JwtIssueRequest request = request();
-        String oldToken = signer(profile, "old", oldPair).sign(request);
-        String newToken = signer(profile, "new", newPair).sign(request);
-        String wrongAudience = signer(GroupMembershipTrust.profile(GROUP_ISSUER, "sw-api-v1", PRIMARY_ISSUER,
-                Duration.ofSeconds(15)), "new", newPair).sign(request);
-        configured().withPropertyValues(PREFIX + "audience=sw-api-v1-finance", PREFIX + "keys[0].id=old",
-            PREFIX + "keys[0].public-key-file=" + oldPublic, PREFIX + "keys[1].id=new", PREFIX + "keys[1].public-key-file=" + newPublic)
-            .run(context -> {
-                assertNull(context.getStartupFailure());
-                SupplementaryCredentialVerifier verifier = context.getBean(SupplementaryCredentialVerifier.class);
-                assertEquals(request.subject(), verifier.verify(oldToken).userId());
-                assertEquals(request.subject(), verifier.verify(newToken).userId());
-                assertThrows(JwtCredentialException.class, () -> verifier.verify(wrongAudience));
-            });
-        configured().withPropertyValues(PREFIX + "audience=sw-api-v1-finance", PREFIX + "keys[0].id=new",
-            PREFIX + "keys[0].public-key-file=" + newPublic).run(context -> {
-                assertNull(context.getStartupFailure());
-                SupplementaryCredentialVerifier verifier = context.getBean(SupplementaryCredentialVerifier.class);
-                assertEquals(request.subject(), verifier.verify(newToken).userId());
-                assertThrows(JwtCredentialException.class, () -> verifier.verify(oldToken));
-            });
+        JwtCredentialProfile profile = GroupMembershipTrust.profile(GROUP_ISSUER, "sw-api-v1",
+            PRIMARY_ISSUER, Duration.ofSeconds(15));
+        String firstToken = new JwtCredentialCodec(profile, first.signer(
+            ca.trust(CredentialCertificates.groupsPolicy()), Clock.systemUTC()), Clock.systemUTC())
+            .sign(request);
+        String secondToken = new JwtCredentialCodec(profile, second.signer(
+            ca.trust(CredentialCertificates.groupsPolicy()), Clock.systemUTC()), Clock.systemUTC())
+            .sign(request);
+        List<String> properties = new ArrayList<>(CredentialCertificates.trustProperties(directory, "sharewise.groups.attestation",
+            ca, first, false));
+        configured().withPropertyValues(properties.toArray(String[]::new)).run(context -> {
+            SupplementaryCredentialVerifier verifier = context.getBean(SupplementaryCredentialVerifier.class);
+            assertEquals(UUID.fromString(request.subject()), verifier.verify(firstToken).userId());
+            assertEquals(UUID.fromString(request.subject()), verifier.verify(secondToken).userId());
+        });
+        CredentialCertificates.Authority other = CredentialCertificates.credentialCa(notBefore, notAfter);
+        CredentialCertificates.Issued foreign = CredentialCertificates.issue(other, CredentialCertificates.groupsSigner("groups-main"),
+            notBefore, notAfter);
+        String foreignToken = new JwtCredentialCodec(profile, foreign.signer(
+            other.trust(CredentialCertificates.groupsPolicy()), Clock.systemUTC()), Clock.systemUTC())
+            .sign(request);
+        configured().withPropertyValues(properties.toArray(String[]::new)).run(context ->
+            assertThrows(JwtCredentialException.class, () -> context.getBean(SupplementaryCredentialVerifier.class)
+                .verify(foreignToken)));
     }
 
     @Test
-    void activeSignerUsesOnlyNewPrivateKeyWithOldVerificationOverlap() throws Exception {
-        KeyPair oldPair = keyPair();
-        KeyPair newPair = keyPair();
-        Path oldPublic = writePublic("old.pem", oldPair);
-        Path newPublic = writePublic("new.pem", newPair);
-        Path newPrivate = Files.writeString(directory.resolve("new-private.pem"), "-----BEGIN PRIVATE KEY-----\n"
-            + Base64.getMimeEncoder(64, new byte[] {'\n'}).encodeToString(newPair.getPrivate().getEncoded())
-            + "\n-----END PRIVATE KEY-----\n");
-        JwtCredentialProfile profile = GroupMembershipTrust.profile(GROUP_ISSUER, "sw-api-v1", PRIMARY_ISSUER, Duration.ofSeconds(15));
+    void signingMaterialIssuesTokensTheLocalVerifierAccepts() {
+        Instant notBefore = Instant.now().minus(Duration.ofDays(1));
+        Instant notAfter = Instant.now().plus(Duration.ofDays(7));
+        CredentialCertificates.Authority ca = CredentialCertificates.credentialCa(notBefore, notAfter);
+        CredentialCertificates.Issued issued = CredentialCertificates.issue(ca, CredentialCertificates.groupsSigner("groups-main"),
+            notBefore, notAfter);
+        List<String> properties = new ArrayList<>(CredentialCertificates.trustProperties(directory, "sharewise.groups.attestation",
+            ca, issued, true));
         JwtIssueRequest request = request();
-        String oldToken = signer(profile, "old", oldPair).sign(request);
-        configured().withPropertyValues(PREFIX + "active-key-id=new", PREFIX + "keys[0].id=old",
-            PREFIX + "keys[0].public-key-file=" + oldPublic, PREFIX + "keys[1].id=new",
-            PREFIX + "keys[1].public-key-file=" + newPublic, PREFIX + "keys[1].private-key-file=" + newPrivate)
-            .run(context -> {
-                assertNull(context.getStartupFailure());
-                GroupMembershipTrust trust = context.getBean(GroupMembershipTrust.class);
-                assertThrows(IllegalStateException.class, () -> trust.codec().sign(request));
-                String issued = context.getBean(GroupAttestationSigning.class).codec().orElseThrow().sign(request);
-                assertEquals(request.subject(), signer(profile, "new", newPair).verify(issued).userId());
-                assertEquals(request.subject(), trust.codec().verify(oldToken).userId());
-                assertThrows(JwtCredentialException.class, () -> signer(profile, "old", oldPair).verify(issued));
-            });
-        configured().withPropertyValues(PREFIX + "active-key-id=missing", PREFIX + "keys[0].id=new",
-            PREFIX + "keys[0].public-key-file=" + newPublic).run(context -> assertNotNull(context.getStartupFailure()));
-        configured().withPropertyValues(PREFIX + "active-key-id=new", PREFIX + "keys[0].id=new",
-            PREFIX + "keys[0].public-key-file=" + oldPublic, PREFIX + "keys[0].private-key-file=" + newPrivate)
-            .run(context -> assertNotNull(context.getStartupFailure()));
-        configured().withPropertyValues(PREFIX + "keys[0].id=new", PREFIX + "keys[0].public-key-file=" + newPublic,
-            PREFIX + "keys[0].private-key-file=" + newPrivate).run(context -> assertNotNull(context.getStartupFailure()));
+        configured().withPropertyValues(properties.toArray(String[]::new)).run(context -> {
+            assertNull(context.getStartupFailure());
+            String token = context.getBean(GroupAttestationSigning.class).codec().orElseThrow().sign(request);
+            assertEquals(UUID.fromString(request.subject()),
+                context.getBean(SupplementaryCredentialVerifier.class).verify(token).userId());
+        });
     }
 
     private static ApplicationContextRunner configured() {
@@ -143,22 +135,5 @@ class GroupAttestationConfigurationTests {
         Instant now = Instant.now();
         return new JwtIssueRequest(UUID.randomUUID(), UUID.randomUUID().toString(), UUID.randomUUID().toString(),
             now, now, now.plusSeconds(120), Optional.of(PRIMARY_ISSUER), Map.of("group_id", UUID.randomUUID().toString(), "role", "MEMBER"));
-    }
-
-    private static JwtCredentialCodec signer(JwtCredentialProfile profile, String keyId, KeyPair pair) {
-        return new JwtCredentialCodec(profile, new Es256JwtSignatureService(List.of(JwtEcKey.signing(keyId, pair)),
-            Optional.of(keyId)), Clock.systemUTC());
-    }
-
-    private static KeyPair keyPair() throws Exception {
-        KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
-        generator.initialize(new ECGenParameterSpec("secp256r1"));
-        return generator.generateKeyPair();
-    }
-
-    private Path writePublic(String filename, KeyPair pair) throws Exception {
-        return Files.writeString(directory.resolve(filename), "-----BEGIN PUBLIC KEY-----\n"
-            + Base64.getMimeEncoder(64, new byte[] {'\n'}).encodeToString(pair.getPublic().getEncoded())
-            + "\n-----END PUBLIC KEY-----\n");
     }
 }

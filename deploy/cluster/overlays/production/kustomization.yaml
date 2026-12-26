@@ -11,11 +11,10 @@ configMapGenerator:
       - SHAREWISE_IAM_AUTH_ISSUER=https://prod.invalid
       - SHAREWISE_GROUPS_ATTESTATION_ISSUER=https://prod.invalid/api/groups/v1/domain-principal
       - SHAREWISE_GROUPS_ATTESTATION_TRUSTED_PRIMARY_ISSUER=https://prod.invalid
-  - name: sharewise-init
-    literals:
-      - key-mode=require-existing
 generatorOptions:
   disableNameSuffixHash: true
+patches:
+  - path: pki-names.yaml
 images:
   - name: dev.sharewise.local/postgres
     newName: registry.example.invalid/sharewise-postgres
@@ -26,6 +25,3 @@ images:
   - name: dev.sharewise.local/frontend
     newName: registry.example.invalid/sharewise-frontend
     digest: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
-  - name: dev.sharewise.local/iam-key-init
-    newName: registry.example.invalid/sharewise-iam-key-init
-    digest: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd

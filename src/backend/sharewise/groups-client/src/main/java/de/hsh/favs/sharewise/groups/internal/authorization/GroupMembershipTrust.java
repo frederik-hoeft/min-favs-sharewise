@@ -4,15 +4,14 @@ import de.hsh.favs.sharewise.shared.infra.claims.CredentialRequirement;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
 import de.hsh.favs.sharewise.shared.infra.security.SupplementaryCredentialRouter;
-import de.hsh.favs.sharewise.shared.infra.security.JwtEcKey;
+import de.hsh.favs.sharewise.shared.infra.security.PkixTrust;
 import java.time.Duration;
-import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
 /** Single Group-owned source of the membership profile and logical acquisition descriptor. */
-record GroupMembershipTrust(JwtCredentialCodec codec, List<JwtEcKey> keys) {
+record GroupMembershipTrust(JwtCredentialCodec codec, PkixTrust trust) {
     static final String AUTHORITY = "groups";
     static final String KIND = "membership";
     static final String PROFILE = "groups-membership";
@@ -21,7 +20,7 @@ record GroupMembershipTrust(JwtCredentialCodec codec, List<JwtEcKey> keys) {
 
     GroupMembershipTrust {
         Objects.requireNonNull(codec);
-        keys = List.copyOf(keys);
+        Objects.requireNonNull(trust);
     }
 
     static JwtCredentialProfile profile(String issuer, String audience, String primaryIssuer, Duration skew) {

@@ -15,10 +15,15 @@ import unittest
 from unittest.mock import patch
 
 
-SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "api-http-smoke.py"
-SPEC = importlib.util.spec_from_file_location("api_http_smoke", SCRIPT)
-smoke = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(smoke)
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+from http_smoke import cli as smoke  # noqa: E402
+from http_smoke.constants import REFRESH_COOKIE, SMOKE_DISPLAY_NAME  # noqa: E402
+from http_smoke import credentials  # noqa: E402
+from http_smoke import finance as finance_mod  # noqa: E402
+from http_smoke import groups as group_scenarios  # noqa: E402
+from http_smoke import http  # noqa: E402
+from http_smoke import runtime  # noqa: E402
 SESSION_ID = "a7bce821-a603-40aa-9c38-f138e6d1c909"
 
 
@@ -33,6 +38,10 @@ class FakeIam:
         self.counter = 0
 
     def compose_exec(self, *args, input_body=None):
+        if args[0] == "sh" and any("mktemp -d" in str(arg) for arg in args):
+            return "/tmp/fake-smoke-workspace"
+        if args[0] == "rm" and args[1] == "-rf":
+            return ""
         if args[0] == "mktemp":
             return ("/tmp/fake-retained-cookie" if "retained" in args[1] else "/tmp/fake-smoke-cookie")
         if args[0] == "cp":
@@ -40,7 +49,7 @@ class FakeIam:
             return ""
         if args[0] == "cat":
             value = self.retained_cookie if args[1] == "/tmp/fake-retained-cookie" else self.cookie
-            return (f"#HttpOnly_localhost\tFALSE\t/\tTRUE\t2000000000\t{smoke.REFRESH_COOKIE}\t{value}\n"
+            return (f"#HttpOnly_localhost\tFALSE\t/\tTRUE\t2000000000\t{REFRESH_COOKIE}\t{value}\n"
                     if value is not None else "# Netscape HTTP Cookie File\n")
         if args[:2] == ("rm", "-f"):
             self.cleaned.append(args[2])
@@ -86,14 +95,15 @@ class FakeIam:
         return {"accessToken": token, "tokenType": "Bearer", "sessionId": SESSION_ID}
 
 
-PUBLIC_PEM = "-----BEGIN PUBLIC KEY-----\nfixture\n-----END PUBLIC KEY-----\n"
+PUBLIC_PEM = "-----BEGIN CERTIFICATE-----\nfixture\n-----END CERTIFICATE-----\n"
 
 
 class IamHttpSmokeTests(unittest.TestCase):
     def run_smoke(self, fake, fixture_status=404, project="sharewise-local-smoke"):
-        with (patch.object(smoke, "compose_exec", side_effect=fake.compose_exec),
-              patch.object(smoke, "curl", side_effect=fake.curl),
-              patch.object(smoke, "verify_es256", return_value={"sid": SESSION_ID, "sub": SESSION_ID}),
+        with (patch.object(runtime, "compose_exec", side_effect=fake.compose_exec),
+              patch.object(smoke, "compose_exec", side_effect=fake.compose_exec),
+              patch.object(http, "curl", side_effect=fake.curl),
+              patch.object(credentials, "verify_es256", return_value={"sid": SESSION_ID, "sub": SESSION_ID}),
               patch.object(smoke, "exercise_groups") as groups,
               patch.object(smoke, "json_request", return_value=(fixture_status, {})),
               patch.dict(os.environ, {"COMPOSE_PROJECT_NAME": project, "COMPOSE_FILE": "compose.yaml"}),
@@ -161,28 +171,28 @@ class IamHttpSmokeTests(unittest.TestCase):
 
     def test_host_transport_edge_uses_the_public_ca(self):
         with patch.dict(os.environ, {"SHAREWISE_SMOKE_TRANSPORT": "host", "SHAREWISE_SMOKE_CA": "/tmp/ca.pem"}):
-            options = smoke.edge_options("localhost", "28445")
+            options = http.edge_options("localhost", "28445")
         self.assertIn("--cacert", options)
         self.assertIn("/tmp/ca.pem", options)
         self.assertNotIn("--insecure", options)
         self.assertFalse(any("frontend:443" in item for item in options))
 
     def test_empty_204_response_is_supported(self):
-        with patch.object(smoke, "compose_exec", return_value="\n204") as invoke:
-            self.assertEqual(smoke.curl("localhost", "18443", "/tmp/jar", "logout", payload="{}"), (204, None))
+        with patch.object(runtime, "compose_exec", return_value="\n204") as invoke:
+            self.assertEqual(http.curl("localhost", "18443", "/tmp/jar", "logout", payload="{}"), (204, None))
             argv = invoke.call_args.args
             self.assertEqual(argv[argv.index("--write-out") + 1], r"\n%{http_code}")
 
     def test_cookie_jar_requires_secure_httponly_host_only_cookie(self):
-        jar = f"#HttpOnly_localhost\tFALSE\t/\tTRUE\t2000000000\t{smoke.REFRESH_COOKIE}\tsecret\n"
-        with patch.object(smoke, "compose_exec", return_value=jar):
-            self.assertEqual(smoke.refresh_cookie("/tmp/jar"), "secret")
-        with patch.object(smoke, "compose_exec", return_value=jar.replace("\tTRUE\t", "\tFALSE\t")):
+        jar = f"#HttpOnly_localhost\tFALSE\t/\tTRUE\t2000000000\t{REFRESH_COOKIE}\tsecret\n"
+        with patch.object(runtime, "compose_exec", return_value=jar):
+            self.assertEqual(http.refresh_cookie("/tmp/jar"), "secret")
+        with patch.object(runtime, "compose_exec", return_value=jar.replace("\tTRUE\t", "\tFALSE\t")):
             with self.assertRaisesRegex(RuntimeError, "attributes"):
-                smoke.refresh_cookie("/tmp/jar")
-        with patch.object(smoke, "compose_exec", return_value=jar + jar):
+                http.refresh_cookie("/tmp/jar")
+        with patch.object(runtime, "compose_exec", return_value=jar + jar):
             with self.assertRaisesRegex(RuntimeError, "duplicate"):
-                smoke.refresh_cookie("/tmp/jar")
+                http.refresh_cookie("/tmp/jar")
 
 
 OWNER_ID = "a7bce821-a603-40aa-9c38-f138e6d1c901"
@@ -243,8 +253,8 @@ class GroupHttpSmokeTests(unittest.TestCase):
             self.assertEqual((bearer, method, path, payload), (actor, verb, route, body))
             return status, response
 
-        with patch.object(smoke, "group_request", side_effect=request):
-            smoke.group_lifecycle("localhost", "18443", "owner", OWNER_ID, "guest", GUEST_ID)
+        with patch.object(http, "group_request", side_effect=request):
+            group_scenarios.group_lifecycle("localhost", "18443", "owner", OWNER_ID, "guest", GUEST_ID)
         self.assertIsNone(next(calls, None))
 
     def test_two_account_lifecycle_uses_live_roles_and_explicit_redemption(self):
@@ -270,8 +280,8 @@ class GroupHttpSmokeTests(unittest.TestCase):
             self.run_scenario(steps)
 
     def test_group_request_uses_same_https_edge_without_secrets_in_argv(self):
-        with patch.object(smoke, "compose_exec", return_value='{"groupName":"Trip"}\n200') as invoke:
-            self.assertEqual(smoke.group_request("localhost", "18443", "jwt-fixture", "POST",
+        with patch.object(runtime, "compose_exec", return_value='{"groupName":"Trip"}\n200') as invoke:
+            self.assertEqual(http.group_request("localhost", "18443", "jwt-fixture", "POST",
                 "/invitations/preview", {"token": INVITATION_TOKEN}), (200, {"groupName": "Trip"}))
         args = invoke.call_args.args
         config = invoke.call_args.kwargs["input_body"]
@@ -286,32 +296,32 @@ class GroupHttpSmokeTests(unittest.TestCase):
         self.assertEqual(json.loads(json.loads(encoded_body)), {"token": INVITATION_TOKEN})
 
     def test_malformed_status_diagnostic_does_not_include_response(self):
-        with patch.object(smoke, "compose_exec", return_value="\n" + INVITATION_TOKEN):
+        with patch.object(runtime, "compose_exec", return_value="\n" + INVITATION_TOKEN):
             with self.assertRaisesRegex(RuntimeError, "invalid HTTP status") as failure:
-                smoke.json_request([], "fixture", None)
+                http.json_request([], "fixture", None)
             self.assertNotIn(INVITATION_TOKEN, str(failure.exception))
 
     def test_provisioning_uses_application_role_and_only_validated_user_ids(self):
-        with patch.object(smoke, "compose_exec") as invoke:
-            smoke.provision_group_users(OWNER_ID, GUEST_ID)
+        with patch.object(runtime, "compose_exec") as invoke:
+            group_scenarios.provision_group_users(OWNER_ID, GUEST_ID)
             self.assertEqual(invoke.call_args.kwargs["service"], "postgres")
             self.assertIn("-U sharewise_app", invoke.call_args.args[2])
             self.assertEqual(invoke.call_args.kwargs["input_body"],
                 f"INSERT INTO groups.users (id) VALUES ('{OWNER_ID}'), ('{GUEST_ID}') ON CONFLICT DO NOTHING;\n")
             invoke.reset_mock()
             with self.assertRaisesRegex(RuntimeError, "Invalid fixture user ID"):
-                smoke.provision_group_users("not-a-uuid")
+                group_scenarios.provision_group_users("not-a-uuid")
             invoke.assert_not_called()
 
     def test_profile_lifecycle_checks_public_projection_and_rename(self):
-        name = smoke.SMOKE_DISPLAY_NAME
+        name = SMOKE_DISPLAY_NAME
         old = {"profiles": [{"userId": OWNER_ID, "displayName": name},
                             {"userId": GUEST_ID, "displayName": name}]}
         new = {"profiles": [{"userId": OWNER_ID, "displayName": "Smoke participant renamed"},
                             {"userId": GUEST_ID, "displayName": name}]}
         renamed = {"userId": OWNER_ID, "displayName": "Smoke participant renamed"}
-        with patch.object(smoke, "api_request", side_effect=[(401, {}), (200, old), (200, renamed), (200, new)]) as request:
-            smoke.profile_lifecycle("localhost", "18443", "owner", OWNER_ID, "guest", GUEST_ID)
+        with patch.object(http, "api_request", side_effect=[(401, {}), (200, old), (200, renamed), (200, new)]) as request:
+            group_scenarios.profile_lifecycle("localhost", "18443", "owner", OWNER_ID, "guest", GUEST_ID)
             calls = [call.args for call in request.call_args_list]
             self.assertEqual([(call[2], call[3], call[4]) for call in calls], [
                 (None, "POST", "/iam/v1/profiles/lookup"),
@@ -323,22 +333,22 @@ class GroupHttpSmokeTests(unittest.TestCase):
             self.assertEqual(calls[0][5], calls[1][5])
             self.assertEqual(calls[1][5], calls[3][5])
         leaked = {"profiles": [old["profiles"][0] | {"email": "private@example.invalid"}, old["profiles"][1]]}
-        with patch.object(smoke, "api_request", side_effect=[(401, {}), (200, leaked)]):
+        with patch.object(http, "api_request", side_effect=[(401, {}), (200, leaked)]):
             with self.assertRaisesRegex(RuntimeError, "minimal response contract"):
-                smoke.profile_lifecycle("localhost", "18443", "owner", OWNER_ID, "guest", GUEST_ID)
+                group_scenarios.profile_lifecycle("localhost", "18443", "owner", OWNER_ID, "guest", GUEST_ID)
 
     def test_second_account_uses_separate_cookie_jar_and_cleans_up_on_failure(self):
         args = SimpleNamespace(host="localhost", port="18443", issuer="https://localhost:18443", audience="sw-api-v1")
-        with (patch.object(smoke, "compose_exec", return_value="/tmp/guest-jar") as compose,
-              patch.object(smoke, "mutate", side_effect=[(201, {}), (204, None)]) as mutate,
-              patch.object(smoke, "authenticated_response", return_value=("guest", SESSION_ID, GUEST_ID)),
-              patch.object(smoke, "profile_lifecycle") as profiles,
-              patch.object(smoke, "provision_group_users") as provision,
-              patch.object(smoke, "refresh_cookie", return_value=None),
-              patch.object(smoke, "group_lifecycle") as lifecycle,
-              patch.object(smoke, "finance_lifecycle") as finance,
+        with (patch.object(runtime, "compose_exec", return_value="/tmp/guest-jar") as compose,
+              patch.object(http, "mutate", side_effect=[(201, {}), (204, None)]) as mutate,
+              patch.object(credentials, "authenticated_response", return_value=("guest", SESSION_ID, GUEST_ID)),
+              patch.object(group_scenarios, "profile_lifecycle") as profiles,
+              patch.object(group_scenarios, "provision_group_users") as provision,
+              patch.object(http, "refresh_cookie", return_value=None),
+              patch.object(group_scenarios, "group_lifecycle") as lifecycle,
+              patch.object(finance_mod, "finance_lifecycle") as finance,
               contextlib.redirect_stdout(io.StringIO()) as output):
-            smoke.exercise_groups(args, args.issuer, "public.pem", "owner", OWNER_ID)
+            group_scenarios.exercise_groups(args, args.issuer, "public.pem", "owner", OWNER_ID)
             profiles.assert_called_once_with("localhost", "18443", "owner", OWNER_ID, "guest", GUEST_ID)
             provision.assert_called_once_with(OWNER_ID, GUEST_ID)
             lifecycle.assert_called_once_with("localhost", "18443", "owner", OWNER_ID, "guest", GUEST_ID)
@@ -349,8 +359,24 @@ class GroupHttpSmokeTests(unittest.TestCase):
             lifecycle.side_effect = RuntimeError("fixture failure")
             mutate.side_effect = [(201, {})]
             with self.assertRaisesRegex(RuntimeError, "fixture failure"):
-                smoke.exercise_groups(args, args.issuer, "public.pem", "owner", OWNER_ID)
+                group_scenarios.exercise_groups(args, args.issuer, "public.pem", "owner", OWNER_ID)
             self.assertEqual(compose.call_args_list[-1].args, ("rm", "-f", "/tmp/guest-jar"))
+
+    def test_cutover_account_file_omits_the_password(self):
+        source = (SCRIPTS / "http_smoke" / "cli.py").read_text(encoding="utf-8")
+        dump = source.split("SHAREWISE_SMOKE_ACCOUNT_FILE", 1)[1].split("attestation_file", 1)[0]
+        self.assertIn('"email": extra_email', dump)
+        self.assertIn('"groupId": extra_group', dump)
+        self.assertIn('"sessionId": extra_session_id', dump)
+        self.assertNotIn("password", dump)
+
+    def test_c10_uses_four_distinct_group_scopes_on_the_groups_api(self):
+        source = (SCRIPTS / "http_smoke" / "finance.py").read_text(encoding="utf-8")
+        host = source.split("if os.environ.get(\"SHAREWISE_SMOKE_TRANSPORT\")", 1)[1]
+        self.assertIn('POST", "/groups/v1/groups"', host)
+        self.assertIn("C10 did not establish four group scopes", host)
+        self.assertIn("C10 attestations did not carry the four distinct group scopes", host)
+        self.assertIn("range(4)", host)
 
 
 LOSSY_DOCKER = r"""#!/bin/sh
@@ -366,8 +392,8 @@ if [ $((count % 2)) -eq 0 ]; then "$@" > /dev/null; else "$@"; fi
 
 class ContainerExecTests(unittest.TestCase):
     def setUp(self):
-        smoke._service_containers.clear()
-        self.addCleanup(smoke._service_containers.clear)
+        runtime._service_containers.clear()
+        self.addCleanup(runtime._service_containers.clear)
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
@@ -377,7 +403,7 @@ class ContainerExecTests(unittest.TestCase):
         self.env = patch.dict(os.environ, {"CONTAINER_CLI": str(cli), "LOSSY_COUNTER": str(self.root / "count")})
         self.env.start()
         self.addCleanup(self.env.stop)
-        self.prefix = patch.object(smoke.secrets, "token_hex", return_value="feed")
+        self.prefix = patch.object(runtime.secrets, "token_hex", return_value="feed")
         self.prefix.start()
         self.addCleanup(self.prefix.stop)
 
@@ -386,30 +412,30 @@ class ContainerExecTests(unittest.TestCase):
 
     def test_results_survive_lost_exec_output(self):
         for _ in range(4):
-            self.assertEqual(smoke.compose_exec("echo", "hi"), "hi\n")
-            self.assertEqual(smoke.compose_exec("sh", "-c", 'cat; printf "\\n201"', input_body='{"secret":"x"}'),
+            self.assertEqual(runtime.compose_exec("echo", "hi"), "hi\n")
+            self.assertEqual(runtime.compose_exec("sh", "-c", 'cat; printf "\\n201"', input_body='{"secret":"x"}'),
                              '{"secret":"x"}\n201')
         self.assertEqual(self.leftovers(), [])
 
     def test_failures_are_reported_and_files_removed(self):
         with self.assertRaisesRegex(RuntimeError, "Compose smoke command failed in backend"):
-            smoke.compose_exec("false")
+            runtime.compose_exec("false")
         with self.assertRaisesRegex(RuntimeError, "Compose smoke command failed in postgres"):
-            smoke.compose_exec("sh", "-c", "cat > /dev/null; exit 3", input_body="SELECT 1;", service="postgres")
+            runtime.compose_exec("sh", "-c", "cat > /dev/null; exit 3", input_body="SELECT 1;", service="postgres")
         self.assertEqual(self.leftovers(), [])
 
     def test_an_incomplete_staged_body_is_detected(self):
         with tempfile.TemporaryDirectory() as directory:
             prefix = Path(directory) / "p"
             prefix.with_suffix(".in").write_text("bod")
-            subprocess.run(["sh", "-c", smoke.RUN_TO_FILES, "sh", str(prefix), "4", "cat"], check=True)
+            subprocess.run(["sh", "-c", runtime.RUN_TO_FILES, "sh", str(prefix), "4", "cat"], check=True)
             self.assertEqual(Path(str(prefix) + ".status").read_text().strip(), "97")
             self.assertFalse(prefix.with_suffix(".in").exists())
 
     def test_a_missing_service_container_fails_without_running_the_command(self):
-        with (patch.object(smoke.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout="")) as run):
+        with (patch.object(runtime.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout="")) as run):
             with self.assertRaisesRegex(RuntimeError, "No running Compose container for backend"):
-                smoke.compose_exec("true")
+                runtime.compose_exec("true")
         self.assertEqual(run.call_count, 1)
 
 
@@ -436,8 +462,8 @@ exec "$@"
 
 class BoundedExecTests(unittest.TestCase):
     def setUp(self):
-        smoke._service_containers.clear()
-        self.addCleanup(smoke._service_containers.clear)
+        runtime._service_containers.clear()
+        self.addCleanup(runtime._service_containers.clear)
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
@@ -446,8 +472,8 @@ class BoundedExecTests(unittest.TestCase):
         cli.chmod(0o755)
         self.launches = self.root / "launches"
         for patcher in (patch.dict(os.environ, {"CONTAINER_CLI": str(cli), "FAKE_LAUNCHES": str(self.launches)}),
-                        patch.object(smoke.secrets, "token_hex", return_value="bead"),
-                        patch.object(smoke, "CLI_TIMEOUT", 1.0)):
+                        patch.object(runtime.secrets, "token_hex", return_value="bead"),
+                        patch.object(runtime, "CLI_TIMEOUT", 1.0)):
             patcher.start()
             self.addCleanup(patcher.stop)
 
@@ -466,14 +492,14 @@ class BoundedExecTests(unittest.TestCase):
         self.mode("stall-launch")
         started = time.monotonic()
         with self.assertRaisesRegex(RuntimeError, "could not collect a command result in backend"):
-            smoke.compose_exec("echo", "hi", timeout=2.0)
+            runtime.compose_exec("echo", "hi", timeout=2.0)
         self.assertLess(time.monotonic() - started, 8)
         self.assertEqual(self.launch_count(), 1)
         self.assertEqual(self.leftovers(), [])
 
     def test_a_command_whose_launch_stalls_afterwards_is_collected_not_repeated(self):
         self.mode("stall-after-launch")
-        self.assertEqual(smoke.compose_exec("sh", "-c", 'cat; printf "\\n201"', input_body='{"secret":"x"}',
+        self.assertEqual(runtime.compose_exec("sh", "-c", 'cat; printf "\\n201"', input_body='{"secret":"x"}',
                                             timeout=5.0), '{"secret":"x"}\n201')
         self.assertEqual(self.launch_count(), 1)
         self.assertEqual(self.leftovers(), [])
@@ -482,7 +508,7 @@ class BoundedExecTests(unittest.TestCase):
         self.mode("fail-cleanup")
         self.addCleanup(lambda: [path.unlink() for path in self.leftovers()])
         with self.assertRaises(RuntimeError) as failure:
-            smoke.compose_exec("echo", "secret-value")
+            runtime.compose_exec("echo", "secret-value")
         self.assertIn("could not remove its temporary files in backend", str(failure.exception))
         self.assertNotIn("secret-value", str(failure.exception))
 
@@ -491,14 +517,14 @@ class BoundedExecTests(unittest.TestCase):
         self.addCleanup(lambda: [path.unlink() for path in self.leftovers()])
         started = time.monotonic()
         with self.assertRaisesRegex(RuntimeError, "could not remove its temporary files"):
-            smoke.compose_exec("echo", "hi")
+            runtime.compose_exec("echo", "hi")
         self.assertLess(time.monotonic() - started, 8)
 
     def test_a_cleanup_failure_does_not_mask_the_original_failure(self):
         self.mode("fail-cleanup")
         self.addCleanup(lambda: [path.unlink() for path in self.leftovers()])
         with self.assertRaisesRegex(RuntimeError, "Compose smoke command failed in backend"):
-            smoke.compose_exec("false")
+            runtime.compose_exec("false")
 
 
 class CookieJarCleanupTests(unittest.TestCase):
@@ -508,18 +534,26 @@ class CookieJarCleanupTests(unittest.TestCase):
             removed.append(args[-1])
             if args[-1] == "first":
                 raise RuntimeError("boom")
-        with patch.object(smoke, "compose_exec", side_effect=exec_):
+        with patch.object(runtime, "compose_exec", side_effect=exec_):
             with self.assertRaisesRegex(RuntimeError, "could not remove a cookie jar"):
-                smoke.remove_cookie_jars("first", None, "second")
+                runtime.remove_cookie_jars("first", None, "second")
         self.assertEqual(removed, ["first", "second"])
 
     def test_a_pending_failure_wins(self):
-        with patch.object(smoke, "compose_exec", side_effect=RuntimeError("cleanup")):
+        with patch.object(runtime, "compose_exec", side_effect=RuntimeError("cleanup")):
             with self.assertRaisesRegex(ValueError, "original"):
                 try:
                     raise ValueError("original")
                 finally:
-                    smoke.remove_cookie_jars("jar")
+                    runtime.remove_cookie_jars("jar")
+
+    def test_workspace_cleanup_does_not_mask_the_original_failure(self):
+        with patch.object(runtime, "compose_exec", side_effect=RuntimeError("workspace-rm-failed")):
+            with self.assertRaisesRegex(ValueError, "original"):
+                try:
+                    raise ValueError("original")
+                finally:
+                    runtime.close_workspace("/tmp/fake-smoke-workspace")
 
 
 class ResultFileTests(unittest.TestCase):
@@ -529,33 +563,33 @@ class ResultFileTests(unittest.TestCase):
         self.prefix = str(Path(directory.name) / "p")
 
     def read(self):
-        return subprocess.run(["sh", "-c", smoke.READ_RESULT, "sh", self.prefix], text=True, capture_output=True)
+        return subprocess.run(["sh", "-c", runtime.READ_RESULT, "sh", self.prefix], text=True, capture_output=True)
 
     def test_legitimately_empty_stdout_is_complete(self):
-        subprocess.run(["sh", "-c", smoke.RUN_TO_FILES, "sh", self.prefix, "-1", "true"], check=True)
+        subprocess.run(["sh", "-c", runtime.RUN_TO_FILES, "sh", self.prefix, "-1", "true"], check=True)
         read = self.read()
         self.assertEqual(read.returncode, 0)
-        self.assertEqual(read.stdout, "0\n" + smoke.RESULT_END)
+        self.assertEqual(read.stdout, "0\n" + runtime.RESULT_END)
 
     def test_missing_output_with_a_success_status_is_incomplete(self):
         Path(self.prefix + ".status").write_text("0\n")
         read = self.read()
         self.assertNotEqual(read.returncode, 0)
-        self.assertFalse(read.stdout.endswith(smoke.RESULT_END))
+        self.assertFalse(read.stdout.endswith(runtime.RESULT_END))
 
     def test_missing_staged_input_publishes_a_complete_result(self):
-        subprocess.run(["sh", "-c", smoke.RUN_TO_FILES, "sh", self.prefix, "4", "touch", self.prefix + ".ran"],
+        subprocess.run(["sh", "-c", runtime.RUN_TO_FILES, "sh", self.prefix, "4", "touch", self.prefix + ".ran"],
                        check=True)
         self.assertFalse(Path(self.prefix + ".ran").exists())
-        self.assertEqual(self.read().stdout, "%d\n%s" % (smoke.INPUT_TRANSFER_INCOMPLETE, smoke.RESULT_END))
+        self.assertEqual(self.read().stdout, "%d\n%s" % (runtime.INPUT_TRANSFER_INCOMPLETE, runtime.RESULT_END))
 
     def test_incomplete_staged_input_publishes_a_complete_result(self):
         Path(self.prefix + ".in").write_text("bod")
-        subprocess.run(["sh", "-c", smoke.RUN_TO_FILES, "sh", self.prefix, "4", "touch", self.prefix + ".ran"],
+        subprocess.run(["sh", "-c", runtime.RUN_TO_FILES, "sh", self.prefix, "4", "touch", self.prefix + ".ran"],
                        check=True)
         self.assertFalse(Path(self.prefix + ".ran").exists(), "the command must not run on an incomplete body")
         self.assertFalse(Path(self.prefix + ".in").exists())
-        self.assertEqual(self.read().stdout, "%d\n%s" % (smoke.INPUT_TRANSFER_INCOMPLETE, smoke.RESULT_END))
+        self.assertEqual(self.read().stdout, "%d\n%s" % (runtime.INPUT_TRANSFER_INCOMPLETE, runtime.RESULT_END))
 
 
 if __name__ == "__main__":

@@ -44,7 +44,7 @@ public class ApiHttpSecurityConfiguration {
                     new ApiRouteAuthorizationManager(mappings, iam, policies)));
         iam.contribute(api);
         credentialEntry.contribute(api);
-        supplementary.contribute(api, iam::hasVerifiedIdentity);
+        supplementary.contribute(api, iam::hasVerifiedPrimary);
         return api.build();
     }
 

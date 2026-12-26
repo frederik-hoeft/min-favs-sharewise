@@ -5,64 +5,30 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyFactory;
-import java.security.KeyPair;
-import java.security.PublicKey;
 import java.security.PrivateKey;
 import java.security.interfaces.ECPrivateKey;
-import java.security.interfaces.ECPublicKey;
 import java.security.spec.PKCS8EncodedKeySpec;
-import java.security.spec.X509EncodedKeySpec;
 import java.util.Base64;
 
-/** Loads administrator-provisioned local SPKI public and PKCS#8 private PEM files. */
+/** Loads administrator-provisioned unencrypted PKCS#8 EC private keys. */
 public final class EcPemKeyLoader {
     private EcPemKeyLoader() { }
 
-    public static JwtEcKey verification(String id, String publicKeyFile) {
-        return JwtEcKey.verification(id, publicKey(publicKeyFile));
-    }
-
-    public static JwtEcKey signing(String id, String publicKeyFile, String privateKeyFile) {
-        try {
-            return signing(verification(id, publicKeyFile), privateKeyFile);
-        } catch (Exception failure) {
-            throw new IllegalStateException("Invalid locally configured JWT signing key");
-        }
-    }
-
-    /** Adds private material to an already loaded trusted public key, proving the pair matches. */
-    public static JwtEcKey signing(JwtEcKey trusted, String privateKeyFile) {
+    /** Loads an unencrypted PKCS#8 EC private key from a PEM file. */
+    public static ECPrivateKey privateKey(Path file) {
         try {
             PrivateKey privateKey = KeyFactory.getInstance("EC").generatePrivate(
-                    new PKCS8EncodedKeySpec(pem(privateKeyFile, "PRIVATE KEY")));
+                    new PKCS8EncodedKeySpec(pem(file, "PRIVATE KEY")));
             if (!(privateKey instanceof ECPrivateKey ecPrivate)) {
                 throw new IllegalArgumentException("Expected an EC signing key");
             }
-            return JwtEcKey.signing(trusted.id(), new KeyPair(trusted.publicKey(), ecPrivate));
+            return ecPrivate;
         } catch (Exception failure) {
-            // Do not put private key material or content in error messages.
             throw new IllegalStateException("Invalid locally configured JWT signing key");
         }
     }
 
-    private static ECPublicKey publicKey(String source) {
-        try {
-            PublicKey publicKey = KeyFactory.getInstance("EC").generatePublic(
-                    new X509EncodedKeySpec(pem(source, "PUBLIC KEY")));
-            if (!(publicKey instanceof ECPublicKey ecPublic)) {
-                throw new IllegalArgumentException("Expected an EC verification key");
-            }
-            return ecPublic;
-        } catch (Exception failure) {
-            throw new IllegalStateException("Invalid locally configured JWT verification key");
-        }
-    }
-
-    private static byte[] pem(String source, String kind) throws IOException {
-        if (source == null || source.isBlank()) {
-            throw new IllegalArgumentException("JWT key file is missing");
-        }
-        Path file = Path.of(source);
+    private static byte[] pem(Path file, String kind) throws IOException {
         if (Files.size(file) > 16_384L) {
             throw new IllegalArgumentException("JWT key file exceeds size limit");
         }

@@ -13,6 +13,11 @@ public final class SupplementaryCredentialRejected extends RuntimeException {
         this(candidate, false);
     }
 
+    /** Whole-header invalidation when no single transmitted credential can be blamed. */
+    static SupplementaryCredentialRejected unattributed() {
+        return new SupplementaryCredentialRejected(null, false);
+    }
+
     private SupplementaryCredentialRejected(VerifiedJwtCredentialCandidate candidate, boolean preEntry) {
         super("Supplementary credential admission failed", new JwtCredentialException());
         this.candidate = candidate;

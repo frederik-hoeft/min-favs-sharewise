@@ -54,6 +54,15 @@ public interface AuthorizationContext {
     Optional<AuthorizationCredential> findCredential(String issuer, String profile, String credentialId);
 
     /**
+     * Returns the unique credential for an issuer and profile.
+     * Multiple Group attestations remain listed through {@link #credentialsFrom(String, String)}.
+     *
+     * @return the credential if exactly one exists
+     * @throws IllegalStateException when more than one credential matches
+     */
+    Optional<AuthorizationCredential> findUniqueCredential(String issuer, String profile);
+
+    /**
      * Finds all occurrences of a claim type, each retaining its origin.
      *
      * @param claimType type to match

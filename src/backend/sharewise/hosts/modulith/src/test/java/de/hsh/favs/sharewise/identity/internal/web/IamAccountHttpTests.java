@@ -23,21 +23,20 @@ import de.hsh.favs.sharewise.identity.internal.web.dto.AuthCredentialsRequest;
 import de.hsh.favs.sharewise.identity.internal.web.dto.RegistrationRequest;
 import jakarta.servlet.http.Cookie;
 import de.hsh.favs.sharewise.shared.infra.di.OperationIngressDispatcher;
-import de.hsh.favs.sharewise.shared.infra.security.Es256JwtSignatureService;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
-import de.hsh.favs.sharewise.shared.infra.security.JwtEcKey;
 import de.hsh.favs.sharewise.shared.infra.security.JwtIssueRequest;
+import de.hsh.favs.sharewise.shared.infra.security.JwtSignerName;
+import de.hsh.favs.sharewise.shared.infra.security.JwtSignerPolicy;
 import de.hsh.favs.sharewise.shared.result.Result;
 import de.hsh.favs.sharewise.shared.test.ComponentTest;
 import de.hsh.favs.sharewise.testsupport.configuration.DatabaseFreeContext;
-import java.security.KeyPair;
-import java.security.KeyPairGenerator;
-import java.security.spec.ECGenParameterSpec;
+import de.hsh.favs.sharewise.testsupport.security.CredentialCertificates;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -218,13 +217,13 @@ class IamAccountHttpTests {
                 .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isUnauthorized());
         for (String invalid : List.of("{}", "{\"userIds\":null}", "{\"userIds\":[null]}", "{\"userIds\":[\"bad\"]}",
                 "{\"userIds\":[4]}", "{\"userIds\":[false]}", "{\"userIds\":[[]]}", "{\"userIds\":[{}]}",
-                "{\"userIds\":[" + String.join(",", java.util.Collections.nCopies(101, "\"" + ALICE + "\"")) + "]}")) {
+                "{\"userIds\":[" + String.join(",", Collections.nCopies(101, "\"" + ALICE + "\"")) + "]}")) {
             mvc.perform(post(path).header(HttpHeaders.AUTHORIZATION, "Bearer " + bearer())
                     .contentType(MediaType.APPLICATION_JSON).content(invalid)).andExpect(status().isBadRequest());
         }
         verifyNoInteractions(ingress);
         when(ingress.dispatch(eq(ProfileLookupService.class), any())).thenReturn(List.of(new PublicProfile(ALICE, "Alice")));
-        String boundary = "{\"userIds\":[" + String.join(",", java.util.Collections.nCopies(100, "\"" + ALICE + "\"")) + "]}";
+        String boundary = "{\"userIds\":[" + String.join(",", Collections.nCopies(100, "\"" + ALICE + "\"")) + "]}";
         mvc.perform(post(path).header(HttpHeaders.AUTHORIZATION, "Bearer " + bearer())
                 .contentType(MediaType.APPLICATION_JSON).content(boundary))
                 .andExpect(status().isOk()).andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
@@ -240,8 +239,8 @@ class IamAccountHttpTests {
     }
 
     private String bearer(JwtCredentialProfile profile) {
-        JwtCredentialCodec alternative = new JwtCredentialCodec(profile,
-                new Es256JwtSignatureService(List.of(JwtEcKey.signing("test", Fixture.KEY)), Optional.of("test")),
+        JwtCredentialCodec alternative = new JwtCredentialCodec(profile, Fixture.ISSUED.signer(
+                Fixture.CA.trust(CredentialCertificates.iamPolicy()), Clock.fixed(NOW, ZoneOffset.UTC)),
                 Clock.fixed(NOW, ZoneOffset.UTC));
         return alternative.sign(new JwtIssueRequest(ALICE, SESSION.toString(), "test-token", NOW.minusSeconds(1),
                 NOW.minusSeconds(1), NOW.plusSeconds(180), Optional.empty(), Map.of()));
@@ -249,17 +248,11 @@ class IamAccountHttpTests {
 
     @TestConfiguration(proxyBeanMethods = false)
     static class Fixture {
-        private static final KeyPair KEY = generateKey();
-
-        private static KeyPair generateKey() {
-            try {
-                KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
-                generator.initialize(new ECGenParameterSpec("secp256r1"));
-                return generator.generateKeyPair();
-            } catch (java.security.GeneralSecurityException exception) {
-                throw new ExceptionInInitializerError(exception);
-            }
-        }
+        private static final Instant CERT_NBF = NOW.minus(Duration.ofDays(1));
+        private static final Instant CERT_EXP = NOW.plus(Duration.ofDays(30));
+        static final CredentialCertificates.Authority CA = CredentialCertificates.credentialCa(CERT_NBF, CERT_EXP);
+        static final CredentialCertificates.Issued ISSUED = CredentialCertificates.issue(CA,
+                CredentialCertificates.iamSigner("iam-main"), CERT_NBF, CERT_EXP);
 
         @Bean
         IamAccountController accountController(OperationIngressDispatcher ingress) {
@@ -275,9 +268,10 @@ class IamAccountHttpTests {
         JwtCredentialCodec codec() throws Exception {
             JwtCredentialProfile profile = new JwtCredentialProfile("iam-access", "https://iam.sharewise.test",
                     "sw-iam-access+jwt", Set.of("sw-api-v1"), JwtCredentialProfile.Kind.PRIMARY,
-                    Set.of(), Duration.ofMinutes(5), Duration.ofSeconds(30), 4096);
+                    Set.of(), Duration.ofMinutes(5), Duration.ofSeconds(30), 8192);
             return new JwtCredentialCodec(profile,
-                    new Es256JwtSignatureService(List.of(JwtEcKey.signing("test", KEY)), Optional.of("test")),
+                    ISSUED.signer(CA.trust(CredentialCertificates.iamPolicy()),
+                        Clock.fixed(NOW, ZoneOffset.UTC)),
                     Clock.fixed(NOW, ZoneOffset.UTC));
         }
     }

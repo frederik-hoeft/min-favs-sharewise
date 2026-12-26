@@ -49,6 +49,15 @@ final class DefaultAuthorizationContext implements AuthorizationContext {
     }
 
     @Override
+    public Optional<AuthorizationCredential> findUniqueCredential(String issuer, String profile) {
+        List<AuthorizationCredential> matches = credentialsFrom(issuer, profile);
+        if (matches.size() > 1) {
+            throw new IllegalStateException("Ambiguous credential");
+        }
+        return matches.stream().findFirst();
+    }
+
+    @Override
     public List<Claim> find(String claimType) {
         requireNonBlank(claimType, "claimType");
         return matches(null, null, claimType);

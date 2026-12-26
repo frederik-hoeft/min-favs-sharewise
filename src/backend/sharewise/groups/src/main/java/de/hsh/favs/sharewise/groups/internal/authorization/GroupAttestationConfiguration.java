@@ -1,8 +1,10 @@
 package de.hsh.favs.sharewise.groups.internal.authorization;
 
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
-import de.hsh.favs.sharewise.shared.infra.security.JwtPemKeyConfiguration;
+import de.hsh.favs.sharewise.shared.infra.security.ReloadingJwtSigner;
+import java.nio.file.Path;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.Optional;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -20,16 +22,13 @@ class GroupAttestationConfiguration {
     @Bean
     GroupAttestationSigning groupAttestationSigning(GroupAttestationSettings settings, GroupMembershipTrust trust,
             @Qualifier("groupAuthorizationClock") Clock clock) {
-        if (settings.activeKeyId() == null) {
-            if (settings.keys().stream().anyMatch(key -> key.privateKeyFile() != null && !key.privateKeyFile().isBlank())) {
-                throw new IllegalStateException("Only the active JWT signing key may contain private material");
-            }
+        if (settings.signingCertificateFile() == null || settings.signingCertificateFile().isBlank()
+                || settings.signingKeyFile() == null || settings.signingKeyFile().isBlank()) {
             return new GroupAttestationSigning(Optional.empty());
         }
         JwtCredentialCodec codec = new JwtCredentialCodec(trust.codec().profile(),
-            JwtPemKeyConfiguration.signing(trust.keys(), settings.keys().stream()
-                .map(key -> new JwtPemKeyConfiguration.SigningKey(key.id(), key.privateKeyFile())).toList(),
-                settings.activeKeyId()), clock);
+            new ReloadingJwtSigner(trust.trust(), Path.of(settings.signingCertificateFile()),
+                Path.of(settings.signingKeyFile()), Duration.ofMinutes(2), clock), clock);
         return new GroupAttestationSigning(Optional.of(codec));
     }
 }

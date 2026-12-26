@@ -1,5 +1,6 @@
 package de.hsh.favs.sharewise.shared.infra.claims;
 
+import de.hsh.favs.sharewise.shared.infra.security.ServiceIdentity;
 import java.time.Instant;
 import java.util.Collections;
 import java.util.LinkedHashSet;
@@ -21,6 +22,8 @@ import java.util.Set;
  * @param issuedAt optional issuance time
  * @param notBefore optional start of validity
  * @param expiresAt optional end of validity
+ * @param mediator independently authenticated Service Principal that presented this
+ *     credential; empty for direct presentation
  */
 public record ClaimOrigin(
     String issuer,
@@ -30,7 +33,8 @@ public record ClaimOrigin(
     Optional<String> credentialId,
     Optional<Instant> issuedAt,
     Optional<Instant> notBefore,
-    Optional<Instant> expiresAt
+    Optional<Instant> expiresAt,
+    Optional<ServiceIdentity> mediator
 ) {
 
     /** Validates required metadata and defensively copies audience identifiers. */
@@ -49,8 +53,29 @@ public record ClaimOrigin(
         issuedAt = Objects.requireNonNull(issuedAt, "issuedAt");
         notBefore = Objects.requireNonNull(notBefore, "notBefore");
         expiresAt = Objects.requireNonNull(expiresAt, "expiresAt");
+        mediator = Objects.requireNonNull(mediator, "mediator");
         subject.ifPresent(value -> requireNonBlank(value, "subject"));
         credentialId.ifPresent(value -> requireNonBlank(value, "credentialId"));
+    }
+
+    /** Direct presentation with no authenticated service intermediary. */
+    public ClaimOrigin(
+        String issuer,
+        String profile,
+        Set<String> audiences,
+        Optional<String> subject,
+        Optional<String> credentialId,
+        Optional<Instant> issuedAt,
+        Optional<Instant> notBefore,
+        Optional<Instant> expiresAt
+    ) {
+        this(issuer, profile, audiences, subject, credentialId, issuedAt, notBefore, expiresAt, Optional.empty());
+    }
+
+    /** Same issuance metadata with independently verified service presentation provenance. */
+    public ClaimOrigin withMediator(ServiceIdentity mediator) {
+        return new ClaimOrigin(issuer, profile, audiences, subject, credentialId, issuedAt, notBefore, expiresAt,
+            Optional.of(Objects.requireNonNull(mediator, "mediator")));
     }
 
     private static void requireNonBlank(String value, String field) {

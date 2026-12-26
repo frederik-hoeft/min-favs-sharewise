@@ -7,5 +7,6 @@ import org.springframework.context.annotation.Import;
 @Configuration(proxyBeanMethods = false)
 @Import({IamClockConfiguration.class, IamPrimaryVerificationConfiguration.class,
     IamCredentialVerifier.class, IamIngressInitializer.class, IamOperationSecurityConfiguration.class,
-    IamPrimaryCredentialProvider.class, DefaultIdentityContext.class})
+    IamPrimaryCredentialProvider.class, DefaultIdentityContext.class,
+    OperationDirectUserCredentialSource.class})
 public class IamClientComponentsConfiguration { }

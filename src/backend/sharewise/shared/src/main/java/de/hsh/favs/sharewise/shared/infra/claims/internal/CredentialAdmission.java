@@ -3,7 +3,6 @@ package de.hsh.favs.sharewise.shared.infra.claims.internal;
 import de.hsh.favs.sharewise.shared.infra.claims.AuthorizationContext;
 import de.hsh.favs.sharewise.shared.infra.di.OperationAdmission;
 import java.util.Objects;
-import org.springframework.beans.BeanInstantiationException;
 import org.springframework.beans.factory.BeanCreationException;
 import org.springframework.beans.factory.ObjectProvider;
 
@@ -19,12 +18,22 @@ public final class CredentialAdmission implements OperationAdmission {
         try {
             authorization.getObject();
         } catch (BeanCreationException failure) {
-            // Certify only the exact expected factory failure at the pre-entry boundary.
-            if (failure.getCause() instanceof BeanInstantiationException instantiation
-                    && instantiation.getCause() instanceof SupplementaryCredentialRejected rejected) {
+            SupplementaryCredentialRejected rejected = findRejected(failure);
+            if (rejected != null) {
                 throw rejected.certifyPreEntry();
             }
             throw failure;
         }
+    }
+
+    private static SupplementaryCredentialRejected findRejected(Throwable failure) {
+        Throwable current = failure;
+        while (current != null) {
+            if (current instanceof SupplementaryCredentialRejected rejected) {
+                return rejected;
+            }
+            current = current.getCause();
+        }
+        return null;
     }
 }

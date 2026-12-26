@@ -59,7 +59,9 @@ public record JwtCredentialProfile(
         /** Authenticates the principal and its IAM session. */
         PRIMARY,
         /** Adds issuer-qualified evidence requiring a matching primary identity/session. */
-        SUBORDINATE
+        SUBORDINATE,
+        /** Authenticates a Service Principal and certified deployment. */
+        SERVICE
     }
 
     /**
@@ -83,7 +85,7 @@ public record JwtCredentialProfile(
         audiences.forEach(audience -> nonBlank(audience, "audience"));
         Objects.requireNonNull(kind, "kind");
         trustedPrimaryProfiles = Set.copyOf(Objects.requireNonNull(trustedPrimaryProfiles, "trustedPrimaryProfiles"));
-        if ((kind == Kind.PRIMARY) != trustedPrimaryProfiles.isEmpty()) {
+        if ((kind == Kind.SUBORDINATE) == trustedPrimaryProfiles.isEmpty()) {
             throw new IllegalArgumentException("Trusted primary profiles must be specified only for subordinate profiles");
         }
         Objects.requireNonNull(maximumLifetime, "maximumLifetime");
@@ -96,6 +98,10 @@ public record JwtCredentialProfile(
         }
         if (maximumTokenLength < 1 || maximumTokenLength > ABSOLUTE_MAXIMUM_TOKEN_LENGTH) {
             throw new IllegalArgumentException("JWT profile size limit is outside supported bounds");
+        }
+        if (kind == Kind.SERVICE && (maximumLifetime.compareTo(Duration.ofSeconds(60)) > 0
+                || clockSkew.compareTo(Duration.ofSeconds(5)) > 0)) {
+            throw new IllegalArgumentException("Service JWT lifetime must be at most 60 seconds with at most 5 seconds of skew");
         }
     }
 

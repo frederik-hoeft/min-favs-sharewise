@@ -211,7 +211,7 @@ class ApiExceptionHandlerComponentTests {
         UUID user = UUID.randomUUID();
         JwtCredentialProfile profile = new JwtCredentialProfile("test-membership", "https://groups.example", "test+jwt",
             Set.of("sw-api-v1"), JwtCredentialProfile.Kind.SUBORDINATE, Set.of(TestAccessTokens.PROFILE.id()),
-            Duration.ofSeconds(120), Duration.ofSeconds(15), 2048);
+            Duration.ofSeconds(120), Duration.ofSeconds(15), 4096);
         JwtCredentialCodec codec = TestAccessTokens.codec(profile, TestAccessTokens.CLOCK);
         VerifiedJwtCredentialCandidate candidate = codec.verify(codec.sign(new JwtIssueRequest(user,
             TestAccessTokens.sessionFor(user).toString(), "test-credential", TestAccessTokens.NOW, TestAccessTokens.NOW,

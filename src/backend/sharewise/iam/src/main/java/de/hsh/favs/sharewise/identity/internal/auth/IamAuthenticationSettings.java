@@ -4,21 +4,18 @@ import de.hsh.favs.sharewise.identity.internal.IamPrimaryTrustSettings;
 import de.hsh.favs.sharewise.identity.internal.auth.account.LoginLockoutPolicy;
 import de.hsh.favs.sharewise.identity.internal.auth.session.SessionPolicy;
 import java.time.Duration;
-import java.util.List;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /** Deployment-supplied IAM signing and bounded authentication policies. */
 @ConfigurationProperties(prefix = "sharewise.iam.auth")
 public record IamAuthenticationSettings(
-        String activeKeyId, List<Key> keys,
+        String signingCertificateFile, String signingKeyFile,
         Session session, Lockout lockout) {
 
     public IamAuthenticationSettings {
         session = session == null ? new Session(null, null, null, null) : session;
         lockout = lockout == null ? new Lockout(null, null) : lockout;
     }
-
-    public record Key(String id, String privateKeyFile) { }
 
     public record Session(Duration accessLifetime, Duration minimumAccessLifetime,
             Duration idleLifetime, Duration absoluteLifetime) {

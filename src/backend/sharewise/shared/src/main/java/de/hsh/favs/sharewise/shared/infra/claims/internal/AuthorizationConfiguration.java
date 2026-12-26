@@ -1,8 +1,10 @@
 package de.hsh.favs.sharewise.shared.infra.claims.internal;
 
+import de.hsh.favs.sharewise.shared.infra.claims.AdmittedCredentialMaterial;
 import de.hsh.favs.sharewise.shared.infra.claims.AuthorizationContext;
 import de.hsh.favs.sharewise.shared.infra.claims.AuthorizationCredentialProvider;
 import de.hsh.favs.sharewise.shared.infra.claims.AuthorizationCredentialValidator;
+import de.hsh.favs.sharewise.shared.infra.claims.AdmittedServicePrincipal;
 import de.hsh.favs.sharewise.shared.infra.security.VerifiedJwtCredentialCandidate;
 import java.util.ArrayList;
 import java.util.List;
@@ -30,7 +32,7 @@ public class AuthorizationConfiguration {
 
     @Bean
     @Scope("operation")
-    AuthorizationContext authorizationContext(
+    AdmissionSnapshot credentialAdmissionSnapshot(
         ConfigurableListableBeanFactory beanFactory,
         ObjectProvider<AuthorizationCredentialProvider> providers,
         CredentialCorrelation correlation
@@ -53,5 +55,23 @@ public class AuthorizationConfiguration {
         });
         // No context is published if any provider resolution, verification or copying fails.
         return correlation.admit(candidates);
+    }
+
+    @Bean
+    @Scope("operation")
+    AuthorizationContext authorizationContext(AdmissionSnapshot snapshot) {
+        return snapshot.authorization();
+    }
+
+    @Bean
+    @Scope("operation")
+    AdmittedCredentialMaterial admittedCredentialMaterial(AdmissionSnapshot snapshot) {
+        return snapshot.material();
+    }
+
+    @Bean
+    @Scope("operation")
+    AdmittedServicePrincipal admittedServicePrincipal(AdmissionSnapshot snapshot) {
+        return new AdmittedServicePrincipal(snapshot.service());
     }
 }

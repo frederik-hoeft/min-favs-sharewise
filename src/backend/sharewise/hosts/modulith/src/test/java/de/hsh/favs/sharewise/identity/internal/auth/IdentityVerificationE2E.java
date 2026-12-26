@@ -16,16 +16,14 @@ import de.hsh.favs.sharewise.shared.infra.security.VerifiedJwtCredentialCandidat
 import de.hsh.favs.sharewise.shared.infra.transactions.TransactionOutcome;
 import de.hsh.favs.sharewise.shared.infra.transactions.Transactions;
 import de.hsh.favs.sharewise.shared.result.Result;
+import de.hsh.favs.sharewise.testsupport.configuration.RestrictedCompositionFixture;
+import de.hsh.favs.sharewise.testsupport.configuration.RestrictedCompositionFixture.TrustMaterial;
 import de.hsh.favs.sharewise.testsupport.execution.AdjustableClock;
 import de.hsh.favs.sharewise.testsupport.execution.TestCallbacks;
 import de.hsh.favs.sharewise.testsupport.integration.IntegrationTestContext;
 import de.hsh.favs.sharewise.testsupport.postgres.PostgresTestDatabase;
 import de.hsh.favs.sharewise.testsupport.postgres.ProductionEntityScanConfiguration;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.KeyPair;
-import java.security.KeyPairGenerator;
-import java.security.spec.ECGenParameterSpec;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -33,8 +31,9 @@ import java.sql.Statement;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
-import java.util.Base64;
+import java.util.HashMap;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Tag;
@@ -205,32 +204,14 @@ class IdentityVerificationE2E {
     }
 
     private void runWithProductionIam(TestCallbacks.Action<IntegrationTestContext> action) throws Exception {
-        KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
-        generator.initialize(new ECGenParameterSpec("secp256r1"));
-        KeyPair pair = generator.generateKeyPair();
-        Path publicKey = keysDirectory.resolve("public.pem");
-        Path privateKey = keysDirectory.resolve("private.pem");
-        writePem(publicKey, "PUBLIC KEY", pair.getPublic().getEncoded());
-        writePem(privateKey, "PRIVATE KEY", pair.getPrivate().getEncoded());
-        Map<String, Object> settings = Map.of(
-                "sharewise.iam.auth.enabled", "true",
-                "sharewise.iam.auth.issuer", "https://iam.sharewise.test",
-                "sharewise.iam.auth.audience", "sw-api-v1",
-                "sharewise.iam.auth.active-key-id", "e2e",
-                "sharewise.iam.auth.keys[0].id", "e2e",
-                "sharewise.iam.auth.keys[0].public-key-file", publicKey.toString(),
-                "sharewise.iam.auth.keys[0].private-key-file", privateKey.toString());
+        TrustMaterial material = RestrictedCompositionFixture.provision(keysDirectory, "sharewise.iam.auth",
+                "https://iam.sharewise.test", true);
+        Map<String, Object> settings = new HashMap<>(RestrictedCompositionFixture.propertyMap(material));
         try (IntegrationTestContext fixture = IntegrationTestContext.startServlet(
                 PostgresTestDatabase.ConnectionSettings.fromEnvironment(), database -> { }, settings,
                 ShareWiseApplication.class, ProductionEntityScanConfiguration.class, Fixtures.class)) {
             action.accept(fixture);
         }
-    }
-
-    private static void writePem(Path path, String type, byte[] bytes) throws Exception {
-        Files.writeString(path, "-----BEGIN " + type + "-----\n"
-                + Base64.getMimeEncoder(64, new byte[]{'\n'}).encodeToString(bytes)
-                + "\n-----END " + type + "-----\n");
     }
 
     private static AuthenticationResult register(OperationDispatcher dispatcher, String email) {
@@ -251,7 +232,7 @@ class IdentityVerificationE2E {
     }
 
     private static <T> T dispatch(IntegrationTestContext fixture, String token,
-            java.util.function.Function<Entry, T> call) {
+            Function<Entry, T> call) {
         return fixture.context().getBean(OperationDispatcher.class).dispatch(
                 inputs -> inputs.add(VerifiedJwtCredentialCandidate.class, evidence(fixture, token)), Entry.class, call);
     }
