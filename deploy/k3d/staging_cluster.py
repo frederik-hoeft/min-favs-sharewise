@@ -276,8 +276,13 @@ def _admit_staging_state(
     checkout = Path(str(plan["checkout"]))
     progress(f"Using infrastructure {describe_identity(resolve_infra_checkout(checkout))}")
     cluster = cluster_dir(checkout)
-    namespace_file = cluster / "base" / "namespace.yaml"
-    _kubectl(plan, tools, run, ["apply", "-f", str(namespace_file)])
+    namespace_dir = cluster / "namespace"
+    if not (namespace_dir / "kustomization.yaml").is_file():
+        raise ClusterError(
+            f"Missing namespace Kustomization at {namespace_dir}. "
+            "The infrastructure checkout must include cluster/namespace."
+        )
+    _kubectl(plan, tools, run, ["apply", "-k", str(namespace_dir)])
     ns = APPLICATION_NAMESPACE
     state = persistence_state(plan, tools, run, ns)
     retained_app = state.ready or state.postgres_secret or state.backend_secret

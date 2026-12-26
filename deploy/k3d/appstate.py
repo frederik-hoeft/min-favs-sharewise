@@ -258,8 +258,13 @@ def _ensure_local_secrets(
     ns = str(plan["developer_namespace"])
     checkout = Path(str(plan["checkout"]))
     state = Path(str(plan["state_dir"]))
-    namespace_file = cluster_dir(checkout) / "base" / "namespace.yaml"
-    _kubectl(plan, tools, run, ["apply", "-f", str(namespace_file)])
+    namespace_dir = cluster_dir(checkout) / "namespace"
+    if not (namespace_dir / "kustomization.yaml").is_file():
+        raise ClusterError(
+            f"Missing namespace Kustomization at {namespace_dir}. "
+            "The infrastructure checkout must include cluster/namespace."
+        )
+    _kubectl(plan, tools, run, ["apply", "-k", str(namespace_dir)])
     assets = state / "assets"
     generate = checkout / "deploy" / "scripts" / "generate-assets.sh"
     _prepare_application_tls(assets, str(plan["application_host"]), generate, run)

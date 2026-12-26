@@ -536,6 +536,15 @@ class DeveloperTlsTests(unittest.TestCase):
 class BenchOwnershipTests(unittest.TestCase):
     def setUp(self) -> None:
         self.bench = load("k3d_bench_ownership_tests", K3D / "bench.py")
+        for applied in (
+            patch.object(self.bench, "git_identity", return_value=("app-rev", "")),
+            patch.object(
+                self.bench, "resolve_infra_checkout", return_value=Path("/tmp/sharewise-infra"),
+            ),
+            patch.object(self.bench, "infra_identity", return_value=("infra-rev", "")),
+        ):
+            applied.start()
+            self.addCleanup(applied.stop)
 
     def _plan(self, report_dir: Path) -> dict[str, object]:
         return {

@@ -43,7 +43,16 @@ def write_infra(root: Path) -> Path:
     base = infra_root / "cluster" / "base"
     base.mkdir(parents=True, exist_ok=True)
     (base / "kustomization.yaml").write_text("kind: Kustomization\n", encoding="utf-8")
-    (base / "namespace.yaml").write_text("kind: Namespace\n", encoding="utf-8")
+    namespace = infra_root / "cluster" / "namespace"
+    namespace.mkdir(parents=True, exist_ok=True)
+    (namespace / "kustomization.yaml").write_text(
+        "apiVersion: kustomize.config.k8s.io/v1beta1\n"
+        "kind: Kustomization\n"
+        "resources:\n"
+        "  - namespace.yaml\n",
+        encoding="utf-8",
+    )
+    (namespace / "namespace.yaml").write_text("kind: Namespace\n", encoding="utf-8")
     for name in ("staging", "cloudflared", "local"):
         overlay = infra_root / "cluster" / "overlays" / name
         overlay.mkdir(parents=True, exist_ok=True)
@@ -497,7 +506,7 @@ class StagingRunnerGuardTests(unittest.TestCase):
             persistence.assert_not_called()
             cas.assert_not_called()
             joined = [" ".join(call) for call in calls]
-            self.assertFalse(any("namespace.yaml" in item for item in joined))
+            self.assertFalse(any("cluster/namespace" in item for item in joined))
             self.assertFalse(any("postgres-data.yaml" in item for item in joined))
 
     def test_up_then_bootstrap_from_empty_state_applies_the_claim_and_cas(self) -> None:
@@ -550,7 +559,7 @@ class StagingRunnerGuardTests(unittest.TestCase):
                                                             bootstrap, environ={}, run=run,
                                                         )
             joined = [" ".join(call) for call in calls]
-            self.assertTrue(any("namespace.yaml" in item for item in joined))
+            self.assertTrue(any("cluster/namespace" in item and "apply -k" in item for item in joined))
             self.assertTrue(any("postgres-data.yaml" in item for item in joined))
             cas.assert_called_once()
             self.assertFalse(cas.call_args.kwargs["established"])
@@ -591,7 +600,7 @@ class StagingRunnerGuardTests(unittest.TestCase):
                                 )
                                 staging_cluster.run_plan(document, environ={}, run=run)
             joined = [" ".join(call) for call in calls]
-            self.assertTrue(any("namespace.yaml" in item for item in joined))
+            self.assertTrue(any("cluster/namespace" in item and "apply -k" in item for item in joined))
             self.assertFalse(any("postgres-data.yaml" in item for item in joined))
             cas.assert_called_once()
             self.assertFalse(cas.call_args.kwargs["established"])

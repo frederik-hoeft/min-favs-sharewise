@@ -284,7 +284,16 @@ class PersistenceGuardTests(unittest.TestCase):
         base = marker / "cluster" / "base"
         base.mkdir(parents=True)
         (base / "kustomization.yaml").write_text("kind: Kustomization\n", encoding="utf-8")
-        (base / "namespace.yaml").write_text(
+        namespace = marker / "cluster" / "namespace"
+        namespace.mkdir(parents=True)
+        (namespace / "kustomization.yaml").write_text(
+            "apiVersion: kustomize.config.k8s.io/v1beta1\n"
+            "kind: Kustomization\n"
+            "resources:\n"
+            "  - namespace.yaml\n",
+            encoding="utf-8",
+        )
+        (namespace / "namespace.yaml").write_text(
             "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: sharewise\n",
             encoding="utf-8",
         )
@@ -347,6 +356,7 @@ class PersistenceGuardTests(unittest.TestCase):
         with patch("appstate._prepare_application_tls"):
             with patch("appstate._apply_tls_secret"):
                 cluster._ensure_local_secrets(document, {"kubectl": "kubectl"}, run)
+        self.assertTrue(any("apply -k" in item and "cluster/namespace" in item for item in created))
         self.assertTrue(any("sharewise-db-backend" in item and "create" in item for item in created))
         self.assertFalse(any("refusing" in item for item in created))
 
