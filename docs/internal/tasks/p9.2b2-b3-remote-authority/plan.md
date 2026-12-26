@@ -134,11 +134,26 @@ Residual evidence (Phase D / C11): C2 negatives on the production verify route w
 
 **Intent:** Group current membership and attestation issuance share one provider-owned application operation, and Finance can preserve archive freshness across HTTP with no new authority dependencies.
 
-- [ ] Extract the small authority-owned Group lookup/orchestration from the topology-dependent port; route the local port, attestation issuer and real REST capability through it. Preserve root lock, observed role/time and issuance invariants. Reuse existing Group protocol/scope validation and non-disclosing error mechanisms when their contracts match; no shared-component knowledge of Group policy.
-- [ ] Own the Group remote protocol and adapter in the client artifact, reusing A and B's common approach. Wire explicit selection and recipient audience/principal, preserve exact correlation and distinguish nonmember denial from capability refusal/unavailability; successful ordinary membership is usable evidence but not admin permission.
-- [ ] Trace and validate the actual Finance archive journey through current membership lookup and local write, all post-call Finance preconditions, revision and journal effects. Prove no unnecessary IAM lookup, issuance or network access on other paths, and no new attestation challenge for authority transport failure. Use real production components and PostgreSQL for acceptance as in B.
+- [x] Extract the small authority-owned Group lookup/orchestration from the topology-dependent port; route the local port, attestation issuer and real REST capability through it. Preserve root lock, observed role/time and issuance invariants. Reuse existing Group protocol/scope validation and non-disclosing error mechanisms when their contracts match; no shared-component knowledge of Group policy.
+- [x] Own the Group remote protocol and adapter in the client artifact, reusing A and B's common approach. Wire explicit selection and recipient audience/principal, preserve exact correlation and distinguish nonmember denial from capability refusal/unavailability; successful ordinary membership is usable evidence but not admin permission.
+- [x] Trace and validate the actual Finance archive journey through current membership lookup and local write, all post-call Finance preconditions, revision and journal effects. Prove no unnecessary IAM lookup, issuance or network access on other paths, and no new attestation challenge for authority transport failure. Use real production components and PostgreSQL for acceptance as in B.
 
 **Gate:** C1–C3, C5, C10 and Finance/Groups portion of C11; existing Group issuance and Finance lifecycle/authorization suites plus real PostgreSQL tests of conflict/rollback and network fault handling. Tests falsify self-calls, disallowed mediation and stale-attestation escalation. **Mandatory two-agent adversarial gate.**
+
+**Agent-verified C (2026-12-26):** Predecessor `852a90d3`. Candidates `6859c873` (extraction + remote port), `8d79d8a9` (issuance fixtures retargeted to `GroupCurrentMembershipVerification`), `7841b96a` (remaining C evidence). `GroupCurrentMembershipVerification` owns `lockForMember` under `Transactions.abstain`; REST, issuance and `LocalGroupAuthorizationPort` all use it. `groups-client` owns protocol DTOs and `RemoteGroupAuthorizationPort` over `InterServiceHttpClient`; user/group correlation is in `readSuccess`. Finance archive uses the production remote adapter against a real HTTPS Groups servlet and a separate PostgreSQL database.
+
+Verification:
+- `./mvnw -B -ntp -pl groups-client,hosts/modulith -am -Punit-tests -Dtest=RemoteGroupAuthorizationPortTests,GroupRemoteAuthorizationCompositionTests,GroupMembershipVerificationHttpTests -Dsurefire.failIfNoSpecifiedTests=false -DrequireUnitTests=false -DtestParallelism=24 test` from `src/backend/sharewise` — BUILD SUCCESS (16 adapter, 2 composition, 6 MockMvc).
+- `./mvnw -B -ntp -Pe2e-tests -DtestParallelism=2 -Dit.test=FinanceRemoteGroupAuthorizationE2E verify` — BUILD SUCCESS, 6 tests (archive once, demotion/missing/outage/revision-conflict write nothing, close/reopen dispatch 0).
+- `git diff --check` — clean.
+
+Self-review: first candidate left `GroupAuthorizationHttpTests.MembershipFixture` stubbing `GroupAuthorizationPort`; issuance now uses `GroupCurrentMembershipVerification`. Follow-up `8d79d8a9` retargeted that fixture and published a throwing selectable port. Remaining C2/C5/C10 evidence landed in `7841b96a`.
+
+Independent review of `6859c873`: both reviewers independently reported the issuance-fixture P1 and missing C2/C5/C10 evidence. Follow-up `8d79d8a9` closed the P1. Close-review of `7841b96a` vs `852a90d3` (subagents `01a2b300-9e6e-79b2-8e7d-938a51623feb` and `01a2b300-9e6e-79b2-8e7d-939b663b85b4`): no demonstrated production defects.
+
+Residual evidence (Phase D / C11): C2 negatives on the production Groups verify route with certified `urn:sharewise:api:groups` audience (MockMvc uses `TestServiceTokens`/`sw-api-v1`; C5 proves the happy path only); C5 invalid-reply is proven at the adapter and mapped in `LifecycleServiceTests`, not observed on the integrated HTTPS archive composition (production Groups REST does not emit protocol-invalid success); C1 HTTP+PostgreSQL verify covers direct ADMIN + unprovisioned stranger, not provisioned non-member or MEMBER on that route; remote selection is `@Import` plus `sharewise.groups.remote-authorization.enabled=true` as a scan guard; C5 Groups receiver is full `ShareWiseApplication`; Finance C5 dispatches `LifecycleService` rather than Finance HTTP; C3 adapter does not enumerate duplicate JSON keys, null/coerced fields or invalid `verifiedAt`.
+
+**Phase C closed** on `7841b96a`. Independent review: two adversarial passes on `6859c873`, two on `8d79d8a9`, two close-reviews of `7841b96a`.
 
 ## D - Integration closure and acceptance coverage
 
@@ -174,4 +189,6 @@ Residual evidence (Phase D / C11): C2 negatives on the production verify route w
 
 **A closed 2026-12-26** at `6d0fbd50`. Shared `InterServiceHttpClient` replaced RestClient; focused 28 shared transport tests green; two close-reviews reported no demonstrated production defects.
 
-**B closed 2026-12-26** at `35443bda`. IAM verify route and remote `IdentityPort` are selectable; Groups miss reconciliation is proven over HTTPS and PostgreSQL. C–D, E, H1 and H2 not started. Append actual phase records as work proceeds.
+**B closed 2026-12-26** at `35443bda`. IAM verify route and remote `IdentityPort` are selectable; Groups miss reconciliation is proven over HTTPS and PostgreSQL.
+
+**C closed 2026-12-26** at `7841b96a`. Group current-membership is shared by local port, REST and issuance; Finance archive is proven over HTTPS and PostgreSQL. D, E, H1 and H2 not started. Append actual phase records as work proceeds.
