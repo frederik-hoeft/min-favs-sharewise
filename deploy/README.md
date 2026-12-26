@@ -169,19 +169,9 @@ Environment Secrets (GitLab pull access, database passwords and the optional tun
 
 First-time provisioning of an environment that has no `secrets.enc.yaml` yet: copy the example to that path, replace placeholders, then encrypt. Do not add a dockerconfigjson `auth` field; Kubernetes prefers it over username/password. Replace the GitLab username and password and the tunnel token. Replace each database password with `openssl rand -hex 32` (64 lowercase hex characters, no newline). Application and migrator passwords must differ from each other. The `sharewise-db-backend` app and migrator values must be the same bytes as the matching keys on `sharewise-db-postgres`; PostgreSQL init reads the postgres Secret and the backend mounts the backend Secret. `10-create-roles.sh` rejects invalid hex and a failed first start leaves a non-empty PVC that will not re-init. For an established `postgres-data` volume, reuse the passwords already in the cluster instead of minting new ones.
 
-Ciphertext lives in the infrastructure Git repository (`deploy/.infra/sharewise-infra/cluster/overlays/<env>/secrets.enc.yaml` from this tree). Staging already tracks that file; edit it with `sops`. First-time provisioning is only for an overlay whose `secrets.enc.yaml` is **absent** (production in this tree). From the infrastructure checkout:
+Ciphertext lives in the infrastructure Git repository (`deploy/.infra/sharewise-infra/cluster/overlays/<env>/secrets.enc.yaml` from this tree). Staging already tracks that file; edit it with `sops`. First-time provisioning is only for an overlay whose `secrets.enc.yaml` is **absent** (production in this tree). Use the guarded copy, placeholder-edit, encrypt and stage sequence in `docs/gitops-bootstrap.md` in the infrastructure checkout. Do not `git add` until encryption has succeeded.
 
-```sh
-test ! -e cluster/overlays/production/secrets.enc.yaml
-cp cluster/overlays/production/secrets.example.yaml \
-  cluster/overlays/production/secrets.enc.yaml
-# Replace placeholders, encrypt with sops --age and --encrypted-regex
-# '^(data|stringData)$' as in docs/gitops-bootstrap.md, then:
-git add -f cluster/overlays/production/secrets.enc.yaml
-git diff --cached -- cluster/overlays/production/secrets.enc.yaml
-```
-
-Local staging's first encrypt of a new plaintext file, if you ever recreate it, is `./deploy/scripts/staging-k3d.sh encrypt` from the application root. That command refuses a file that already contains `sops:` metadata.
+Local staging's first encrypt of a new plaintext file, if you ever recreate it, is `./deploy/scripts/staging-k3d.sh encrypt` from the application root.
 
 `encrypt` uses a local staging key as the `--age` recipient and does not require a populated `age:` field in git. It refuses a file that already contains `sops:` metadata. Put a recipient in the infrastructure repository's `cluster/.sops.yaml` only when it is the shared environment key that belongs in git. Encrypted manifests carry their own recipient metadata. Staging and production must not share a key. Do not use age 1.4.0 default post-quantum `age1pq` recipients until Flux supports them. Creation rules versus Flux decryption are documented in the [infrastructure README](https://gitlab.gwdg.de/min-favs/infrastructure).
 
