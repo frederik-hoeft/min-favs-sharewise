@@ -38,6 +38,11 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -55,7 +60,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpMethod;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-class DestinationHttpClientTests {
+class InterServiceHttpClientTests {
     private static final Instant NOW = Instant.parse("2026-11-20T12:00:00Z");
     private static final Clock CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
     private static final Instant CERT_NBF = Instant.parse("2026-11-01T00:00:00Z");
@@ -196,6 +201,20 @@ class DestinationHttpClientTests {
                 // Client aborted the remaining chunks.
             }
         });
+        server.createContext("/v1/slow", exchange -> {
+            hits.incrementAndGet();
+            try {
+                Thread.sleep(1_500);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+            byte[] body = "{\"ok\":\"true\"}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, body.length);
+            try (OutputStream output = exchange.getResponseBody()) {
+                output.write(body);
+            }
+        });
         server.createContext("/v1/flaky", exchange -> {
             hits.incrementAndGet();
             int remaining = flakyRemaining.getAndUpdate(value -> value > 0 ? value - 1 : 0);
@@ -221,7 +240,7 @@ class DestinationHttpClientTests {
     void httpsCallAttachesServiceJwtAndDirectUserTokenAndDoesNotFollowRedirects() throws Exception {
         String iamCompact = iamCodec.sign(new JwtIssueRequest(USER, SESSION, "iam-jti", NOW, NOW,
             NOW.plusSeconds(120), Optional.empty(), Map.of()));
-        DestinationHttpClient client = client(true, () -> Optional.of(new OpaqueCredential(iamCompact)));
+        InterServiceHttpClient client = client(true, () -> Optional.of(new OpaqueCredential(iamCompact)));
         Result<Probe, DestinationHttpFailure> ok = client.execute(GROUPS, DestinationCall.delegatedGet("/v1/verify"), Probe.class);
         assertEquals("true", ok.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
         assertTrue(authorization.get().startsWith("Bearer ey"));
@@ -246,7 +265,7 @@ class DestinationHttpClientTests {
     void expiredDelegatedIamIsUnauthorizedWithoutAdmittingTheUser() {
         String expired = iamCodec.sign(new JwtIssueRequest(USER, SESSION, "expired-jti", NOW.minusSeconds(180),
             NOW.minusSeconds(180), NOW.minusSeconds(120), Optional.empty(), Map.of()));
-        DestinationHttpClient client = client(true, () -> Optional.of(new OpaqueCredential(expired)));
+        InterServiceHttpClient client = client(true, () -> Optional.of(new OpaqueCredential(expired)));
         Result<Probe, DestinationHttpFailure> stale = client.execute(GROUPS,
             DestinationCall.delegatedGet("/v1/verify"), Probe.class);
         DestinationHttpFailure.Unavailable unauthorized = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
@@ -261,7 +280,7 @@ class DestinationHttpClientTests {
     void rejectedServiceJwtIsUnauthorized() {
         PkixTestCertificates.Issued groupsLeaf = PkixTestCertificates.issue(credentialCa,
             JwtSignerName.service(GROUPS_SERVICE.principal(), GROUPS_SERVICE.deployment()), CERT_NBF, CERT_EXP);
-        DestinationHttpClient impersonating = client(GROUPS_SERVICE, groupsLeaf, false, Optional::empty);
+        InterServiceHttpClient impersonating = client(GROUPS_SERVICE, groupsLeaf, false, Optional::empty);
         Result<Probe, DestinationHttpFailure> rejected = impersonating.execute(GROUPS, DestinationCall.get("/v1/verify"),
             Probe.class);
         DestinationHttpFailure.Unavailable unauthorized = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
@@ -276,7 +295,7 @@ class DestinationHttpClientTests {
     void serviceOnlyCallDoesNotForwardAvailableIam() {
         String iamCompact = iamCodec.sign(new JwtIssueRequest(USER, SESSION, "iam-jti", NOW, NOW,
             NOW.plusSeconds(120), Optional.empty(), Map.of()));
-        DestinationHttpClient client = client(true, () -> Optional.of(new OpaqueCredential(iamCompact)));
+        InterServiceHttpClient client = client(true, () -> Optional.of(new OpaqueCredential(iamCompact)));
         Result<Probe, DestinationHttpFailure> ok = client.execute(GROUPS, DestinationCall.get("/v1/verify"), Probe.class);
         assertEquals("true", ok.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
         assertNull(delegated.get());
@@ -310,19 +329,19 @@ class DestinationHttpClientTests {
 
     @Test
     void mediatedOrDisabledDelegationOmitsUserTokenAndForbiddenIsUnavailable() {
-        DestinationHttpClient withoutDelegation = client(false, () -> Optional.of(new OpaqueCredential("secret")));
+        InterServiceHttpClient withoutDelegation = client(false, () -> Optional.of(new OpaqueCredential("secret")));
         withoutDelegation.execute(GROUPS, DestinationCall.get("/v1/verify"), Probe.class);
         assertEquals(null, delegated.get());
         status.set(403);
         hits.set(0);
-        DestinationHttpClient forbidden = client(true, Optional::empty);
+        InterServiceHttpClient forbidden = client(true, Optional::empty);
         Result<Probe, DestinationHttpFailure> refused = forbidden.execute(GROUPS, DestinationCall.get("/v1/verify"),
             Probe.class);
         DestinationHttpFailure.Unavailable unavailable = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
             refused.fold(value -> { throw new AssertionError(value); }, failure -> failure));
         assertEquals("http_error", unavailable.reason());
         assertEquals(Optional.of(403), unavailable.status());
-        assertEquals(2, hits.get());
+        assertEquals(1, hits.get());
         status.set(200);
         Result<Probe, DestinationHttpFailure> recovered = forbidden.execute(GROUPS, DestinationCall.get("/v1/verify"),
             Probe.class);
@@ -332,7 +351,7 @@ class DestinationHttpClientTests {
     @Test
     void requiredDelegationWithoutMaterialDoesNotCallTheNetwork() {
         hits.set(0);
-        DestinationHttpClient client = client(true, Optional::empty);
+        InterServiceHttpClient client = client(true, Optional::empty);
         Result<Probe, DestinationHttpFailure> missing = client.execute(GROUPS,
             DestinationCall.delegatedGet("/v1/verify"), Probe.class);
         DestinationHttpFailure failure = missing.fold(value -> {
@@ -345,7 +364,7 @@ class DestinationHttpClientTests {
 
     @Test
     void invalidCredentialIsUnavailableAndPostSerializesTheBody() {
-        DestinationHttpClient client = client(false, Optional::empty);
+        InterServiceHttpClient client = client(false, Optional::empty);
         Result<Probe, DestinationHttpFailure> unauthorized = client.execute(GROUPS,
             DestinationCall.get("/v1/unauth"), Probe.class);
         DestinationHttpFailure failure = unauthorized.fold(value -> {
@@ -424,7 +443,7 @@ class DestinationHttpClientTests {
     @Test
     void oversizedSuccessJsonIsUnavailableWithoutPublishingTheBody() {
         successBody.set(paddedOk(8_193));
-        DestinationHttpClient client = client(false, Optional::empty);
+        InterServiceHttpClient client = client(false, Optional::empty);
         Result<Probe, DestinationHttpFailure> oversize = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
             Probe.class);
         DestinationHttpFailure.Unavailable failure = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
@@ -434,7 +453,7 @@ class DestinationHttpClientTests {
 
     @Test
     void chunkedOversizedErrorStopsReadingInsteadOfDraining() {
-        DestinationHttpClient client = client(false, Optional::empty);
+        InterServiceHttpClient client = client(false, Optional::empty);
         Result<Probe, DestinationHttpFailure> oversize = client.execute(GROUPS, DestinationCall.get("/v1/chunked-error"),
             Probe.class);
         DestinationHttpFailure.Unavailable failure = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
@@ -446,9 +465,122 @@ class DestinationHttpClientTests {
     }
 
     @Test
+    void replaySafePostRetriesTransientFailure() {
+        flakyRemaining.set(1);
+        InterServiceHttpClient client = client(false, Optional::empty);
+        Result<Probe, DestinationHttpFailure> recovered = client.execute(GROUPS,
+            DestinationCall.replaySafePost("/v1/flaky", Map.of("kind", "identity"), DestinationCallAuth.SERVICE_ONLY),
+            Probe.class);
+        assertEquals("true", recovered.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
+        assertEquals(2, hits.get());
+    }
+
+    @Test
+    void recognizedDenialIsUnavailableToTheCallerAndDoesNotRetry() {
+        problemStatus.set(404);
+        problemBody.set(utf8("{\"code\":\"group_not_found\"}"));
+        InterServiceHttpClient client = client(false, Optional::empty);
+        ResponseContract<Probe> contract = new ResponseContract<>() {
+            @Override
+            public Result<Probe, String> readSuccess(byte[] body) {
+                return Result.err("unused");
+            }
+
+            @Override
+            public Optional<DestinationHttpFailure.Denied> denial(
+                    DestinationId destination, int status, Optional<String> problemCode) {
+                if (status == 404 && problemCode.filter("group_not_found"::equals).isPresent()) {
+                    return Optional.of(DestinationHttpFailure.denied(destination, status, "group_not_found"));
+                }
+                return Optional.empty();
+            }
+        };
+        hits.set(0);
+        Result<Probe, DestinationHttpFailure> denied = client.execute(GROUPS, DestinationCall.get("/v1/problem"),
+            contract);
+        DestinationHttpFailure.Denied failure = assertInstanceOf(DestinationHttpFailure.Denied.class,
+            denied.fold(value -> { throw new AssertionError(value); }, err -> err));
+        assertEquals(404, failure.status());
+        assertEquals(Optional.of("group_not_found"), failure.problemCode());
+        assertEquals(1, hits.get());
+    }
+
+    @Test
+    void mismatchedSuccessBodyIsProtocolFailureWithoutRetry() {
+        successBody.set(utf8("{\"ok\":\"true\"}"));
+        InterServiceHttpClient client = client(false, Optional::empty);
+        ResponseContract<Probe> contract = new ResponseContract<>() {
+            @Override
+            public Result<Probe, String> readSuccess(byte[] body) {
+                return Result.err("identity_mismatch");
+            }
+
+            @Override
+            public Optional<DestinationHttpFailure.Denied> denial(
+                    DestinationId destination, int status, Optional<String> problemCode) {
+                return Optional.empty();
+            }
+        };
+        hits.set(0);
+        Result<Probe, DestinationHttpFailure> failed = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
+            contract);
+        DestinationHttpFailure.Unavailable unavailable = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+            failed.fold(value -> { throw new AssertionError(value); }, err -> err));
+        assertEquals("identity_mismatch", unavailable.reason());
+        assertEquals(Optional.of(200), unavailable.status());
+        assertEquals(1, hits.get());
+    }
+
+    @Test
+    void saturatedBulkheadDoesNotBlockAnotherDestination() throws Exception {
+        DestinationResilience tight = testResilience().withBulkheadPermits(1);
+        DestinationEndpoint groups = new DestinationEndpoint(GROUPS, URI.create("https://localhost:" + port()),
+            "urn:sharewise:api:groups", false, tight);
+        DestinationId iam = new DestinationId("iam");
+        DestinationEndpoint iamEndpoint = new DestinationEndpoint(iam, URI.create("https://localhost:" + port()),
+            "urn:sharewise:api:iam", false, tight);
+        InterServiceHttpClient client = DestinationHttpClients.create(List.of(groups, iamEndpoint), FINANCE,
+            serviceLeaf.signing(credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
+            trustFile, provider(() -> Optional::empty), CLOCK);
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        CountDownLatch started = new CountDownLatch(1);
+        Future<Result<Probe, DestinationHttpFailure>> slow = pool.submit(() -> {
+            started.countDown();
+            return client.execute(GROUPS, DestinationCall.get("/v1/slow"), Probe.class);
+        });
+        assertTrue(started.await(1, TimeUnit.SECONDS));
+        Thread.sleep(80);
+        Result<Probe, DestinationHttpFailure> shed = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
+            Probe.class);
+        assertEquals("bulkhead", ((DestinationHttpFailure.Unavailable) shed.fold(value -> {
+            throw new AssertionError(value);
+        }, failure -> failure)).reason());
+        Result<Probe, DestinationHttpFailure> other = client.execute(iam, DestinationCall.get("/v1/echo"), Probe.class);
+        assertEquals("true", other.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
+        assertEquals("true", slow.get().fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
+        pool.shutdownNow();
+    }
+
+    @Test
+    void uncertainTimeoutDoesNotRetry() {
+        DestinationEndpoint endpoint = new DestinationEndpoint(GROUPS, URI.create("https://localhost:" + port()),
+            "urn:sharewise:api:groups", false, testResilience().withRequestTimeout(Duration.ofMillis(200)));
+        InterServiceHttpClient client = DestinationHttpClients.create(List.of(endpoint), FINANCE,
+            serviceLeaf.signing(credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
+            trustFile, provider(() -> Optional::empty), CLOCK);
+        hits.set(0);
+        Result<Probe, DestinationHttpFailure> timedOut = client.execute(GROUPS,
+            DestinationCall.uncertain(HttpMethod.POST, "/v1/slow"), Probe.class);
+        DestinationHttpFailure.Unavailable unavailable = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+            timedOut.fold(value -> { throw new AssertionError(value); }, err -> err));
+        assertEquals("timeout", unavailable.reason());
+        assertEquals(1, hits.get());
+    }
+
+    @Test
     void replaySafeGetRetriesTransientFailureAndUncertainCallsDoNot() {
         flakyRemaining.set(1);
-        DestinationHttpClient client = client(false, Optional::empty);
+        InterServiceHttpClient client = client(false, Optional::empty);
         Result<Probe, DestinationHttpFailure> recovered = client.execute(GROUPS, DestinationCall.get("/v1/flaky"),
             Probe.class);
         assertEquals("true", recovered.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
@@ -465,15 +597,15 @@ class DestinationHttpClientTests {
     @Test
     void rateLimitIsUnavailableAndHostnameMismatchIsTls() {
         status.set(429);
-        DestinationHttpClient client = client(false, Optional::empty);
+        InterServiceHttpClient client = client(false, Optional::empty);
         Result<Probe, DestinationHttpFailure> limited = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
             Probe.class);
         assertInstanceOf(DestinationHttpFailure.Unavailable.class,
             limited.fold(value -> { throw new AssertionError(value); }, failure -> failure));
         DestinationEndpoint loopback = new DestinationEndpoint(GROUPS,
             URI.create("https://127.0.0.1:" + port()), "urn:sharewise:api:groups",
-            Duration.ofSeconds(2), Duration.ofSeconds(2), Duration.ofSeconds(5), false, Duration.ofMillis(50));
-        DestinationHttpClient mismatched = DestinationHttpClients.create(List.of(loopback), FINANCE,
+            false, testResilience());
+        InterServiceHttpClient mismatched = DestinationHttpClients.create(List.of(loopback), FINANCE,
             serviceLeaf.signing(credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
             trustFile, provider(() -> () -> Optional.empty()), CLOCK);
         Result<Probe, DestinationHttpFailure> tls = mismatched.execute(GROUPS, DestinationCall.get("/v1/verify"),
@@ -486,7 +618,7 @@ class DestinationHttpClientTests {
     @Test
     void repeatedTransportFailuresOpenTheBreakerThenRecover() throws Exception {
         status.set(503);
-        DestinationHttpClient client = client(false, Optional::empty);
+        InterServiceHttpClient client = client(false, Optional::empty);
         for (int i = 0; i < 4; i++) {
             Result<Probe, DestinationHttpFailure> failed = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
                 Probe.class);
@@ -507,7 +639,7 @@ class DestinationHttpClientTests {
 
     @Test
     void activeTransactionIsRejectedBeforeTheWire() {
-        DestinationHttpClient client = client(false, Optional::empty);
+        InterServiceHttpClient client = client(false, Optional::empty);
         TransactionSynchronizationManager.setActualTransactionActive(true);
         try {
             Result<Probe, DestinationHttpFailure> blocked = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
@@ -526,12 +658,12 @@ class DestinationHttpClientTests {
         PkixTestCertificates.Authority other = PkixTestCertificates.ca(CERT_NBF, CERT_EXP);
         Path otherTrust = directory.resolve("other-ca.pem");
         Files.writeString(otherTrust, other.pem());
-        DestinationHttpClient untrusted = client(trustFile(otherTrust), true, Optional::empty);
+        InterServiceHttpClient untrusted = client(trustFile(otherTrust), true, Optional::empty);
         Result<Probe, DestinationHttpFailure> failed = untrusted.execute(GROUPS, DestinationCall.get("/v1/verify"),
             Probe.class);
         assertInstanceOf(DestinationHttpFailure.Unavailable.class,
             failed.fold(value -> { throw new AssertionError(value); }, failure -> failure));
-        DestinationHttpClient client = client(true, Optional::empty);
+        InterServiceHttpClient client = client(true, Optional::empty);
         try {
             client.execute(new DestinationId("finance"), DestinationCall.get("/v1/verify"), Probe.class);
         } catch (IllegalArgumentException unknown) {
@@ -542,7 +674,7 @@ class DestinationHttpClientTests {
     private DestinationHttpFailure.Unavailable problem(int status, byte[] body) {
         problemStatus.set(status);
         problemBody.set(body);
-        DestinationHttpClient client = client(false, Optional::empty);
+        InterServiceHttpClient client = client(false, Optional::empty);
         Result<Probe, DestinationHttpFailure> result = client.execute(GROUPS, DestinationCall.get("/v1/problem"),
             Probe.class);
         DestinationHttpFailure failure = result.fold(value -> {
@@ -583,25 +715,32 @@ class DestinationHttpClientTests {
         return oversize;
     }
 
-    private DestinationHttpClient client(boolean delegate, Supplier<Optional<OpaqueCredential>> user) {
+    static DestinationResilience testResilience() {
+        return DestinationResilience.defaults()
+            .withConnectTimeout(Duration.ofSeconds(2))
+            .withRequestTimeout(Duration.ofSeconds(2))
+            .withRetryBackoff(Duration.ZERO)
+            .withBreakerWait(Duration.ofMillis(50));
+    }
+
+    private InterServiceHttpClient client(boolean delegate, Supplier<Optional<OpaqueCredential>> user) {
         return client(trustFile, FINANCE, serviceLeaf, delegate, user);
     }
 
-    private DestinationHttpClient client(ServiceIdentity identity, PkixTestCertificates.Issued leaf, boolean delegate,
+    private InterServiceHttpClient client(ServiceIdentity identity, PkixTestCertificates.Issued leaf, boolean delegate,
             Supplier<Optional<OpaqueCredential>> user) {
         return client(trustFile, identity, leaf, delegate, user);
     }
 
-    private DestinationHttpClient client(Path trust, boolean delegate,
+    private InterServiceHttpClient client(Path trust, boolean delegate,
             Supplier<Optional<OpaqueCredential>> user) {
         return client(trust, FINANCE, serviceLeaf, delegate, user);
     }
 
-    private DestinationHttpClient client(Path trust, ServiceIdentity identity, PkixTestCertificates.Issued leaf,
+    private InterServiceHttpClient client(Path trust, ServiceIdentity identity, PkixTestCertificates.Issued leaf,
             boolean delegate, Supplier<Optional<OpaqueCredential>> user) {
         DestinationEndpoint endpoint = new DestinationEndpoint(GROUPS, URI.create("https://localhost:" + port()),
-            "urn:sharewise:api:groups", Duration.ofSeconds(2), Duration.ofSeconds(2), Duration.ofSeconds(5),
-            delegate, Duration.ofMillis(50));
+            "urn:sharewise:api:groups", delegate, testResilience());
         return DestinationHttpClients.create(List.of(endpoint), identity,
             leaf.signing(credentialCa.trust(JwtSignerPolicy.service(identity.principal())), CLOCK),
             trust, provider(() -> user::get), CLOCK);

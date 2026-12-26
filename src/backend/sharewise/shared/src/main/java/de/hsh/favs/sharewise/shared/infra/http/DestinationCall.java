@@ -22,9 +22,6 @@ public record DestinationCall(
                 || path.contains(":") || path.contains("?")) {
             throw new IllegalArgumentException("path must be a destination-relative absolute path");
         }
-        if (safety == DestinationCallSafety.REPLAY_SAFE && method != HttpMethod.GET) {
-            throw new IllegalArgumentException("Only GET calls may be marked replay-safe");
-        }
         if (body.isPresent() && method == HttpMethod.GET) {
             throw new IllegalArgumentException("GET calls cannot carry a request body");
         }
@@ -47,6 +44,11 @@ public record DestinationCall(
 
     public static DestinationCall post(String path, Object body, DestinationCallAuth auth) {
         return new DestinationCall(HttpMethod.POST, path, DestinationCallSafety.UNCERTAIN,
+            auth, Optional.of(Objects.requireNonNull(body, "body")));
+    }
+
+    public static DestinationCall replaySafePost(String path, Object body, DestinationCallAuth auth) {
+        return new DestinationCall(HttpMethod.POST, path, DestinationCallSafety.REPLAY_SAFE,
             auth, Optional.of(Objects.requireNonNull(body, "body")));
     }
 }

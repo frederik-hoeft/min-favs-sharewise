@@ -125,7 +125,7 @@ class ReloadingServiceJwtCompositionTests {
         ReloadingJwtSigner signer = new ReloadingJwtSigner(
             credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())),
             certificate, key, Duration.ofMinutes(1), clock);
-        DestinationHttpClient client = client(signer, clock);
+        InterServiceHttpClient client = client(signer, clock);
         clock.now = NOW.plusSeconds(59);
         Result<Probe, DestinationHttpFailure> original = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
             Probe.class);
@@ -165,7 +165,7 @@ class ReloadingServiceJwtCompositionTests {
         ReloadingJwtSigner signer = new ReloadingJwtSigner(
             credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())),
             certificate, key, Duration.ofMinutes(1), clock);
-        DestinationHttpClient client = client(signer, clock);
+        InterServiceHttpClient client = client(signer, clock);
         Result<Probe, DestinationHttpFailure> original = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
             Probe.class);
         assertEquals("true", original.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
@@ -203,10 +203,9 @@ class ReloadingServiceJwtCompositionTests {
         inboundServices.get().verify(compact(authorization.get()));
     }
 
-    private DestinationHttpClient client(ReloadingJwtSigner signer, Clock clock) {
+    private InterServiceHttpClient client(ReloadingJwtSigner signer, Clock clock) {
         DestinationEndpoint endpoint = new DestinationEndpoint(GROUPS, URI.create("https://localhost:" + port()),
-            "urn:sharewise:api:groups", Duration.ofSeconds(2), Duration.ofSeconds(2), Duration.ofSeconds(5),
-            false, Duration.ofMillis(50));
+            "urn:sharewise:api:groups", false, InterServiceHttpClientTests.testResilience());
         return DestinationHttpClients.create(List.of(endpoint), FINANCE, signer, trustFile,
             provider(() -> Optional::empty), clock);
     }
