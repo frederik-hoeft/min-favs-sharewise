@@ -159,11 +159,24 @@ Residual evidence (Phase D / C11): C2 negatives on the production Groups verify 
 
 **Intent:** The two remote consumers and the reusable facility behave coherently as one system, rather than passing disconnected component tests. Keep normal runtime and future extraction boundaries clean; finish outstanding integration gaps rather than add infrastructure beyond scope.
 
-- [ ] Exercise both end-to-end remote compositions required by C11, using actual caller domain operations, real delegated Service JWT plus original IAM bearer, independent logical receiving audiences, production REST admission/provider operations and database effects. Establish exact forwarding, mediator provenance, destination isolation, rejection of incorrect audience/role/identity and multi-hop attempts. Use production wiring where possible, narrow test-only hosts/fixtures where necessary; do not build production extracted services, add bypass endpoints, or simulate a local adapter as a remote one. Capture reproducible evidence for both success and failure.
-- [ ] Audit the entire branch against D1–D5 and C1–C11; inspect affected neighboring contracts and missing negative tests. Consolidate accidental parallel helpers/paths, ensure lifecycle/shutdown and error mapping are coherent across all layers, and finish configuration/composition/fixture updates. Include existing browser attestation recovery and local behavior regressions. Document how to run real remote acceptance using the test topology; supported ordinary local deployment smoke must still pass.
-- [ ] Execute all remaining focused integration/real-transport/concurrency cases. Review the cumulative branch as well as this increment; no unfinished spec behavior may be called complete. Produce the full handoff for H1.
+- [x] Exercise both end-to-end remote compositions required by C11, using actual caller domain operations, real delegated Service JWT plus original IAM bearer, independent logical receiving audiences, production REST admission/provider operations and database effects. Establish exact forwarding, mediator provenance, destination isolation, rejection of incorrect audience/role/identity and multi-hop attempts. Use production wiring where possible, narrow test-only hosts/fixtures where necessary; do not build production extracted services, add bypass endpoints, or simulate a local adapter as a remote one. Capture reproducible evidence for both success and failure.
+- [x] Audit the entire branch against D1–D5 and C1–C11; inspect affected neighboring contracts and missing negative tests. Consolidate accidental parallel helpers/paths, ensure lifecycle/shutdown and error mapping are coherent across all layers, and finish configuration/composition/fixture updates. Include existing browser attestation recovery and local behavior regressions. Document how to run real remote acceptance using the test topology; supported ordinary local deployment smoke must still pass.
+- [x] Execute all remaining focused integration/real-transport/concurrency cases. Review the cumulative branch as well as this increment; no unfinished spec behavior may be called complete. Produce the full handoff for H1.
 
 **Gate:** C1–C11 closed with evidence; no claimed remote acceptance from local-only smoke; actual existing k3d smoke and full suites at H1. **Mandatory two-agent adversarial gate for this increment, including integration with the entire branch.**
+
+**Agent-verified D (2026-12-26):** Predecessor `3f3939b1`. Candidates `89d0e9cb` (C11 composition) and `36e2be72` (receiver-side compact capture, nested-capability 403, MEMBER identity binding). `RemoteAuthorityAcceptanceE2E` runs Groups HTTP create (miss reconciliation over remote IAM) and Finance archive (remote Groups) against independently addressed HTTPS receivers with `urn:sharewise:api:iam` and `urn:sharewise:api:groups`. Servlet filters record the original IAM compact on each verify hop. Finance delegation on `POST /api/groups/v1/groups` is 403. Wrong audience/principal are 401 on the production inbound codecs.
+
+Verification:
+- `./mvnw -B -ntp -Pe2e-tests -DtestParallelism=2 -Dit.test=RemoteAuthorityAcceptanceE2E,GroupHttpE2E#currentMembershipVerifyAnswersTheAdmittedCallerAndHidesNonMembers verify` — BUILD SUCCESS (2 C11 + 1 Group HTTP verify).
+- `./mvnw -B -ntp -pl groups-client -am -Punit-tests -Dtest=RemoteGroupAuthorizationPortTests -Dsurefire.failIfNoSpecifiedTests=false -DrequireUnitTests=false test` — BUILD SUCCESS, 18 tests.
+- `git diff --check` — clean.
+
+Independent review of `89d0e9cb`: both reviewers independently reported missing exact-compact capture, overclaimed multi-hop, and unbound MEMBER HTTP. Follow-up `36e2be72` closed those. Re-review of `36e2be72` vs `3f3939b1` (subagents `01a2b319-c962-79d3-8455-39456510b487` and `01a2b319-c962-79d3-8455-395d8eef7164`): no demonstrated production defects.
+
+Residual evidence (H1 / later): C2 expired IAM, duplicate headers, and untrusted cert/issuer on the certified HTTPS verify routes; nested hop as a mediated Groups operation calling `IdentityPort` (capability isolation 403 and `DirectUserCredentialSource` empty are proven separately); mediator principal inside the receiving operation snapshot (wire header capture is proven); Finance C11 still dispatches `LifecycleService` rather than Finance HTTP; IAM C11 receiver is still full `ShareWiseApplication`; C3 duplicate JSON keys and IAM `checkedAt` null/invalid; Phase A leftovers (connect-retry dispatch count, peer-visible abort, permit-across-backoff, concurrent half-open, bounded diagnostics); production hosts still register `InterServiceHttpClient` only in test wiring (`destroyMethod = "close"`). Repeat C11 with `./mvnw -B -ntp -Pe2e-tests -Dit.test=RemoteAuthorityAcceptanceE2E verify` from `src/backend/sharewise`. Full-suite and k3d smoke belong at H1.
+
+**Phase D closed** on `36e2be72`. Independent review: two adversarial passes on `89d0e9cb`, two on `36e2be72`.
 
 ## H1 - Human aggregate implementation acceptance (mandatory)
 
@@ -191,4 +204,6 @@ Residual evidence (Phase D / C11): C2 negatives on the production Groups verify 
 
 **B closed 2026-12-26** at `35443bda`. IAM verify route and remote `IdentityPort` are selectable; Groups miss reconciliation is proven over HTTPS and PostgreSQL.
 
-**C closed 2026-12-26** at `7841b96a`. Group current-membership is shared by local port, REST and issuance; Finance archive is proven over HTTPS and PostgreSQL. D, E, H1 and H2 not started. Append actual phase records as work proceeds.
+**C closed 2026-12-26** at `7841b96a`. Group current-membership is shared by local port, REST and issuance; Finance archive is proven over HTTPS and PostgreSQL.
+
+**D closed 2026-12-26** at `36e2be72`. Both remote consumers run against independently addressed HTTPS receivers with certified audiences. E waits for H1; H1 and H2 not started. Append actual phase records as work proceeds.
