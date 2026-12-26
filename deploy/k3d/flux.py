@@ -297,7 +297,6 @@ def bootstrap_flux(
     _kubectl_apply_text(plan, tools, run, rendered, "apply flux staging")
     progress(
         "Flux owns staging. Manual overlay apply is retired. "
-        "Commit reviewed secrets.enc.yaml to the infrastructure repository "
-        "and add it to cluster/overlays/staging before SOPS decryption can "
-        "create environment Secrets."
+        "Edit tracked cluster/overlays/staging/secrets.enc.yaml with sops; "
+        "do not copy secrets.example.yaml over it."
     )

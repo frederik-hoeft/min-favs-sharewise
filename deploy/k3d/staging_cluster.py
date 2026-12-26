@@ -352,8 +352,8 @@ def _encrypt_secrets(
         )
     if "sops:" in secrets.read_text(encoding="utf-8"):
         raise ClusterError(
-            f"{secrets} is already encrypted. Edit with `sops {secrets}` or replace it from "
-            "secrets.example.yaml before encrypt."
+            f"{secrets} is already encrypted. Edit it with `sops {secrets}` "
+            "and the environment age key. Do not copy secrets.example.yaml over it."
         )
     key = _age_key(plan, environ)
     age_keygen = _require_binary("age-keygen")

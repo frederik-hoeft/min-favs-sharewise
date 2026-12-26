@@ -6,7 +6,7 @@ Operator commands, ports, certificates and recovery procedures live in the [depl
 
 ## Workload graph
 
-Traefik is the only HTTP edge. It terminates TLS, serves the Next.js static export and forwards `/api/*` unchanged to the modulith over a private ClusterIP Service. The backend is the only client of PostgreSQL. The browser does not connect to PostgreSQL and does not require a Next.js runtime server. Application workloads consume ordinary configuration, DNS, URLs and mounted PEM files; they do not call the Kubernetes API, mount a Docker socket or use a Kubernetes ServiceAccount as an application identity. The diagram below is the staging and production-shaped graph, including Flux. Developer k3d applies the local overlay from the working tree and does not run Flux.
+Traefik is the only HTTP edge. It terminates TLS, routes `/api/*` to the modulith and other Host-matched paths to the frontend Service. Frontend Nginx serves the Next.js static export on port 80. The backend is the only client of PostgreSQL. The browser does not connect to PostgreSQL and does not require a Next.js runtime server. Application workloads consume ordinary configuration, DNS, URLs and mounted PEM files; they do not call the Kubernetes API, mount a Docker socket or use a Kubernetes ServiceAccount as an application identity. The diagram below is the staging and production-shaped graph, including Flux. Developer k3d applies the local overlay from the working tree and does not run Flux.
 
 ```mermaid
 flowchart TB
@@ -45,7 +45,7 @@ Default-deny NetworkPolicy keeps PostgreSQL and the backend private. Traefik in 
 
 ## Profiles
 
-The profiles share domain behavior. They isolate cluster name, kubeconfig, host bindings, namespaces, credentials, certificates, volumes and image delivery so that one environment cannot operate another.
+The profiles share domain behavior. Staging is a separate cluster from the developer cluster. Developer workloads and disposable smoke/benchmark share that developer cluster, its kubeconfig, host bindings, loopback registry and generated origin TLS files; they isolate workload namespaces, database volumes and signing CA material. Production is a separate native host when the university rollout installs it.
 
 | Profile | Cluster | Images | Desired state | Origin |
 | --- | --- | --- | --- | --- |
@@ -68,7 +68,7 @@ The **infrastructure repository** owns Namespace, workload base, one-time `postg
 
 The **cluster** owns runtime state: PersistentVolumeClaims, CA private material, decrypted Secrets, leaf certificates issued by cert-manager and observed readiness. Flux applies desired state; it does not recreate a missing `postgres-data` claim as an empty database. Prune is disabled on Namespace, CA Issuers, every cert-manager `Certificate` in the workload graph (signing leaves and origin TLS) and environment Secrets.
 
-Local tooling never fetches or rebases the nested infrastructure checkout. Clone to `deploy/.infra/sharewise-infra` or set `SHAREWISE_INFRA_CHECKOUT` so `cluster/base/kustomization.yaml` is reachable. Commands that render or bootstrap desired state (`k3d.sh up`, `test-k3d.sh`, `bench-k3d.sh`, and staging `up`, `encrypt`, `flux` and `bootstrap`) fail closed when that checkout is missing, invalid or ambiguous. `status`, `logs`, `down` and `destroy` do not need it.
+Local tooling never fetches or rebases the nested infrastructure checkout. Clone to `deploy/.infra/sharewise-infra` or set `SHAREWISE_INFRA_CHECKOUT` so `cluster/base/kustomization.yaml` is reachable. Commands that render or bootstrap desired state (`k3d.sh up`, `test-k3d.sh`, `bench-k3d.sh`, and staging `up`, `flux` and `bootstrap`) fail closed when that checkout is missing, invalid or ambiguous. Staging `encrypt` also needs that checkout and is first-time only. `status`, `logs`, `down` and `destroy` do not need it.
 
 ## Origins, trust and forwarded identity
 
@@ -76,7 +76,7 @@ Each installation has one canonical HTTPS origin. Three declarations must name t
 
 Developer and disposable namespaces use `localhost` with the published HTTPS ports. Their origin certificate is a generated Secret from `deploy/.k3d/assets/tls/fullchain.pem`, not a cert-manager Certificate. Staging and the production overlay use cert-manager `certificate/sharewise-tls` issued by the Transport CA; the SAN is the environment hostname. Local staging keeps Host and SNI as `sharewise-staging.hoeft.foo` even when the TCP connection targets a Docker-host port. A browser-compatible path is a hosts-file or resolver override plus forwarding of port 443; the application origin stays the staging hostname. Trust the Transport CA in `deploy/.k3d/staging/tls/ca.pem` in that browser. Disposable smoke uses an unhashed `sharewise-origin` ConfigMap because those namespaces are created fresh.
 
-cert-manager issues two long-lived roots per namespace: a Credential Signing CA for IAM, Group and Service JWTs, and a Transport CA. IAM and Groups share the Credential Signing CA and use distinct purpose-specific leaves mounted into the backend as PEM directories. Traefik consumes the origin TLS Secret (`tls.crt` / `tls.key`); it does not mount signing leaves. Ordinary reconciliation renews leaves under those roots; it does not replace the roots. Workloads never mount CA private keys. P9.2b5 still owns complete internal HTTPS, AMQPS and PostgreSQL TLS.
+Bootstrap generates two long-lived roots per namespace as Secrets and public ConfigMaps: a Credential Signing CA for IAM, Group and Service JWTs, and a Transport CA. cert-manager CA Issuers issue and renew leaves from those roots. IAM and Groups share the Credential Signing CA and use distinct purpose-specific leaves mounted into the backend as PEM directories. Traefik consumes the origin TLS Secret (`tls.crt` / `tls.key`); it does not mount signing leaves. Ordinary reconciliation renews leaves under those roots; it does not replace the roots. Workloads never mount CA private keys. P9.2b5 still owns complete internal HTTPS, AMQPS and PostgreSQL TLS.
 
 ## Persistence, secrets and recovery
 
@@ -88,7 +88,7 @@ Compatible rollback restores a previously accepted image set by reverting desire
 
 ## GitOps lifecycle
 
-Flux owns staging desired state after bootstrap. A fresh staging source follows protected `main`; a trusted remote feature branch may be selected for local rehearsal so production, which stays on `main`, does not pull untested revisions. A staging-only fault-injection revision must not merge to `main`. The production overlay is reviewed desired state for native K3s; this tree does not install that cluster. Cluster create, encrypt and bootstrap commands live in the [deployment guide](../../deploy/README.md#local-staging-k3d). Overlay promotion and Flux diagnosis live in the [infrastructure README](https://gitlab.gwdg.de/min-favs/infrastructure).
+Flux owns staging desired state after bootstrap. A fresh staging source follows protected `main`; a trusted remote feature branch may be selected for local rehearsal so production, which stays on `main`, does not pull untested revisions. A staging-only fault-injection revision must not merge to `main`. The production overlay is reviewed desired state for native K3s; this tree does not install that cluster. Cluster create and bootstrap commands live in the [deployment guide](../../deploy/README.md#local-staging-k3d). Overlay promotion and Flux diagnosis live in the [infrastructure README](https://gitlab.gwdg.de/min-favs/infrastructure).
 
 P9.4a and P9.4b extend this release set, overlay model and Flux contract to independently deployable services, gateways and shard-owned databases. They do not replace it. Native university acceptance remains a separate gate.
 

@@ -226,6 +226,10 @@ class StagingIsolationSourceTests(unittest.TestCase):
     def test_readme_documents_sops_and_origin_ca(self) -> None:
         readme = (ROOT / "deploy" / "README.md").read_text(encoding="utf-8")
         self.assertIn("staging-k3d.sh encrypt", readme)
+        self.assertIn("sops deploy/.infra/sharewise-infra/cluster/overlays/staging/secrets.enc.yaml", readme)
+        self.assertIn("Never copy `secrets.example.yaml` over a file that already exists", readme)
+        self.assertIn("git -C deploy/.infra/sharewise-infra", readme)
+        self.assertIn("test ! -e cluster/overlays/production/secrets.enc.yaml", readme)
         self.assertIn("staging-k3d.sh bootstrap", readme)
         self.assertIn("Certificate Authority Pool", readme)
         self.assertIn("/run/origin-ca/ca.pem", readme)
@@ -376,6 +380,28 @@ class StagingRunnerGuardTests(unittest.TestCase):
             self.assertTrue(any("--encrypted-regex ^(data|stringData)$" in item for item in joined))
             self.assertTrue(any(f"-e -i {secrets}" in item for item in joined))
             self.assertFalse(any(".sops.yaml" in item for item in joined))
+
+    def test_encrypt_refuses_already_encrypted_ciphertext(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "checkout"
+            write_infra(root)
+            secrets = (
+                root / "deploy" / ".infra" / "sharewise-infra" / "cluster"
+                / "overlays" / "staging" / "secrets.enc.yaml"
+            )
+            secrets.write_text("apiVersion: v1\nsops:\n  age: []\n", encoding="utf-8")
+            (root / "deploy" / "k3d").mkdir(parents=True)
+            write_versions(root / "deploy" / "k3d")
+            document = staging.plan(
+                "encrypt",
+                checkout=root,
+                versions_file=root / "deploy" / "k3d" / "versions.env",
+            )
+            with self.assertRaises(runtime.ClusterError) as raised:
+                staging_cluster.run_plan(document, environ={}, run=lambda argv: None)
+            self.assertIn("already encrypted", str(raised.exception))
+            self.assertIn("sops ", str(raised.exception))
+            self.assertNotIn("secrets.example.yaml before encrypt", str(raised.exception))
 
     def test_encrypt_refuses_a_post_quantum_age_recipient(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
