@@ -330,6 +330,22 @@ Independent review: two adversarial passes (`01a2b447-d8c9-7313-b265-fda4ca1f0b1
 
 Dispositions: stub `HttpClient` instances in handler tests are F8 resource lifetime. Dual request timeout on `HttpRequest` and `future.get` remains F9. `RequestPreparation`/`JdkHttpExchange` are package-private and non-final for test overrides.
 
+### F8 - Close client-owned executors and test servers on every path
+
+- [x] Make destination close idempotent and always shut down workers even if `HttpClient.close` throws. Close already-bound runtimes if client construction fails. Tests that create `InterServiceHttpClient` or an `HttpsServer` executor tear them down in `@AfterEach`/`finally`, including assertion failure. Handler stubs share a calling-thread `HttpClient`.
+
+**Agent-verified F8 (2026-12-26):** Predecessor `54474f7b`. Resulting `35da7738`. `DestinationRuntime.close` uses CAS then `http.close()` in `try`/`finally { workers.shutdownNow() }`. Duplicate destination IDs close the discarded runtime and every already-bound one. Shared and remote HTTPS tests register clients and always stop the server executor.
+
+Verification:
+- `./mvnw -B -ntp -pl shared,iam-client,groups-client -am -Punit-tests -Dtest=InterServiceHttpClientTests,ReloadingServiceJwtCompositionTests,DispatchHandlerTests,JdkHttpExchangeFailureTests,RemoteIdentityPortTests,RemoteGroupAuthorizationPortTests -Dsurefire.failIfNoSpecifiedTests=false -DrequireUnitTests=false -DtestParallelism=24 test` from `src/backend/sharewise` — BUILD SUCCESS, 49 shared + 23 IAM + 26 Groups.
+- `git diff --check` — clean.
+
+Self-review: first candidate’s `@AfterEach` stopped at the first `close()` throw and construction `putIfAbsent(new DestinationRuntime(...))` discarded a live pool. Follow-up isolates each close and closes bound runtimes on constructor failure.
+
+Independent review: two adversarial passes (`01a2b46b-9ba9-7991-8ea4-357257be1935`, `01a2b46b-9ba9-7991-8ea4-3580095157cd`); two close-reviews of the revised candidate (`01a2b475-c77d-70b0-9b6f-23cac2c994c8`, `01a2b475-c77d-70b0-9b6f-23d8bf3be294`). Close-reviews reported no demonstrated production defects.
+
+Dispositions: `DestinationRuntime` construction is not itself try/finally-wrapped. Duplicate-destination tests assert the exception, not live thread death. Shared `STUB_HTTP` selector daemon is process-lifetime. F11 still owns consolidating HTTPS fixtures.
+
 ## E - Documentation reconciliation (after H1 acceptance)
 
 **Intent:** The documented, supported system accurately reflects the implementation the human accepted.
@@ -368,4 +384,6 @@ Dispositions: stub `HttpClient` instances in handler tests are F8 resource lifet
 
 **H1 F6 closed 2026-12-26** at `f1a177e6`. Problem documents are parsed once before denial.
 
-**H1 F7 closed 2026-12-26** at `717ff4dd`. Local preparation and closed destinations do not count as transport. Remaining PR #69 P2 findings F8–F11 are still open. Phase E still waits for human H1 acceptance.
+**H1 F7 closed 2026-12-26** at `717ff4dd`. Local preparation and closed destinations do not count as transport.
+
+**H1 F8 closed 2026-12-26** at `35da7738`. HTTP clients and test HTTPS executors are closed on every path. Remaining PR #69 P2 findings F9–F11 are still open. Phase E still waits for human H1 acceptance.
