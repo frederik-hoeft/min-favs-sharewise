@@ -3,6 +3,7 @@ package de.hsh.favs.sharewise.groups.internal.remote;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import de.hsh.favs.sharewise.groups.GroupAuthorizationPort;
 import de.hsh.favs.sharewise.groups.GroupAuthorizationVerificationFailure;
@@ -82,6 +83,8 @@ class RemoteGroupAuthorizationPortTests {
     private final AtomicReference<byte[]> body = new AtomicReference<>();
     private final AtomicReference<String> contentType = new AtomicReference<>("application/json");
     private final AtomicReference<String> posted = new AtomicReference<>();
+    private final AtomicReference<String> authorization = new AtomicReference<>();
+    private final AtomicReference<String> delegated = new AtomicReference<>();
 
     @BeforeEach
     void startServer() throws Exception {
@@ -107,6 +110,8 @@ class RemoteGroupAuthorizationPortTests {
         server.setHttpsConfigurator(new HttpsConfigurator(serverContext(tls)));
         server.createContext(GroupMembershipVerificationProtocol.PATH, exchange -> {
             hits.incrementAndGet();
+            authorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            delegated.set(exchange.getRequestHeaders().getFirst("ShareWise-Delegated-Authorization"));
             posted.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
             byte[] response = body.get();
             exchange.getResponseHeaders().set("Content-Type", contentType.get());
@@ -146,6 +151,19 @@ class RemoteGroupAuthorizationPortTests {
         assertEquals(GroupRole.MEMBER, verified.role());
         assertEquals("{\"kind\":\"membership\",\"scope\":\"" + GROUP + "\"}", posted.get());
         assertEquals(1, hits.get());
+        assertTrue(authorization.get().startsWith("Bearer "));
+        assertEquals("Bearer " + iamCompact, delegated.get());
+    }
+
+    @Test
+    void matchingAdminIsSuccessAndNotATransportFailure() {
+        body.set(utf8("{\"userId\":\"" + USER + "\",\"groupId\":\"" + GROUP
+                + "\",\"role\":\"ADMIN\",\"verifiedAt\":\"" + NOW + "\"}"));
+        VerifiedGroupMembership verified = port().verifyCurrent(GROUP).fold(value -> value, failure -> {
+            throw new AssertionError(failure);
+        });
+        assertEquals(GroupRole.ADMIN, verified.role());
+        assertEquals(1, hits.get());
     }
 
     @Test
@@ -168,16 +186,21 @@ class RemoteGroupAuthorizationPortTests {
     void identityMismatchIsProtocolFailure() {
         body.set(utf8("{\"userId\":\"" + UUID.randomUUID() + "\",\"groupId\":\"" + GROUP
                 + "\",\"role\":\"ADMIN\",\"verifiedAt\":\"" + NOW + "\"}"));
-        Result<VerifiedGroupMembership, DestinationHttpFailure> wire = http.execute(
-                GroupMembershipVerificationProtocol.DESTINATION,
-                DestinationCall.replaySafePost(
-                        GroupMembershipVerificationProtocol.PATH,
-                        new GroupMembershipVerificationRequest(
-                                GroupMembershipVerificationProtocol.KIND, GROUP.toString()),
-                        DestinationCallAuth.DELEGATED),
-                new GroupMembershipVerificationContract(USER, GROUP));
+        Result<VerifiedGroupMembership, DestinationHttpFailure> wire = execute();
         DestinationHttpFailure.Unavailable unavailable = assertInstanceOf(
                 DestinationHttpFailure.Unavailable.class, wire.fold(value -> null, failure -> failure));
+        assertEquals("http_error", unavailable.reason());
+        assertEquals(Result.err(GroupAuthorizationVerificationFailure.UNAVAILABLE), port().verifyCurrent(GROUP));
+    }
+
+    @Test
+    void groupMismatchIsProtocolFailure() {
+        body.set(utf8("{\"userId\":\"" + USER + "\",\"groupId\":\"" + UUID.randomUUID()
+                + "\",\"role\":\"ADMIN\",\"verifiedAt\":\"" + NOW + "\"}"));
+        Result<VerifiedGroupMembership, DestinationHttpFailure> wire = execute();
+        DestinationHttpFailure.Unavailable unavailable = assertInstanceOf(
+                DestinationHttpFailure.Unavailable.class, wire.fold(value -> null, failure -> failure));
+        assertEquals(200, unavailable.status().orElseThrow());
         assertEquals("http_error", unavailable.reason());
         assertEquals(Result.err(GroupAuthorizationVerificationFailure.UNAVAILABLE), port().verifyCurrent(GROUP));
     }
@@ -187,6 +210,59 @@ class RemoteGroupAuthorizationPortTests {
         body.set(utf8("{\"userId\":\"" + USER + "\",\"groupId\":\"" + GROUP
                 + "\",\"role\":\"OWNER\",\"verifiedAt\":\"" + NOW + "\"}"));
         assertEquals(Result.err(GroupAuthorizationVerificationFailure.UNAVAILABLE), port().verifyCurrent(GROUP));
+    }
+
+    @Test
+    void unauthorizedIsUnavailable() {
+        status.set(401);
+        contentType.set("application/problem+json");
+        body.set(utf8("{\"code\":\"invalid_credential\"}"));
+        assertEquals(Result.err(GroupAuthorizationVerificationFailure.UNAVAILABLE), port().verifyCurrent(GROUP));
+    }
+
+    @Test
+    void ordinaryForbiddenIsUnavailable() {
+        status.set(403);
+        contentType.set("application/problem+json");
+        body.set(utf8("{\"code\":\"access_denied\"}"));
+        assertEquals(Result.err(GroupAuthorizationVerificationFailure.UNAVAILABLE), port().verifyCurrent(GROUP));
+    }
+
+    @Test
+    void ineligibleCodeOnTheWrongStatusIsUnavailable() {
+        status.set(403);
+        contentType.set("application/problem+json");
+        body.set(utf8("{\"code\":\"group_not_found\"}"));
+        assertEquals(Result.err(GroupAuthorizationVerificationFailure.UNAVAILABLE), port().verifyCurrent(GROUP));
+    }
+
+    @Test
+    void emptySuccessIsUnavailable() {
+        body.set(new byte[0]);
+        assertEquals(Result.err(GroupAuthorizationVerificationFailure.UNAVAILABLE), port().verifyCurrent(GROUP));
+    }
+
+    @Test
+    void malformedSuccessIsUnavailable() {
+        body.set(utf8("{\"userId\":\"" + USER + "\",\"groupId\":\"" + GROUP + "\"}"));
+        assertEquals(Result.err(GroupAuthorizationVerificationFailure.UNAVAILABLE), port().verifyCurrent(GROUP));
+    }
+
+    @Test
+    void extraSuccessPropertyIsUnavailable() {
+        body.set(utf8("{\"userId\":\"" + USER + "\",\"groupId\":\"" + GROUP
+                + "\",\"role\":\"MEMBER\",\"verifiedAt\":\"" + NOW + "\",\"admin\":true}"));
+        assertEquals(Result.err(GroupAuthorizationVerificationFailure.UNAVAILABLE), port().verifyCurrent(GROUP));
+    }
+
+    @Test
+    void authorityOutageIsUnavailable() {
+        status.set(503);
+        contentType.set("application/problem+json");
+        body.set(utf8("{\"code\":\"group_membership_unavailable\"}"));
+        Result<VerifiedGroupMembership, GroupAuthorizationVerificationFailure> result = port().verifyCurrent(GROUP);
+        assertEquals(Result.err(GroupAuthorizationVerificationFailure.UNAVAILABLE), result);
+        assertTrue(hits.get() >= 1);
     }
 
     @Test
@@ -211,6 +287,16 @@ class RemoteGroupAuthorizationPortTests {
     private GroupAuthorizationPort port() {
         return new RemoteGroupAuthorizationPort(identity(Optional.of(USER)), http,
                 GroupMembershipVerificationProtocol.DESTINATION);
+    }
+
+    private Result<VerifiedGroupMembership, DestinationHttpFailure> execute() {
+        return http.execute(GroupMembershipVerificationProtocol.DESTINATION,
+                DestinationCall.replaySafePost(
+                        GroupMembershipVerificationProtocol.PATH,
+                        new GroupMembershipVerificationRequest(
+                                GroupMembershipVerificationProtocol.KIND, GROUP.toString()),
+                        DestinationCallAuth.DELEGATED),
+                new GroupMembershipVerificationContract(USER, GROUP));
     }
 
     private Optional<OpaqueCredential> directUser() {
