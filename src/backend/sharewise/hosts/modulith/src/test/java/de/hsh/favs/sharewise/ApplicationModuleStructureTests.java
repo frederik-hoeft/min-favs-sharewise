@@ -20,6 +20,8 @@ import de.hsh.favs.sharewise.identity.UnauthenticatedCallerException;
 import de.hsh.favs.sharewise.identity.VerifiedIdentity;
 import de.hsh.favs.sharewise.identity.composition.IamClientConfiguration;
 import de.hsh.favs.sharewise.identity.composition.IamAuthorityConfiguration;
+import de.hsh.favs.sharewise.identity.composition.IamLocalIdentityPortConfiguration;
+import de.hsh.favs.sharewise.identity.composition.IamRemoteIdentityPortConfiguration;
 import de.hsh.favs.sharewise.shared.composition.SharedInfrastructureConfiguration;
 import de.hsh.favs.sharewise.shared.infra.di.OperationDispatcher;
 import de.hsh.favs.sharewise.tests.configuration.ReactorTestClasses;
@@ -171,7 +173,9 @@ class ApplicationModuleStructureTests {
             IamClientConfiguration.class.getProtectionDomain().getCodeSource());
         assertEquals(List.of(
             "identity :: composition publishes " + IamAuthorityConfiguration.class.getName(),
-            "identity :: composition publishes " + IamClientConfiguration.class.getName()),
+            "identity :: composition publishes " + IamClientConfiguration.class.getName(),
+            "identity :: composition publishes " + IamLocalIdentityPortConfiguration.class.getName(),
+            "identity :: composition publishes " + IamRemoteIdentityPortConfiguration.class.getName()),
             ModulePublications.publishedTypesIn(modules, IamClientConfiguration.class.getPackageName()));
     }
 

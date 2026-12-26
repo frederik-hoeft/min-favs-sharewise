@@ -14,6 +14,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import de.hsh.favs.sharewise.ShareWiseApplication;
 import de.hsh.favs.sharewise.identity.IdentityContext;
+import de.hsh.favs.sharewise.identity.protocol.IamIdentityVerificationProtocol;
 import de.hsh.favs.sharewise.shared.infra.web.ApiAccess;
 import de.hsh.favs.sharewise.shared.infra.web.ApiCustomAccessPolicy;
 import de.hsh.favs.sharewise.identity.internal.web.IamBearerIngressFilter;
@@ -54,6 +55,7 @@ import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.method.HandlerMethod;
@@ -146,6 +148,15 @@ class FullApplicationIamIngressTests {
                 assertFalse(declaration.policy().isBlank());
             } else {
                 assertTrue(declaration.policy().isBlank());
+            }
+            if (isIamIdentityVerification(mapping.getKey())) {
+                assertEquals(ApiAccess.Mode.AUTHENTICATED_IAM, declaration.value(),
+                    () -> "IAM identity verification must remain a direct-user capability: " + handler);
+                assertEquals(List.of(ApiAccess.Mode.DELEGATED), List.of(declaration.also()),
+                    () -> "IAM identity verification admits only Groups delegation: " + handler);
+                assertEquals(List.of("groups"), List.of(declaration.principals()),
+                    () -> "IAM identity verification admits only the Groups principal: " + handler);
+                continue;
             }
             assertEquals(0, declaration.also().length,
                 () -> "Production handler must not enable extra caller modes: " + handler);
@@ -343,6 +354,12 @@ class FullApplicationIamIngressTests {
             return ingress.dispatch(IdentityContext.class,
                 identity -> Map.of("userId", identity.userId().map(UUID::toString).orElse("anonymous")));
         }
+    }
+
+    private static boolean isIamIdentityVerification(RequestMappingInfo mapping) {
+        boolean path = mapping.getPatternValues().contains(IamIdentityVerificationProtocol.PATH);
+        boolean post = mapping.getMethodsCondition().getMethods().contains(RequestMethod.POST);
+        return path && post;
     }
 
     @TestComponent

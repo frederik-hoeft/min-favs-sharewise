@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import de.hsh.favs.sharewise.identity.IdentityPort;
+import de.hsh.favs.sharewise.identity.composition.IamLocalIdentityPortConfiguration;
 import de.hsh.favs.sharewise.identity.IdentityVerificationFailure;
 import de.hsh.favs.sharewise.identity.VerifiedIdentity;
 import de.hsh.favs.sharewise.shared.infra.di.OperationDispatcher;
@@ -38,7 +39,8 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 /** Exercises the actual operation scope and SpringTransactions guard with an in-memory physical manager. */
 @ComponentTest
 @SpringJUnitConfig({InfrastructureTestComponents.class, IdentityTestConfiguration.class,
-        IdentityVerificationConfiguration.class, LocalIdentityPortScopeTests.Fixtures.class})
+        IdentityVerificationConfiguration.class, IamLocalIdentityPortConfiguration.class,
+        LocalIdentityPortScopeTests.Fixtures.class})
 class LocalIdentityPortScopeTests {
 
     private static final UUID USER = UUID.fromString("019ab800-0000-7000-8000-000000000201");
