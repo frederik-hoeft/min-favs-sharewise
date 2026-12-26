@@ -2,38 +2,36 @@ package de.hsh.favs.sharewise.shared.infra.security;
 
 import com.nimbusds.jwt.SignedJWT;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
 /**
- * Selects a configured Service JWT profile from untrusted issuer/type hints, then fully verifies.
+ * Selects a configured Service JWT profile from untrusted issuer, type and
+ * audience hints, then fully verifies.
  */
 public final class ServiceCredentialVerifier {
     public static final int MAX_HTTP_SERVICE_TOKEN_LENGTH = 4096;
     public static final String TOKEN_TYPE = "sw-service+jwt";
 
-    private final Map<String, JwtCredentialCodec> codecs;
+    private final Map<ProfileKey, JwtCredentialCodec> codecs;
 
     public ServiceCredentialVerifier(List<JwtCredentialCodec> registered) {
-        Map<String, JwtCredentialCodec> byIssuer = new HashMap<>();
-        Set<JwtCredentialProfile.Id> profiles = new HashSet<>();
+        Map<ProfileKey, JwtCredentialCodec> byHint = new HashMap<>();
         for (JwtCredentialCodec codec : registered) {
             JwtCredentialProfile profile = Objects.requireNonNull(codec, "codec").profile();
             if (profile.kind() != JwtCredentialProfile.Kind.SERVICE
                     || !TOKEN_TYPE.equals(profile.tokenType())
                     || profile.maximumTokenLength() > MAX_HTTP_SERVICE_TOKEN_LENGTH
-                    || !profiles.add(profile.id())
-                    || byIssuer.putIfAbsent(profile.issuer(), codec) != null) {
+                    || byHint.putIfAbsent(new ProfileKey(profile.issuer(), profile.audiences()), codec) != null) {
                 throw new IllegalStateException("Ambiguous or invalid inbound Service JWT profile");
             }
         }
-        if (byIssuer.isEmpty()) {
+        if (byHint.isEmpty()) {
             throw new IllegalStateException("Inbound Service JWT verification requires at least one profile");
         }
-        this.codecs = Map.copyOf(byIssuer);
+        this.codecs = Map.copyOf(byHint);
     }
 
     public VerifiedJwtCredentialCandidate verify(String token) {
@@ -47,7 +45,11 @@ public final class ServiceCredentialVerifier {
             if (!TOKEN_TYPE.equals(type)) {
                 throw new JwtCredentialException();
             }
-            codec = codecs.get(parsed.getJWTClaimsSet().getIssuer());
+            List<String> audience = parsed.getJWTClaimsSet().getAudience();
+            if (audience == null || audience.isEmpty() || audience.stream().anyMatch(Objects::isNull)) {
+                throw new JwtCredentialException();
+            }
+            codec = codecs.get(new ProfileKey(parsed.getJWTClaimsSet().getIssuer(), Set.copyOf(audience)));
         } catch (JwtCredentialException rejected) {
             throw rejected;
         } catch (Exception invalid) {
@@ -61,5 +63,11 @@ public final class ServiceCredentialVerifier {
             throw new JwtCredentialException();
         }
         return candidate;
+    }
+
+    private record ProfileKey(String issuer, Set<String> audiences) {
+        private ProfileKey {
+            audiences = Set.copyOf(audiences);
+        }
     }
 }

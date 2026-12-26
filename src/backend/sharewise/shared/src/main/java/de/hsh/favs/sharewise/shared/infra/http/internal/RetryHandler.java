@@ -1,0 +1,64 @@
+package de.hsh.favs.sharewise.shared.infra.http.internal;
+
+import de.hsh.favs.sharewise.shared.infra.http.DestinationCallSafety;
+import de.hsh.favs.sharewise.shared.infra.http.DestinationEndpoint;
+import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpFailure;
+import de.hsh.favs.sharewise.shared.infra.http.DestinationResilience;
+import de.hsh.favs.sharewise.shared.result.Result;
+import java.time.Duration;
+import java.util.Objects;
+
+/**
+ * Replay-safe retry around a fresh inner attempt. The outer bulkhead permit
+ * covers backoff as well as each attempt.
+ */
+final class RetryHandler implements LogicalDispatch {
+    @FunctionalInterface
+    interface Wait {
+        void await(Duration duration) throws InterruptedException;
+    }
+
+    private final DestinationEndpoint endpoint;
+    private final AttemptDispatch attempts;
+    private final Wait wait;
+
+    RetryHandler(DestinationEndpoint endpoint, AttemptDispatch attempts) {
+        this(endpoint, attempts, duration -> Thread.sleep(duration.toMillis()));
+    }
+
+    RetryHandler(DestinationEndpoint endpoint, AttemptDispatch attempts, Wait wait) {
+        this.endpoint = Objects.requireNonNull(endpoint, "endpoint");
+        this.attempts = Objects.requireNonNull(attempts, "attempts");
+        this.wait = Objects.requireNonNull(wait, "wait");
+    }
+
+    @Override
+    public <T> Result<T, DestinationHttpFailure> dispatch(PreparedCall<T> call) {
+        DestinationResilience resilience = endpoint.resilience();
+        int maxAttempts = 1 + (call.call().safety() == DestinationCallSafety.REPLAY_SAFE ? resilience.maxRetries() : 0);
+        AttemptOutcome<T> outcome = attempts.attempt(call);
+        int completed = 1;
+        while (completed < maxAttempts
+                && outcome.retry() == AttemptOutcome.RetryClass.RETRYABLE
+                && !outcome.halfOpenProbe()) {
+            Duration backoff = resilience.retryBackoff();
+            if (!backoff.isZero() && !sleep(backoff, call)) {
+                return Result.err(DestinationHttpFailure.unavailable(endpoint.id(), "interrupted"));
+            }
+            outcome = attempts.attempt(call);
+            completed++;
+        }
+        return outcome.result();
+    }
+
+    private boolean sleep(Duration backoff, PreparedCall<?> call) {
+        try {
+            call.clock().instant();
+            wait.await(backoff);
+            return true;
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+}

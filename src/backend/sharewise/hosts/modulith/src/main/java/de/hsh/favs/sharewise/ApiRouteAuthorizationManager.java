@@ -97,11 +97,13 @@ final class ApiRouteAuthorizationManager implements AuthorizationManager<Request
         IamApiSecurityContribution.CallerMode caller = iam.callerMode(request);
         if (modes.contains(ApiAccess.Mode.ANONYMOUS)) {
             return modes.size() == 1 && access.policy().isBlank() && access.principals().length == 0
+                && access.audience().isBlank()
                 && (caller == IamApiSecurityContribution.CallerMode.ANONYMOUS
                     || caller == IamApiSecurityContribution.CallerMode.DIRECT_USER);
         }
         if (modes.contains(ApiAccess.Mode.CUSTOM)) {
             if (modes.size() != 1 || access.policy().isBlank() || access.principals().length != 0
+                    || !access.audience().isBlank()
                     || caller != IamApiSecurityContribution.CallerMode.DIRECT_USER) {
                 return false;
             }
@@ -123,12 +125,26 @@ final class ApiRouteAuthorizationManager implements AuthorizationManager<Request
         }
         if (caller == IamApiSecurityContribution.CallerMode.SERVICE_ONLY
                 && modes.contains(ApiAccess.Mode.SERVICE)) {
-            return iam.verifiedService(request).map(service -> principals.contains(service.principal())).orElse(false);
+            return principalAllowed(request, principals);
         }
         if (caller == IamApiSecurityContribution.CallerMode.DELEGATED
                 && modes.contains(ApiAccess.Mode.DELEGATED)) {
-            return iam.verifiedService(request).map(service -> principals.contains(service.principal())).orElse(false);
+            return principalAllowed(request, principals) && audienceAllowed(access, request);
         }
         return false;
+    }
+
+    private boolean principalAllowed(HttpServletRequest request, Set<String> principals) {
+        return iam.verifiedService(request).map(service -> principals.contains(service.principal())).orElse(false);
+    }
+
+    private boolean audienceAllowed(ApiAccess access, HttpServletRequest request) {
+        String audience = access.audience();
+        if (audience.isBlank()) {
+            return false;
+        }
+        return iam.verifiedServiceAudiences(request)
+            .filter(audiences -> audiences.equals(Set.of(audience)))
+            .isPresent();
     }
 }

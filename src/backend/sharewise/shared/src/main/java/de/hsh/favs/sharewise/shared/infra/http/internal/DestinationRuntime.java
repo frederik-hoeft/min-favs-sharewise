@@ -1,0 +1,88 @@
+package de.hsh.favs.sharewise.shared.infra.http.internal;
+
+import de.hsh.favs.sharewise.shared.infra.http.DestinationEndpoint;
+import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpFailure;
+import de.hsh.favs.sharewise.shared.infra.http.DestinationResilience;
+import de.hsh.favs.sharewise.shared.result.Result;
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
+import java.net.http.HttpClient;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import javax.net.ssl.SSLContext;
+
+/**
+ * Per-destination resources and the composed dispatch pipeline.
+ *
+ * <p>Bulkhead, retry, attempt-breaker, request preparation, transport and
+ * response processing are fixed at construction. Retry invokes a fresh inner
+ * attempt. One logical-call permit is held across retries and backoff.
+ */
+final class DestinationRuntime {
+    private final DestinationEndpoint endpoint;
+    private final HttpClient http;
+    private final ExecutorService workers;
+    private final LogicalDispatch pipeline;
+
+    DestinationRuntime(DestinationEndpoint endpoint, SSLContext trust, ServiceAudienceSigner signer) {
+        this.endpoint = endpoint;
+        DestinationResilience resilience = endpoint.resilience();
+        AtomicInteger workerIndex = new AtomicInteger();
+        ThreadFactory threads = runnable -> {
+            Thread thread = new Thread(runnable, "inter-service-" + endpoint.id().name() + "-" + workerIndex.incrementAndGet());
+            thread.setDaemon(true);
+            return thread;
+        };
+        int permits = resilience.bulkheadPermits();
+        this.workers = new ThreadPoolExecutor(
+            permits,
+            permits,
+            0L,
+            TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<>(permits),
+            threads,
+            new ThreadPoolExecutor.AbortPolicy());
+        this.http = HttpClient.newBuilder()
+            .connectTimeout(resilience.connectTimeout())
+            .followRedirects(HttpClient.Redirect.NEVER)
+            .proxy(HttpClient.Builder.NO_PROXY)
+            .executor(workers)
+            .sslContext(trust)
+            .version(HttpClient.Version.HTTP_1_1)
+            .build();
+        CircuitBreakerConfig breakerConfig = CircuitBreakerConfig.custom()
+            .failureRateThreshold(resilience.breakerFailureRateThreshold())
+            .slidingWindowSize(resilience.breakerSlidingWindowSize())
+            .minimumNumberOfCalls(resilience.breakerMinimumCalls())
+            .waitDurationInOpenState(resilience.breakerWait())
+            .permittedNumberOfCallsInHalfOpenState(resilience.breakerHalfOpenCalls())
+            .build();
+        CircuitBreaker breaker = CircuitBreaker.of(endpoint.id().name(), breakerConfig);
+        Semaphore bulkhead = new Semaphore(resilience.bulkheadPermits(), true);
+        RequestPreparation preparation = new RequestPreparation(signer, endpoint);
+        JdkHttpExchange transport = new JdkHttpExchange(http, resilience.requestTimeout());
+        ResponseProcessor responses = new ResponseProcessor();
+        AttemptDispatch preparedAttempt = new PreparedAttemptHandler(endpoint, preparation, transport, responses);
+        AttemptDispatch attempts = new CircuitBreakerHandler(endpoint.id(), breaker, preparedAttempt);
+        LogicalDispatch retry = new RetryHandler(endpoint, attempts);
+        this.pipeline = new BulkheadHandler(endpoint.id(), bulkhead, retry);
+    }
+
+    DestinationEndpoint endpoint() {
+        return endpoint;
+    }
+
+    <T> Result<T, DestinationHttpFailure> dispatch(PreparedCall<T> call) {
+        return pipeline.dispatch(call);
+    }
+
+    void close() {
+        http.close();
+        workers.shutdownNow();
+    }
+}

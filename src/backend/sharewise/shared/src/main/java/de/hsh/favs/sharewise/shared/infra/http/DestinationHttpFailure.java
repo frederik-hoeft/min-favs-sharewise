@@ -41,8 +41,8 @@ public sealed interface DestinationHttpFailure {
         public Denied {
             Objects.requireNonNull(destination, "destination");
             Objects.requireNonNull(problemCode, "problemCode");
-            if (status != 403) {
-                throw new IllegalArgumentException("Denied requires 403");
+            if (status < 400 || status > 499) {
+                throw new IllegalArgumentException("Denied requires an HTTP 4xx status");
             }
         }
     }

@@ -1,6 +1,6 @@
 package de.hsh.favs.sharewise.shared.infra.http;
 
-import de.hsh.favs.sharewise.shared.infra.http.internal.DefaultDestinationHttpClient;
+import de.hsh.favs.sharewise.shared.infra.http.internal.DefaultInterServiceHttpClient;
 import de.hsh.favs.sharewise.shared.infra.http.internal.ServiceAudienceSigner;
 import de.hsh.favs.sharewise.shared.infra.http.internal.TlsContexts;
 import de.hsh.favs.sharewise.shared.infra.security.JwtSignatureService;
@@ -13,14 +13,14 @@ import org.springframework.beans.factory.ObjectProvider;
 /**
  * Host composition entry for destination-scoped authenticated HTTP.
  *
- * <p>Calling hosts register a {@link DestinationHttpClient} bean from this factory.
+ * <p>Calling hosts register an {@link InterServiceHttpClient} bean from this factory.
  * Verification-only classpaths omit it. Do not import the {@code internal} package.
  */
 public final class DestinationHttpClients {
     private DestinationHttpClients() {
     }
 
-    public static DestinationHttpClient create(
+    public static InterServiceHttpClient create(
         List<DestinationEndpoint> endpoints,
         ServiceIdentity identity,
         JwtSignatureService signatures,
@@ -28,7 +28,7 @@ public final class DestinationHttpClients {
         ObjectProvider<DirectUserCredentialSource> userCredentials,
         Clock clock
     ) {
-        return new DefaultDestinationHttpClient(
+        return new DefaultInterServiceHttpClient(
             endpoints,
             new ServiceAudienceSigner(identity, signatures, clock),
             TlsContexts.fromTrustAnchorPem(transportTrustAnchor),

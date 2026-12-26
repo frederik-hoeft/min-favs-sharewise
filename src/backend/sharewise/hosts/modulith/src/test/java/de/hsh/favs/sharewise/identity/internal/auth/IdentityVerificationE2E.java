@@ -5,8 +5,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.jayway.jsonpath.JsonPath;
 import de.hsh.favs.sharewise.ShareWiseApplication;
 import de.hsh.favs.sharewise.identity.IdentityPort;
+import de.hsh.favs.sharewise.identity.protocol.IamIdentityVerificationProtocol;
 import de.hsh.favs.sharewise.identity.IdentityVerificationFailure;
 import de.hsh.favs.sharewise.identity.VerifiedIdentity;
 import de.hsh.favs.sharewise.identity.internal.auth.credential.PasswordPolicy;
@@ -23,6 +25,11 @@ import de.hsh.favs.sharewise.testsupport.execution.TestCallbacks;
 import de.hsh.favs.sharewise.testsupport.integration.IntegrationTestContext;
 import de.hsh.favs.sharewise.testsupport.postgres.PostgresTestDatabase;
 import de.hsh.favs.sharewise.testsupport.postgres.ProductionEntityScanConfiguration;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -43,6 +50,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.web.server.servlet.context.ServletWebServerApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.context.annotation.Scope;
@@ -53,6 +61,33 @@ class IdentityVerificationE2E {
     private static final String EMAIL = "identity-port@example.org";
     private static final String PASSWORD = "original-password-long";
     @TempDir Path keysDirectory;
+
+    @Test
+    void httpVerifyUsesTheAdmittedSessionAndDeniesRevocation() throws Exception {
+        runWithProductionIam(fixture -> {
+            AuthenticationResult caller = register(fixture.context().getBean(OperationDispatcher.class), EMAIL);
+            int port = ((ServletWebServerApplicationContext) fixture.context()).getWebServer().getPort();
+            try (HttpClient client = HttpClient.newHttpClient()) {
+                HttpResponse<String> ok = verifyHttp(client, port, caller.accessToken().value());
+                assertEquals(200, ok.statusCode(), ok.body());
+                assertEquals("no-store", ok.headers().firstValue("Cache-Control").orElseThrow());
+                assertEquals(caller.userId().toString(), JsonPath.read(ok.body(), "$.userId"));
+                assertEquals(caller.sessionId().toString(), JsonPath.read(ok.body(), "$.sessionId"));
+            }
+            try (Connection connection = fixture.connectAsApplication();
+                 PreparedStatement revoke = connection.prepareStatement(
+                         "UPDATE identity.sessions SET revoked_at = now() WHERE id = ?")) {
+                revoke.setObject(1, caller.sessionId());
+                assertEquals(1, revoke.executeUpdate());
+            }
+            try (HttpClient client = HttpClient.newHttpClient()) {
+                HttpResponse<String> denied = verifyHttp(client, port, caller.accessToken().value());
+                assertEquals(403, denied.statusCode(), denied.body());
+                assertEquals(IamIdentityVerificationProtocol.INELIGIBLE_CODE, JsonPath.read(denied.body(), "$.code"));
+                assertEquals("no-store", denied.headers().firstValue("Cache-Control").orElseThrow());
+            }
+        });
+    }
 
     @Test
     void committedLifecycleChangesInvalidateStaleEvidenceButRetainPasswordChangeCaller() throws Exception {
@@ -212,6 +247,16 @@ class IdentityVerificationE2E {
                 ShareWiseApplication.class, ProductionEntityScanConfiguration.class, Fixtures.class)) {
             action.accept(fixture);
         }
+    }
+
+    private static HttpResponse<String> verifyHttp(HttpClient client, int port, String token) throws Exception {
+        HttpRequest request = HttpRequest.newBuilder(URI.create(
+                        "http://127.0.0.1:" + port + IamIdentityVerificationProtocol.PATH))
+                .header("Authorization", "Bearer " + token)
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("{\"kind\":\"identity\"}", StandardCharsets.UTF_8))
+                .build();
+        return client.send(request, HttpResponse.BodyHandlers.ofString());
     }
 
     private static AuthenticationResult register(OperationDispatcher dispatcher, String email) {

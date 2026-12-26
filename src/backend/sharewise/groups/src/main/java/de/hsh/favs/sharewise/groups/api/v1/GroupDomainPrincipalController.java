@@ -1,9 +1,14 @@
 package de.hsh.favs.sharewise.groups.api.v1;
 
 import de.hsh.favs.sharewise.groups.GroupAuthorizationVerificationFailure;
+import de.hsh.favs.sharewise.groups.VerifiedGroupMembership;
 import de.hsh.favs.sharewise.groups.internal.application.GroupFailure;
 import de.hsh.favs.sharewise.groups.internal.authorization.GroupAttestationIssuer;
+import de.hsh.favs.sharewise.groups.internal.authorization.GroupCurrentMembershipVerification;
 import de.hsh.favs.sharewise.groups.internal.authorization.IssuedGroupAttestation;
+import de.hsh.favs.sharewise.groups.protocol.GroupMembershipVerificationProtocol;
+import de.hsh.favs.sharewise.groups.protocol.GroupMembershipVerificationRequest;
+import de.hsh.favs.sharewise.groups.protocol.GroupMembershipVerificationResponse;
 import de.hsh.favs.sharewise.shared.infra.di.OperationIngressDispatcher;
 import de.hsh.favs.sharewise.shared.infra.web.ApiAccess;
 import de.hsh.favs.sharewise.shared.infra.web.ApiProblems;
@@ -37,6 +42,21 @@ final class GroupDomainPrincipalController {
         this.ingress = Objects.requireNonNull(ingress);
     }
 
+    @PostMapping(value = "/verify", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @ApiAccess(value = ApiAccess.Mode.AUTHENTICATED_IAM, also = ApiAccess.Mode.DELEGATED,
+            principals = GroupMembershipVerificationProtocol.DELEGATED_PRINCIPAL,
+            audience = GroupMembershipVerificationProtocol.AUDIENCE)
+    ResponseEntity<?> verify(@RequestBody GroupMembershipVerificationRequest request) {
+        if (request == null || !GroupMembershipVerificationProtocol.KIND.equals(request.kind())) {
+            throw RequestValidationException.ofSingleField("kind", "invalid_kind", "Expected membership verification.");
+        }
+        UUID groupId = scope(request.scope());
+        Result<VerifiedGroupMembership, GroupAuthorizationVerificationFailure> result =
+                ingress.dispatch(GroupCurrentMembershipVerification.class,
+                    verification -> verification.verifyAdmittedCaller(groupId));
+        return result.fold(GroupDomainPrincipalController::membership, GroupDomainPrincipalController::membershipFailure);
+    }
+
     @PostMapping(value = "/attestations", consumes = MediaType.APPLICATION_JSON_VALUE)
     ResponseEntity<?> issue(@RequestBody AttestationIssueRequest request,
             @RequestHeader(name = AttestationTransport.HEADER, required = false) String supplementary) {
@@ -60,6 +80,21 @@ final class GroupDomainPrincipalController {
             } catch (IllegalArgumentException ignored) { }
         }
         throw RequestValidationException.ofSingleField("scope", "invalid_scope", "Expected a canonical group UUID.");
+    }
+
+    private static ResponseEntity<GroupMembershipVerificationResponse> membership(VerifiedGroupMembership verified) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(new GroupMembershipVerificationResponse(
+                        verified.userId(), verified.groupId(), verified.role().name(), verified.verifiedAt()));
+    }
+
+    private static ResponseEntity<?> membershipFailure(GroupAuthorizationVerificationFailure failure) {
+        return switch (failure) {
+            case INELIGIBLE -> noStore(GroupProblems.response(new GroupFailure.GroupNotFound()));
+            case UNAVAILABLE -> noStore(ApiProblems.response(HttpStatus.SERVICE_UNAVAILABLE,
+                    GroupMembershipVerificationProtocol.UNAVAILABLE_CODE, "Membership Unavailable",
+                    "Current membership could not be verified."));
+        };
     }
 
     private static ResponseEntity<?> failure(GroupAuthorizationVerificationFailure failure) {
