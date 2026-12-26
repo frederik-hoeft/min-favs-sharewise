@@ -314,6 +314,22 @@ Independent review: two adversarial passes (`01a2b430-c0aa-7690-a776-bc2fc44b469
 
 Dispositions: wildcard problem media types, production-shaped RFC 9457 fixtures, and malformed-4xx breaker FAILURE are extra evidence, not shown misclassification. F7 still owns local preparation vs transport.
 
+### F7 - Local preparation/execution failures are not upstream transport faults
+
+- [x] Separate signing, request construction, exchange and response processing. Local validation/preparation/resource/interrupt errors are Neutral and nonretryable. TLS/timeout/I/O are typed exchange failures. A closed destination is an execution stage checked before each attempt and if send fails after close. `ClosedChannelException` and `IOException("closed")` without that stage remain transport.
+
+**Agent-verified F7 (2026-12-26):** Predecessor `fa5f4950`. Resulting `717ff4dd`. `PreparedAttemptHandler` catches signing and `httpRequest` as local. `JdkHttpExchange.Failure` classifies TLS, timeout, then I/O vs rejected/illegal-argument/unknown local. `DestinationRuntime` latches `closed` before `http.close()`; attempts re-check the flag so in-flight close does not retry or count as upstream unhealth.
+
+Verification:
+- `./mvnw -B -ntp -pl shared -Punit-tests -Dtest=JdkHttpExchangeFailureTests,DispatchHandlerTests,InterServiceHttpClientTests -DtestParallelism=24 clean test` from `src/backend/sharewise` — BUILD SUCCESS, 46 tests (3 classify including real `HttpClient.close()+send`, 11 handler, 32 client).
+- `git diff --check` — clean.
+
+Self-review: first candidate treated `IllegalStateException`/`ClosedChannelException` as local; JDK 25 closed `sendAsync` is `IOException("closed")` and live channel abort is `ClosedChannelException`. Follow-up classifies those as transport unless the destination is already closed.
+
+Independent review: two adversarial passes (`01a2b447-d8c9-7313-b265-fda4ca1f0b1a`, `01a2b447-d8c9-7313-b265-fdb8010f4160`); two close-reviews of the revised candidate (`01a2b450-0d8d-7fe1-b512-bdd7a62f5074`, `01a2b450-0d8d-7fe1-b512-bdeeafbd47b2`). Close-reviews reported no demonstrated production defects.
+
+Dispositions: stub `HttpClient` instances in handler tests are F8 resource lifetime. Dual request timeout on `HttpRequest` and `future.get` remains F9. `RequestPreparation`/`JdkHttpExchange` are package-private and non-final for test overrides.
+
 ## E - Documentation reconciliation (after H1 acceptance)
 
 **Intent:** The documented, supported system accurately reflects the implementation the human accepted.
@@ -350,4 +366,6 @@ Dispositions: wildcard problem media types, production-shaped RFC 9457 fixtures,
 
 **H1 F5 closed 2026-12-26** at `04a91dd5`. Authority success is exact 200 JSON with canonical UUID strings.
 
-**H1 F6 closed 2026-12-26** at `f1a177e6`. Problem documents are parsed once before denial. Remaining PR #69 P2 findings F7–F11 are still open. Phase E still waits for human H1 acceptance.
+**H1 F6 closed 2026-12-26** at `f1a177e6`. Problem documents are parsed once before denial.
+
+**H1 F7 closed 2026-12-26** at `717ff4dd`. Local preparation and closed destinations do not count as transport. Remaining PR #69 P2 findings F8–F11 are still open. Phase E still waits for human H1 acceptance.
