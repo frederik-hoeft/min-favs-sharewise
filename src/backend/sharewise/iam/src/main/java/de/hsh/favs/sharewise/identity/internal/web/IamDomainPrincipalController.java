@@ -24,8 +24,6 @@ import org.springframework.web.bind.annotation.RestController;
 
 /** Self-scoped current-identity verification for direct IAM callers and Groups delegation. */
 @RestController
-@ApiAccess(value = ApiAccess.Mode.AUTHENTICATED_IAM, also = ApiAccess.Mode.DELEGATED,
-        principals = IamIdentityVerificationProtocol.DELEGATED_PRINCIPAL)
 @RequestMapping("/api/iam/v1/domain-principal")
 @ConditionalOnProperty(prefix = "sharewise.iam.auth", name = "enabled", havingValue = "true")
 final class IamDomainPrincipalController {
@@ -36,6 +34,9 @@ final class IamDomainPrincipalController {
     }
 
     @PostMapping(value = "/verify", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @ApiAccess(value = ApiAccess.Mode.AUTHENTICATED_IAM, also = ApiAccess.Mode.DELEGATED,
+            principals = IamIdentityVerificationProtocol.DELEGATED_PRINCIPAL,
+            audience = IamIdentityVerificationProtocol.AUDIENCE)
     ResponseEntity<?> verify(@RequestBody IdentityVerificationRequest request) {
         if (request == null || !IamIdentityVerificationProtocol.KIND.equals(request.kind())) {
             throw RequestValidationException.ofSingleField("kind", "invalid_kind", "Expected identity verification.");

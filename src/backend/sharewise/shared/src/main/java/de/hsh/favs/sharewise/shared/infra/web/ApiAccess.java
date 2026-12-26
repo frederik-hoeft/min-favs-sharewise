@@ -24,5 +24,12 @@ public @interface ApiAccess {
     /** Logical Service Principals permitted for {@link Mode#SERVICE} and {@link Mode#DELEGATED}. */
     String[] principals() default {};
 
+    /**
+     * Logical recipient audience required for {@link Mode#DELEGATED}. Empty means
+     * delegated callers are refused. Matched against the verified Service JWT
+     * profile, not re-parsed token claims.
+     */
+    String audience() default "";
+
     enum Mode { AUTHENTICATED_IAM, ANONYMOUS, CUSTOM, SERVICE, DELEGATED }
 }

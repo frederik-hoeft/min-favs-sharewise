@@ -23,6 +23,8 @@ import de.hsh.favs.sharewise.shared.infra.security.JwtSignerPolicy;
 import de.hsh.favs.sharewise.shared.infra.security.OpaqueCredential;
 import de.hsh.favs.sharewise.shared.infra.security.ServiceIdentity;
 import de.hsh.favs.sharewise.shared.infra.security.ServicePrincipalContext;
+import de.hsh.favs.sharewise.groups.protocol.GroupMembershipVerificationProtocol;
+import de.hsh.favs.sharewise.identity.protocol.IamIdentityVerificationProtocol;
 import de.hsh.favs.sharewise.shared.infra.web.ApiAccess;
 import de.hsh.favs.sharewise.shared.infra.web.AttestationTransport;
 import de.hsh.favs.sharewise.shared.infra.web.DelegatedAuthorizationTransport;
@@ -113,7 +115,8 @@ class BearerSourceAdmissionTests {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.mediator").value(""));
         mvc.perform(get("/api/__test/admission/iam-identity")
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + service)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + TestServiceTokens.token(TestServiceTokens.groups(),
+                    IamIdentityVerificationProtocol.AUDIENCE))
                 .header(DelegatedAuthorizationTransport.HEADER, "Bearer " + iam))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.userId").value(ALICE.toString()))
@@ -138,12 +141,18 @@ class BearerSourceAdmissionTests {
             .andExpect(status().isUnauthorized());
         mvc.perform(get("/api/__test/admission/anonymous").header(HttpHeaders.AUTHORIZATION, "Bearer " + service))
             .andExpect(status().isForbidden());
+        mvc.perform(get("/api/__test/admission/delegated-without-audience")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + TestServiceTokens.token(TestServiceTokens.groups(),
+                    IamIdentityVerificationProtocol.AUDIENCE))
+                .header(DelegatedAuthorizationTransport.HEADER, "Bearer " + iam))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.code").value("access_denied"));
     }
 
     @Test
     void delegatedPresentationKeepsIamIssuanceMetadataAndIsolatesMaterial() throws Exception {
         String iam = TestAccessTokens.accessToken(ALICE, SESSION.toString());
-        String service = TestServiceTokens.token(TestServiceTokens.groups());
+        String service = TestServiceTokens.token(TestServiceTokens.groups(), IamIdentityVerificationProtocol.AUDIENCE);
         String first = mvc.perform(get("/api/__test/admission/iam-identity")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + service)
                 .header(DelegatedAuthorizationTransport.HEADER, "Bearer " + iam))
@@ -158,7 +167,8 @@ class BearerSourceAdmissionTests {
             .andExpect(jsonPath("$.hasIamMaterial").value(true))
             .andExpect(jsonPath("$.hasServiceMaterial").value(false));
         mvc.perform(get("/api/__test/admission/iam-identity")
-                .header(HttpHeaders.AUTHORIZATION, TestServiceTokens.bearer(TestServiceTokens.groups()))
+                .header(HttpHeaders.AUTHORIZATION, TestServiceTokens.bearer(TestServiceTokens.groups(),
+                    IamIdentityVerificationProtocol.AUDIENCE))
                 .header(DelegatedAuthorizationTransport.HEADER, "Bearer " + iam))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.iamToken").value(iam));
@@ -180,17 +190,20 @@ class BearerSourceAdmissionTests {
         mvc.perform(get("/api/__test/admission/projection").header(HttpHeaders.AUTHORIZATION, "Bearer " + groups))
             .andExpect(status().isForbidden());
         mvc.perform(get("/api/__test/admission/iam-identity")
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + finance)
+                .header(HttpHeaders.AUTHORIZATION, TestServiceTokens.bearer(TestServiceTokens.finance(),
+                    IamIdentityVerificationProtocol.AUDIENCE))
                 .header(DelegatedAuthorizationTransport.HEADER, "Bearer " + iam))
             .andExpect(status().isForbidden());
         mvc.perform(get("/api/__test/admission/group-membership")
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + groups)
+                .header(HttpHeaders.AUTHORIZATION, TestServiceTokens.bearer(TestServiceTokens.groups(),
+                    GroupMembershipVerificationProtocol.AUDIENCE))
                 .header(DelegatedAuthorizationTransport.HEADER, "Bearer " + iam))
             .andExpect(status().isForbidden());
         mvc.perform(get("/api/__test/admission/group-membership").header(HttpHeaders.AUTHORIZATION, "Bearer " + iam))
             .andExpect(status().isOk());
         mvc.perform(get("/api/__test/admission/group-membership")
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + finance)
+                .header(HttpHeaders.AUTHORIZATION, TestServiceTokens.bearer(TestServiceTokens.finance(),
+                    GroupMembershipVerificationProtocol.AUDIENCE))
                 .header(DelegatedAuthorizationTransport.HEADER, "Bearer " + iam))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.mediator").value(TestServiceTokens.FINANCE));
@@ -211,7 +224,7 @@ class BearerSourceAdmissionTests {
     @Test
     void delegatedSupplementaryBindsToIamPrimaryAndRejectsMismatchedAttestation() throws Exception {
         String iam = TestAccessTokens.accessToken(ALICE, SESSION.toString());
-        String service = TestServiceTokens.token(TestServiceTokens.groups());
+        String service = TestServiceTokens.token(TestServiceTokens.groups(), IamIdentityVerificationProtocol.AUDIENCE);
         String matching = attestation(ALICE, SESSION);
         String mismatched = attestation(ALICE, UUID.fromString("12345678-1234-4123-8123-1234567890ad"));
         mvc.perform(get("/api/__test/admission/iam-identity")
@@ -234,7 +247,7 @@ class BearerSourceAdmissionTests {
     @Test
     void delegatedCallAdmitsFourDistinctSupplementaryScopesAndRejectsFive() throws Exception {
         String iam = TestAccessTokens.accessToken(ALICE, SESSION.toString());
-        String service = TestServiceTokens.token(TestServiceTokens.groups());
+        String service = TestServiceTokens.token(TestServiceTokens.groups(), IamIdentityVerificationProtocol.AUDIENCE);
         UUID second = UUID.fromString("019ab800-0000-7000-8000-000000000302");
         UUID third = UUID.fromString("019ab800-0000-7000-8000-000000000303");
         UUID fourth = UUID.fromString("019ab800-0000-7000-8000-000000000304");
@@ -355,12 +368,20 @@ class BearerSourceAdmissionTests {
         }
 
         @ApiAccess(value = ApiAccess.Mode.AUTHENTICATED_IAM, also = ApiAccess.Mode.DELEGATED, principals = "groups")
+        @GetMapping("/api/__test/admission/delegated-without-audience")
+        Map<String, Object> delegatedWithoutAudience() {
+            return ingress.dispatch(AdmissionProbe.class, AdmissionProbe::snapshot);
+        }
+
+        @ApiAccess(value = ApiAccess.Mode.AUTHENTICATED_IAM, also = ApiAccess.Mode.DELEGATED, principals = "groups",
+                audience = IamIdentityVerificationProtocol.AUDIENCE)
         @GetMapping("/api/__test/admission/iam-identity")
         Map<String, Object> iamIdentity() {
             return ingress.dispatch(AdmissionProbe.class, AdmissionProbe::snapshot);
         }
 
-        @ApiAccess(value = ApiAccess.Mode.AUTHENTICATED_IAM, also = ApiAccess.Mode.DELEGATED, principals = "finance")
+        @ApiAccess(value = ApiAccess.Mode.AUTHENTICATED_IAM, also = ApiAccess.Mode.DELEGATED, principals = "finance",
+                audience = GroupMembershipVerificationProtocol.AUDIENCE)
         @GetMapping("/api/__test/admission/group-membership")
         Map<String, Object> groupMembership() {
             return ingress.dispatch(AdmissionProbe.class, AdmissionProbe::snapshot);

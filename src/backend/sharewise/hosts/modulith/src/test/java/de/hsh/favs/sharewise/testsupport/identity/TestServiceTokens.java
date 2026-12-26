@@ -1,5 +1,7 @@
 package de.hsh.favs.sharewise.testsupport.identity;
 
+import de.hsh.favs.sharewise.groups.protocol.GroupMembershipVerificationProtocol;
+import de.hsh.favs.sharewise.identity.protocol.IamIdentityVerificationProtocol;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
 import de.hsh.favs.sharewise.shared.infra.security.JwtIssueRequest;
@@ -28,6 +30,7 @@ public final class TestServiceTokens {
     public static final String GROUPS_DEPLOYMENT = "groups-main";
     public static final String FINANCE_DEPLOYMENT = "finance-shard-0";
     public static final String GATEWAY_DEPLOYMENT = "finance-messaging-gateway-main";
+    public static final String API_AUDIENCE = "sw-api-v1";
 
     private static final Instant CERT_NBF = TestAccessTokens.NOW.minus(Duration.ofDays(1));
     private static final Instant CERT_EXP = TestAccessTokens.NOW.plus(Duration.ofDays(400));
@@ -50,8 +53,12 @@ public final class TestServiceTokens {
     }
 
     public static String token(ServiceIdentity identity) {
+        return token(identity, API_AUDIENCE);
+    }
+
+    public static String token(ServiceIdentity identity, String audience) {
         Instant now = TestAccessTokens.NOW;
-        return signer(identity.principal()).sign(JwtIssueRequest.service(identity, UUID.randomUUID().toString(),
+        return signer(identity.principal(), audience).sign(JwtIssueRequest.service(identity, UUID.randomUUID().toString(),
             now.minusSeconds(1), now.minusSeconds(1), now.plusSeconds(30)));
     }
 
@@ -59,19 +66,32 @@ public final class TestServiceTokens {
         return "Bearer " + token(identity);
     }
 
+    public static String bearer(ServiceIdentity identity, String audience) {
+        return "Bearer " + token(identity, audience);
+    }
+
     public static ServiceCredentialVerifier verifier() {
         List<JwtCredentialCodec> codecs = new ArrayList<>();
+        List<String> audiences = List.of(API_AUDIENCE, IamIdentityVerificationProtocol.AUDIENCE,
+            GroupMembershipVerificationProtocol.AUDIENCE);
         for (String principal : List.of(GROUPS, FINANCE, MESSAGING_GATEWAY)) {
-            codecs.add(new JwtCredentialCodec(profile(principal), trustOnly(principal), TestAccessTokens.CLOCK));
+            for (String audience : audiences) {
+                codecs.add(new JwtCredentialCodec(profile(principal, audience), trustOnly(principal),
+                    TestAccessTokens.CLOCK));
+            }
         }
         return new ServiceCredentialVerifier(codecs);
     }
 
     public static JwtCredentialCodec signer(String principal) {
+        return signer(principal, API_AUDIENCE);
+    }
+
+    public static JwtCredentialCodec signer(String principal, String audience) {
         CredentialCertificates.Issued issued = leaf(principal);
         PkixJwtSignatureService signature = issued.signer(
             CA.trust(JwtSignerPolicy.service(principal)), TestAccessTokens.CLOCK);
-        return new JwtCredentialCodec(profile(principal), signature, TestAccessTokens.CLOCK);
+        return new JwtCredentialCodec(profile(principal, audience), signature, TestAccessTokens.CLOCK);
     }
 
     private static PkixJwtSignatureService trustOnly(String principal) {
@@ -79,9 +99,9 @@ public final class TestServiceTokens {
             TestAccessTokens.CLOCK);
     }
 
-    private static JwtCredentialProfile profile(String principal) {
+    private static JwtCredentialProfile profile(String principal, String audience) {
         return new JwtCredentialProfile("service", ServiceIdentity.ISSUER_PREFIX + principal,
-            ServiceCredentialVerifier.TOKEN_TYPE, Set.of("sw-api-v1"), JwtCredentialProfile.Kind.SERVICE, Set.of(),
+            ServiceCredentialVerifier.TOKEN_TYPE, Set.of(audience), JwtCredentialProfile.Kind.SERVICE, Set.of(),
             Duration.ofSeconds(60), Duration.ofSeconds(5), ServiceCredentialVerifier.MAX_HTTP_SERVICE_TOKEN_LENGTH);
     }
 

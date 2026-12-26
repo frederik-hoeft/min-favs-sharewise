@@ -13,6 +13,7 @@ import de.hsh.favs.sharewise.ShareWiseApplication;
 import de.hsh.favs.sharewise.identity.IdentityVerificationFailure;
 import de.hsh.favs.sharewise.identity.VerifiedIdentity;
 import de.hsh.favs.sharewise.identity.internal.verification.IamCurrentIdentityVerification;
+import de.hsh.favs.sharewise.groups.protocol.GroupMembershipVerificationProtocol;
 import de.hsh.favs.sharewise.identity.protocol.IamIdentityVerificationProtocol;
 import de.hsh.favs.sharewise.shared.infra.di.OperationIngressDispatcher;
 import de.hsh.favs.sharewise.shared.infra.web.DelegatedAuthorizationTransport;
@@ -73,7 +74,8 @@ class IamIdentityVerificationHttpTests {
         when(ingress.dispatch(eq(IamCurrentIdentityVerification.class), any()))
                 .thenReturn(Result.ok(new VerifiedIdentity(USER, SESSION, TestAccessTokens.NOW)));
         mvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON).content(BODY)
-                .header(HttpHeaders.AUTHORIZATION, TestServiceTokens.bearer(TestServiceTokens.groups()))
+                .header(HttpHeaders.AUTHORIZATION, TestServiceTokens.bearer(TestServiceTokens.groups(),
+                    IamIdentityVerificationProtocol.AUDIENCE))
                 .header(DelegatedAuthorizationTransport.HEADER,
                     "Bearer " + TestAccessTokens.accessToken(USER, SESSION.toString())))
             .andExpect(status().isOk())
@@ -81,13 +83,27 @@ class IamIdentityVerificationHttpTests {
     }
 
     @Test
+    void groupsTokenAddressedToGroupsIsRefusedAtIamVerify() throws Exception {
+        mvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON).content(BODY)
+                .header(HttpHeaders.AUTHORIZATION, TestServiceTokens.bearer(TestServiceTokens.groups(),
+                    GroupMembershipVerificationProtocol.AUDIENCE))
+                .header(DelegatedAuthorizationTransport.HEADER,
+                    "Bearer " + TestAccessTokens.accessToken(USER, SESSION.toString())))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.code").value("access_denied"));
+        verifyNoInteractions(ingress);
+    }
+
+    @Test
     void serviceOnlyAndFinanceDelegationAreRefused() throws Exception {
         mvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON).content(BODY)
-                .header(HttpHeaders.AUTHORIZATION, TestServiceTokens.bearer(TestServiceTokens.groups())))
+                .header(HttpHeaders.AUTHORIZATION, TestServiceTokens.bearer(TestServiceTokens.groups(),
+                    IamIdentityVerificationProtocol.AUDIENCE)))
             .andExpect(status().isForbidden())
             .andExpect(jsonPath("$.code").value("access_denied"));
         mvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON).content(BODY)
-                .header(HttpHeaders.AUTHORIZATION, TestServiceTokens.bearer(TestServiceTokens.finance()))
+                .header(HttpHeaders.AUTHORIZATION, TestServiceTokens.bearer(TestServiceTokens.finance(),
+                    IamIdentityVerificationProtocol.AUDIENCE))
                 .header(DelegatedAuthorizationTransport.HEADER,
                     "Bearer " + TestAccessTokens.accessToken(USER, SESSION.toString())))
             .andExpect(status().isForbidden())

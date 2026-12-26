@@ -44,7 +44,8 @@ final class GroupDomainPrincipalController {
 
     @PostMapping(value = "/verify", consumes = MediaType.APPLICATION_JSON_VALUE)
     @ApiAccess(value = ApiAccess.Mode.AUTHENTICATED_IAM, also = ApiAccess.Mode.DELEGATED,
-            principals = GroupMembershipVerificationProtocol.DELEGATED_PRINCIPAL)
+            principals = GroupMembershipVerificationProtocol.DELEGATED_PRINCIPAL,
+            audience = GroupMembershipVerificationProtocol.AUDIENCE)
     ResponseEntity<?> verify(@RequestBody GroupMembershipVerificationRequest request) {
         if (request == null || !GroupMembershipVerificationProtocol.KIND.equals(request.kind())) {
             throw RequestValidationException.ofSingleField("kind", "invalid_kind", "Expected membership verification.");

@@ -36,6 +36,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -157,6 +158,8 @@ class FullApplicationIamIngressTests {
                     () -> "IAM identity verification admits only Groups delegation: " + handler);
                 assertEquals(List.of("groups"), List.of(declaration.principals()),
                     () -> "IAM identity verification admits only the Groups principal: " + handler);
+                assertEquals(IamIdentityVerificationProtocol.AUDIENCE, declaration.audience(),
+                    () -> "IAM identity verification requires the IAM audience: " + handler);
                 continue;
             }
             if (isGroupMembershipVerification(mapping.getKey())) {
@@ -166,12 +169,16 @@ class FullApplicationIamIngressTests {
                     () -> "Group membership verification admits only Finance delegation: " + handler);
                 assertEquals(List.of("finance"), List.of(declaration.principals()),
                     () -> "Group membership verification admits only the Finance principal: " + handler);
+                assertEquals(GroupMembershipVerificationProtocol.AUDIENCE, declaration.audience(),
+                    () -> "Group membership verification requires the Groups audience: " + handler);
                 continue;
             }
             assertEquals(0, declaration.also().length,
                 () -> "Production handler must not enable extra caller modes: " + handler);
             assertEquals(0, declaration.principals().length,
                 () -> "Production handler must not declare service principals: " + handler);
+            assertTrue(declaration.audience().isBlank(),
+                () -> "Production handler must not declare a service audience: " + handler);
             assertTrue(
                 declaration.value() == ApiAccess.Mode.AUTHENTICATED_IAM
                     || declaration.value() == ApiAccess.Mode.ANONYMOUS
@@ -367,15 +374,13 @@ class FullApplicationIamIngressTests {
     }
 
     private static boolean isIamIdentityVerification(RequestMappingInfo mapping) {
-        boolean path = mapping.getPatternValues().contains(IamIdentityVerificationProtocol.PATH);
-        boolean post = mapping.getMethodsCondition().getMethods().contains(RequestMethod.POST);
-        return path && post;
+        return mapping.getPatternValues().equals(Set.of(IamIdentityVerificationProtocol.PATH))
+            && mapping.getMethodsCondition().getMethods().equals(Set.of(RequestMethod.POST));
     }
 
     private static boolean isGroupMembershipVerification(RequestMappingInfo mapping) {
-        boolean path = mapping.getPatternValues().contains(GroupMembershipVerificationProtocol.PATH);
-        boolean post = mapping.getMethodsCondition().getMethods().contains(RequestMethod.POST);
-        return path && post;
+        return mapping.getPatternValues().equals(Set.of(GroupMembershipVerificationProtocol.PATH))
+            && mapping.getMethodsCondition().getMethods().equals(Set.of(RequestMethod.POST));
     }
 
     @TestComponent
