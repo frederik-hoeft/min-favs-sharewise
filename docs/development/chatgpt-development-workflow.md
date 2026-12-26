@@ -96,6 +96,8 @@ git diff --cached
 
 New files require explicit staging. If a patch fails to apply cleanly, verify the baseline and request a corrected patch; do not force incompatible hunks. Tell the task agent about locally adjusted or rejected changes so subsequent patches match the actual accepted state.
 
+ChatGPT's hosted container cannot run Docker or k3d. Run the relevant Maven/npm checks inside that workspace, then run disposable k3d smoke (`./deploy/scripts/test-k3d.sh`) and any staging Flux diagnosis from the Dev Container as described in the [deployment guide](../../deploy/README.md). The [AI-assisted workflow](ai-development-workflow.md#6-perform-local-deployment-smoke-and-manual-acceptance) owns the local smoke gate.
+
 If ChatGPT's container resets, reconstruct it from the saved source ZIP and accepted patches, or provide a new archive of the current branch. Downloadable artifacts and committed Git changes are the durable handoff.
 
 ### Autonomous patch exchange and recovery

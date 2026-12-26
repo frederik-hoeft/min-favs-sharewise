@@ -122,16 +122,21 @@ def curl_https(
     ca: Path,
     extra: list[str] | None = None,
     port: int | None = None,
+    host: str = APPLICATION_HOST,
+    connect_port: int | None = None,
     config: str | None = None,
+    body: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
+    https_port = port or DISPOSABLE_HTTPS_PORT
     argv = [
         "curl", "-q", "--silent", "--show-error", "--max-time", "20",
         "--cacert", str(ca),
-        "--connect-to", connect_to(port or DISPOSABLE_HTTPS_PORT),
+        "--connect-to", connect_to(https_port, host=host, connect_port=connect_port),
         *(extra or []),
         url,
     ]
-    return subprocess.run(argv, text=True, capture_output=True, check=False, input=config)
+    stdin = config if config is not None else body
+    return subprocess.run(argv, text=True, capture_output=True, check=False, input=stdin)
 
 
 def _wait_origin_health(
@@ -155,12 +160,23 @@ def _wait_origin_health(
     )
 
 
-def origin_checks(ca: Path) -> None:
-    host = APPLICATION_HOST
-    https = DISPOSABLE_HTTPS_PORT
-    http = DISPOSABLE_HTTP_PORT
-    origin = f"https://{host}:{https}"
-    health = curl_https(f"{origin}/api/system/v1/health", ca=ca)
+def origin_checks(
+    ca: Path,
+    *,
+    https: int = DISPOSABLE_HTTPS_PORT,
+    http: int = DISPOSABLE_HTTP_PORT,
+    host: str = APPLICATION_HOST,
+    connect_https: int | None = None,
+    connect_http: int | None = None,
+) -> None:
+    origin = f"https://{host}" if https == 443 else f"https://{host}:{https}"
+    health = curl_https(
+        f"{origin}/api/system/v1/health",
+        ca=ca,
+        port=https,
+        host=host,
+        connect_port=connect_https,
+    )
     if health.returncode != 0 or '"status":"UP"' not in health.stdout:
         raise ClusterError(
             f"Unexpected HTTPS API readiness response: {health.stdout or health.stderr}"
@@ -169,6 +185,9 @@ def origin_checks(ca: Path) -> None:
         result = curl_https(
             f"{origin}{path}",
             ca=ca,
+            port=https,
+            host=host,
+            connect_port=connect_https,
             extra=["--output", "/dev/null", "--write-out", "%{http_code}"],
         )
         if result.stdout.strip() != "200":
@@ -177,8 +196,8 @@ def origin_checks(ca: Path) -> None:
         [
             "curl", "-q", "--silent", "--output", "/dev/null",
             "--write-out", "%{http_code} %{redirect_url}", "--max-time", "10",
-            "--connect-to", connect_to(http),
-            f"http://{host}:{http}/example",
+            "--connect-to", connect_to(http, host=host, connect_port=connect_http),
+            f"http://{host}{'' if http == 80 else f':{http}'}/example",
         ],
         text=True, capture_output=True, check=False,
     )
@@ -188,6 +207,9 @@ def origin_checks(ca: Path) -> None:
     forged = curl_https(
         f"{origin}/",
         ca=ca,
+        port=https,
+        host=host,
+        connect_port=connect_https,
         extra=["--output", "/dev/null", "--write-out", "%{http_code}", "-H", "Host: forged.invalid"],
     )
     forged_code = forged.stdout.strip()
@@ -200,6 +222,9 @@ def origin_checks(ca: Path) -> None:
     budget = curl_https(
         f"{origin}/api/system/v1/health",
         ca=ca,
+        port=https,
+        host=host,
+        connect_port=connect_https,
         extra=[
             "-H", f"X-ShareWise-Size-Probe: {'A' * 32768}",
             "--output", "/dev/null",
@@ -214,6 +239,9 @@ def origin_checks(ca: Path) -> None:
     oversized = curl_https(
         f"{origin}/api/system/v1/health",
         ca=ca,
+        port=https,
+        host=host,
+        connect_port=connect_https,
         extra=[
             "-H", f"X-ShareWise-Size-Probe: {'A' * 65536}",
             "--output", "/dev/null",
@@ -223,6 +251,38 @@ def origin_checks(ca: Path) -> None:
     oversized_code = oversized.stdout.strip()
     if oversized.returncode == 0 and oversized_code == "200":
         raise ClusterError("A 64KiB header was accepted beyond server.max-http-request-header-size")
+    public_health = curl_https(
+        f"{origin}/health",
+        ca=ca,
+        port=https,
+        host=host,
+        connect_port=connect_https,
+        extra=["--output", "/dev/null", "--write-out", "%{http_code}"],
+    )
+    if public_health.stdout.strip() != "404":
+        raise ClusterError(
+            "Frontend loopback /health was published on the origin "
+            f"(HTTP {public_health.stdout.strip() or public_health.stderr})"
+        )
+    too_large = curl_https(
+        f"{origin}/api/system/v1/health",
+        ca=ca,
+        port=https,
+        host=host,
+        connect_port=connect_https,
+        extra=[
+            "-X", "POST",
+            "--data-binary", "@-",
+            "--output", "/dev/null",
+            "--write-out", "%{http_code}",
+        ],
+        body="x" * (1048576 + 1),
+    )
+    if too_large.stdout.strip() != "413":
+        raise ClusterError(
+            "Traefik did not reject a request body larger than 1 MiB "
+            f"(HTTP {too_large.stdout.strip() or too_large.stderr})"
+        )
 
 
 def postgres_sql(
@@ -231,6 +291,8 @@ def postgres_sql(
     role: str,
     secret: str,
     sql: str,
+    *,
+    namespace: str = DISPOSABLE_NAMESPACE,
 ) -> str:
     script = (
         'PGPASSWORD="$(cat "/run/secrets/$1")"; export PGPASSWORD; '
@@ -242,9 +304,9 @@ def postgres_sql(
             "--kubeconfig",
             str(plan["kubeconfig"]),
             "exec",
-            "deploy/postgres",
+            "statefulset/postgres",
             "-n",
-            DISPOSABLE_NAMESPACE,
+            namespace,
             "--",
             "sh",
             "-ec",
@@ -269,6 +331,8 @@ def postgres_sql_unchecked(
     role: str,
     secret: str,
     sql: str,
+    *,
+    namespace: str = DISPOSABLE_NAMESPACE,
 ) -> int:
     script = (
         'PGPASSWORD="$(cat "/run/secrets/$1")"; export PGPASSWORD; '
@@ -280,9 +344,9 @@ def postgres_sql_unchecked(
             "--kubeconfig",
             str(plan["kubeconfig"]),
             "exec",
-            "deploy/postgres",
+            "statefulset/postgres",
             "-n",
-            DISPOSABLE_NAMESPACE,
+            namespace,
             "--",
             "sh",
             "-ec",
@@ -308,7 +372,7 @@ def persistence_checks(plan: dict[str, object], tools: dict[str, str], ca: Path)
             "--kubeconfig",
             str(plan["kubeconfig"]),
             "exec",
-            "deploy/postgres",
+            "statefulset/postgres",
             "-n",
             DISPOSABLE_NAMESPACE,
             "--",
@@ -339,10 +403,10 @@ def persistence_checks(plan: dict[str, object], tools: dict[str, str], ca: Path)
         "SELECT * FROM flyway.flyway_schema_history",
     ) == 0:
         raise ClusterError("The application role unexpectedly has Flyway-history access")
-    _kubectl(plan, tools, execute, ["rollout", "restart", "deployment/postgres", "-n", DISPOSABLE_NAMESPACE])
+    _kubectl(plan, tools, execute, ["rollout", "restart", "statefulset/postgres", "-n", DISPOSABLE_NAMESPACE])
     _kubectl(
         plan, tools, execute,
-        ["rollout", "status", "deployment/postgres", "-n", DISPOSABLE_NAMESPACE, "--timeout=180s"],
+        ["rollout", "status", "statefulset/postgres", "-n", DISPOSABLE_NAMESPACE, "--timeout=180s"],
     )
     _kubectl(
         plan, tools, execute,
@@ -414,12 +478,12 @@ def main(argv: list[str] | None = None) -> int:
         print("test-k3d.sh does not publish a browser fixture; use --keep to inspect the disposable namespaces.", file=sys.stderr)
         return 2
     checkout = Path(__file__).resolve().parents[2]
-    document = origin_plan(harness=checkout, sut=checkout)
     environ = os.environ
     keep = args.keep
     created = False
     handoff: CredentialHandoff | None = None
     try:
+        document = origin_plan(checkout=checkout)
         tools = tools_for(document, environ)
         refuse_if_occupied(document, tools, execute)
         before = developer_fingerprint(document, tools, execute)

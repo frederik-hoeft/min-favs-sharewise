@@ -51,7 +51,7 @@ case "$1" in
             printf 'curl: (7) Failed to connect to 127.0.0.1\n' >&2
             exit 1
         fi
-        if [[ "$*" == *'/no-such-route'* ]]; then
+        if [[ "$*" == *'/no-such-route'* || "$*" == *'/api/system/v1/health'* ]]; then
             if [[ "$FAKE_SCENARIO" == bad-404 ]]; then
                 printf 'HTTP/1.1 503 Service Unavailable\n'
             else
@@ -59,7 +59,7 @@ case "$1" in
             fi
             exit 0
         fi
-        if [[ "$FAKE_SCENARIO" == bad-https && "$*" == *'https://sharewise-smoke.test/app'* ]]; then
+        if [[ "$FAKE_SCENARIO" == bad-http && "$*" == *'http://127.0.0.1/app'* ]]; then
             printf 'curl: (7) Failed to connect to 127.0.0.1\n' >&2
             exit 1
         fi
@@ -122,17 +122,19 @@ class ProductionImageSmokeTests(unittest.TestCase):
     def test_http_checks_run_in_container_without_published_ports(self) -> None:
         result, calls = self.run_smoke("ok")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(
-            "create --add-host sharewise-smoke.test:127.0.0.1 "
-            "-e SHAREWISE_PUBLIC_HOST=sharewise-smoke.test sharewise-frontend:", calls
-        )
+        self.assertIn("--target static", calls)
+        self.assertIn("create sharewise-frontend:", calls)
+        self.assertNotIn("SHAREWISE_PUBLIC_HOST", calls)
+        self.assertNotIn("--add-host", calls)
         self.assertIn("start smoke-frontend", calls)
-        self.assertIn("cp ", calls)
+        self.assertNotIn("\ncp ", "\n" + calls)
         self.assertIn("exec smoke-frontend curl -fsS -o /dev/null http://127.0.0.1:8081/health", calls)
-        self.assertIn("exec smoke-frontend curl -sSk -D - -o /dev/null https://sharewise-smoke.test/no-such-route", calls)
-        self.assertIn("exec smoke-frontend curl -fsSk -o /dev/null https://sharewise-smoke.test/_next/static/chunk.js", calls)
+        self.assertIn("exec smoke-frontend curl -sS -D - -o /dev/null http://127.0.0.1/no-such-route", calls)
+        self.assertIn("exec smoke-frontend curl -fsS -o /dev/null http://127.0.0.1/_next/static/chunk.js", calls)
+        self.assertIn("http://127.0.0.1/api/system/v1/health", calls)
         for path in ("/app/groups", "/app/groups/view", "/invite"):
-            self.assertIn(f"https://sharewise-smoke.test{path}", calls)
+            self.assertIn(f"http://127.0.0.1{path}", calls)
+        self.assertNotIn("https://", calls)
         self.assertNotIn(" -p ", calls)
         self.assertNotIn("port smoke-frontend", calls)
         self.assertIn("rm -f smoke-frontend", calls)
@@ -173,10 +175,10 @@ class ProductionImageSmokeTests(unittest.TestCase):
         self.assertIn("logs smoke-frontend", calls)
         self.assertIn("rm -f smoke-frontend", calls)
 
-    def test_https_route_failure_reports_target_and_container_diagnostics(self) -> None:
-        result, calls = self.run_smoke("bad-https")
+    def test_http_route_failure_reports_target_and_container_diagnostics(self) -> None:
+        result, calls = self.run_smoke("bad-http")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Frontend HTTPS request failed: https://sharewise-smoke.test/app", result.stderr)
+        self.assertIn("Frontend HTTP request failed: http://127.0.0.1/app", result.stderr)
         self.assertIn("nginx startup failed: fixture diagnostic", result.stderr)
         self.assertIn("logs smoke-frontend", calls)
         self.assertIn("rm -f smoke-frontend", calls)

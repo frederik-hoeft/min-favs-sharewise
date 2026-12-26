@@ -12,6 +12,8 @@ ROOT = Path(__file__).resolve().parents[3]
 REGISTRY = "registry.example.test/group/sharewise"
 COMMIT = "a" * 40
 DIGESTS = {"backend": "sha256:" + "1" * 64, "frontend": "sha256:" + "2" * 64}
+TITLES = {"backend": "ShareWise backend", "frontend": "ShareWise frontend static"}
+TARGETS = {"backend": "production", "frontend": "static"}
 MOCK_CRANE = r'''#!/bin/sh
 set -eu
 cmd=$1
@@ -37,7 +39,11 @@ case "$cmd" in
     config)
         jq -ec --arg ref "$ref" '
           .[$ref] | select(. != null) |
-          {config:{Labels:{"org.opencontainers.image.version":.version,"org.opencontainers.image.revision":.commit}}}
+          {config:{Labels:{
+            "org.opencontainers.image.version":.version,
+            "org.opencontainers.image.revision":.commit,
+            "org.opencontainers.image.title":.title
+          }}}
         ' "$FAKE_REGISTRY_DB" || { echo MANIFEST_UNKNOWN >&2; exit 1; }
         if [ "${FAIL_CONFIG_AFTER_OUTPUT:-}" = "$ref" ]; then exit 7; fi
         ;;
@@ -135,10 +141,15 @@ class ImageRegistryTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
         return result
 
-    def set_image(self, role, version="0.1.42", digest=None, commit=COMMIT, alias=None):
+    def set_image(self, role, version="0.1.42", digest=None, commit=COMMIT, alias=None, title=None):
         digest = digest or DIGESTS[role]
         repo = REGISTRY + "/" + role
-        payload = {"digest": digest, "version": version, "commit": commit}
+        payload = {
+            "digest": digest,
+            "version": version,
+            "commit": commit,
+            "title": title or TITLES[role],
+        }
         db = json.loads(self.db.read_text())
         db[repo + ":" + version] = payload
         db[repo + "@" + digest] = payload
@@ -201,6 +212,7 @@ class ImageRegistryTests(unittest.TestCase):
             self.assertIn("--dockerfile=" + str(path / "Dockerfile"), args)
             self.assertIn("--build-arg=BUILD_VERSION=0.1.42", args)
             self.assertIn("--build-arg=VCS_REF=" + COMMIT, args)
+            self.assertIn("--target=" + TARGETS[role], args)
             self.assertIn("--reproducible", args)
             self.assertIn("--destination=" + REGISTRY + "/" + role + ":0.1.42", args)
             self.assertNotIn("hidden-password", args)
@@ -228,6 +240,7 @@ class ImageRegistryTests(unittest.TestCase):
         self.assertEqual(result["pipeline_iid"], "42")
         for role in DIGESTS:
             self.assertEqual(result["images"][role]["ref"], REGISTRY + "/" + role + "@" + DIGESTS[role])
+            self.assertEqual(result["images"][role]["target"], TARGETS[role])
 
     def test_no_descriptor_when_one_image_missing(self):
         self.set_image("backend")
@@ -238,6 +251,12 @@ class ImageRegistryTests(unittest.TestCase):
         self.set_image("backend")
         self.set_image("frontend")
         (self.work / "image-evidence/frontend.ref").write_text(REGISTRY + "/frontend@sha256:" + "f" * 64 + "\n")
+        self.run_script("release-images.sh", success=False)
+        self.assertFalse((self.work / "image-release/release.json").exists())
+
+    def test_no_descriptor_on_title_mismatch(self):
+        self.set_image("backend")
+        self.set_image("frontend", title="ShareWise frontend")
         self.run_script("release-images.sh", success=False)
         self.assertFalse((self.work / "image-release/release.json").exists())
 

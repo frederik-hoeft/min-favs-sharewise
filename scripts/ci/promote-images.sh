@@ -17,12 +17,22 @@ registry_login
 for role in backend frontend; do
     repo="$CI_REGISTRY_IMAGE/$role"
     ref=$(jq -er --arg role "$role" '.images[$role].ref' image-release/release.json)
+    target=$(jq -er --arg role "$role" '.images[$role].target' image-release/release.json)
+    case "$role" in
+        backend) expected_target=production ;;
+        frontend) expected_target=static ;;
+    esac
+    [ "$target" = "$expected_target" ] || registry_fail "invalid $role image target"
     case "$ref" in "$repo@sha256:"*) ;; *) registry_fail "invalid $role release ref" ;; esac
     digest=${ref#"$repo@"}
     registry_assert_sha256 "$digest"
     resolved_digest=$(crane digest "$ref") || registry_fail "cannot inspect $role release digest"
     [ "$resolved_digest" = "$digest" ] || registry_fail "$role release digest not available"
-    registry_verify_config "$ref" "$version" "$CI_COMMIT_SHA"
+    case "$role" in
+        backend) title='ShareWise backend' ;;
+        frontend) title='ShareWise frontend static' ;;
+    esac
+    registry_verify_config "$ref" "$version" "$CI_COMMIT_SHA" "$title"
     if old_digest=$(registry_lookup_digest "$repo:latest"); then
         registry_assert_sha256 "$old_digest"
         old_config=$(crane config "$repo:latest") || registry_fail "cannot inspect $role latest image config"
@@ -52,4 +62,4 @@ for role in backend frontend; do
     promoted_digest=$(crane digest "$repo:latest") || registry_fail "$role latest digest lookup failed; alias promotion may be incomplete"
     [ "$promoted_digest" = "$digest" ] || registry_fail "$role latest verification failed; alias promotion may be incomplete"
 done
-printf 'Both latest aliases point to release %s. Deployments must use the digest pair.\n' "$version"
+printf 'Both latest aliases point to release %s. Deployments must use the digest-qualified refs.\n' "$version"

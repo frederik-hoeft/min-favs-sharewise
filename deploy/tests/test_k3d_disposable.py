@@ -28,6 +28,7 @@ def load(name: str, path: Path):
 
 
 launch = load("k3d_launch_disposable_tests", K3D / "launch.py")
+infra = load("k3d_infra_disposable_tests", K3D / "infra.py")
 cluster = load("k3d_cluster_disposable_tests", K3D / "cluster.py")
 disposable = load("k3d_disposable_tests", K3D / "disposable.py")
 smoke = load("k3d_smoke_tests", K3D / "smoke.py")
@@ -43,11 +44,36 @@ class OriginOverlayTests(unittest.TestCase):
         self.assertTrue((K3D / "origin" / "kustomization.yaml").is_file())
         self.assertFalse((ROOT / "deploy" / "cluster" / "overlays" / "smoke").exists())
         self.assertIn("namespace: sharewise-smoke", origin)
-        self.assertIn("../../cluster/base/postgres.yaml", origin)
+        self.assertIn("\n  - base\n", origin)
+        self.assertIn("\n  - bootstrap\n", origin)
+        self.assertNotIn("base/postgres.yaml", origin)
+        self.assertNotIn("postgres-init", origin)
+        self.assertNotIn("../../cluster/base/", origin)
+        self.assertIn("fixture-networkpolicy.yaml", origin)
+        self.assertIn("deploy,sts,pvc,configmap,secret", (ROOT / "deploy" / "k3d" / "disposable.py").read_text(encoding="utf-8"))
+        fixture_np = (ROOT / "deploy" / "k3d" / "origin" / "fixture-networkpolicy.yaml").read_text(encoding="utf-8")
+        self.assertIn("name: fixture-from-traefik", fixture_np)
+        self.assertIn("app.kubernetes.io/name: backend-fixture", fixture_np)
+        self.assertIn("name: postgres-from-fixture", fixture_np)
+        self.assertIn("port: 8080", fixture_np)
+        self.assertIn("port: 5432", fixture_np)
+        self.assertIn(
+            "deploy,sts,pvc,configmap,secret",
+            (K3D / "disposable.py").read_text(encoding="utf-8"),
+        )
         self.assertIn("smokeweb", ingress)
         self.assertIn("smokewebsecure", ingress)
         self.assertIn('port: "28445"', ingress)
         self.assertIn("Host(`localhost`)", ingress)
+        self.assertIn("PathPrefix(`/api`)", ingress)
+        self.assertIn("name: backend-forwarded", ingress)
+        self.assertIn('X-Forwarded-Proto: "https"', ingress)
+        self.assertIn('X-Forwarded-Ssl: ""', ingress)
+        self.assertIn('X-Forwarded-Prefix: ""', ingress)
+        self.assertIn('Forwarded: ""', ingress)
+        self.assertIn("name: api-body-limit", ingress)
+        self.assertIn("maxRequestBodyBytes: 1048576", ingress)
+        self.assertIn("secretName: sharewise-tls", ingress)
         self.assertIn("https://localhost:28445", origin)
         self.assertIn("fixturewebsecure", fixture)
         self.assertIn("backend-fixture", fixture)
@@ -68,22 +94,32 @@ class OriginOverlayTests(unittest.TestCase):
         self.assertIn("port: 9444", traefik)
 
 
-class SutPlanTests(unittest.TestCase):
-    def test_origin_plan_keeps_harness_kubeconfig_and_sut_images(self) -> None:
+def write_infra_marker(root: Path) -> None:
+    base = root / "deploy" / ".infra" / "sharewise-infra" / "cluster" / "base"
+    base.mkdir(parents=True, exist_ok=True)
+    (base / "kustomization.yaml").write_text("kind: Kustomization\n", encoding="utf-8")
+
+
+class CheckoutPlanTests(unittest.TestCase):
+    def test_origin_plan_uses_one_checkout_for_images_and_kubeconfig(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
-            harness = Path(temp) / "harness"
-            sut = Path(temp) / "sut"
-            shutil.copytree(ROOT / "deploy", harness / "deploy")
-            shutil.copytree(ROOT / "deploy", sut / "deploy")
-            (harness / "deploy" / ".k3d").mkdir(parents=True, exist_ok=True)
-            (harness / "deploy" / ".k3d" / "kubeconfig").write_text("harness-kube\n", encoding="utf-8")
-            document = disposable.origin_plan(harness=harness, sut=sut)
-        self.assertEqual(document["checkout"], str(sut.resolve()))
-        self.assertEqual(document["kubeconfig"], str(harness.resolve() / "deploy" / ".k3d" / "kubeconfig"))
-        self.assertEqual(document["state_dir"], str(harness.resolve() / "deploy" / ".k3d"))
+            checkout = Path(temp) / "app"
+            shutil.copytree(
+                ROOT / "deploy",
+                checkout / "deploy",
+                ignore=shutil.ignore_patterns(".infra", ".k3d", "__pycache__"),
+            )
+            (checkout / "deploy" / ".k3d").mkdir(parents=True, exist_ok=True)
+            (checkout / "deploy" / ".k3d" / "kubeconfig").write_text("app-kube\n", encoding="utf-8")
+            write_infra_marker(checkout)
+            document = disposable.origin_plan(checkout=checkout)
+        self.assertEqual(document["checkout"], str(checkout.resolve()))
+        self.assertEqual(document["harness"], str(checkout.resolve()))
+        self.assertEqual(document["kubeconfig"], str(checkout.resolve() / "deploy" / ".k3d" / "kubeconfig"))
+        self.assertEqual(document["state_dir"], str(checkout.resolve() / "deploy" / ".k3d"))
         self.assertTrue(any(image["name"] == "backend" for image in document["images"]))
         self.assertTrue(
-            str(document["images"][0]["dockerfile_path"]).startswith(str(sut.resolve())),
+            str(document["images"][0]["dockerfile_path"]).startswith(str(checkout.resolve())),
         )
 
     def test_disposable_image_build_uses_sut_dockerfiles_and_does_not_tag_dev(self) -> None:
@@ -149,28 +185,84 @@ class CompatibilityTests(unittest.TestCase):
             sut = Path(temp) / "old"
             sut.mkdir()
             with self.assertRaises(disposable.ClusterError) as raised:
-                disposable.compatible_sut(sut)
+                disposable.compatible_checkout(sut)
         self.assertIn("not compatible", str(raised.exception))
 
     def test_current_checkout_is_compatible(self) -> None:
-        disposable.compatible_sut(ROOT)
+        try:
+            infra.cluster_dir(ROOT)
+        except infra.LaunchError:
+            self.skipTest("nested infrastructure checkout is not present")
+        disposable.compatible_checkout(ROOT)
 
-    def test_rendered_overlay_stays_inside_its_directory(self) -> None:
+    def test_rendered_overlay_rewrites_infra_base_paths(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
+            app = Path(temp) / "app"
+            shutil.copytree(K3D / "origin", app / "deploy" / "k3d" / "origin")
+            infra_base = app / "deploy" / ".infra" / "sharewise-infra" / "cluster" / "base"
+            infra_base.mkdir(parents=True)
+            (infra_base / "kustomization.yaml").write_text(
+                "apiVersion: kustomize.config.k8s.io/v1beta1\n"
+                "kind: Kustomization\n"
+                "resources:\n"
+                "  - postgres.yaml\n"
+                "  - networkpolicy.yaml\n",
+                encoding="utf-8",
+            )
+            (infra_base / "postgres.yaml").write_text("kind: StatefulSet\n", encoding="utf-8")
+            (infra_base / "networkpolicy.yaml").write_text(
+                "kind: NetworkPolicy\n", encoding="utf-8"
+            )
+            initdb = infra_base / "initdb"
+            initdb.mkdir()
+            (initdb / "10-create-roles.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+            bootstrap = infra_base.parent / "bootstrap"
+            bootstrap.mkdir()
+            (bootstrap / "kustomization.yaml").write_text(
+                "apiVersion: kustomize.config.k8s.io/v1beta1\n"
+                "kind: Kustomization\n"
+                "resources:\n"
+                "  - postgres-data.yaml\n",
+                encoding="utf-8",
+            )
+            (bootstrap / "postgres-data.yaml").write_text(
+                "kind: PersistentVolumeClaim\n", encoding="utf-8",
+            )
             dest = Path(temp) / "origin"
-            disposable._render_overlay(ROOT, dest, "smoke-test")
+            env = {
+                key: value
+                for key, value in os.environ.items()
+                if key != "SHAREWISE_INFRA_CHECKOUT"
+            }
+            with patch.dict(os.environ, env, clear=True):
+                disposable._render_overlay(app, dest, "smoke-test")
             text = (dest / "kustomization.yaml").read_text(encoding="utf-8")
             ingress = (dest / "ingress.yaml").read_text(encoding="utf-8")
-            self.assertIn("base/postgres.yaml", text)
+            self.assertIn("\n  - base\n", text)
+            self.assertIn("\n  - bootstrap\n", text)
+            self.assertNotIn("base/postgres.yaml", text)
+            self.assertNotIn("postgres-init", text)
+            self.assertTrue((dest / "bootstrap" / "postgres-data.yaml").is_file())
+            self.assertIn("fixture-networkpolicy.yaml", text)
             self.assertNotIn("../../cluster/base/", text)
             self.assertIn("newTag: smoke-test", text)
             self.assertTrue((dest / "base" / "postgres.yaml").is_file())
+            self.assertTrue((dest / "base" / "kustomization.yaml").is_file())
             self.assertIn("namespace: sharewise-smoke", text)
             self.assertIn("smokewebsecure", ingress)
             self.assertFalse(list(dest.rglob("certificate.yaml")))
-            kubectl = shutil.which("kubectl")
-            if kubectl is None:
-                return
+
+    def test_rendered_overlay_kustomizes_when_checkout_is_present(self) -> None:
+        try:
+            infra.cluster_dir(ROOT)
+        except infra.LaunchError:
+            self.skipTest("nested infrastructure checkout is not present")
+        kubectl = shutil.which("kubectl")
+        if kubectl is None:
+            self.skipTest("kubectl is not available")
+        with tempfile.TemporaryDirectory() as temp:
+            dest = Path(temp) / "origin"
+            disposable._render_overlay(ROOT, dest, "smoke-test")
             rendered = subprocess.run(
                 [kubectl, "kustomize", str(dest)],
                 check=True, capture_output=True, text=True,
@@ -191,11 +283,16 @@ class BenchModuleTests(unittest.TestCase):
         with patch("sys.stdout", stdout):
             status = bench.main(["--help"])
         self.assertEqual(status, 0)
-        self.assertIn("--sut", stdout.getvalue())
+        self.assertNotIn("--sut", stdout.getvalue())
         self.assertIn("--run-all", stdout.getvalue())
         source = (K3D / "bench.py").read_text(encoding="utf-8")
         self.assertIn("delete_bench_job", source)
         self.assertIn("error.claimed", source)
+        self.assertLess(
+            source.index("revision, dirty = git_identity(checkout)"),
+            source.index("deploy(document, environ=environ, tag=tag, claimed=True)"),
+        )
+        self.assertIn("Checkout revision changed during benchmark provisioning", source)
 
 
 class BenchRunAllTests(unittest.TestCase):
@@ -249,7 +346,7 @@ class BenchRunAllTests(unittest.TestCase):
         calls: list[tuple[str, bool]] = []
         names = self.bench.bench_launch.catalog_names()
 
-        def fake_run_one(*, sut: Path, scenario: str | None, keep: bool) -> int:
+        def fake_run_one(*, scenario: str | None, keep: bool) -> int:
             calls.append((str(scenario), keep))
             return 0
 
@@ -264,7 +361,7 @@ class BenchRunAllTests(unittest.TestCase):
         calls: list[tuple[str, bool]] = []
         names = self.bench.bench_launch.catalog_names()
 
-        def fake_run_one(*, sut: Path, scenario: str | None, keep: bool) -> int:
+        def fake_run_one(*, scenario: str | None, keep: bool) -> int:
             calls.append((str(scenario), keep))
             return 0
 
@@ -280,7 +377,7 @@ class BenchRunAllTests(unittest.TestCase):
         self.assertGreater(len(names), 1)
         fail_on = names[1]
 
-        def fake_run_one(*, sut: Path, scenario: str | None, keep: bool) -> int:
+        def fake_run_one(*, scenario: str | None, keep: bool) -> int:
             calls.append(str(scenario))
             if scenario == fail_on:
                 return 1
@@ -291,22 +388,14 @@ class BenchRunAllTests(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertEqual(calls, names[:2])
 
-    def test_run_all_forwards_sut_to_each_child(self) -> None:
-        names = self.bench.bench_launch.catalog_names()
-        with tempfile.TemporaryDirectory() as temp:
-            sut = Path(temp) / "sut"
-            sut.mkdir()
-            seen: list[Path] = []
-
-            def fake_run_one(*, sut: Path, scenario: str | None, keep: bool) -> int:
-                seen.append(sut)
-                return 0
-
-            with patch.object(self.bench, "run_one", fake_run_one):
-                status = self.bench.main(["--run-all", "--sut", str(sut)])
-        self.assertEqual(status, 0)
-        self.assertEqual(len(seen), len(names))
-        self.assertTrue(all(path == sut.resolve() for path in seen))
+    def test_unknown_sut_flag_is_rejected(self) -> None:
+        stderr = io.StringIO()
+        with patch.object(self.bench, "run_one") as run_one:
+            with patch("sys.stderr", stderr):
+                with self.assertRaises(SystemExit) as raised:
+                    self.bench.main(["--sut", "/tmp/other"])
+        self.assertEqual(raised.exception.code, 2)
+        run_one.assert_not_called()
 
 
 class DisposableOwnershipTests(unittest.TestCase):
@@ -395,14 +484,18 @@ class DisposableOwnershipTests(unittest.TestCase):
             self.assertTrue((Path(temp) / "runs" / "smoke-early").is_dir())
             self.assertTrue(any("create" in item for item in creates))
 
-    def test_origin_plan_records_the_harness_checkout(self) -> None:
+    def test_origin_plan_records_the_application_checkout(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
-            harness = Path(temp) / "harness"
-            sut = Path(temp) / "sut"
-            shutil.copytree(ROOT / "deploy", harness / "deploy")
-            shutil.copytree(ROOT / "deploy", sut / "deploy")
-            document = disposable.origin_plan(harness=harness, sut=sut)
-        self.assertEqual(document["harness"], str(harness.resolve()))
+            checkout = Path(temp) / "app"
+            shutil.copytree(
+                ROOT / "deploy",
+                checkout / "deploy",
+                ignore=shutil.ignore_patterns(".infra", ".k3d", "__pycache__"),
+            )
+            write_infra_marker(checkout)
+            document = disposable.origin_plan(checkout=checkout)
+        self.assertEqual(document["harness"], str(checkout.resolve()))
+        self.assertEqual(document["checkout"], str(checkout.resolve()))
 
 
 class FixtureIsolationTests(unittest.TestCase):
@@ -443,6 +536,15 @@ class DeveloperTlsTests(unittest.TestCase):
 class BenchOwnershipTests(unittest.TestCase):
     def setUp(self) -> None:
         self.bench = load("k3d_bench_ownership_tests", K3D / "bench.py")
+        for applied in (
+            patch.object(self.bench, "git_identity", return_value=("app-rev", "")),
+            patch.object(
+                self.bench, "resolve_infra_checkout", return_value=Path("/tmp/sharewise-infra"),
+            ),
+            patch.object(self.bench, "infra_identity", return_value=("infra-rev", "")),
+        ):
+            applied.start()
+            self.addCleanup(applied.stop)
 
     def _plan(self, report_dir: Path) -> dict[str, object]:
         return {
@@ -468,7 +570,7 @@ class BenchOwnershipTests(unittest.TestCase):
             def boom(*args: object, **kwargs: object) -> str:
                 raise KeyboardInterrupt
 
-            with patch.object(self.bench, "compatible_sut"):
+            with patch.object(self.bench, "compatible_checkout"):
                 with patch.object(self.bench.bench_launch, "plan", return_value=self._plan(report_dir)):
                     with patch.object(self.bench, "origin_plan", return_value=document):
                         with patch.object(self.bench, "tools_for", return_value={}):
@@ -478,7 +580,7 @@ class BenchOwnershipTests(unittest.TestCase):
                                         with patch.object(self.bench, "teardown", lambda *args, **kwargs: torn.append("td")):
                                             with patch.object(self.bench, "occupied_namespaces", return_value=[]):
                                                 with self.assertRaises(KeyboardInterrupt):
-                                                    self.bench.run_one(sut=ROOT, scenario="hot-spread", keep=False)
+                                                    self.bench.run_one(scenario="hot-spread", keep=False)
             self.assertEqual(torn, ["td"])
 
     def test_failed_deploy_after_claim_retires_the_prior_report(self) -> None:
@@ -495,7 +597,7 @@ class BenchOwnershipTests(unittest.TestCase):
             def fail(*args: object, **kwargs: object) -> str:
                 raise self.bench.ClusterError("build failed", claimed=True)
 
-            with patch.object(self.bench, "compatible_sut"):
+            with patch.object(self.bench, "compatible_checkout"):
                 with patch.object(self.bench.bench_launch, "plan", return_value=self._plan(report_dir)):
                     with patch.object(self.bench, "origin_plan", return_value=document):
                         with patch.object(self.bench, "tools_for", return_value={}):
@@ -504,7 +606,7 @@ class BenchOwnershipTests(unittest.TestCase):
                                     with patch.object(self.bench, "delete_bench_job"):
                                         with patch.object(self.bench, "teardown"):
                                             with patch.object(self.bench, "occupied_namespaces", return_value=[]):
-                                                status = self.bench.run_one(sut=ROOT, scenario="hot-spread", keep=False)
+                                                status = self.bench.run_one(scenario="hot-spread", keep=False)
             self.assertEqual(status, 1)
             self.assertFalse(report.exists())
             self.assertEqual((report_dir / "hot-spread.result.json.stale").read_text(encoding="utf-8"), '{"ok": true}')
@@ -520,13 +622,13 @@ class BenchOwnershipTests(unittest.TestCase):
             def refuse(*args: object, **kwargs: object) -> str:
                 raise self.bench.ClusterError("overlapping disposable deployment")
 
-            with patch.object(self.bench, "compatible_sut"):
+            with patch.object(self.bench, "compatible_checkout"):
                 with patch.object(self.bench.bench_launch, "plan", return_value=self._plan(report_dir)):
                     with patch.object(self.bench, "origin_plan", return_value=document):
                         with patch.object(self.bench, "tools_for", return_value={}):
                             with patch.object(self.bench, "claim_disposable_origin", refuse):
                                 with patch.object(self.bench, "teardown", lambda *args, **kwargs: torn.append("td")):
-                                    status = self.bench.run_one(sut=ROOT, scenario="hot-spread", keep=False)
+                                    status = self.bench.run_one(scenario="hot-spread", keep=False)
             self.assertEqual(status, 1)
             self.assertEqual(torn, [])
             self.assertEqual(report.read_text(encoding="utf-8"), '{"ok": true}')
@@ -679,6 +781,67 @@ class OriginHealthWaitTests(unittest.TestCase):
                 )
         self.assertIn("did not recover", str(raised.exception))
         self.assertIn("connect failed", str(raised.exception))
+
+
+class OriginChecksTests(unittest.TestCase):
+    def _completed(self, stdout: str, returncode: int = 0) -> SimpleNamespace:
+        return SimpleNamespace(returncode=returncode, stdout=stdout, stderr="")
+
+    def _origin_curl(self, *, health_code: str = "404", body_code: str = "413"):
+        calls: list[tuple[str, list[str], str | None]] = []
+
+        def curl_https(url, *, extra=None, body=None, **_kwargs):
+            extra = list(extra or [])
+            calls.append((url, extra, body))
+            if "Host: forged.invalid" in extra:
+                return self._completed("404")
+            if url.endswith("/api/system/v1/health") and "-X" not in extra:
+                if any("X-ShareWise-Size-Probe" in item for item in extra):
+                    size = next((item for item in extra if "X-ShareWise-Size-Probe" in item), "")
+                    if "A" * 65536 in size:
+                        return self._completed("431")
+                    return self._completed("200")
+                if extra == ["--output", "/dev/null", "--write-out", "%{http_code}"]:
+                    return self._completed("200")
+                return self._completed('{"status":"UP"}')
+            if url.endswith("/health") and "/api/" not in url:
+                return self._completed(health_code)
+            if "-X" in extra:
+                return self._completed(body_code)
+            return self._completed("200")
+
+        redirect = self._completed("308 https://localhost:28445/example")
+        return calls, curl_https, redirect
+
+    def test_origin_checks_require_unpublished_health_and_one_mib_body_limit(self) -> None:
+        calls, curl_https, redirect = self._origin_curl()
+        with patch.object(smoke, "curl_https", side_effect=curl_https), patch.object(
+            smoke.subprocess, "run", return_value=redirect
+        ):
+            smoke.origin_checks(Path("/tmp/ca.pem"))
+        urls = [url for url, _, _ in calls]
+        self.assertTrue(any(url.endswith("/health") for url in urls))
+        body_calls = [body for url, extra, body in calls if "-X" in extra]
+        self.assertEqual(len(body_calls), 1)
+        self.assertEqual(len(body_calls[0] or ""), 1048577)
+
+    def test_origin_checks_fail_when_public_health_is_exposed(self) -> None:
+        _calls, curl_https, redirect = self._origin_curl(health_code="200")
+        with patch.object(smoke, "curl_https", side_effect=curl_https), patch.object(
+            smoke.subprocess, "run", return_value=redirect
+        ):
+            with self.assertRaises(smoke.ClusterError) as raised:
+                smoke.origin_checks(Path("/tmp/ca.pem"))
+        self.assertIn("/health was published", str(raised.exception))
+
+    def test_origin_checks_fail_when_oversize_body_is_accepted(self) -> None:
+        _calls, curl_https, redirect = self._origin_curl(body_code="200")
+        with patch.object(smoke, "curl_https", side_effect=curl_https), patch.object(
+            smoke.subprocess, "run", return_value=redirect
+        ):
+            with self.assertRaises(smoke.ClusterError) as raised:
+                smoke.origin_checks(Path("/tmp/ca.pem"))
+        self.assertIn("larger than 1 MiB", str(raised.exception))
 
 
 class ProjectedLeafMountTests(unittest.TestCase):
