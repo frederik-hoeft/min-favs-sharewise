@@ -4,6 +4,7 @@ import de.hsh.favs.sharewise.groups.GroupRole;
 import de.hsh.favs.sharewise.groups.VerifiedGroupMembership;
 import de.hsh.favs.sharewise.groups.protocol.GroupMembershipVerificationProtocol;
 import de.hsh.favs.sharewise.groups.protocol.GroupMembershipVerificationResponse;
+import de.hsh.favs.sharewise.shared.infra.http.CompletedHttpResponse;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationId;
 import de.hsh.favs.sharewise.shared.infra.http.JsonResponseContract;
@@ -26,19 +27,19 @@ final class GroupMembershipVerificationContract implements ResponseContract<Veri
     }
 
     @Override
-    public Result<VerifiedGroupMembership, String> readSuccess(byte[] body) {
-        return JSON.readSuccess(body).flatMap(response -> {
-            if (!expectedUserId.equals(response.userId()) || !expectedGroupId.equals(response.groupId())) {
+    public Result<VerifiedGroupMembership, String> readSuccess(CompletedHttpResponse response) {
+        return JSON.readSuccess(response).flatMap(parsed -> {
+            if (!expectedUserId.equals(parsed.userId()) || !expectedGroupId.equals(parsed.groupId())) {
                 return Result.err("http_error");
             }
             GroupRole role;
             try {
-                role = GroupRole.valueOf(response.role());
+                role = GroupRole.valueOf(parsed.role());
             } catch (IllegalArgumentException | NullPointerException invalid) {
                 return Result.err("http_error");
             }
             return Result.ok(new VerifiedGroupMembership(
-                    response.userId(), response.groupId(), role, response.verifiedAt()));
+                    parsed.userId(), parsed.groupId(), role, parsed.verifiedAt()));
         });
     }
 

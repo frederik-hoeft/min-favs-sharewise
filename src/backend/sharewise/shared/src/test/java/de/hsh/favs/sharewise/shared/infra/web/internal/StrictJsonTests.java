@@ -3,7 +3,10 @@ package de.hsh.favs.sharewise.shared.infra.web.internal;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import java.nio.ByteBuffer;
 import java.time.Instant;
+import java.util.Base64;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
@@ -41,6 +44,21 @@ class StrictJsonTests {
         assertThrows(JacksonException.class, () -> JSON.readValue("{\"at\":\"1730000000\"}", Timed.class));
     }
 
+    @Test
+    void uuidFieldsAcceptCanonicalSpellingAndRejectJacksonAliases() {
+        UUID id = UUID.fromString("12345678-1234-4123-8123-1234567890ab");
+        assertEquals(new Identified(id), JSON.readValue("{\"id\":\"" + id + "\"}", Identified.class));
+        assertThrows(JacksonException.class, () -> JSON.readValue(
+            "{\"id\":\"" + id.toString().toUpperCase() + "\"}", Identified.class));
+        assertThrows(JacksonException.class, () -> JSON.readValue(
+            "{\"id\":\"" + id.toString().replace("-", "") + "\"}", Identified.class));
+        byte[] bytes = new byte[16];
+        ByteBuffer.wrap(bytes).putLong(id.getMostSignificantBits()).putLong(id.getLeastSignificantBits());
+        String base64 = Base64.getEncoder().encodeToString(bytes);
+        assertThrows(JacksonException.class, () -> JSON.readValue("{\"id\":\"" + base64 + "\"}", Identified.class));
+        assertThrows(JacksonException.class, () -> JSON.readValue("{\"id\":1}", Identified.class));
+    }
+
     public record AuthorityResponse(boolean permitted, String user, int revision) { }
 
     public enum Role { ADMIN, MEMBER }
@@ -48,4 +66,6 @@ class StrictJsonTests {
     public record RoleResponse(Role role) { }
 
     public record Timed(Instant at) { }
+
+    public record Identified(UUID id) { }
 }

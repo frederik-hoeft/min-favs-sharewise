@@ -1,6 +1,6 @@
 package de.hsh.favs.sharewise.finance.internal.api;
 
-import de.hsh.favs.sharewise.finance.internal.validation.CanonicalUuid;
+import de.hsh.favs.sharewise.shared.infra.identifiers.CanonicalUuid;
 import de.hsh.favs.sharewise.shared.validation.ValidationError;
 import java.util.List;
 import java.util.Optional;

@@ -4,9 +4,10 @@ import de.hsh.favs.sharewise.shared.infra.web.internal.StrictJson;
 import de.hsh.favs.sharewise.shared.result.Result;
 import java.util.Objects;
 import java.util.Optional;
+import org.springframework.http.MediaType;
 import tools.jackson.databind.json.JsonMapper;
 
-/** Strict JSON success mapping with no authority-denial recognition. */
+/** Strict JSON mapping of HTTP 200 {@code application/json} with no authority-denial recognition. */
 public final class JsonResponseContract<T> implements ResponseContract<T> {
     private static final JsonMapper JSON = StrictJson.mapper();
     private final Class<T> type;
@@ -20,8 +21,12 @@ public final class JsonResponseContract<T> implements ResponseContract<T> {
     }
 
     @Override
-    public Result<T, String> readSuccess(byte[] body) {
-        if (body == null || body.length == 0) {
+    public Result<T, String> readSuccess(CompletedHttpResponse response) {
+        if (response.status() != 200 || !json(response.contentType())) {
+            return Result.err("http_error");
+        }
+        byte[] body = response.body();
+        if (body.length == 0) {
             return Result.err("http_error");
         }
         try {
@@ -39,5 +44,9 @@ public final class JsonResponseContract<T> implements ResponseContract<T> {
     public Optional<DestinationHttpFailure.Denied> denial(
             DestinationId destination, int status, Optional<String> problemCode) {
         return Optional.empty();
+    }
+
+    private static boolean json(Optional<MediaType> contentType) {
+        return contentType.filter(MediaType.APPLICATION_JSON::equalsTypeAndSubtype).isPresent();
     }
 }

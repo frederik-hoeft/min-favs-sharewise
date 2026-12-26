@@ -13,10 +13,13 @@ import java.util.Optional;
 public interface ResponseContract<T> {
 
     /**
-     * Parses a 2xx body. An error is a protocol failure: no retry, breaker
+     * Parses a 2xx attempt. An error is a protocol failure: no retry, breaker
      * failure, with the supplied reason and the wire status preserved by the client.
+     *
+     * <p>The contract owns the exact success status and media type. Shared HTTP
+     * only treats the 2xx family as a candidate success.
      */
-    Result<T, String> readSuccess(byte[] body);
+    Result<T, String> readSuccess(CompletedHttpResponse response);
 
     /**
      * Recognized authoritative denial for this capability. Empty means the

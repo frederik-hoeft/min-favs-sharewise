@@ -3,6 +3,7 @@ package de.hsh.favs.sharewise.shared.infra.security;
 import de.hsh.favs.sharewise.shared.infra.claims.AuthorizationCredential;
 import de.hsh.favs.sharewise.shared.infra.claims.Claim;
 import de.hsh.favs.sharewise.shared.infra.claims.ClaimOrigin;
+import de.hsh.favs.sharewise.shared.infra.identifiers.CanonicalUuid;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -163,7 +164,7 @@ final class JwtCredentialClaims {
                 throw new JwtCredentialException();
             }
         }
-        UUID userId = parseUuid(claims.get("sub"));
+        UUID userId = CanonicalUuid.parse(requiredString(claims.get("sub"))).orElseThrow(JwtCredentialException::new);
         if (profile.kind() == JwtCredentialProfile.Kind.PRIMARY) {
             if (claims.containsKey("principal_iss") || claims.containsKey("principal_sid")) {
                 throw new JwtCredentialException();
@@ -185,15 +186,6 @@ final class JwtCredentialClaims {
             || Duration.between(issuedAt, expiresAt).compareTo(profile.maximumLifetime()) > 0) {
             throw new IllegalArgumentException("JWT lifetime is outside configured profile limits");
         }
-    }
-
-    private static UUID parseUuid(Object value) {
-        String text = requiredString(value);
-        UUID uuid = UUID.fromString(text);
-        if (!uuid.toString().equals(text)) {
-            throw new JwtCredentialException();
-        }
-        return uuid;
     }
 
     /**

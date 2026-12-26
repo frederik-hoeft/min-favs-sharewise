@@ -3,6 +3,7 @@ package de.hsh.favs.sharewise.identity.internal.remote;
 import de.hsh.favs.sharewise.identity.VerifiedIdentity;
 import de.hsh.favs.sharewise.identity.protocol.IamIdentityVerificationProtocol;
 import de.hsh.favs.sharewise.identity.protocol.IdentityVerificationResponse;
+import de.hsh.favs.sharewise.shared.infra.http.CompletedHttpResponse;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationId;
 import de.hsh.favs.sharewise.shared.infra.http.JsonResponseContract;
@@ -25,12 +26,12 @@ final class IamIdentityVerificationContract implements ResponseContract<Verified
     }
 
     @Override
-    public Result<VerifiedIdentity, String> readSuccess(byte[] body) {
-        return JSON.readSuccess(body).flatMap(response -> {
-            if (!expectedUserId.equals(response.userId()) || !expectedSessionId.equals(response.sessionId())) {
+    public Result<VerifiedIdentity, String> readSuccess(CompletedHttpResponse response) {
+        return JSON.readSuccess(response).flatMap(parsed -> {
+            if (!expectedUserId.equals(parsed.userId()) || !expectedSessionId.equals(parsed.sessionId())) {
                 return Result.err("http_error");
             }
-            return Result.ok(new VerifiedIdentity(response.userId(), response.sessionId(), response.checkedAt()));
+            return Result.ok(new VerifiedIdentity(parsed.userId(), parsed.sessionId(), parsed.checkedAt()));
         });
     }
 

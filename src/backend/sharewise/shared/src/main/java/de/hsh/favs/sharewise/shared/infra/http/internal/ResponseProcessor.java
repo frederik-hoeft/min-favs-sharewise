@@ -1,5 +1,6 @@
 package de.hsh.favs.sharewise.shared.infra.http.internal;
 
+import de.hsh.favs.sharewise.shared.infra.http.CompletedHttpResponse;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationId;
 import de.hsh.favs.sharewise.shared.infra.http.ResponseContract;
@@ -7,6 +8,7 @@ import de.hsh.favs.sharewise.shared.infra.web.ApiProblems;
 import de.hsh.favs.sharewise.shared.infra.web.internal.StrictJson;
 import de.hsh.favs.sharewise.shared.result.Result;
 import java.util.Optional;
+import org.springframework.http.InvalidMediaTypeException;
 import org.springframework.http.MediaType;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -26,7 +28,9 @@ final class ResponseProcessor {
             return protocol(destination, status, problemCode);
         }
         if (status >= 200 && status < 300) {
-            Result<T, String> parsed = contract.readSuccess(wire.body() == null ? new byte[0] : wire.body());
+            CompletedHttpResponse response = new CompletedHttpResponse(
+                status, mediaType(wire.contentType()), wire.body());
+            Result<T, String> parsed = contract.readSuccess(response);
             return switch (parsed) {
                 case Result.Ok<T, String>(T value) -> new AttemptOutcome<>(
                     Result.ok(value), AttemptOutcome.BreakerClass.SUCCESS,
@@ -107,6 +111,21 @@ final class ResponseProcessor {
             return root == null || !root.isObject();
         } catch (RuntimeException invalid) {
             return true;
+        }
+    }
+
+    private static Optional<MediaType> mediaType(Optional<String> raw) {
+        if (raw.isEmpty()) {
+            return Optional.empty();
+        }
+        String value = raw.get().trim();
+        if (value.isEmpty()) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(MediaType.parseMediaType(value));
+        } catch (InvalidMediaTypeException invalid) {
+            return Optional.empty();
         }
     }
 

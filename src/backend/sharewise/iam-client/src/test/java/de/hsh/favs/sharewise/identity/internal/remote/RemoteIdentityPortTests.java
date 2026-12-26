@@ -34,7 +34,9 @@ import com.sun.net.httpserver.HttpsServer;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.URI;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.nio.file.Path;
 import java.security.KeyStore;
 import java.security.cert.Certificate;
@@ -250,6 +252,67 @@ class RemoteIdentityPortTests {
     }
 
     @Test
+    void jsonCharsetIsAccepted() {
+        contentType.set("application/json; charset=utf-8");
+        Result<VerifiedIdentity, IdentityVerificationFailure> result = port().verifyCurrent();
+        assertEquals(USER, result.fold(VerifiedIdentity::userId, failure -> {
+            throw new AssertionError(failure);
+        }));
+        assertEquals(1, hits.get());
+    }
+
+    @Test
+    void unexpectedSuccessStatusIsUnavailableAndOpensTheBreaker() {
+        status.set(202);
+        for (int i = 0; i < 4; i++) {
+            assertEquals(Result.err(IdentityVerificationFailure.UNAVAILABLE), port().verifyCurrent());
+        }
+        assertEquals(4, hits.get());
+        assertEquals(Result.err(IdentityVerificationFailure.UNAVAILABLE), port().verifyCurrent());
+        assertEquals(4, hits.get());
+    }
+
+    @Test
+    void wildcardSuccessMediaTypeIsUnavailable() {
+        contentType.set("*/*");
+        Result<VerifiedIdentity, DestinationHttpFailure> wire = execute();
+        DestinationHttpFailure.Unavailable unavailable = assertInstanceOf(
+                DestinationHttpFailure.Unavailable.class, wire.fold(value -> null, failure -> failure));
+        assertEquals(200, unavailable.status().orElseThrow());
+        assertEquals("http_error", unavailable.reason());
+        assertEquals(1, hits.get());
+    }
+
+    @Test
+    void unexpectedSuccessMediaTypeIsUnavailable() {
+        contentType.set("text/plain");
+        Result<VerifiedIdentity, DestinationHttpFailure> wire = execute();
+        DestinationHttpFailure.Unavailable unavailable = assertInstanceOf(
+                DestinationHttpFailure.Unavailable.class, wire.fold(value -> null, failure -> failure));
+        assertEquals(200, unavailable.status().orElseThrow());
+        assertEquals("http_error", unavailable.reason());
+        assertEquals(1, hits.get());
+        assertEquals(Result.err(IdentityVerificationFailure.UNAVAILABLE), port().verifyCurrent());
+        assertEquals(2, hits.get());
+    }
+
+    @Test
+    void uppercaseUuidIsUnavailable() {
+        body.set(utf8("{\"userId\":\"" + USER.toString().toUpperCase() + "\",\"sessionId\":\"" + SESSION
+                + "\",\"checkedAt\":\"" + NOW + "\"}"));
+        assertEquals(Result.err(IdentityVerificationFailure.UNAVAILABLE), port().verifyCurrent());
+        assertEquals(1, hits.get());
+    }
+
+    @Test
+    void base64UuidIsUnavailable() {
+        body.set(utf8("{\"userId\":\"" + base64Uuid(USER) + "\",\"sessionId\":\"" + SESSION
+                + "\",\"checkedAt\":\"" + NOW + "\"}"));
+        assertEquals(Result.err(IdentityVerificationFailure.UNAVAILABLE), port().verifyCurrent());
+        assertEquals(1, hits.get());
+    }
+
+    @Test
     void authorityOutageIsUnavailable() {
         status.set(503);
         contentType.set("application/problem+json");
@@ -340,6 +403,12 @@ class RemoteIdentityPortTests {
                 return supplier.get();
             }
         };
+    }
+
+    private static String base64Uuid(UUID id) {
+        byte[] bytes = new byte[16];
+        ByteBuffer.wrap(bytes).putLong(id.getMostSignificantBits()).putLong(id.getLeastSignificantBits());
+        return Base64.getEncoder().encodeToString(bytes);
     }
 
     private static byte[] utf8(String value) {

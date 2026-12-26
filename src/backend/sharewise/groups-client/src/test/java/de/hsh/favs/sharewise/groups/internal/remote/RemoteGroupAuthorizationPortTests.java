@@ -34,7 +34,9 @@ import com.sun.net.httpserver.HttpsServer;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.URI;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.nio.file.Path;
 import java.security.KeyStore;
 import java.security.cert.Certificate;
@@ -256,6 +258,67 @@ class RemoteGroupAuthorizationPortTests {
     }
 
     @Test
+    void jsonCharsetIsAccepted() {
+        contentType.set("application/json; charset=utf-8");
+        VerifiedGroupMembership verified = port().verifyCurrent(GROUP).fold(value -> value, failure -> {
+            throw new AssertionError(failure);
+        });
+        assertEquals(USER, verified.userId());
+        assertEquals(1, hits.get());
+    }
+
+    @Test
+    void unexpectedSuccessStatusIsUnavailableAndOpensTheBreaker() {
+        status.set(202);
+        for (int i = 0; i < 4; i++) {
+            assertEquals(Result.err(GroupAuthorizationVerificationFailure.UNAVAILABLE), port().verifyCurrent(GROUP));
+        }
+        assertEquals(4, hits.get());
+        assertEquals(Result.err(GroupAuthorizationVerificationFailure.UNAVAILABLE), port().verifyCurrent(GROUP));
+        assertEquals(4, hits.get());
+    }
+
+    @Test
+    void wildcardSuccessMediaTypeIsUnavailable() {
+        contentType.set("application/*");
+        Result<VerifiedGroupMembership, DestinationHttpFailure> wire = execute();
+        DestinationHttpFailure.Unavailable unavailable = assertInstanceOf(
+                DestinationHttpFailure.Unavailable.class, wire.fold(value -> null, failure -> failure));
+        assertEquals(200, unavailable.status().orElseThrow());
+        assertEquals("http_error", unavailable.reason());
+        assertEquals(1, hits.get());
+    }
+
+    @Test
+    void unexpectedSuccessMediaTypeIsUnavailable() {
+        contentType.set("text/plain");
+        Result<VerifiedGroupMembership, DestinationHttpFailure> wire = execute();
+        DestinationHttpFailure.Unavailable unavailable = assertInstanceOf(
+                DestinationHttpFailure.Unavailable.class, wire.fold(value -> null, failure -> failure));
+        assertEquals(200, unavailable.status().orElseThrow());
+        assertEquals("http_error", unavailable.reason());
+        assertEquals(1, hits.get());
+        assertEquals(Result.err(GroupAuthorizationVerificationFailure.UNAVAILABLE), port().verifyCurrent(GROUP));
+        assertEquals(2, hits.get());
+    }
+
+    @Test
+    void uppercaseUuidIsUnavailable() {
+        body.set(utf8("{\"userId\":\"" + USER.toString().toUpperCase() + "\",\"groupId\":\"" + GROUP
+                + "\",\"role\":\"MEMBER\",\"verifiedAt\":\"" + NOW + "\"}"));
+        assertEquals(Result.err(GroupAuthorizationVerificationFailure.UNAVAILABLE), port().verifyCurrent(GROUP));
+        assertEquals(1, hits.get());
+    }
+
+    @Test
+    void base64UuidIsUnavailable() {
+        body.set(utf8("{\"userId\":\"" + USER + "\",\"groupId\":\"" + base64Uuid(GROUP)
+                + "\",\"role\":\"MEMBER\",\"verifiedAt\":\"" + NOW + "\"}"));
+        assertEquals(Result.err(GroupAuthorizationVerificationFailure.UNAVAILABLE), port().verifyCurrent(GROUP));
+        assertEquals(1, hits.get());
+    }
+
+    @Test
     void invalidVerifiedAtIsUnavailable() {
         body.set(utf8("{\"userId\":\"" + USER + "\",\"groupId\":\"" + GROUP
                 + "\",\"role\":\"MEMBER\",\"verifiedAt\":\"not-an-instant\"}"));
@@ -318,6 +381,12 @@ class RemoteGroupAuthorizationPortTests {
 
     private Optional<OpaqueCredential> directUser() {
         return Optional.of(new OpaqueCredential(iamCompact));
+    }
+
+    private static String base64Uuid(UUID id) {
+        byte[] bytes = new byte[16];
+        ByteBuffer.wrap(bytes).putLong(id.getMostSignificantBits()).putLong(id.getLeastSignificantBits());
+        return Base64.getEncoder().encodeToString(bytes);
     }
 
     private static IdentityContext identity(Optional<UUID> user) {

@@ -1,4 +1,4 @@
-package de.hsh.favs.sharewise.finance.internal.validation;
+package de.hsh.favs.sharewise.shared.infra.identifiers;
 
 import java.util.Optional;
 import java.util.UUID;

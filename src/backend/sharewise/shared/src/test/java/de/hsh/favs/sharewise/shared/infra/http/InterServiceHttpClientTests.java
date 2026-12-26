@@ -92,6 +92,7 @@ class InterServiceHttpClientTests {
     private final AtomicLong chunkedBytesWritten = new AtomicLong();
     private final AtomicReference<byte[]> successBody = new AtomicReference<>(
         "{\"ok\":\"true\"}".getBytes(StandardCharsets.UTF_8));
+    private final AtomicReference<String> successContentType = new AtomicReference<>("application/json");
     private Path trustFile;
     private PkixTestCertificates.Issued serviceLeaf;
     private PkixTestCertificates.Authority credentialCa;
@@ -104,6 +105,7 @@ class InterServiceHttpClientTests {
     @BeforeEach
     void startServer() throws Exception {
         successBody.set("{\"ok\":\"true\"}".getBytes(StandardCharsets.UTF_8));
+        successContentType.set("application/json");
         chunkedBytesWritten.set(0);
         PkixTestCertificates.Authority transportCa = PkixTestCertificates.ca(CERT_NBF, CERT_EXP);
         PkixTestCertificates.Issued tls = PkixTestCertificates.dnsServer(transportCa, "localhost", CERT_NBF, CERT_EXP);
@@ -139,7 +141,7 @@ class InterServiceHttpClientTests {
             delegated.set(exchange.getRequestHeaders().getFirst("ShareWise-Delegated-Authorization"));
             int code = status.get();
             byte[] body = successBody.get();
-            String contentType = "application/json";
+            String contentType = successContentType.get();
             if (code == 200 && !admitInbound(exchange.getRequestHeaders().getFirst("Authorization"),
                     exchange.getRequestHeaders().getFirst("ShareWise-Delegated-Authorization"))) {
                 code = 401;
@@ -522,7 +524,7 @@ class InterServiceHttpClientTests {
         InterServiceHttpClient client = client(false, Optional::empty);
         ResponseContract<Probe> contract = new ResponseContract<>() {
             @Override
-            public Result<Probe, String> readSuccess(byte[] body) {
+            public Result<Probe, String> readSuccess(CompletedHttpResponse response) {
                 return Result.err("unused");
             }
 
@@ -551,7 +553,7 @@ class InterServiceHttpClientTests {
         InterServiceHttpClient client = client(false, Optional::empty);
         ResponseContract<Probe> contract = new ResponseContract<>() {
             @Override
-            public Result<Probe, String> readSuccess(byte[] body) {
+            public Result<Probe, String> readSuccess(CompletedHttpResponse response) {
                 return Result.err("identity_mismatch");
             }
 
@@ -567,6 +569,57 @@ class InterServiceHttpClientTests {
         DestinationHttpFailure.Unavailable unavailable = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
             failed.fold(value -> { throw new AssertionError(value); }, err -> err));
         assertEquals("identity_mismatch", unavailable.reason());
+        assertEquals(Optional.of(200), unavailable.status());
+        assertEquals(1, hits.get());
+    }
+
+    @Test
+    void unexpectedSuccessStatusIsProtocolFailureWithoutRetryAndOpensTheBreaker() {
+        status.set(202);
+        InterServiceHttpClient client = client(false, Optional::empty);
+        hits.set(0);
+        for (int i = 0; i < 4; i++) {
+            Result<Probe, DestinationHttpFailure> failed = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
+                Probe.class);
+            DestinationHttpFailure.Unavailable unavailable = assertInstanceOf(
+                DestinationHttpFailure.Unavailable.class,
+                failed.fold(value -> { throw new AssertionError(value); }, failure -> failure));
+            assertEquals("http_error", unavailable.reason());
+            assertEquals(Optional.of(202), unavailable.status());
+        }
+        assertEquals(4, hits.get());
+        Result<Probe, DestinationHttpFailure> open = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
+            Probe.class);
+        assertEquals("circuit_open", ((DestinationHttpFailure.Unavailable) open.fold(value -> {
+            throw new AssertionError(value);
+        }, failure -> failure)).reason());
+        assertEquals(4, hits.get());
+    }
+
+    @Test
+    void wildcardSuccessMediaTypeIsProtocolFailureWithoutRetry() {
+        successContentType.set("application/*+json");
+        InterServiceHttpClient client = client(false, Optional::empty);
+        hits.set(0);
+        Result<Probe, DestinationHttpFailure> failed = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
+            Probe.class);
+        DestinationHttpFailure.Unavailable unavailable = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+            failed.fold(value -> { throw new AssertionError(value); }, failure -> failure));
+        assertEquals("http_error", unavailable.reason());
+        assertEquals(Optional.of(200), unavailable.status());
+        assertEquals(1, hits.get());
+    }
+
+    @Test
+    void unexpectedSuccessMediaTypeIsProtocolFailureWithoutRetry() {
+        successContentType.set("text/plain");
+        InterServiceHttpClient client = client(false, Optional::empty);
+        hits.set(0);
+        Result<Probe, DestinationHttpFailure> failed = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
+            Probe.class);
+        DestinationHttpFailure.Unavailable unavailable = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+            failed.fold(value -> { throw new AssertionError(value); }, failure -> failure));
+        assertEquals("http_error", unavailable.reason());
         assertEquals(Optional.of(200), unavailable.status());
         assertEquals(1, hits.get());
     }

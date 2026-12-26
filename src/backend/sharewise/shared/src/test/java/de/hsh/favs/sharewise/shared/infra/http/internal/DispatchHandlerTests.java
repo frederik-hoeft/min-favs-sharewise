@@ -5,11 +5,13 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import de.hsh.favs.sharewise.shared.infra.http.CompletedHttpResponse;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationCall;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationEndpoint;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationId;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationResilience;
+import de.hsh.favs.sharewise.shared.infra.http.JsonResponseContract;
 import de.hsh.favs.sharewise.shared.infra.http.ResponseContract;
 import de.hsh.favs.sharewise.shared.result.Result;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
@@ -38,8 +40,8 @@ class DispatchHandlerTests {
         DestinationResilience.defaults().withBulkheadPermits(1).withRetryBackoff(Duration.ofSeconds(5)));
     private static final ResponseContract<String> BODY = new ResponseContract<>() {
         @Override
-        public Result<String, String> readSuccess(byte[] body) {
-            return Result.ok(new String(body, StandardCharsets.UTF_8));
+        public Result<String, String> readSuccess(CompletedHttpResponse response) {
+            return Result.ok(new String(response.body(), StandardCharsets.UTF_8));
         }
 
         @Override
@@ -297,6 +299,28 @@ class DispatchHandlerTests {
             new JdkHttpExchange.WireResponse(200, null, true, Optional.of("application/json")));
         assertEquals(AttemptOutcome.BreakerClass.FAILURE, overflow.breaker());
         assertEquals(AttemptOutcome.RetryClass.NOT_RETRYABLE, overflow.retry());
+
+        JsonResponseContract<OkBody> json = JsonResponseContract.of(OkBody.class);
+        byte[] jsonBody = "{\"ok\":\"true\"}".getBytes(StandardCharsets.UTF_8);
+        AttemptOutcome<OkBody> accepted = processor.classify(GROUPS, json,
+            new JdkHttpExchange.WireResponse(200, jsonBody, false, Optional.of("application/json;charset=utf-8")));
+        assertEquals("true", accepted.result().fold(OkBody::ok, error -> { throw new AssertionError(error); }));
+        assertEquals(AttemptOutcome.BreakerClass.SUCCESS, accepted.breaker());
+
+        AttemptOutcome<OkBody> accepted202 = processor.classify(GROUPS, json,
+            new JdkHttpExchange.WireResponse(202, jsonBody, false, Optional.of("application/json")));
+        assertEquals(AttemptOutcome.BreakerClass.FAILURE, accepted202.breaker());
+        assertEquals(AttemptOutcome.RetryClass.NOT_RETRYABLE, accepted202.retry());
+        assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+            accepted202.result().fold(value -> { throw new AssertionError(value); }, error -> error));
+
+        AttemptOutcome<OkBody> plain = processor.classify(GROUPS, json,
+            new JdkHttpExchange.WireResponse(200, jsonBody, false, Optional.of("text/plain")));
+        assertEquals(AttemptOutcome.BreakerClass.FAILURE, plain.breaker());
+        assertEquals(AttemptOutcome.RetryClass.NOT_RETRYABLE, plain.retry());
+    }
+
+    private record OkBody(String ok) {
     }
 
     private static PreparedCall<String> prepared(DestinationCall call) {
