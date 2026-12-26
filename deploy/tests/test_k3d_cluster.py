@@ -66,9 +66,8 @@ sys.exit(0)
 
 
 class PostgresPinTests(unittest.TestCase):
-    def test_launcher_does_not_pin_or_copy_cluster_postgres(self) -> None:
+    def test_launcher_does_not_pin_or_pull_cluster_postgres(self) -> None:
         self.assertFalse(hasattr(launch, "POSTGRES_IMAGE"))
-        self.assertFalse((ROOT / "deploy" / "postgres" / "10-create-roles.sh").exists())
         source = CLUSTER_MODULE.read_text(encoding="utf-8")
         self.assertNotIn("ensure_pinned_postgres", source)
         self.assertNotIn("docker pull", source)

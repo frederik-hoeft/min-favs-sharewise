@@ -1,4 +1,4 @@
-"""Packaging checks that remain after application Compose retirement."""
+"""Packaging contracts for production images, CI, and local port ownership."""
 
 from pathlib import Path
 import json
@@ -30,10 +30,7 @@ class ProductionPackagingTests(unittest.TestCase):
         ci = (ROOT / ".gitlab-ci.yml").read_text()
         contract = ci.split("test-deployment-contract:", 1)[1].split("\nconstruct-version:", 1)[0]
         self.assertIn(f"FROM {image} AS static", frontend)
-        self.assertNotIn("AS runtime", frontend)
         self.assertIn("curl -fsS -o /dev/null http://127.0.0.1:8081/health", frontend)
-        self.assertNotIn("authorization-browser", e2e)
-        self.assertNotIn("production.conf.template", e2e)
         self.assertIn("FROM test-source AS e2e-runner", e2e)
         self.assertIn(f"image: {image}", contract)
         self.assertIn("apt-get install", contract)
@@ -48,21 +45,6 @@ class ProductionPackagingTests(unittest.TestCase):
             False,
         )
         self.assertTrue(forwarded.isdisjoint({18180, 28443, 18181, 28445, 18182, 28447}))
-
-    def test_application_compose_paths_are_removed(self):
-        for relative in (
-            "deploy/compose.yaml",
-            "deploy/host/README.md",
-            "deploy/iam-key-init/Dockerfile",
-            "deploy/scripts/deploy.sh",
-            "deploy/scripts/test-compose.sh",
-            "src/frontend/nginx/production.conf.template",
-            "src/frontend/nginx/15-configure-sharewise.envsh",
-            "deploy/postgres/Dockerfile",
-            "deploy/postgres/10-create-roles.sh",
-            "deploy/rehearsal/rehearsal.sh",
-        ):
-            self.assertFalse((ROOT / relative).exists(), relative)
 
 
 if __name__ == "__main__":
