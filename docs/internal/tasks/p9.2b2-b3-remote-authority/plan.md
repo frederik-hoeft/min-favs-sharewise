@@ -1,0 +1,125 @@
+# P9.2b2/b3 - Implementation plan
+
+**Status:** Proposed; H0 pending. **Specification:** [Remote authority verification and inter-service HTTP](specification.md). **Reference baseline:** `9016e5866035ce365099a7edadd2731e10fe7480` (merged P9.2b1/b4). **Branch:** proposed `task/p9.2b2-b3-remote-authority`. **Workflow:** [AI-assisted development and quality assurance](../../../development/ai-development-workflow.md), including the [autonomous extension](../../../development/ai-development-workflow.md#autonomous-implementation-extension) only if explicitly authorized.
+
+## Execution contract
+
+This is an intent-based plan, not a file-by-file coding recipe. The implementing agent owns the design details within the approved specification. Every increment must leave a coherent buildable system; a locally correct change that breaks a neighboring module, operation, topology, test fixture or deployment contract is incomplete. Prefer a cohesive consolidation to a new special case. Avoid unneeded abstractions, generalized frameworks and speculative configurability. Do not retain superseded paths purely to avoid changing all their callers. Stop for a revised specification and maintainer approval before changing an agreed public/protocol contract, trust boundary, transaction/persistence policy, or task scope.
+
+**Mandatory preparation:** Read [AGENTS.md](../../../../AGENTS.md), select and load the repository skills as directed, and carefully follow [engineering-quality](../../../../.agents/skills/engineering-quality/SKILL.md) throughout design, coding, tests, refactoring and review. Also load [autonomous-review](../../../../.agents/skills/autonomous-review/SKILL.md) for checkpoints and [documentation](../../../../.agents/skills/documentation/SKILL.md) for documentation. Use the linked architecture, previous tasks and Phase 9 foundation from the specification. Review the actual code and tests in the relevant artifacts before proposing implementation details. In particular, trace:
+
+- Host composition and its client/provider dependencies, module metadata and operation dispatcher; do not infer remote selection just from how the current modulith scans components.
+- Both domain consumers end to end, including their original transaction/rollback and replay paths, authority lookup/attestation issuance, and all relevant success/error mappings (including the frontend's challenge/recovery behavior).
+- JWT source and destination binding, admission/correlation, mediator provenance and credential material, signer lifecycle, transaction guard; the complete existing outbound client's call construction, response parsing, timeout and resilience flows plus their consumers and fixtures.
+- Deployment and test composition, PKI/transport trust, host config, supported local runtime, route inventory, and CI/test selection. Examine neighboring code for existing reusable mechanisms rather than creating replacements in isolation.
+
+For each phase, identify the affected contracts and callers/consumers first, then test the resulting integration and invalid states. Check for duplicate or orphaned mechanisms, misleading names, dependency cycles, secret exposure, thread/operation scope leaks, transaction lifetime, hidden network retries and resource ownership. Follow the [engineering review checklist](../../../../.agents/skills/engineering-quality/references/review-checklist.md) for self-review. Tests should exercise observable behavior; mocks are appropriate for pure policy and local control-flow isolation, not to establish wire security, cancellation or PostgreSQL consistency. Preserve fixture isolation under concurrent suites. Keep documentation and implementation evidence honest.
+
+### H0 - Specification, prerequisites and unchanged baseline
+
+- [ ] Human approves the specification and this plan, including the revised b1/b4 handoff; commit and push them to the task branch before dependent implementation. Record the approved exact revision and any material amendments here. Confirm whether the default per-increment human gate or explicitly authorized autonomous execution is intended. If autonomous, record authorization, phases delegated, mandatory gates and any explicit offline patch-exchange exception; do not infer authorization from a request for this plan.
+- [ ] Reproduce the baseline and prepare the toolchain/dependencies according to the repository's [development documentation](../../../development.md) and [hosted patch workflow](../../../development/chatgpt-development-workflow.md) where applicable. Read/create local gitignored `.agents/local.toml` with the maintainer's chosen positive `testParallelism`; if absent or invalid, ask and wait rather than using a guessed, default or CI value. Verify actual Java/Maven versions, dependencies, PostgreSQL and available TLS/k3d capabilities. Validate the unchanged baseline with the full applicable suites and supported local smoke. Record commands, exact revision, environment gaps and any real baseline failures; never change product code or dependencies simply to make the baseline pass. Obtain any missing essential prerequisite before dependent work.
+- [ ] Make the implementation-ready baseline and verification record available to the human. No code changes are authorized by this proposed planning commit.
+
+### Every implementation increment: mandatory independent adversarial review
+
+Applies to A–D, all implementation follow-ups and any integration correction, whether or not autonomous execution is authorized. The gate is required for **each focused increment**, not merely after the combined implementation. The agent must:
+
+1. Work from the identified predecessor, implement the coherent intent, add appropriate focused unit/integration/E2E tests, and run the strongest relevant available checks. Self-review the entire diff **and affected call paths** using engineering-quality, correct findings and rerun affected checks.
+2. Freeze the candidate revision. Spawn **two independent adversarial code-review subagents** against the same candidate and predecessor. Both must be read-only, with independent context and access to the full repository, relevant documents and tests. Neither may write code, modify the branch, post reviews, coordinate with the other, or receive the other's findings before returning its report. Do not merely have the implementing agent take two roles. If two independent agents cannot actually be dispatched, stop and disclose the blocker; do not fabricate or silently waive the gate.
+3. Give each reviewer the following conceptual prompt, adapting only the concrete scope, references and concise intent. Do not supply a list of suspected issues, prescribe a narrow focus, steer reviewers to only particular acceptance criteria/files, provide a desired conclusion or ask them simply to confirm a fix. Let them independently select attack surfaces and inspect any relevant unchanged code, transitive callers, tests or architecture. They may independently run read-only inspection/checks where safe and available, without changing the candidate.
+
+   ```text
+   Context: You are an independent reviewer, not the implementing agent.
+   Read AGENTS.md, load and follow the applicable repository skills
+   (especially engineering-quality and its review checklist), and read
+   the relevant architecture and task documents. You have read-only
+   access to the repository and review evidence; do not edit files,
+   make commits, post comments or coordinate with the other reviewer.
+   Review the full candidate at <candidate revision> relative to
+   <predecessor revision>. You may inspect unchanged code and all
+   relevant call paths, composition, configuration and tests.
+
+   Perform a careful, adversarial review of <change set> based on
+   <specification.md, plan.md, phase-9-foundation.md and relevant
+   neighboring contracts> and on how well the changes integrate into
+   the existing system. Your goal is to find architectural,
+   maintainability, security, test quality and implementation issues,
+   as well as to falsify the implementation against its contract.
+
+   Intent of the changes: <brief neutral description of the increment's
+   purpose and its place in the combined b2/b3 system; not a list of
+   suspected defects or prescribed review targets>.
+
+   Return concrete findings with severity, code location, triggering
+   condition, consequence and suggested correction where possible.
+   Distinguish demonstrated defects and missing contractual evidence
+   from preferences, and state actual verification limitations.
+   ```
+
+4. Evaluate both reports independently against the code/contract and deduplicate only after receiving them. Address confirmed substantive findings, record evidence-based dispositions for other findings, add regression tests, rerun affected checks, and obtain **two fresh independent adversarial reviews of the revised candidate** whenever code changes to close the gate. They must review the revised integration, not only confirm the previously identified defects. Do not suppress new findings in re-review or leave a known substantive defect for later an unrelated phase. A required acceptance check that is unavailable remains open; any explicitly agreed deferred gate must be recorded with the remaining evidence and dependencies.
+5. Record predecessor/resulting revision, changes and covered acceptance IDs, commands and actual outcomes, self-review and both independent reports/dispositions, regression evidence, remaining limitations and approval status in the plan or linked task-local records. Commit and publish the reviewed increment. Provide an actual human-reviewable diff and status before beginning subsequent work. In the default workflow obtain human acceptance of each increment; with recorded autonomous authorization, successful agent gates permit continuation until a mandatory human gate. Either way stop for material decisions, unmet prerequisites or blocking defects.
+
+For patch-based execution, provide an incremental binary-capable Git patch (intended commit message, predecessor/resulting source tree, SHA-256), verify clean replay against the predecessor and the resulting tree, keep incremental checkpoints recoverable, and supply cumulative diff/ordered manifest at human gates. Do not include toolchains, secrets, generated build outputs or gitignored local settings in patches. Never assume a rebased or externally revised tree matches the last checkpoint.
+
+## A - Rework shared inter-service HTTP and resilience
+
+**Intent:** A reusable, secure, destination-scoped `InterServiceHttpClient` with explicitly composed handlers, real cancellable JDK HTTPS transport, bounded and typed response processing, and independently accounted dependency health. This is the common path used by both following adapters, not a temporary IAM implementation or a client framework.
+
+- [ ] Consolidate the b1/b4 HTTP facility around D4's architecture and replace the old execution path, keeping established credential sourcing, transaction guard, strict JSON and verified destination trust. Separate call preparation, replay-aware logical dispatch, per-attempt auth/network execution, response interpretation and typed outcomes. Resolve resource lifetimes and operation scope at the design boundary; use the standard APIs rather than custom infrastructure where sufficient.
+- [ ] Implement D4.1 per-network-attempt timeout/cancellation and D4.2 bulkhead/retry/circuit policy, including accurate outcome accounting, half-open semantics, no uncertainty replay, destination isolation, finite settings and safe diagnostics. Coordinate API/config/fixture changes; remove old whole-call timeout and contradictory policies. Do not add a competing client or weaken a working security test just to fit the new implementation.
+- [ ] Exercise the extension seam for a pure caller-supplied response contract so malformed/mismatched response bodies affect health accounting without teaching shared HTTP about IAM or Groups. Keep service-only support without opening new production routes.
+
+**Gate:** D4, C6–C10 (focused shared transport, actual TLS/cancellation and concurrency, operation guard and composition; typed protocol-specific cases complete in B/C). Run shared owning-artifact tests and all affected client/host compile/tests. Evidence must distinguish attempted network dispatch from local rejection and actual logical-call permit lifetime from attempt lifetime. **Mandatory two-agent adversarial gate.**
+
+## B - IAM provider, Groups remote consumer and reconciliation
+
+**Intent:** IAM supplies the existing live current-session decision to either direct user or explicitly Groups-delegated callers; Groups can select the remote port without depending on IAM implementations or changing when reconciliation occurs.
+
+- [ ] Establish the authority-owned IAM operation and self-scoped capability under D1–D3. Use existing eligibility and transaction semantics; integrate capability admission at the real route with exact audience/principal invariants and update route-inventory tests narrowly.
+- [ ] Own the IAM protocol/remote adapter in the client artifact; build on A, correlate the admitted identity, return typed denials/unavailability and integrate response validation into attempt accounting. Wire explicit host selection, preserve default local behavior, and avoid any provider resolution through its selectable consumer port.
+- [ ] Trace and validate the actual Groups reconciliation path from applicable local write, rollback/miss through remote IAM and independent provisioning/replay. Prove successful and denied/unavailable journeys with production adapter, receiving capability and PostgreSQL. Reuse shared HTTPS/certificate test support across phases; ensure no default local selection or stub can accidentally satisfy the remote test.
+
+**Gate:** C1–C4, C10 and IAM/Groups portion of C11; relevant scope/admission/port and module tests; real PostgreSQL Integration/E2E for commit/rollback effects, actual wire evidence for delegation. Verify direct self-scope, expired/revoked current session behavior, no unintended lookup/replay and unchanged Group/attestation behavior. **Mandatory two-agent adversarial gate.**
+
+## C - Group provider, Finance remote consumer and authoritative archive
+
+**Intent:** Group current membership and attestation issuance share one provider-owned application operation, and Finance can preserve archive freshness across HTTP with no new authority dependencies.
+
+- [ ] Extract the small authority-owned Group lookup/orchestration from the topology-dependent port; route the local port, attestation issuer and real REST capability through it. Preserve root lock, observed role/time and issuance invariants. Reuse existing Group protocol/scope validation and non-disclosing error mechanisms when their contracts match; no shared-component knowledge of Group policy.
+- [ ] Own the Group remote protocol and adapter in the client artifact, reusing A and B's common approach. Wire explicit selection and recipient audience/principal, preserve exact correlation and distinguish nonmember denial from capability refusal/unavailability; successful ordinary membership is usable evidence but not admin permission.
+- [ ] Trace and validate the actual Finance archive journey through current membership lookup and local write, all post-call Finance preconditions, revision and journal effects. Prove no unnecessary IAM lookup, issuance or network access on other paths, and no new attestation challenge for authority transport failure. Use real production components and PostgreSQL for acceptance as in B.
+
+**Gate:** C1–C3, C5, C10 and Finance/Groups portion of C11; existing Group issuance and Finance lifecycle/authorization suites plus real PostgreSQL tests of conflict/rollback and network fault handling. Tests falsify self-calls, disallowed mediation and stale-attestation escalation. **Mandatory two-agent adversarial gate.**
+
+## D - Integration closure and acceptance coverage
+
+**Intent:** The two remote consumers and the reusable facility behave coherently as one system, rather than passing disconnected component tests. Keep normal runtime and future extraction boundaries clean; finish outstanding integration gaps rather than add infrastructure beyond scope.
+
+- [ ] Exercise both end-to-end remote compositions required by C11, using actual caller domain operations, real delegated Service JWT plus original IAM bearer, independent logical receiving audiences, production REST admission/provider operations and database effects. Establish exact forwarding, mediator provenance, destination isolation, rejection of incorrect audience/role/identity and multi-hop attempts. Use production wiring where possible, narrow test-only hosts/fixtures where necessary; do not build production extracted services, add bypass endpoints, or simulate a local adapter as a remote one. Capture reproducible evidence for both success and failure.
+- [ ] Audit the entire branch against D1–D5 and C1–C11; inspect affected neighboring contracts and missing negative tests. Consolidate accidental parallel helpers/paths, ensure lifecycle/shutdown and error mapping are coherent across all layers, and finish configuration/composition/fixture updates. Include existing browser attestation recovery and local behavior regressions. Document how to run real remote acceptance using the test topology; supported ordinary local deployment smoke must still pass.
+- [ ] Execute all remaining focused integration/real-transport/concurrency cases. Review the cumulative branch as well as this increment; no unfinished spec behavior may be called complete. Produce the full handoff for H1.
+
+**Gate:** C1–C11 closed with evidence; no claimed remote acceptance from local-only smoke; actual existing k3d smoke and full suites at H1. **Mandatory two-agent adversarial gate for this increment, including integration with the entire branch.**
+
+## H1 - Human aggregate implementation acceptance (mandatory)
+
+- [ ] Before presenting the aggregate, perform cumulative self-review and two independent adversarial reviews of the full implementation diff relative to H0, not just the last phase. Resolve findings under the per-increment gate. Verify the complete applicable suites using the actual local worker count and the current [autonomous-review full-suite gate](../../../../.agents/skills/autonomous-review/SKILL.md#full-suite-gate). From `src/backend/sharewise`, run `./mvnw -B -ntp -Punit-tests -DtestParallelism=<n> clean verify`, then the corresponding `-Pintegration-tests` and `-Pe2e-tests` commands. From `src/frontend`, run `npm run lint`, `npm run typecheck`, `npm run test:typecheck`, `npm run test`, plus applicable build/export checks per the skill. Run affected deployment script tests and supported local live disposable k3d smoke (`./deploy/scripts/test-k3d.sh`, following deployment docs). Run the real remote acceptance compositions (C11) independently of the local smoke.
+- [ ] Supply exact commands/results, worker count, test case/contract coverage and actual limitations; any unavailable mandatory real environment must be explicitly resolved by the maintainer, not replaced with mocks. Supply focused checkpoints and aggregate diff, review record, clean replay and known unresolved items. Human reviews implementation, runs/reviews CI and real acceptance, including ordinary local workflows and remote verification journeys (eligible, denied, unavailable and no effects on rejected writes). Obtain explicit human acceptance before proceeding to steady-state documentation.
+- [ ] Treat accepted human review fixes as separate focused increments with **the same self-review and two independent adversarial gates**; rerun affected tests and aggregate gate before declaring H1 accepted. Keep feedback and dispositions reproducible. Material changes require specification revision/approval.
+
+## E - Documentation reconciliation (after H1 acceptance)
+
+**Intent:** The documented, supported system accurately reflects the implementation the human accepted.
+
+- [ ] Apply documentation skill; reconcile the steady-state architecture, security and development/configuration references, HTTP facility/resilience contracts, composition/remote protocol and acceptance instructions with actual implementation. Distinguish implemented b2/b3 behavior from future extraction, b5 and production routing/broker work. Centralize protocol/settings within the appropriate layer, document values and locations with comments linking back; no generated cross-layer manifest. Reconcile task-local acceptance evidence and status without rewriting historical b1/b4 evidence. Check for obsolete terms/whole-call deadline promises across current docs and code. Do not mark unrelated tasks done.
+- [ ] Keep this an independent reviewable increment, self-review and use two independent adversarial reviews of the change and its consistency with the implemented system. If behavior changes are necessary, return to implementation gate and reopen relevant acceptance.
+
+## H2 - Final independent merge-request review and human merge authorization (mandatory)
+
+- [ ] Follow the workflow's separate final merge-request review of the complete current revision. Obtain two independent adversarial reviews against the spec and integrated system per the prompt above, including the final documentation. Address confirmed findings with the same increment gates, reopen H1 for behavior changes, and rerun applicable verification including the full-suite gate before final handoff.
+- [ ] Reconcile review items and evidence to the exact final revision; no unresolved substantive defect or required test gap. Mark the b2/b3 backlog items complete only as part of verified completion, subject to human approval. Obtain human final acceptance and merge authorization; do not merge on agent approval or CI alone.
+
+## Checkpoint record (initial)
+
+H0 pending; A–E, H1 and H2 not started. No implementation authorization, verified runtime baseline, acceptance result or reviewer result is implied by this specification/plan patch. Append actual phase records (or link durable task-local records) as work proceeds.

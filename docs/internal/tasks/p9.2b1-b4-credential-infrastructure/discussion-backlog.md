@@ -2,7 +2,7 @@
 
 **Status:** H1 follow-up record. **Specification:** [Agreed architecture](specification.md). **Plan:** [Implementation plan](plan.md). Original review wording: [h1-acceptance-review.md](h1-acceptance-review.md). Round-2 wording: [h1-rereview.md](h1-rereview.md). Round-3 wording: [h1-round3-review.md](h1-round3-review.md).
 
-Decided items below are the H1-F contract (closed at `dd8dce64`) and remain the split for P9.2b2/b3. Remaining H1-H work is grouped in the plan. They do not claim deferred work is already implemented. The open BouncyCastle question does not block H1-H.
+Decided items below are the H1-F contract (closed at `dd8dce64`) and record the handoff split for P9.2b2/b3; the [combined successor specification](../p9.2b2-b3-remote-authority/specification.md) revises the forward timeout and HTTP composition contract. Remaining H1-H work is grouped in the plan. They do not claim deferred work is already implemented. The open BouncyCastle question does not block H1-H.
 
 ## Composed remote admission (T06)
 
@@ -10,7 +10,7 @@ P9.2b1/b4 does not add another DestinationHttpClient composition for operation-s
 
 ## Outbound HTTP ownership (T09, T11, T21)
 
-The authoritative split lives in [specification D4 and C9](specification.md#d4---outbound-http-infrastructure-and-resilience) and in the P9.2b1/b2/b3 backlog entries. This task owns authentication, explicit delegation, bounded parsing, structured transport outcomes (capability/ingress 403 is unavailability), verified HTTPS, destination isolation, the current circuit breaker and GET-only replay-safe retry. P9.2b2/b3 own typed response interpretation and the remaining resilience composition (bulkhead, monotonic full-call budget, classified transient-only retry including replay-safe verification POST, independent circuit state). Keep execution policy, authentication and HTTPS as purposeful parts of the client; no generic interceptor framework. Do not treat the deferred properties as implemented here.
+The authoritative split lives in [specification D4 and C9](specification.md#d4---outbound-http-infrastructure-and-resilience) and in the P9.2b1/b2/b3 backlog entries. This task owns authentication, explicit delegation, bounded parsing, structured transport outcomes (capability/ingress 403 is unavailability), verified HTTPS, destination isolation, the current circuit breaker and GET-only replay-safe retry. P9.2b2/b3 own typed response interpretation and the remaining resilience composition (per-destination bulkhead, cancellable per-network-attempt response timeout, classified transient-only retry including replay-safe verification POST, independent attempt circuit accounting). The combined successor specification supersedes the former whole-call budget and defines the dispatch-handler composition; no generic interceptor framework. Do not treat the deferred properties as implemented here.
 
 ## Compose cutover (T01)
 
