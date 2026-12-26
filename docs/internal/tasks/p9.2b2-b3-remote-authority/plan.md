@@ -265,6 +265,23 @@ Independent review: two adversarial passes (`01a2b3e6-ab92-79a3-874f-0aa82143949
 
 Dispositions: HALF_OPEN flag is still sampled after `admit()` unlocks (benign with `breakerHalfOpenCalls = 1`). Automatic OPEN→HALF_OPEN stays at the Resilience4j default false. Facade concurrent half-open remains F9.
 
+### F4 - Transport retry policy before JDK HTTP initialization
+
+- [x] Establish `jdk.httpclient.disableRetryConnect` and `jdk.httpclient.enableAllMethodRetry` at JVM/host start so JDK 25 `MultiExchange` captures them. Validate on `InterServiceHttpClient` construction. Document residual GET/HEAD `ConnectionExpiredException` retry. Reject uncertain GET/HEAD. Prove captured `RETRY_CONNECT` / `RETRY_ALWAYS` are false.
+
+**Agent-verified F4 (2026-12-26):** Predecessor `18ae8f90`. Resulting `bd0ea3d8`. Hosts, Docker, Compose, k8s and Maven tests set the flags before any HTTP client loads. `JdkHttpClientProcessPolicy.apply()` then loads `MultiExchange` so later construction cannot recapture a different policy. `require()` fails closed if connect retry is still enabled or all-method retry is on. Uncertain GET/HEAD are rejected at `DestinationCall`.
+
+Verification:
+- `./mvnw -B -ntp -pl shared -Punit-tests -Dtest=JdkHttpClientProcessPolicyTests,InterServiceHttpClientTests test` from `src/backend/sharewise` — BUILD SUCCESS, 29 tests (2 policy + 27 client).
+- `python3 -m unittest discover -s deploy/tests -p 'test_authorization_smoke.py'` — 8 tests.
+- `git diff --check` — clean.
+
+Self-review: first candidate’s closed-port test used an unused `HttpsServer` and application retry; Javadoc misstated `ConnectionExpiredException` and `enableAllMethodRetry`. Follow-up asserted captured `MultiExchange` statics via `--add-opens` and switched the connect probe to `127.0.0.1:1` with `maxRetries(0)`.
+
+Independent review: two adversarial passes (`01a2b400-7b9c-7462-9307-54d27156fd1b`, `01a2b400-7b9c-7462-9307-54e9fbe6d96a`); two close-reviews (`01a2b408-393f-7582-a0b0-68a1aee9385a`, `01a2b408-393f-7582-a0b0-68be5434285e`); two close-reviews after field asserts (`01a2b411-042c-7cc0-8913-12da7388e751`, `01a2b411-042c-7cc0-8913-12e90dd2083e`). Final close-reviews reported no demonstrated production defects.
+
+Dispositions: `require()` cannot observe captured statics (properties only). `apply()` fail-closed paths need a forked JVM. Closed-port outcome does not prove JDK connect-attempt count. Residual GET/HEAD `ConnectionExpiredException` retry remains (production adapters POST; uncertain GET/HEAD are refused).
+
 ## E - Documentation reconciliation (after H1 acceptance)
 
 **Intent:** The documented, supported system accurately reflects the implementation the human accepted.
@@ -295,4 +312,6 @@ Dispositions: HALF_OPEN flag is still sampled after `admit()` unlocks (benign wi
 
 **H1 F2 closed 2026-12-26** at `692f9672`. Delegated verify admission is bound to each capability audience.
 
-**H1 F3 closed 2026-12-26** at `58bbe80f`. HALF_OPEN trials wait until previously permitted attempts have settled. Remaining PR #69 P2 findings F4–F11 are still open. Phase E still waits for human H1 acceptance.
+**H1 F3 closed 2026-12-26** at `58bbe80f`. HALF_OPEN trials wait until previously permitted attempts have settled.
+
+**H1 F4 closed 2026-12-26** at `bd0ea3d8`. JDK HTTP retry flags are pinned before `MultiExchange` loads. Remaining PR #69 P2 findings F5–F11 are still open. Phase E still waits for human H1 acceptance.
