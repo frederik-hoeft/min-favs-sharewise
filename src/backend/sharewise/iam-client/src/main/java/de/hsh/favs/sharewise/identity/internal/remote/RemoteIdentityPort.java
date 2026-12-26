@@ -35,22 +35,19 @@ public final class RemoteIdentityPort implements IdentityPort {
                 IamIdentityVerificationProtocol.PATH,
                 new IdentityVerificationRequest(IamIdentityVerificationProtocol.KIND),
                 DestinationCallAuth.DELEGATED);
-        return http.execute(destination, call, IamIdentityVerificationContract.INSTANCE)
-                .fold(verified -> correlate(userId, sessionId, verified), RemoteIdentityPort::mapFailure);
-    }
-
-    private static Result<VerifiedIdentity, IdentityVerificationFailure> correlate(
-            UUID userId, UUID sessionId, VerifiedIdentity verified) {
-        if (!userId.equals(verified.userId()) || !sessionId.equals(verified.sessionId())) {
-            return Result.err(IdentityVerificationFailure.UNAVAILABLE);
-        }
-        return Result.ok(verified);
+        return http.execute(destination, call, new IamIdentityVerificationContract(userId, sessionId))
+                .fold(Result::ok, RemoteIdentityPort::mapFailure);
     }
 
     private static Result<VerifiedIdentity, IdentityVerificationFailure> mapFailure(DestinationHttpFailure failure) {
         return switch (failure) {
             case DestinationHttpFailure.Denied ignored -> Result.err(IdentityVerificationFailure.INELIGIBLE);
-            case DestinationHttpFailure.Unavailable ignored -> Result.err(IdentityVerificationFailure.UNAVAILABLE);
+            case DestinationHttpFailure.Unavailable unavailable -> {
+                if ("transaction_active".equals(unavailable.reason())) {
+                    throw new IllegalStateException("IAM identity verification cannot run under an active transaction");
+                }
+                yield Result.err(IdentityVerificationFailure.UNAVAILABLE);
+            }
         };
     }
 }

@@ -8,21 +8,30 @@ import de.hsh.favs.sharewise.shared.infra.http.DestinationId;
 import de.hsh.favs.sharewise.shared.infra.http.JsonResponseContract;
 import de.hsh.favs.sharewise.shared.infra.http.ResponseContract;
 import de.hsh.favs.sharewise.shared.result.Result;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.UUID;
 
-/** Parses IAM verification success and recognizes the authority-owned ineligible denial. */
+/** Parses IAM verification success, correlates identity, and recognizes ineligible denial. */
 final class IamIdentityVerificationContract implements ResponseContract<VerifiedIdentity> {
-    static final IamIdentityVerificationContract INSTANCE = new IamIdentityVerificationContract();
     private static final JsonResponseContract<IdentityVerificationResponse> JSON =
             JsonResponseContract.of(IdentityVerificationResponse.class);
+    private final UUID expectedUserId;
+    private final UUID expectedSessionId;
 
-    private IamIdentityVerificationContract() {
+    IamIdentityVerificationContract(UUID expectedUserId, UUID expectedSessionId) {
+        this.expectedUserId = Objects.requireNonNull(expectedUserId, "expectedUserId");
+        this.expectedSessionId = Objects.requireNonNull(expectedSessionId, "expectedSessionId");
     }
 
     @Override
     public Result<VerifiedIdentity, String> readSuccess(byte[] body) {
-        return JSON.readSuccess(body).map(response ->
-                new VerifiedIdentity(response.userId(), response.sessionId(), response.checkedAt()));
+        return JSON.readSuccess(body).flatMap(response -> {
+            if (!expectedUserId.equals(response.userId()) || !expectedSessionId.equals(response.sessionId())) {
+                return Result.err("http_error");
+            }
+            return Result.ok(new VerifiedIdentity(response.userId(), response.sessionId(), response.checkedAt()));
+        });
     }
 
     @Override

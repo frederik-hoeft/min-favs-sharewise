@@ -1,6 +1,7 @@
 package de.hsh.favs.sharewise.identity.internal.remote;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -10,8 +11,12 @@ import de.hsh.favs.sharewise.identity.IdentityVerificationFailure;
 import de.hsh.favs.sharewise.identity.UnauthenticatedCallerException;
 import de.hsh.favs.sharewise.identity.VerifiedIdentity;
 import de.hsh.favs.sharewise.identity.protocol.IamIdentityVerificationProtocol;
+import de.hsh.favs.sharewise.identity.protocol.IdentityVerificationRequest;
+import de.hsh.favs.sharewise.shared.infra.http.DestinationCall;
+import de.hsh.favs.sharewise.shared.infra.http.DestinationCallAuth;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationEndpoint;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpClients;
+import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationResilience;
 import de.hsh.favs.sharewise.shared.infra.http.DirectUserCredentialSource;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpClient;
@@ -54,6 +59,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.BeansException;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 class RemoteIdentityPortTests {
     private static final Instant NOW = Instant.parse("2026-12-26T12:00:00Z");
@@ -178,11 +184,49 @@ class RemoteIdentityPortTests {
     }
 
     @Test
-    void identityMismatchIsUnavailable() {
+    void identityMismatchIsUnavailableProtocolFailure() {
         body.set(utf8("{\"userId\":\"" + UUID.randomUUID() + "\",\"sessionId\":\"" + SESSION
                 + "\",\"checkedAt\":\"" + NOW + "\"}"));
+        Result<VerifiedIdentity, DestinationHttpFailure> wire = execute();
+        assertTrue(wire.isFailure());
+        DestinationHttpFailure.Unavailable unavailable = assertInstanceOf(
+                DestinationHttpFailure.Unavailable.class, wire.fold(value -> null, failure -> failure));
+        assertEquals(200, unavailable.status().orElseThrow());
+        assertEquals("http_error", unavailable.reason());
         assertEquals(Result.err(IdentityVerificationFailure.UNAVAILABLE), port().verifyCurrent());
-        assertEquals(1, hits.get());
+        assertEquals(2, hits.get());
+    }
+
+    @Test
+    void sessionMismatchIsUnavailable() {
+        body.set(utf8("{\"userId\":\"" + USER + "\",\"sessionId\":\"" + UUID.randomUUID()
+                + "\",\"checkedAt\":\"" + NOW + "\"}"));
+        assertEquals(Result.err(IdentityVerificationFailure.UNAVAILABLE), port().verifyCurrent());
+    }
+
+    @Test
+    void emptySuccessIsUnavailable() {
+        body.set(new byte[0]);
+        assertEquals(Result.err(IdentityVerificationFailure.UNAVAILABLE), port().verifyCurrent());
+    }
+
+    @Test
+    void ineligibleCodeOnTheWrongStatusIsUnavailable() {
+        status.set(404);
+        contentType.set("application/problem+json");
+        body.set(utf8("{\"code\":\"iam_identity_ineligible\"}"));
+        assertEquals(Result.err(IdentityVerificationFailure.UNAVAILABLE), port().verifyCurrent());
+    }
+
+    @Test
+    void activeConsumerTransactionIsAnInvariantFailure() {
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        try {
+            assertThrows(IllegalStateException.class, () -> port().verifyCurrent());
+            assertEquals(0, hits.get());
+        } finally {
+            TransactionSynchronizationManager.setActualTransactionActive(false);
+        }
     }
 
     @Test
@@ -227,6 +271,14 @@ class RemoteIdentityPortTests {
     private IdentityPort port() {
         return new RemoteIdentityPort(identity(Optional.of(USER), Optional.of(SESSION)), http,
                 IamIdentityVerificationProtocol.DESTINATION);
+    }
+
+    private Result<VerifiedIdentity, DestinationHttpFailure> execute() {
+        return http.execute(IamIdentityVerificationProtocol.DESTINATION,
+                DestinationCall.replaySafePost(IamIdentityVerificationProtocol.PATH,
+                        new IdentityVerificationRequest(IamIdentityVerificationProtocol.KIND),
+                        DestinationCallAuth.DELEGATED),
+                new IamIdentityVerificationContract(USER, SESSION));
     }
 
     private Optional<OpaqueCredential> directUser() {
