@@ -77,8 +77,8 @@ def cluster_dir(app_root: Path, *, environ: Mapping[str, str] | None = None) -> 
     return resolve_infra_checkout(app_root, environ=environ) / "cluster"
 
 
-def infra_identity(path: Path) -> tuple[str, bool]:
-    """Return HEAD and whether the infrastructure worktree is dirty."""
+def infra_identity(path: Path) -> tuple[str, str]:
+    """Return HEAD and the porcelain worktree status of the infrastructure checkout."""
     path = path.resolve()
     toplevel = subprocess.run(
         ["git", "-C", str(path), "rev-parse", "--show-toplevel"],
@@ -103,7 +103,7 @@ def infra_identity(path: Path) -> tuple[str, bool]:
     )
     if dirty.returncode != 0:
         raise LaunchError(f"Cannot read the infrastructure worktree status from {path}")
-    return revision.stdout.strip(), bool(dirty.stdout.strip())
+    return revision.stdout.strip(), dirty.stdout
 
 
 def describe_identity(path: Path) -> str:

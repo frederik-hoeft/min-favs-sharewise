@@ -97,7 +97,7 @@ class SourceEncodingTests(unittest.TestCase):
             "src/frontend/tests/vitest.config.mts",
             "src/frontend/nginx/static.conf",
             "docs/assets/src/domain-model.graphml",
-            "deploy/postgres/10-create-roles.sh",
+            "deploy/k3d/install-clients.sh",
         ):
             with self.subTest(name=name):
                 self.write(name, b"A\x00B\x00")

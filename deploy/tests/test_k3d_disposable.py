@@ -44,9 +44,10 @@ class OriginOverlayTests(unittest.TestCase):
         self.assertTrue((K3D / "origin" / "kustomization.yaml").is_file())
         self.assertFalse((ROOT / "deploy" / "cluster" / "overlays" / "smoke").exists())
         self.assertIn("namespace: sharewise-smoke", origin)
-        self.assertIn("base/postgres.yaml", origin)
-        self.assertIn("bootstrap/postgres-data.yaml", origin)
-        self.assertIn("base/networkpolicy.yaml", origin)
+        self.assertIn("\n  - base\n", origin)
+        self.assertIn("\n  - bootstrap\n", origin)
+        self.assertNotIn("base/postgres.yaml", origin)
+        self.assertNotIn("postgres-init", origin)
         self.assertNotIn("../../cluster/base/", origin)
         self.assertIn("fixture-networkpolicy.yaml", origin)
         self.assertIn("deploy,sts,pvc,configmap,secret", (ROOT / "deploy" / "k3d" / "disposable.py").read_text(encoding="utf-8"))
@@ -201,7 +202,12 @@ class CompatibilityTests(unittest.TestCase):
             infra_base = app / "deploy" / ".infra" / "sharewise-infra" / "cluster" / "base"
             infra_base.mkdir(parents=True)
             (infra_base / "kustomization.yaml").write_text(
-                "kind: Kustomization\n", encoding="utf-8"
+                "apiVersion: kustomize.config.k8s.io/v1beta1\n"
+                "kind: Kustomization\n"
+                "resources:\n"
+                "  - postgres.yaml\n"
+                "  - networkpolicy.yaml\n",
+                encoding="utf-8",
             )
             (infra_base / "postgres.yaml").write_text("kind: StatefulSet\n", encoding="utf-8")
             (infra_base / "networkpolicy.yaml").write_text(
@@ -212,6 +218,13 @@ class CompatibilityTests(unittest.TestCase):
             (initdb / "10-create-roles.sh").write_text("#!/bin/sh\n", encoding="utf-8")
             bootstrap = infra_base.parent / "bootstrap"
             bootstrap.mkdir()
+            (bootstrap / "kustomization.yaml").write_text(
+                "apiVersion: kustomize.config.k8s.io/v1beta1\n"
+                "kind: Kustomization\n"
+                "resources:\n"
+                "  - postgres-data.yaml\n",
+                encoding="utf-8",
+            )
             (bootstrap / "postgres-data.yaml").write_text(
                 "kind: PersistentVolumeClaim\n", encoding="utf-8",
             )
@@ -225,15 +238,16 @@ class CompatibilityTests(unittest.TestCase):
                 disposable._render_overlay(app, dest, "smoke-test")
             text = (dest / "kustomization.yaml").read_text(encoding="utf-8")
             ingress = (dest / "ingress.yaml").read_text(encoding="utf-8")
-            self.assertIn("base/postgres.yaml", text)
-            self.assertIn("bootstrap/postgres-data.yaml", text)
-            self.assertIn("base/networkpolicy.yaml", text)
+            self.assertIn("\n  - base\n", text)
+            self.assertIn("\n  - bootstrap\n", text)
+            self.assertNotIn("base/postgres.yaml", text)
+            self.assertNotIn("postgres-init", text)
             self.assertTrue((dest / "bootstrap" / "postgres-data.yaml").is_file())
             self.assertIn("fixture-networkpolicy.yaml", text)
-            self.assertIn("base/initdb/10-create-roles.sh", text)
             self.assertNotIn("../../cluster/base/", text)
             self.assertIn("newTag: smoke-test", text)
             self.assertTrue((dest / "base" / "postgres.yaml").is_file())
+            self.assertTrue((dest / "base" / "kustomization.yaml").is_file())
             self.assertIn("namespace: sharewise-smoke", text)
             self.assertIn("smokewebsecure", ingress)
             self.assertFalse(list(dest.rglob("certificate.yaml")))
@@ -274,6 +288,11 @@ class BenchModuleTests(unittest.TestCase):
         source = (K3D / "bench.py").read_text(encoding="utf-8")
         self.assertIn("delete_bench_job", source)
         self.assertIn("error.claimed", source)
+        self.assertLess(
+            source.index("revision, dirty = git_identity(checkout)"),
+            source.index("deploy(document, environ=environ, tag=tag, claimed=True)"),
+        )
+        self.assertIn("Checkout revision changed during benchmark provisioning", source)
 
 
 class BenchRunAllTests(unittest.TestCase):

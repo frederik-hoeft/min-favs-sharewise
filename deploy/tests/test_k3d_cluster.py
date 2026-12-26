@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import importlib.util
 import io
 import os
@@ -66,37 +65,13 @@ sys.exit(0)
 '''
 
 
-POSTGRES_PIN = (
-    "postgres:18-trixie@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579"
-)
-CREATE_ROLES_SHA256 = (
-    "1ea231b3738691d24821afbe7de822d493ad7eba8a1b45c9b5ecb853e4a85bbc"
-)
-
-
 class PostgresPinTests(unittest.TestCase):
-    def test_launcher_pins_official_postgres_by_digest(self) -> None:
-        self.assertEqual(launch.POSTGRES_IMAGE, POSTGRES_PIN)
-
-    def test_compose_init_script_matches_the_shared_digest(self) -> None:
-        digest = hashlib.sha256(
-            (ROOT / "deploy" / "postgres" / "10-create-roles.sh").read_bytes()
-        ).hexdigest()
-        self.assertEqual(digest, CREATE_ROLES_SHA256)
-
-    def test_compose_and_infra_init_scripts_match_when_checkout_is_present(self) -> None:
-        nested = (
-            ROOT / "deploy" / ".infra" / "sharewise-infra" / "cluster" / "base"
-            / "initdb" / "10-create-roles.sh"
-        )
-        alt = ROOT / "deploy" / ".infra" / "cluster" / "base" / "initdb" / "10-create-roles.sh"
-        cluster_init = nested if nested.is_file() else alt if alt.is_file() else None
-        if cluster_init is None:
-            self.skipTest("nested infrastructure checkout is not present")
-        compose_init = ROOT / "deploy" / "postgres" / "10-create-roles.sh"
-        self.assertEqual(cluster_init.read_bytes(), compose_init.read_bytes())
-        postgres = cluster_init.parents[1] / "postgres.yaml"
-        self.assertIn(POSTGRES_PIN, postgres.read_text(encoding="utf-8"))
+    def test_launcher_does_not_pin_or_copy_cluster_postgres(self) -> None:
+        self.assertFalse(hasattr(launch, "POSTGRES_IMAGE"))
+        self.assertFalse((ROOT / "deploy" / "postgres" / "10-create-roles.sh").exists())
+        source = CLUSTER_MODULE.read_text(encoding="utf-8")
+        self.assertNotIn("ensure_pinned_postgres", source)
+        self.assertNotIn("docker pull", source)
 
 
 class ProbeManifestTests(unittest.TestCase):
@@ -579,7 +554,7 @@ class BuildIdentityTests(unittest.TestCase):
         self.assertEqual(build_id, "generatedid")
         self.assertTrue(any(":generatedid" in " ".join(call) for call in calls if "tag" in call))
         self.assertFalse(any(":repeated" in " ".join(call) for call in calls))
-        self.assertTrue(any("docker pull" in " ".join(call) and launch.POSTGRES_IMAGE in " ".join(call) for call in calls))
+        self.assertFalse(any("docker pull" in " ".join(call) for call in calls))
         self.assertFalse(any("k3d image import" in " ".join(call) for call in calls))
         self.assertFalse(any("docker save" in " ".join(call) for call in calls))
 

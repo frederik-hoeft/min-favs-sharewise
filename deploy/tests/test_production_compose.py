@@ -1,10 +1,7 @@
 """Packaging checks that remain after application Compose retirement."""
 
-import os
 from pathlib import Path
 import json
-import subprocess
-import tempfile
 import unittest
 
 
@@ -12,7 +9,6 @@ ROOT = Path(__file__).resolve().parents[2]
 PRODUCTION = (
     ROOT / "src/backend/sharewise/hosts/modulith/src/main/resources/application-production.properties"
 )
-BOOTSTRAP = ROOT / "deploy/postgres/10-create-roles.sh"
 
 
 class ProductionPackagingTests(unittest.TestCase):
@@ -53,52 +49,6 @@ class ProductionPackagingTests(unittest.TestCase):
         )
         self.assertTrue(forwarded.isdisjoint({18180, 28443, 18181, 28445, 18182, 28447}))
 
-    def test_role_bootstrap_script_creates_application_roles(self):
-        script = BOOTSTRAP.read_text()
-        self.assertIn('--dbname "$POSTGRES_DB"', script)
-        self.assertIn("CREATE ROLE sharewise_migrator", script)
-        self.assertIn("CREATE ROLE sharewise_app", script)
-        self.assertIn("GRANT CONNECT, CREATE", script)
-        self.assertNotIn("_dev", script)
-        self.assertIn("*[!0123456789abcdef]*", script)
-
-    def test_role_bootstrap_rejects_invalid_secrets_without_calling_psql(self):
-        with tempfile.TemporaryDirectory() as dirname:
-            root = Path(dirname)
-            secret_dir = root / "secrets"
-            secret_dir.mkdir()
-            script = root / "init.sh"
-            script.write_text(BOOTSTRAP.read_text().replace("/run/secrets/", f"{secret_dir}/"))
-            binary = root / "bin"
-            binary.mkdir()
-            called = root / "psql-called"
-            psql = binary / "psql"
-            psql.write_text("#!/bin/sh\nprintf invoked > \"$PSQL_CALLED\"\ncat >/dev/null\n")
-            psql.chmod(0o755)
-            env = dict(os.environ, PATH=f"{binary}:{os.environ.get('PATH', '')}",
-                       POSTGRES_USER="postgres", POSTGRES_DB="sharewise", PSQL_CALLED=str(called))
-            app = secret_dir / "sharewise.database.app-password"
-            mig = secret_dir / "sharewise.database.migrator-password"
-
-            def invoke():
-                called.unlink(missing_ok=True)
-                return subprocess.run(["sh", str(script)], env=env, capture_output=True, text=True)
-
-            app.write_text("a" * 64)
-            mig.write_text("b" * 64)
-            completed = invoke()
-            self.assertEqual(completed.returncode, 0, completed.stderr)
-            self.assertEqual(completed.stdout, "")
-            self.assertTrue(called.exists())
-
-            for invalid in ("b" * 64 + "\n", "password", "a" * 64):
-                mig.write_text(invalid)
-                completed = invoke()
-                self.assertNotEqual(completed.returncode, 0)
-                self.assertFalse(called.exists())
-                self.assertNotIn("a" * 64, completed.stderr)
-                self.assertNotIn(invalid, completed.stderr)
-
     def test_application_compose_paths_are_removed(self):
         for relative in (
             "deploy/compose.yaml",
@@ -109,6 +59,7 @@ class ProductionPackagingTests(unittest.TestCase):
             "src/frontend/nginx/production.conf.template",
             "src/frontend/nginx/15-configure-sharewise.envsh",
             "deploy/postgres/Dockerfile",
+            "deploy/postgres/10-create-roles.sh",
             "deploy/rehearsal/rehearsal.sh",
         ):
             self.assertFalse((ROOT / relative).exists(), relative)

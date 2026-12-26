@@ -11,8 +11,6 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
-from launch import POSTGRES_IMAGE
-
 DEFAULT_SOCKET = "unix:///var/run/docker.sock"
 
 
@@ -294,24 +292,6 @@ def _kubectl_apply_text(
         return _kubectl(plan, tools, run, ["apply", *list(extra_args), "-f", str(path)])
     finally:
         path.unlink(missing_ok=True)
-
-
-def ensure_pinned_postgres(
-    plan: Mapping[str, object],
-    tools: Mapping[str, str],
-    run: Execute,
-) -> None:
-    """Fail closed if the official PostgreSQL pin cannot be pulled on the host.
-
-    The k3s node then pulls the same digest from docker.io. The local registry
-    mirrors only working-tree names under dev.sharewise.local.
-    """
-    del plan
-    progress(f"Pulling {POSTGRES_IMAGE}")
-    pull = invoke(run, [tools["docker"], "pull", POSTGRES_IMAGE], stream=True)
-    if pull.returncode != 0:
-        detail = (pull.stderr or pull.stdout).strip() or "docker pull failed"
-        raise ClusterError(f"Refusing to deploy postgres: {detail}")
 
 
 def retire_postgres_deployment(

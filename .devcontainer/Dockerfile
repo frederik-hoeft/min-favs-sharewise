@@ -4,13 +4,10 @@ FROM mcr.microsoft.com/devcontainers/java:25-trixie
 RUN apt-get update && apt-get install -y --no-install-recommends wget python3 vim curl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-# Pinned k3d, kubectl, sops and age clients; versions live in deploy/k3d/versions.env.
+# Pinned k3d, kubectl, sops, age, flux and cmctl clients; versions live in deploy/k3d/versions.env.
 COPY deploy/k3d/versions.env deploy/k3d/install-clients.sh /tmp/sharewise-k3d/
 RUN bash /tmp/sharewise-k3d/install-clients.sh /tmp/sharewise-k3d/versions.env \
     && rm -rf /tmp/sharewise-k3d
-# setup cert-manager CLI for managing Kubernetes certificates
-RUN curl -fsSL -o /usr/local/bin/cmctl https://github.com/cert-manager/cmctl/releases/download/v2.7.0/cmctl_linux_amd64 \
-    && chmod +x /usr/local/bin/cmctl
 # Docker initializes named volumes from these directories on first use.
 # Make sure the non-root workspace user owns the Maven, npm, Zsh history, Grok home and GitHub CLI volumes.
 USER vscode

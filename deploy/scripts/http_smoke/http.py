@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 import re
 
 from .constants import REFRESH_COOKIE
@@ -13,10 +14,11 @@ def edge_options(host: str, port: str) -> list[str]:
     options = ["curl", "-q", "--silent", "--show-error", "--max-time", "20",
                "--write-out", "\\n%{http_code}"]
     ca = os.environ.get("SHAREWISE_SMOKE_CA")
-    if ca:
-        options += ["--cacert", ca]
-    else:
-        options += ["--insecure"]
+    if not ca:
+        raise RuntimeError("API smoke requires SHAREWISE_SMOKE_CA")
+    if not Path(ca).is_file():
+        raise RuntimeError("SHAREWISE_SMOKE_CA does not exist")
+    options += ["--cacert", ca]
     connect = os.environ.get("SHAREWISE_SMOKE_CONNECT")
     if connect:
         options += ["--connect-to", connect]

@@ -1,10 +1,10 @@
 # Deployment
 
-ShareWise's supported application deployment is Kubernetes. Local development uses a k3d cluster with Traefik as the public ingress. Staging uses a second k3d cluster reconciled by Flux from the infrastructure repository. Native university K3s is a separate rollout task. The frozen Compose host is not operated from this tree.
+ShareWise's supported application deployment is Kubernetes. Local development uses a k3d cluster with Traefik as the public ingress. Staging uses a second k3d cluster reconciled by Flux from the infrastructure repository. Native university K3s is a separate rollout task. The frozen Compose host is not operated from this tree. University SSH/browser access and last-known frozen-host operations live in the [university access guide](university.md).
 
 ## Local k3d cluster
 
-You need Docker Desktop and this repository opened in the Dev Container, which already has pinned k3d, kubectl, sops and age on `PATH` after a rebuild that includes those pins. The launcher talks to the host Docker daemon; it does not run a nested daemon. Cluster manifests live in the infrastructure repository. Before `k3d.sh up`, clone `git@gitlab.gwdg.de:min-favs/infrastructure.git` to `deploy/.infra/sharewise-infra` (or another path under `deploy/.infra/`) or set `SHAREWISE_INFRA_CHECKOUT`. Tooling never fetches or rebases that checkout. `status`, `logs`, `down` and `destroy` do not need it.
+You need Docker Desktop and this repository opened in the Dev Container, which already has pinned k3d, kubectl, sops, age, flux and cmctl on `PATH` after a rebuild that includes those pins. The launcher talks to the host Docker daemon; it does not run a nested daemon. Cluster manifests live in the infrastructure repository. Before `k3d.sh up`, clone `git@gitlab.gwdg.de:min-favs/infrastructure.git` to `deploy/.infra/sharewise-infra` (or another path under `deploy/.infra/`) or set `SHAREWISE_INFRA_CHECKOUT`. Tooling never fetches or rebases that checkout. `status`, `logs`, `down` and `destroy` do not need it.
 
 From the repository root:
 

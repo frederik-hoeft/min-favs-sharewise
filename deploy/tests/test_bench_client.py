@@ -20,6 +20,15 @@ client = sys.modules["client"]
 
 
 class CurlTransportTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.ca_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.ca_dir.cleanup)
+        self.ca = Path(self.ca_dir.name) / "ca.pem"
+        self.ca.write_text("-----BEGIN CERTIFICATE-----\nM\n-----END CERTIFICATE-----\n")
+        self.ca_env = patch.dict(os.environ, {"SHAREWISE_BENCH_CA": str(self.ca)}, clear=False)
+        self.ca_env.start()
+        self.addCleanup(self.ca_env.stop)
+
     def _transport(self, host="localhost", port="28445"):
         return client.CurlTransport(
             host, port, Path("/tmp"),
@@ -75,12 +84,13 @@ class CurlTransportTests(unittest.TestCase):
             "localhost:28445:traefik.kube-system.svc.cluster.local:9443",
             argv,
         )
-        self.assertIn("--insecure", argv)
+        self.assertIn("--cacert", argv)
+        self.assertNotIn("--insecure", argv)
 
-    def test_k3d_launcher_requires_a_ca_file(self) -> None:
+    def test_missing_ca_fails_before_a_request(self) -> None:
         transport = self._transport()
-        with patch.dict("os.environ", {"SHAREWISE_BENCH_LAUNCHER": "k3d"}, clear=False):
-            with self.assertRaises(RuntimeError):
+        with patch.dict(os.environ, {"SHAREWISE_BENCH_CA": ""}, clear=False):
+            with self.assertRaisesRegex(RuntimeError, "SHAREWISE_BENCH_CA"):
                 transport.request("GET", "/api/system/v1/health")
 
     def test_k3d_launcher_uses_cacert(self) -> None:
@@ -128,12 +138,9 @@ class CurlTransportTests(unittest.TestCase):
         completed = unittest.mock.Mock()
         completed.returncode = 0
         completed.stdout = '{"ok":true}\n200'
-        with tempfile.TemporaryDirectory() as temp:
-            ca = Path(temp) / "ca.pem"
-            ca.write_text("-----BEGIN CERTIFICATE-----\nM\n-----END CERTIFICATE-----\n")
-            with patch.dict("os.environ", {"SHAREWISE_BENCH_CA": str(ca)}, clear=False):
-                with patch("client.subprocess.run", return_value=completed) as run:
-                    transport.request("GET", "/api/system/v1/health")
+        with patch.dict("os.environ", {"SHAREWISE_BENCH_LAUNCHER": ""}, clear=False):
+            with patch("client.subprocess.run", return_value=completed) as run:
+                transport.request("GET", "/api/system/v1/health")
         self.assertIn("--cacert", run.call_args.args[0])
         self.assertNotIn("--insecure", run.call_args.args[0])
 

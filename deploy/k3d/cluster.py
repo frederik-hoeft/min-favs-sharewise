@@ -40,7 +40,6 @@ from runtime import (  # noqa: E402
     _kubectl,
     _require_ok,
     _write_private_text,
-    ensure_pinned_postgres,
     execute,
     inspect_namespaced,
     invoke,
@@ -588,7 +587,6 @@ def _build_images(plan: Mapping[str, object], tools: Mapping[str, str], run: Exe
         unique = f"{reference.rsplit(':', 1)[0]}:{build_id}"
         _require_ok(run([tools["docker"], "tag", staged, reference]), "docker tag")
         _require_ok(run([tools["docker"], "tag", staged, unique]), "docker tag")
-    ensure_pinned_postgres(plan, tools, run)
     return build_id
 
 

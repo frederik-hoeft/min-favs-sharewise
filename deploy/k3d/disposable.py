@@ -36,7 +36,6 @@ from runtime import (  # noqa: E402
     Execute,
     _kubectl,
     _require_ok,
-    ensure_pinned_postgres,
     execute,
     inspect_namespaced,
     invoke,
@@ -286,7 +285,6 @@ def build_disposable_images(
             detail = (result.stderr or result.stdout).strip() or "docker build failed"
             raise ClusterError(f"Refusing to deploy {name}: build failed ({detail})")
         _require_ok(run([tools["docker"], "tag", staged, unique]), f"docker tag {unique}")
-    ensure_pinned_postgres(plan, tools, run)
 
 
 def _render_overlay(checkout: Path, dest: Path, tag: str) -> Path:

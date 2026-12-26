@@ -3,13 +3,8 @@ kind: Kustomization
 namespace: sharewise-smoke
 resources:
   - namespace.yaml
-  - bootstrap/postgres-data.yaml
-  - base/postgres.yaml
-  - base/backend.yaml
-  - base/frontend.yaml
-  - base/networkpolicy.yaml
-  - base/pki/issuers.yaml
-  - base/pki/certificates.yaml
+  - bootstrap
+  - base
   - ingress.yaml
   - fixture-networkpolicy.yaml
 configMapGenerator:
@@ -18,9 +13,6 @@ configMapGenerator:
       - SHAREWISE_IAM_AUTH_ISSUER=https://localhost:28445
       - SHAREWISE_GROUPS_ATTESTATION_ISSUER=https://localhost:28445/api/groups/v1/domain-principal
       - SHAREWISE_GROUPS_ATTESTATION_TRUSTED_PRIMARY_ISSUER=https://localhost:28445
-  - name: postgres-init
-    files:
-      - 10-create-roles.sh=base/initdb/10-create-roles.sh
 generatorOptions:
   disableNameSuffixHash: true
 images:

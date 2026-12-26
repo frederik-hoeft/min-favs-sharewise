@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Install the pinned k3d, kubectl, sops, age and flux binaries from deploy/k3d/versions.env.
+# Install the pinned k3d, kubectl, sops, age, flux and cmctl binaries from deploy/k3d/versions.env.
 set -euo pipefail
 
 usage() {
     echo "Usage: $0 VERSIONS_FILE [PREFIX] [--kubectl-only]" >&2
-    echo "Install k3d, kubectl, sops and age into PREFIX/bin (default PREFIX=/usr/local)." >&2
+    echo "Install k3d, kubectl, sops, age, flux and cmctl into PREFIX/bin (default PREFIX=/usr/local)." >&2
     echo "--kubectl-only installs the pinned kubectl for kustomize renders without k3d." >&2
     exit 2
 }
@@ -88,6 +88,9 @@ required_keys=(
     FLUX_VERSION
     FLUX_SHA256_LINUX_AMD64
     FLUX_SHA256_LINUX_ARM64
+    CMCTL_VERSION
+    CMCTL_SHA256_LINUX_AMD64
+    CMCTL_SHA256_LINUX_ARM64
 )
 for key in "${required_keys[@]}"; do
     if [[ -z "${VERSIONS[$key]:-}" ]]; then
@@ -162,4 +165,16 @@ printf '%s  %s\n' "$FLUX_SHA" "$WORKDIR/flux.tar.gz" | sha256sum -c -
 tar -xzf "$WORKDIR/flux.tar.gz" -C "$WORKDIR"
 install -m 0755 "$WORKDIR/flux" "$PREFIX/bin/flux"
 
-echo "Installed k3d ${K3D_VERSION}, kubectl ${KUBECTL_VERSION}, sops ${SOPS_VERSION}, age ${AGE_VERSION} and flux ${FLUX_VERSION} (${ARCH}) into ${PREFIX}/bin."
+cmctl_sha_key="CMCTL_SHA256_LINUX_${arch_key}"
+CMCTL_SHA=${VERSIONS[$cmctl_sha_key]}
+CMCTL_VERSION=${VERSIONS[CMCTL_VERSION]}
+cmctl_url="https://github.com/cert-manager/cmctl/releases/download/${CMCTL_VERSION}/cmctl_linux_${ARCH}"
+curl -fsSL "$cmctl_url" -o "$WORKDIR/cmctl"
+printf '%s  %s\n' "$CMCTL_SHA" "$WORKDIR/cmctl" | sha256sum -c -
+install -m 0755 "$WORKDIR/cmctl" "$PREFIX/bin/cmctl"
+if ! "$PREFIX/bin/cmctl" version --client 2>/dev/null | grep -F "$CMCTL_VERSION" >/dev/null; then
+    echo "Installed cmctl does not report ${CMCTL_VERSION}." >&2
+    exit 1
+fi
+
+echo "Installed k3d ${K3D_VERSION}, kubectl ${KUBECTL_VERSION}, sops ${SOPS_VERSION}, age ${AGE_VERSION}, flux ${FLUX_VERSION} and cmctl ${CMCTL_VERSION} (${ARCH}) into ${PREFIX}/bin."

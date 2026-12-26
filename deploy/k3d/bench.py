@@ -52,7 +52,7 @@ The client, manifests and application images all come from this checkout.
 """
 
 
-def git_identity(checkout: Path) -> tuple[str, bool]:
+def git_identity(checkout: Path) -> tuple[str, str]:
     revision = subprocess.run(
         ["git", "-C", str(checkout), "rev-parse", "HEAD"],
         text=True, capture_output=True, check=False,
@@ -65,7 +65,7 @@ def git_identity(checkout: Path) -> tuple[str, bool]:
     )
     if dirty.returncode != 0:
         raise ClusterError(f"Cannot read the application worktree status from {checkout}")
-    return revision.stdout.strip(), bool(dirty.stdout.strip())
+    return revision.stdout.strip(), dirty.stdout
 
 
 def run_one(*, scenario: str | None, keep: bool) -> int:
@@ -89,18 +89,31 @@ def run_one(*, scenario: str | None, keep: bool) -> int:
     try:
         tools = tools_for(document, environ)
         progress(f"Benchmarking {bench_plan['scenario']} on k3d")
+        revision, dirty = git_identity(checkout)
+        infra_root = resolve_infra_checkout(checkout)
+        infra_revision, infra_dirty = infra_identity(infra_root)
         tag = claim_disposable_origin(document, environ=environ)
         owned = True
         retire_existing_report(report_file)
         deploy(document, environ=environ, tag=tag, claimed=True)
-        revision, dirty = git_identity(checkout)
+        later_revision, later_dirty = git_identity(checkout)
+        later_infra_root = resolve_infra_checkout(checkout)
+        later_infra_revision, later_infra_dirty = infra_identity(later_infra_root)
+        if (
+            later_revision != revision
+            or later_dirty != dirty
+            or later_infra_root != infra_root
+            or later_infra_revision != infra_revision
+            or later_infra_dirty != infra_dirty
+        ):
+            raise ClusterError(
+                "Checkout revision changed during benchmark provisioning"
+            )
         extra_env = {
             "SHAREWISE_BENCH_REVISION": revision,
             "SHAREWISE_BENCH_DIRTY": "true" if dirty else "false",
             "SHAREWISE_BENCH_SCENARIO": str(bench_plan["scenario"]),
         }
-        infra_root = resolve_infra_checkout(checkout)
-        infra_revision, infra_dirty = infra_identity(infra_root)
         extra_env["SHAREWISE_INFRA_REVISION"] = infra_revision
         extra_env["SHAREWISE_INFRA_DIRTY"] = "true" if infra_dirty else "false"
         for name in (

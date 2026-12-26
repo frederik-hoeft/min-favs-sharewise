@@ -68,16 +68,12 @@ class CurlTransport:
             "--request", method,
             "--config", "-",
         ]
-        launcher = os.environ.get("SHAREWISE_BENCH_LAUNCHER", "")
         ca = os.environ.get("SHAREWISE_BENCH_CA", "")
-        if ca:
-            if not Path(ca).is_file():
-                raise RuntimeError("SHAREWISE_BENCH_CA does not exist")
-            argv.extend(["--cacert", ca])
-        elif launcher == "k3d":
-            raise RuntimeError("k3d benchmark client requires SHAREWISE_BENCH_CA")
-        else:
-            argv.append("--insecure")
+        if not ca:
+            raise RuntimeError("benchmark client requires SHAREWISE_BENCH_CA")
+        if not Path(ca).is_file():
+            raise RuntimeError("SHAREWISE_BENCH_CA does not exist")
+        argv.extend(["--cacert", ca])
         if cookie is not None:
             jar_path = self.cookie_dir / f"{cookie}.jar"
             jar_path.touch(exist_ok=True)

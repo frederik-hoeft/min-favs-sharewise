@@ -46,9 +46,6 @@ DEVELOPER_IAM_ISSUER = f"https://{APPLICATION_HOST}:{DEVELOPER_HTTPS_PORT}"
 DISPOSABLE_IAM_ISSUER = f"https://{APPLICATION_HOST}:{DISPOSABLE_HTTPS_PORT}"
 STAGING_IAM_ISSUER = "https://sharewise-staging.hoeft.foo"
 IMAGE_REGISTRY = "dev.sharewise.local"
-POSTGRES_IMAGE = (
-    "postgres:18-trixie@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579"
-)
 DEVELOPER_IMAGE_TAG = "dev"
 REGISTRY_NAME = "sharewise-local-registry"
 COMMANDS = ("up", "down", "destroy", "status", "logs")

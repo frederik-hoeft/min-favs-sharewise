@@ -25,6 +25,14 @@ from http_smoke import groups as group_scenarios  # noqa: E402
 from http_smoke import http  # noqa: E402
 from http_smoke import runtime  # noqa: E402
 SESSION_ID = "a7bce821-a603-40aa-9c38-f138e6d1c909"
+DUMMY_CA = "-----BEGIN CERTIFICATE-----\nM\n-----END CERTIFICATE-----\n"
+
+
+def require_smoke_ca(test: unittest.TestCase) -> str:
+    path = Path(tempfile.mkstemp(suffix=".pem")[1])
+    path.write_text(DUMMY_CA, encoding="utf-8")
+    test.addCleanup(path.unlink, missing_ok=True)
+    return str(path)
 
 
 class FakeIam:
@@ -120,6 +128,7 @@ class IamHttpSmokeTests(unittest.TestCase):
                   "SHAREWISE_SMOKE_TRANSPORT": "host",
                   "SHAREWISE_K3D_SMOKE_NAMESPACE": "sharewise-smoke",
                   "SHAREWISE_SMOKE_IAM_PUBLIC_KEY": str(pem),
+                  "SHAREWISE_SMOKE_CA": require_smoke_ca(self),
               }),
               patch.object(sys, "argv", ["api-http-smoke.py", "--host", "localhost", "--port", "18443",
                                          "--issuer", "https://localhost:18443", "--audience", "sw-api-v1"])):
@@ -166,18 +175,25 @@ class IamHttpSmokeTests(unittest.TestCase):
             compose.assert_not_called()
 
     def test_host_transport_edge_uses_the_public_ca(self):
-        with patch.dict(os.environ, {"SHAREWISE_SMOKE_TRANSPORT": "host", "SHAREWISE_SMOKE_CA": "/tmp/ca.pem"}):
+        ca = require_smoke_ca(self)
+        with patch.dict(os.environ, {"SHAREWISE_SMOKE_TRANSPORT": "host", "SHAREWISE_SMOKE_CA": ca}):
             options = http.edge_options("localhost", "28445")
         self.assertIn("--cacert", options)
-        self.assertIn("/tmp/ca.pem", options)
+        self.assertIn(ca, options)
         self.assertNotIn("--insecure", options)
         self.assertFalse(any("frontend:443" in item for item in options))
 
+    def test_missing_ca_fails_before_a_request(self):
+        with patch.dict(os.environ, {"SHAREWISE_SMOKE_CA": ""}, clear=False):
+            with self.assertRaisesRegex(RuntimeError, "SHAREWISE_SMOKE_CA"):
+                http.edge_options("localhost", "28445")
+
     def test_empty_204_response_is_supported(self):
-        with patch.object(runtime, "compose_exec", return_value="\n204") as invoke:
-            self.assertEqual(http.curl("localhost", "18443", "/tmp/jar", "logout", payload="{}"), (204, None))
-            argv = invoke.call_args.args
-            self.assertEqual(argv[argv.index("--write-out") + 1], r"\n%{http_code}")
+        with patch.dict(os.environ, {"SHAREWISE_SMOKE_CA": require_smoke_ca(self)}, clear=False):
+            with patch.object(runtime, "compose_exec", return_value="\n204") as invoke:
+                self.assertEqual(http.curl("localhost", "18443", "/tmp/jar", "logout", payload="{}"), (204, None))
+                argv = invoke.call_args.args
+                self.assertEqual(argv[argv.index("--write-out") + 1], r"\n%{http_code}")
 
     def test_cookie_jar_requires_secure_httponly_host_only_cookie(self):
         jar = f"#HttpOnly_localhost\tFALSE\t/\tTRUE\t2000000000\t{REFRESH_COOKIE}\tsecret\n"
@@ -276,9 +292,10 @@ class GroupHttpSmokeTests(unittest.TestCase):
             self.run_scenario(steps)
 
     def test_group_request_uses_same_https_edge_without_secrets_in_argv(self):
-        with patch.object(runtime, "compose_exec", return_value='{"groupName":"Trip"}\n200') as invoke:
-            self.assertEqual(http.group_request("localhost", "18443", "jwt-fixture", "POST",
-                "/invitations/preview", {"token": INVITATION_TOKEN}), (200, {"groupName": "Trip"}))
+        with patch.dict(os.environ, {"SHAREWISE_SMOKE_CA": require_smoke_ca(self)}, clear=False):
+            with patch.object(runtime, "compose_exec", return_value='{"groupName":"Trip"}\n200') as invoke:
+                self.assertEqual(http.group_request("localhost", "18443", "jwt-fixture", "POST",
+                    "/invitations/preview", {"token": INVITATION_TOKEN}), (200, {"groupName": "Trip"}))
         args = invoke.call_args.args
         config = invoke.call_args.kwargs["input_body"]
         self.assertFalse(any("frontend:443" in str(item) for item in args))
