@@ -6,9 +6,10 @@ Start with the [development environment](../development.md) to configure the too
 
 - [Backend testing](tests.md): Test fixtures, Maven commands, PostgreSQL suites, CI and diagnostics.
 - [Frontend development](frontend.md): Frontend conventions, API integration, component tests and authorization diagnostics.
+- [Deployment topology](../architecture/deployment.md): Shared Kubernetes workload graph, profiles and GitOps ownership.
 - [Local k3d deployment](../../deploy/README.md#local-k3d-cluster): Developer cluster, smoke, benchmark, browser access and diagnosis.
-- [Modulith performance benchmark](benchmark.md): Disposable public-ingress Finance workload, named scenarios and local reports.
-- [Deployment guide](../../deploy/README.md): Local k3d, staging Flux and the deferred native university rollout.
+- [Modulith performance benchmark](benchmark.md): Disposable public-ingress Finance workload, named scenarios, report provenance and teardown.
+- [Deployment guide](../../deploy/README.md): Operator commands for local k3d, staging Flux and the deferred native university rollout.
 
 ## Contribute and review
 

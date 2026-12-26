@@ -56,7 +56,7 @@ A scenario that needs more groups or users than an override supplies fails befor
 
 ## Reports
 
-Each run writes `deploy/.local/bench/<scenario>.result.json` in this checkout. `.local/` is gitignored. The report records the launcher (`k3d`), the scenario, the application Git revision, whether that tree was dirty, the infrastructure Git revision and dirty flag, the resolved parameters, and, for each series, request counts, error and timeout rate, throughput, and nearest-rank latency percentiles of the measured window. It omits passwords, cookies, access tokens, attestation JWTs and invitation tokens.
+Each run writes `deploy/.local/bench/<scenario>.result.json` in this checkout. `.local/` is gitignored. The report records the launcher (`k3d`), the scenario, the application Git revision, whether that tree was dirty, the infrastructure Git revision and dirty flag, the resolved parameters, and, for each series, request counts, error and timeout rate, throughput, and nearest-rank latency percentiles of the measured window. It omits passwords, cookies, access tokens, attestation JWTs and invitation tokens. A later comparison is valid only when both runs used matching scenario names, the same catalog contract, and recorded application plus infrastructure identities; timings from another machine are not a baseline.
 
 A dirty tree is recorded and does not fail the run by itself. Image build and stack startup are outside the measured window. There is no throughput or latency target. The error ceiling (default 1 percent) is a validity check: a run that mostly fails is not a performance sample.
 

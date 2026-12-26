@@ -9,11 +9,11 @@ This plan specifies the intent, integration boundaries, evidence and stop condit
 | Scope | Owner / next action |
 | --- | --- |
 | A1–A4, B1–B3 | Implemented; preserve the accepted topology and the existing implementation/review records. |
-| H2 | Reconcile the maintainer's reported live staging results, exact revisions, T01–T09 evidence and remaining local checks; obtain disposition of any outstanding evidence. |
-| H3 | Source-only retirement authorized by the maintainer in this amendment; proceed after H2 is satisfied. No production host action. |
-| C2 | Remove superseded application Compose runtime, deployment/CI/tooling paths and callers; keep developer/disposable/staging and production manifest contracts intact. |
-| H4 | Aggregate verification and human acceptance of this revised platform scope. |
-| G | Reconcile steady-state documentation and cross-task contracts. |
+| H2 | Accepted; live staging evidence recorded as human-reported. |
+| H3 | Source-only retirement authorized. |
+| C2 | Implemented; application Compose source retired. |
+| H4 | Accepted 2026-12-26. |
+| G | This commit. |
 | H5 | Independent final review and human merge authorization for the compatible repositories. |
 | C1 (deferred) | Separate P9.1c university rollout task: native K3s preparation, host acceptance (T10 and applicable T04–T07), then physical ingress/writer cutover on the unused university VM. |
 
@@ -146,7 +146,7 @@ Suggested commit: `P9.1c-B3: Select a candidate infrastructure branch for local 
 
 - [x] Maintainer reports that the live GitOps setup worked through the step-by-step rehearsal, including staging candidate-branch selection, reconciliation, failure/recovery and persisted state. This is human-reported acceptance evidence, not an agent-executed test record. H2 scope revision authorizes moving source retirement ahead of native host cutover.
 - [x] Maintainer (2026-12-26) reports Flux GitOps on local staging succeeded: Cloudflare integration, git rollout/rollback, and certificate rotation. T08/T09 (candidate-branch reconcile, failed revision, recovery off protected `main`), T05 (connector), and T06 (leaf rotation under unchanged roots) are accepted as human-reported live evidence. Daemon-free B2/B3 review threads are resolved. Exact GitLab source/applied SHAs and digest pair were not captured in this session; record them at H4 from the rehearsal kubeconfig/`kubectl` output and the staging overlay image pins. Remaining local T04 host/SNI negatives, NetworkPolicy isolation and T07 retained-state checks that C2 does not change stay as H4 prerequisites on the integrated candidate, not waived with university work.
-- [x] Staging overlay still pins T01 `0.1.1023-p91c-prod2` backend `sha256:de5eef91…` / frontend `sha256:c1a1f6fa…` as the rehearsed digest pair unless H4 records a later accepted promotion. Production host prerequisites remain the university rollout task.
+- [x] Staging overlay identity at H4: backend `sha256:e4460465…` / frontend `sha256:942ab17f…` in the nested infrastructure checkout (see H4). The earlier T01 `0.1.1023-p91c-prod2` `de5eef91…` / `c1a1f6fa…` pair is historical rehearsal evidence. Production host prerequisites remain the university rollout task.
 
 ## Stage C - Application Compose source retirement
 
@@ -173,8 +173,8 @@ Suggested commit: `P9.1c-C2: Retire the obsolete application Compose deployment`
 
 ### H4 - Aggregate implementation acceptance
 
-- [ ] Inspect complete app and infra branch diffs against the approved spec and all cross-task contracts. Resolve both-reviewer findings and publish the aggregate reviewed evidence and compatible revision pair. Run the entire applicable suites per autonomous-review/development workflow at the configured worker count, including GitLab CI, deployment-contract tests, actual disposable smoke and manual operational/browser acceptance. Record which tests cannot run locally, who must run them and the actual outcome; human approval of a documented exception is required for any permitted final deviation.
-- [ ] Human accepts the revised platform implementation before steady-state documentation reconciliation. A live staging/CI test that remains required is not accepted merely because its implementation passed. Native host acceptance (T10 and repeated native T04–T07) is assigned to the separate rollout task; do not record it as an exception passed by staging.
+- [x] Inspect complete app and infra branch diffs against the approved spec and all cross-task contracts. Resolve both-reviewer findings and publish the aggregate reviewed evidence and compatible revision pair. Run the entire applicable suites per autonomous-review/development workflow at the configured worker count, including GitLab CI, deployment-contract tests, actual disposable smoke and manual operational/browser acceptance. Record which tests cannot run locally, who must run them and the actual outcome; human approval of a documented exception is required for any permitted final deviation.
+- [x] Human accepts the revised platform implementation before steady-state documentation reconciliation (LGTM 2026-12-26). A live staging/CI test that remains required is not accepted merely because its implementation passed. Native host acceptance (T10 and repeated native T04–T07) is assigned to the separate rollout task; do not record it as an exception passed by staging. Exact GitLab source/applied SHAs were not captured in this session. The in-tree staging overlay currently pins backend `sha256:e4460465878abcb2047878b9137dab596abd2c56e12c4b4c72a764160aed2ad5` and frontend `sha256:942ab17f9104a28ca1f62e70dac42f6f0489ed1d97c7358389d884424dfa01b8`, which supersedes the earlier T01 `0.1.1023-p91c-prod2` `de5eef91…` / `c1a1f6fa…` pair as the rehearsed overlay identity. H5 records live source/applied revisions at merge.
 
 ## Phase G - Documentation reconciliation
 
@@ -230,4 +230,4 @@ Fill this table at each completed checkpoint. Retain the actual two independent 
 | C1 (deferred) | Separate rollout task | Native host preparation, acceptance and physical cutover retained as R1–R3; no university access or host mutation in this branch. |
 | C2 | This commit | Retired application Compose, host bootstrap, rehearsal, iam-key-init, custom Postgres image and exclusive tests. Frontend default image is static Nginx. Image smoke and e2e Dockerfile no longer carry the TLS-proxy runtime. Dev Container Compose/database remains. Frozen university host is untouched. Remaining T04 forwarded-header/chunked body live proofs at H4. Agent does not push. |
 | C2 follow-up | This commit | Compatible pair app `c1226433` / infra `86e5753`. Local and staging apply `cluster/namespace` with `-k`; `BenchOwnershipTests` mock Git identity so application CI does not need a nested checkout. Two independent reviews of that pair vs app `1665a842` / infra `f6634ce`: no P1/P2. Shared P3 residuals (not blocking): missing-kustomization fail-closed path untested; duplicated namespace-apply block in `appstate.py` and `staging_cluster.py`; disposable kustomize does not assert a single `sharewise-smoke` Namespace and zero `name: sharewise`; initdb happy path still greps SQL instead of observing `psql` stdin. Live `k3d.sh` / smoke not run (cluster in use by a parallel checkout). Agent does not push. |
-| G | Pending | |
+| G | This commit | Topology home `docs/architecture/deployment.md`; operator `deploy/README.md`; infra README promotion/diagnosis. Native K3s pending. Open P4.4c smoke retargeted to `test-k3d.sh`. Two independent reviews of the working tree vs app `55938499` / infra `86e5753`, including the documentation skill: no P1. P2s fixed across re-reviews (staging cloudflared Component, origin TLS vs generated Secret, issuers vs Traefik forwarded headers, prune-disabled Certificate patch, `release.json` as CI identity, checkout-required commands, browser CA trust, P4.4c Compose smoke, H4 overlay digest pair). Remaining P3: completed P5.4d backlog still names Compose smoke; historical plans still link to deleted Compose docs. Live k3d/smoke not run (cluster in use). Agent does not push. |

@@ -18,7 +18,7 @@ The architecture favors local ACID transactions where immediate consistency is n
 
 The browser runs a statically exported Next.js/React application. A public ingress terminates TLS, serves those static assets and routes same-origin `/api` requests to a Java/Spring Boot backend. The backend runs as a single process and uses PostgreSQL for authoritative relational state. Its executable host explicitly composes the business and shared infrastructure libraries in a Maven reactor; the IAM and Group client libraries let consumers verify evidence and depend on authority contracts without importing authority implementations.
 
-Local development uses Traefik on a k3d cluster. Staging Flux and the intended production overlay preserve the same public HTTPS origin contract. Operator commands, ports and certificates live in the [deployment guide](../deploy/README.md). Native university K3s cutover is a separate rollout task.
+Local development uses Traefik on a k3d cluster. Staging Flux and the intended production overlay preserve the same public HTTPS origin contract. The [deployment topology](architecture/deployment.md) explains the shared workload graph and profile ownership; operator commands live in the [deployment guide](../deploy/README.md). Native university K3s cutover is a separate rollout task.
 
 ```mermaid
 flowchart TB
@@ -102,7 +102,7 @@ The target follows Decomposition by Subdomain: IAM, Groups and Finance form thre
 
 Database per Service establishes independent persistence ownership and access control. Each service or Finance shard owns a PostgreSQL instance, credentials and migrations, without direct access to other services' data. Instances may share a physical host. Cross-service integration relies on published contracts rather than distributed database transactions.
 
-The public API Gateway retains a same-origin REST interface for the frontend and routes requests to their respective services. The [P9 foundation](internal/integration/phase-9-foundation.md#deployment-platform-and-gitops) uses packaged Traefik for that edge on k3d and the intended native K3s host. Business logic and authorization remain at the resource-owning service, following the principle of Smart Endpoints and Dumb Pipes.
+The public API Gateway retains a same-origin REST interface for the frontend and routes requests to their respective services. The implemented edge is packaged Traefik on k3d and the intended native K3s host, as described in the [deployment topology](architecture/deployment.md). Business logic and authorization remain at the resource-owning service, following the principle of Smart Endpoints and Dumb Pipes.
 
 ![Target microservices architecture: public and private REST ingress, event delivery and shard-owned databases](assets/target-microservices-architecture.svg)
 
@@ -178,7 +178,7 @@ Failed deliveries remain recoverable with bounded retry frequency and no automat
 
 ### Deployment and observability
 
-The architecture uses independently deployable containerized services, stateless gateways, RabbitMQ and service-owned PostgreSQL databases. The [P9 foundation](internal/integration/phase-9-foundation.md#deployment-platform-and-gitops) uses single-host K3s with Flux and cert-manager. Local development and staging use k3d; native university cutover is a separate rollout task. The architecture does not depend on a particular container scheduler; the Finance Routing Gateway owns the single partition map independently of its selected implementation. The initial GitOps workflow promotes a validated image set through a reviewed infrastructure-repository merge request and reconciles it automatically. These are target contracts, not implemented distributed infrastructure.
+The architecture uses independently deployable containerized services, stateless gateways, RabbitMQ and service-owned PostgreSQL databases. Local development and staging run the modulith on k3d; staging is Flux-managed from the infrastructure repository. Native university K3s cutover is a separate rollout task. The [deployment topology](architecture/deployment.md) records that implemented platform. Independently deployed services, RabbitMQ and shard-owned databases remain target contracts in the [P9 foundation](internal/integration/phase-9-foundation.md#deployment-platform-and-gitops). The architecture does not depend on a particular container scheduler; the Finance Routing Gateway owns the single partition map independently of its selected implementation. Modulith image promotion already uses reviewed infrastructure merge requests and Flux on staging; P9.4a/b extend that workflow to the distributed topology.
 
 Service-level health checks, application metrics and structured logs expose the behavior of individual components. Prometheus and Grafana provide a common observability foundation for measuring service throughput, latency, publication backlog, failure rates, financial lock contention and workload distribution across shards. These measurements distinguish application bottlenecks from persistence bottlenecks and provide evidence for scaling decisions. Single-host deployments demonstrate logical distribution and partition independence, not host-level high availability.
 

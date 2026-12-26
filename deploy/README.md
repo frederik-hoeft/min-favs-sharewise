@@ -1,10 +1,14 @@
 # Deployment
 
-ShareWise's supported application deployment is Kubernetes. Local development uses a k3d cluster with Traefik as the public ingress. Staging uses a second k3d cluster reconciled by Flux from the infrastructure repository. Native university K3s is a separate rollout task. The frozen Compose host is not operated from this tree. University SSH/browser access and last-known frozen-host operations live in the [university access guide](university.md).
+This guide is the operator runbook for ShareWise's Kubernetes deployments. The [deployment topology](../docs/architecture/deployment.md) explains the shared workload graph, the developer, staging and production profiles and repository ownership. Cluster manifests, overlay composition, SOPS creation rules and Flux objects live in the [infrastructure repository](https://gitlab.gwdg.de/min-favs/infrastructure); clone it to `deploy/.infra/sharewise-infra` (or set `SHAREWISE_INFRA_CHECKOUT`) and read that repository's README for render, promotion and diagnosis of desired state. Tooling never fetches or rebases the nested checkout.
+
+Supported operator paths from this tree are the developer k3d cluster, disposable smoke and benchmark on that cluster, and Flux-managed local staging. The production overlay names `https://sharewise.hoeft.foo`; native university K3s bootstrap and cutover are a [separate rollout task](../docs/internal/tasks/p9.1c-production/plan.md#deferred-task---p91c-university-rollout-original-c1). Frozen-host SSH and last-known Compose operations live in the [university access guide](university.md).
+
+## Prerequisites
+
+You need Docker Desktop and this repository opened in the Dev Container. After a rebuild that includes the pins in `deploy/k3d/versions.env`, the container has k3d, kubectl, sops, age, flux and cmctl on `PATH`. The launchers talk to the host Docker daemon; they do not run a nested daemon. `k3d.sh up`, `test-k3d.sh`, `bench-k3d.sh`, and staging `up`, `encrypt`, `flux` and `bootstrap` need a valid infrastructure checkout under `deploy/.infra/` (or `SHAREWISE_INFRA_CHECKOUT`) so that `cluster/base/kustomization.yaml` is reachable. `status`, `logs`, `down` and `destroy` do not need it.
 
 ## Local k3d cluster
-
-You need Docker Desktop and this repository opened in the Dev Container, which already has pinned k3d, kubectl, sops, age, flux and cmctl on `PATH` after a rebuild that includes those pins. The launcher talks to the host Docker daemon; it does not run a nested daemon. Cluster manifests live in the infrastructure repository. Before `k3d.sh up`, clone `git@gitlab.gwdg.de:min-favs/infrastructure.git` to `deploy/.infra/sharewise-infra` (or another path under `deploy/.infra/`) or set `SHAREWISE_INFRA_CHECKOUT`. Tooling never fetches or rebases that checkout. `status`, `logs`, `down` and `destroy` do not need it.
 
 From the repository root:
 
@@ -124,7 +128,7 @@ Prefer the `sharewise_app` role for inspection once you have its password from `
 
 ## Local staging k3d
 
-Staging rehearses the production-shaped workload graph with a **CI-released** backend `production` and frontend `static` image pair. It is a second k3d cluster, not a namespace on the developer cluster. Working-tree `k3d.sh up`, disposable smoke and the named benchmark stay on `sharewise-local-k3d`. Cluster manifests live in the infrastructure repository; clone `git@gitlab.gwdg.de:min-favs/infrastructure.git` to `deploy/.infra/sharewise-infra` or set `SHAREWISE_INFRA_CHECKOUT`. Tooling never fetches or rebases that checkout.
+Staging rehearses the production-shaped workload graph with a **CI-released** backend `production` and frontend `static` image pair. It is a second k3d cluster, not a namespace on the developer cluster. Working-tree `k3d.sh up`, disposable smoke and the named benchmark stay on `sharewise-local-k3d`.
 
 The canonical origin is always `https://sharewise-staging.hoeft.foo`. IAM/Group issuers, Traefik Host match, the ingress certificate SAN and forwarded Host/proto/port agree with that name whether or not a Cloudflare connector is running. ShareWise cookies are host-only, so this origin has a distinct cookie jar from developer `localhost:28443`.
 
@@ -141,9 +145,11 @@ From the repository root:
 ./deploy/scripts/staging-k3d.sh destroy --yes
 ```
 
-`up` creates or starts `sharewise-staging-k3d` and installs pinned cert-manager and pinned Flux controllers. It does not create the application namespace, mint CAs, or apply workloads. `flux` repeats the controller install. `bootstrap` applies the `sharewise` Namespace and, on a first install, the one-time `postgres-data` claim from `cluster/bootstrap/postgres-data.yaml`, mints namespace CAs, writes the GitLab read credential and age key into `flux-system`, and applies `cluster/flux/staging` so Flux reconciles `cluster/overlays/staging` from Git with SOPS decryption. A fresh bootstrap follows protected `main`. To rehearse a trusted remote feature branch instead, pass it on that same bootstrap: `./deploy/scripts/staging-k3d.sh bootstrap --infra-branch task/example`. The GitRepository apply already names that branch; Flux does not reconcile `main` first. The flag also switches an existing cluster. Re-bootstrap without the flag keeps the live selection; `--infra-branch main` returns to the default. The nested checkout is not fetched or switched. Production remains on protected `main`. Observe Ready conditions and revisions with `kubectl -n flux-system get gitrepository,kustomization`; an older artifact revision is not acceptance of a newly selected branch. Staging and production overlays omit the claim so Flux cannot recreate a missing volume as an empty database. If signing CAs, `sharewise-ready`, or database Secrets exist without `postgres-data`, bootstrap refuses. If the claim and database Secrets or `sharewise-ready` remain but CA roots are gone, bootstrap refuses implicit root replacement; restore the CA Secrets or run `destroy --yes`. Manual `apply` is retired. `down` stops the cluster and **keeps** `postgres-data`, CAs and Secrets. `destroy --yes` deletes the cluster and those volumes. The overlay declares the reviewed GitLab digest pair; operators replace those image refs in a reviewed infrastructure commit when promoting a release. The node pulls the images using the `gitlab-registry` pull secret. Staging commands never write `deploy/.k3d/kubeconfig` or `~/.kube/config`, and they do not start or stop `sharewise-local-k3d` or its registry. The dedicated kubeconfig is `deploy/.k3d/staging/kubeconfig`.
+`up` creates or starts `sharewise-staging-k3d` and installs pinned cert-manager and pinned Flux controllers. It does not create the application namespace, mint CAs, or apply workloads. `flux` repeats the controller install. `bootstrap` applies the `sharewise` Namespace and, on a first install, the one-time `postgres-data` claim from `cluster/bootstrap/postgres-data.yaml`, mints namespace CAs, writes the GitLab read credential and age key into `flux-system`, and applies `cluster/flux/staging` so Flux reconciles `cluster/overlays/staging` from Git with SOPS decryption. Manual overlay, Secret and connector apply (`apply`, `secrets`, `connector`, `restart`) is refused; those objects belong in reviewed infrastructure commits.
 
-Write a GitLab deploy-token username and password to gitignored `deploy/.k3d/flux-git` (mode 0600). Use a read-only `read_repository` token, not the registry deploy token and not cluster-admin credentials. Flux pulls `https://gitlab.gwdg.de/min-favs/infrastructure.git`. The committed GitRepository default is `main`; local staging may retarget a trusted remote feature branch with `--infra-branch`. Commit reviewed `cluster/overlays/staging/secrets.enc.yaml` to that repository and list it in the staging overlay `resources` so SOPS decryption can create environment Secrets. Enable the optional connector by adding the cloudflared Component in a reviewed infrastructure commit. Do not `destroy` unless the database should be wiped.
+A fresh bootstrap follows protected `main`. To rehearse a trusted remote feature branch instead, pass it on that same bootstrap: `./deploy/scripts/staging-k3d.sh bootstrap --infra-branch task/example`. The GitRepository apply already names that branch; Flux does not reconcile `main` first. The flag also switches an existing cluster. Re-bootstrap without the flag keeps the live selection; `--infra-branch main` returns to the default. The nested checkout is not fetched or switched. Production remains on protected `main`. Observe Ready conditions and revisions with `kubectl -n flux-system get gitrepository,kustomization`; an older artifact revision is not acceptance of a newly selected branch. Staging and production overlays omit the claim so Flux cannot recreate a missing volume as an empty database. If signing CAs, `sharewise-ready`, or database Secrets exist without `postgres-data`, bootstrap refuses. If the claim and database Secrets or `sharewise-ready` remain but CA roots are gone, bootstrap refuses implicit root replacement; restore the CA Secrets or run `destroy --yes`. `down` stops the cluster and **keeps** `postgres-data`, CAs and Secrets. `destroy --yes` deletes the cluster and those volumes. The overlay declares the reviewed GitLab digest pair; operators replace those image refs in a reviewed infrastructure commit when promoting a release. The node pulls the images using the `gitlab-registry` pull secret. Staging commands never write `deploy/.k3d/kubeconfig` or `~/.kube/config`, and they do not start or stop `sharewise-local-k3d` or its registry. The dedicated kubeconfig is `deploy/.k3d/staging/kubeconfig`.
+
+Write a GitLab deploy-token username and password to gitignored `deploy/.k3d/flux-git` (mode 0600). Use a read-only `read_repository` token, not the registry deploy token and not cluster-admin credentials. Flux pulls `https://gitlab.gwdg.de/min-favs/infrastructure.git`. Commit reviewed `cluster/overlays/staging/secrets.enc.yaml` to that repository and list it in the staging overlay `resources` so SOPS decryption can create environment Secrets. The staging overlay already includes the cloudflared Component; Flux healthChecks omit it so a missing token does not hold application Ready. Do not `destroy` unless the database should be wiped. Overlay image pins and Flux diagnosis are documented in the [infrastructure README](https://gitlab.gwdg.de/min-favs/infrastructure).
 
 After bootstrap, wait for Flux and ingress TLS with ordinary tools:
 
@@ -154,9 +160,13 @@ kubectl --kubeconfig deploy/.k3d/staging/kubeconfig \
   wait --for=condition=Ready certificate/sharewise-tls -n sharewise
 ```
 
-Confirm the GitRepository artifact revision, the Kustomization Ready condition, and the backend/frontend image digests. Repair drift with `flux reconcile kustomization sharewise-staging -n flux-system`. A compatible revert is a reviewed Git revert of desired state; it does not undo Flyway or business writes. The `sharewise` Namespace, Issuers, Certificates and environment Secrets carry `kustomize.toolkit.fluxcd.io/prune: disabled`. The `postgres-data` claim is provisioned once at bootstrap and is not part of the Flux overlay.
+Confirm the GitRepository artifact revision, the Kustomization Ready condition, and the backend/frontend image digests. Promotion, compatible revert and Flux diagnosis are documented in the [infrastructure README](https://gitlab.gwdg.de/min-favs/infrastructure). Git revert does not undo Flyway or business writes. The `postgres-data` claim is provisioned once at bootstrap and is not part of the Flux overlay.
 
-Environment Secrets (GitLab pull access, database passwords and the optional tunnel token) use SOPS with age. Staging and production each have their own age key and ciphertext. The Dev Container image installs pinned `sops` and `age` from `deploy/k3d/versions.env`; rebuild the container after that pin lands. Copy `cluster/overlays/staging/secrets.example.yaml` from the infrastructure checkout to gitignored `secrets.enc.yaml` in that overlay. Replace the GitLab username and password and the tunnel token. Do not add a dockerconfigjson `auth` field; Kubernetes prefers it over username/password. Replace each database password with `openssl rand -hex 32` (64 lowercase hex characters, no newline). Application and migrator passwords must differ from each other. The `sharewise-db-backend` app and migrator values must be the same bytes as the matching keys on `sharewise-db-postgres`; PostgreSQL init reads the postgres Secret and the backend mounts the backend Secret. `10-create-roles.sh` rejects invalid hex and a failed first start leaves a non-empty PVC that will not re-init. For an established `postgres-data` volume, reuse the passwords already in the cluster instead of minting new ones. Generate a local staging key once. `encrypt` uses that key as the `--age` recipient and does not require a populated `age:` field in the infrastructure checkout's `cluster/.sops.yaml`. Put a recipient in that file only when it is the shared environment key that belongs in git.
+### SOPS creation and Flux decryption
+
+Environment Secrets (GitLab pull access, database passwords and the optional tunnel token) use SOPS with age. Staging and production each have their own age key and ciphertext. The Dev Container image installs pinned `sops` and `age` from `deploy/k3d/versions.env`; rebuild the container after that pin lands. Copy `cluster/overlays/staging/secrets.example.yaml` from the infrastructure checkout to gitignored `secrets.enc.yaml` in that overlay. Replace the GitLab username and password and the tunnel token. Do not add a dockerconfigjson `auth` field; Kubernetes prefers it over username/password. Replace each database password with `openssl rand -hex 32` (64 lowercase hex characters, no newline). Application and migrator passwords must differ from each other. The `sharewise-db-backend` app and migrator values must be the same bytes as the matching keys on `sharewise-db-postgres`; PostgreSQL init reads the postgres Secret and the backend mounts the backend Secret. `10-create-roles.sh` rejects invalid hex and a failed first start leaves a non-empty PVC that will not re-init. For an established `postgres-data` volume, reuse the passwords already in the cluster instead of minting new ones.
+
+`encrypt` uses a local staging key as the `--age` recipient and does not require a populated `age:` field in git. Put a recipient in the infrastructure repository's `cluster/.sops.yaml` only when it is the shared environment key that belongs in git. Encrypted manifests carry their own recipient metadata. Staging and production must not share a key. Do not use age 1.4.0 default post-quantum `age1pq` recipients until Flux supports them. Creation rules versus Flux decryption are documented in the [infrastructure README](https://gitlab.gwdg.de/min-favs/infrastructure).
 
 ```sh
 age-keygen -pq=false -o deploy/.k3d/sops-age-staging.key
@@ -166,7 +176,9 @@ age-keygen -pq=false -o deploy/.k3d/sops-age-staging.key
 
 Commit the ciphertext in a reviewed infrastructure change and list `secrets.enc.yaml` in the staging overlay `resources`. `bootstrap` installs the age key into `flux-system` as `sops-age` so Flux can decrypt it.
 
-`SOPS_AGE_KEY_FILE` overrides the default key path `deploy/.k3d/sops-age-staging.key`. Do not commit plaintext Secrets or the age private keys. Production uses `deploy/.k3d/sops-age-production.key` and the production creation rule. `sharewise-origin` is a content-hashed ConfigMap, so changing the issuer literals rolls the backend.
+`SOPS_AGE_KEY_FILE` overrides the default key path `deploy/.k3d/sops-age-staging.key`. Do not commit plaintext Secrets or the age private keys. A production age key and recipient belong to native rollout; `staging-k3d.sh encrypt` only encrypts the staging overlay. `sharewise-origin` is a content-hashed ConfigMap, so changing the issuer literals rolls the backend. Traefik Host match and forwarded headers are separate overlay fields and must be updated with those issuers.
+
+### Direct access and local trust
 
 Reach the origin on the Docker daemon host without changing the URL. Traefik matches Host `sharewise-staging.hoeft.foo`; HTTP on host port `18182` redirects that Host to HTTPS on port 443. The Kubernetes API is `127.0.0.1:16444`. Those ports are reserved so the developer cluster cannot bind them.
 
@@ -184,7 +196,7 @@ curl -fsS --cacert deploy/.k3d/staging/tls/ca.pem \
   https://sharewise-staging.hoeft.foo/api/system/v1/health
 ```
 
-A browser-compatible local path is a hosts-file or resolver override to the Docker host plus forwarding port 443; the application origin stays `https://sharewise-staging.hoeft.foo`. After Flux reports the staging Kustomization Ready, wait for ingress TLS with ordinary kubectl:
+A browser-compatible local path is a hosts-file or resolver override to the Docker host plus forwarding port 443; the application origin stays `https://sharewise-staging.hoeft.foo`. Trust `deploy/.k3d/staging/tls/ca.pem` in that browser the same way curl uses `--cacert`. After Flux reports the staging Kustomization Ready, wait for ingress TLS:
 
 ```sh
 kubectl --kubeconfig deploy/.k3d/staging/kubeconfig \
@@ -193,11 +205,13 @@ kubectl --kubeconfig deploy/.k3d/staging/kubeconfig \
 
 Diagnose with ordinary `kubectl --kubeconfig deploy/.k3d/staging/kubeconfig` commands. Disposable `test-k3d.sh` still owns working-tree application smoke.
 
-K3s Secrets encryption at rest is a native production/C1 concern. This local k3d rehearsal keeps cluster state on the Docker volume k3d already isolates; it does not pass `--secrets-encryption`.
+K3s Secrets encryption at rest is a native production concern. This local k3d rehearsal keeps cluster state on the Docker volume k3d already isolates; it does not pass `--secrets-encryption`.
 
-Cloudflare Tunnel is an optional additive Deployment. It does not change the application origin, issuers or ingress certificate, and it does not gate application readiness. After the `cloudflared-tunnel` Secret exists in Git, enable the connector by adding the cloudflared Component in a reviewed infrastructure commit. That overlay only includes the cloudflared Component; it does not copy the application overlay. The staging overlay omits the Component by default so a missing token cannot hold application readiness.
+### Optional Cloudflare Tunnel
 
-If this cluster still has generated `cloudflared-config` / `cloudflared-credentials` objects, delete them before Flux creates the replacement Deployment:
+Cloudflare Tunnel is an additive Deployment. It does not change the application origin, issuers or ingress certificate. Flux healthChecks omit it, so a missing or failed connector does not hold application Ready. The staging overlay includes the cloudflared Component and decrypts `cloudflared-tunnel` from `secrets.enc.yaml`. The production overlay omits the Component. `cluster/overlays/cloudflared` selects the same Component without copying the application overlay.
+
+If generated `cloudflared-config` or `cloudflared-credentials` objects remain from an earlier staging install, delete them before Flux creates the replacement Deployment:
 
 ```sh
 export KUBECONFIG="$PWD/deploy/.k3d/staging/kubeconfig"
@@ -216,6 +230,28 @@ The connector reads `TUNNEL_TOKEN` from that Secret and verifies Traefik with `T
 | Certificate Authority Pool | `/run/origin-ca/ca.pem` |
 
 Origin Server Name must be that hostname so Traefik presents `sharewise-tls`. If it is empty, Traefik serves its default certificate and Cloudflare returns 502. Certificate Authority Pool is the in-container Transport CA path on the connector pod; leave TLS verification enabled. The Deployment also sets `TUNNEL_ORIGIN_CA_POOL` to that same path. Enable connector-side Access JWT validation and an edge Access policy covering the complete application origin. Cloudflare's public certificate is independent of the cluster origin certificate. Do not put production tunnel credentials in the staging Secret. Removing the connector leaves the direct host path and application config unchanged.
+
+## Promotion, rollback and recovery
+
+CI publishes a complete backend `production` plus frontend `static` digest pair in `image-release/release.json`. Copying those pins into overlays, compatible Git revert and Flux diagnosis are documented in the [infrastructure README](https://gitlab.gwdg.de/min-favs/infrastructure). Application CI does not write the infrastructure repository. Git revert does not undo Flyway, business rows, CA roots or the `postgres-data` claim.
+
+Failed first PostgreSQL init with placeholder passwords dirties the PVC. Destroy that cluster rather than retrying init against the leftover volume. Recreating hashed `sharewise-origin` or image digests rolls backend and frontend; postgres PVC is kept and init does not rerun.
+
+Rotating compromised staging tokens: revoke the old GitLab deploy and Cloudflare connector credentials first. Replace the registry username/password and `TUNNEL_TOKEN` in `cluster/overlays/staging/secrets.enc.yaml`, encrypt, and merge that ciphertext so Flux replaces `gitlab-registry` and `cloudflared-tunnel`. Replace `deploy/.k3d/flux-git` and run `bootstrap` so the `flux-git` Secret in `flux-system` is rewritten. Restart `deployment/cloudflared` after a tunnel-token change. `destroy --yes` wipes Postgres, CAs and database passwords and is unrelated to token rotation. If the tunnel UUID changes, retarget DNS/cfargotunnel.com; origin TLS stays `sharewise-staging.hoeft.foo` with CA pool `/run/origin-ca/ca.pem`.
+
+## State reset and root replacement
+
+Developer data reset is `k3d.sh destroy --yes` then `up`. Staging data reset is `staging-k3d.sh destroy --yes` then `up` and `bootstrap`, with new `openssl rand -hex 32` database passwords if the volume is gone. Those commands delete cluster volumes. `down` keeps them.
+
+Leaf renewal under the same CA is ordinary: cert-manager reissues leaves and `ReloadingJwtSigner` reloads mounted PEM. Namespace CA replacement on the developer cluster is the disposable smoke procedure (`./deploy/scripts/test-k3d.sh`, which calls `replace_namespace_cas`, waits for reissued leaves, and restarts the disposable backend), not an operator `k3d.sh` command. Staging bootstrap refuses implicit root replacement when database Secrets or `sharewise-ready` remain. Restore the CA Secrets from backup or accept a full `destroy --yes`. Withdrawing the public Credential Signing CA from verifiers invalidates issued JWTs; session rows remain and users sign in again after replacement trust is in place.
+
+## Production overlay
+
+The production overlay in the infrastructure repository pins origin `https://sharewise.hoeft.foo`, the released Component (ingress, certificate, pull secret, hashed origin) and placeholder registry refs until an accepted digest pair is promoted. It is the intended native-host desired state. This tree does not install K3s on the university VM, mint production age recipients, or attach the production Cloudflare tunnel. Those steps belong to the university rollout task after host preflight.
+
+## University host
+
+SSH, browser SOCKS access and last-known frozen Compose layout are documented in [university.md](university.md). Do not run retired in-tree host scripts against that VM. Native cutover remains separately authorized.
 
 ## Production image base updates
 
@@ -258,13 +294,9 @@ kubectl exec -n sharewise deploy/backend -- cat /run/iam/public/ca.pem
 
 The PEM may be distributed through configuration management to future extracted microservices; each verifier must bind that Credential Signing CA to the approved issuer, audience, algorithm, token profile and certified signer purpose/identity. There is no public JWKS endpoint or automated cross-host trust distribution yet. A future container can mount the public CA read-only, but must never mount a private store.
 
-**Production reuse.** Kubernetes deployments follow the cert-manager Issuers and Certificates in the infrastructure checkout's `cluster/base/pki/`. Mount leaf material read-only into the signer and **only the public CA** into other services. cert-manager `Certificate` objects use `rotationPolicy: Always`. Native university bootstrap is a separate rollout task; the frozen Compose host is not operated from this tree.
+Kubernetes deployments follow the cert-manager Issuers and Certificates in the infrastructure checkout's `cluster/base/pki/`. Mount leaf material read-only into the signer and **only the public CA** into other services. cert-manager `Certificate` objects use `rotationPolicy: Always`. Native university bootstrap is a separate rollout task.
 
 Leaf renewal under the same CA is the ordinary rotation. Verifiers trust the CA and signer purpose/identity, so a new leaf does not require distributing a replacement public key. `ReloadingJwtSigner` reloads mounted PEM on a bounded interval. Back up the CA private material, the public trust anchor and the signing leaves. Losing a signing private key stops new issuance with that key; losing the CA private key stops new certificate issuance under that CA. Compact JWTs already issued remain verifiable until their token and path expiry while consumers still trust the public CA. Withdrawing that public CA from verifiers invalidates those paths. Session rows remain; users can sign in again after replacement trust is in place.
-
-On k3d, ordinary `k3d.sh up` does not replace roots; cert-manager renews leaves in place. Namespace CA replacement is the disposable smoke procedure (`./deploy/scripts/test-k3d.sh`, which calls `replace_namespace_cas`, waits for reissued leaves, and restarts the disposable backend), not an operator `k3d.sh` command.
-
-The frozen university Compose installation is playground data and is not operated from this tree. Native K3s cutover is a separate rollout task.
 
 ## Group attestation signing keys
 
@@ -297,11 +329,11 @@ Upgrade the database and application as a coordinated release. Stop application 
 
 Local smoke is `./deploy/scripts/test-k3d.sh`, described under [Local k3d cluster](#local-k3d-cluster). It exercises IAM, Groups and Finance through `https://localhost:28445`, then the private in-cluster authorization fixture. On success it removes the disposable namespaces and that run's unique image tags; on failure it keeps the namespaces. `--keep` retains them for inspection. `--browser` is not supported on k3d.
 
-For independent production-image composition and static-route smoke checks, use `./scripts/test-images.sh`. Focused static/integration tests run with `python3 -m unittest discover -s tests -p 'test_*.py' -v` (Nginx is needed for the static Nginx tests; kubectl is needed for overlay renders). Major implementation phases must satisfy the [local smoke gate](../docs/development/ai-development-workflow.md#6-perform-local-deployment-smoke-and-manual-acceptance) before merge.
+For independent production-image composition and static-route smoke checks, use `./scripts/test-images.sh`. Focused static/integration tests run with `python3 -m unittest discover -s tests -p 'test_*.py' -v` (Nginx is needed for the static Nginx tests; kubectl is needed for overlay renders). Overlay topology contracts live in infrastructure CI. Major implementation phases must satisfy the [local smoke gate](../docs/development/ai-development-workflow.md#6-perform-local-deployment-smoke-and-manual-acceptance) before merge.
 
 ## Modulith performance benchmark
 
-`./deploy/scripts/bench-k3d.sh` measures public HTTPS Finance load on a fresh disposable namespace. It is outside CI. Reports stay in ignored `deploy/.local/bench/<scenario>.result.json`. See the [modulith performance benchmark](../docs/development/benchmark.md) for scenarios and teardown. The client, manifests and application images all come from this checkout.
+`./deploy/scripts/bench-k3d.sh` measures public HTTPS Finance load on a fresh disposable namespace. It is outside CI. Reports stay in ignored `deploy/.local/bench/<scenario>.result.json`. See the [modulith performance benchmark](../docs/development/benchmark.md) for scenarios, report provenance and teardown. The client, manifests and application images all come from this checkout.
 
 ## Cleanup
 
