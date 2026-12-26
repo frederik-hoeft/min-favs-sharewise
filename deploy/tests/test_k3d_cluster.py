@@ -781,6 +781,59 @@ class RegistryLifecycleTests(unittest.TestCase):
             )
             self.assertTrue(waited["value"])
 
+    def test_wait_nodes_ready_retries_fail_fast_api_errors(self) -> None:
+        document = launch.plan("up", checkout=ROOT)
+        with tempfile.TemporaryDirectory() as temp:
+            kubeconfig = Path(temp) / "kubeconfig"
+            kubeconfig.write_text("apiVersion: v1\n", encoding="utf-8")
+            document["kubeconfig"] = str(kubeconfig)
+            clock = SimpleNamespace(now=0.0)
+            waits = {"n": 0}
+
+            def run(argv):
+                waits["n"] += 1
+                if waits["n"] < 3:
+                    return SimpleNamespace(
+                        returncode=1, stdout="", stderr="Unable to connect to the server\n",
+                    )
+                return SimpleNamespace(
+                    returncode=0, stdout="node/k3d-sharewise-local-k3d-server-0 condition met\n", stderr="",
+                )
+
+            def pause(delay: float) -> None:
+                clock.now += delay
+
+            self.assertTrue(
+                cluster._wait_nodes_ready(
+                    document, {"kubectl": "kubectl"}, run,
+                    timeout_seconds=30, pause=pause, clock=lambda: clock.now,
+                )
+            )
+            self.assertEqual(waits["n"], 3)
+
+    def test_wait_nodes_ready_gives_up_after_timeout(self) -> None:
+        document = launch.plan("up", checkout=ROOT)
+        with tempfile.TemporaryDirectory() as temp:
+            kubeconfig = Path(temp) / "kubeconfig"
+            kubeconfig.write_text("apiVersion: v1\n", encoding="utf-8")
+            document["kubeconfig"] = str(kubeconfig)
+            clock = SimpleNamespace(now=0.0)
+
+            def run(argv):
+                return SimpleNamespace(
+                    returncode=1, stdout="", stderr="Unable to connect to the server\n",
+                )
+
+            def pause(delay: float) -> None:
+                clock.now += 30
+
+            self.assertFalse(
+                cluster._wait_nodes_ready(
+                    document, {"kubectl": "kubectl"}, run,
+                    timeout_seconds=20, pause=pause, clock=lambda: clock.now,
+                )
+            )
+
 
 class UniqueTagGcTests(unittest.TestCase):
     def test_unique_refs_never_include_dev_tag(self) -> None:

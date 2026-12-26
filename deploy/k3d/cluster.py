@@ -10,8 +10,9 @@ from __future__ import annotations
 import os
 import shutil
 import sys
+import time
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 _K3D = Path(__file__).resolve().parent
@@ -273,22 +274,35 @@ def _wait_nodes_ready(
     tools: Mapping[str, str],
     run: Execute,
     *,
-    timeout_seconds: int = 90,
+    timeout_seconds: int = 120,
+    pause: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
 ) -> bool:
+    """Retry until Ready. kubectl wait fails immediately when the API is down."""
     kubeconfig = Path(str(plan["kubeconfig"]))
     if not kubeconfig.is_file():
         return False
-    result = run([
-        tools["kubectl"],
-        "--kubeconfig",
-        str(kubeconfig),
-        "wait",
-        "--for=condition=Ready",
-        "nodes",
-        "--all",
-        f"--timeout={timeout_seconds}s",
-    ])
-    return result.returncode == 0
+    deadline = clock() + timeout_seconds
+    while True:
+        remaining = deadline - clock()
+        if remaining <= 0:
+            return False
+        slice_timeout = max(1, min(15, int(remaining)))
+        result = run([
+            tools["kubectl"],
+            "--kubeconfig",
+            str(kubeconfig),
+            "wait",
+            "--for=condition=Ready",
+            "nodes",
+            "--all",
+            f"--timeout={slice_timeout}s",
+        ])
+        if result.returncode == 0:
+            return True
+        if remaining <= 1:
+            return False
+        pause(min(2.0, remaining))
 
 
 def _start_existing_cluster(
