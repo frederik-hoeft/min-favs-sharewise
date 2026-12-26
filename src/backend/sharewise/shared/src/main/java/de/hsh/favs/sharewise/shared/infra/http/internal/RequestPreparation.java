@@ -29,7 +29,6 @@ class RequestPreparation {
         Objects.requireNonNull(call, "call");
         Objects.requireNonNull(serviceToken, "serviceToken");
         HttpRequest.Builder builder = HttpRequest.newBuilder(call.target())
-            .timeout(endpoint.resilience().requestTimeout())
             .header(HttpHeaders.AUTHORIZATION, "Bearer " + serviceToken)
             .header(HttpHeaders.ACCEPT, MediaType.APPLICATION_JSON_VALUE + ", " + MediaType.APPLICATION_PROBLEM_JSON_VALUE);
         if (call.body().isPresent()) {

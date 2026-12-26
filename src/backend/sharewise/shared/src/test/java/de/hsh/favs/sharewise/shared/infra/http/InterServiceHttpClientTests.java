@@ -1,6 +1,7 @@
 package de.hsh.favs.sharewise.shared.infra.http;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -13,6 +14,7 @@ import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
 import de.hsh.favs.sharewise.shared.infra.security.JwtIssueRequest;
 import de.hsh.favs.sharewise.shared.infra.security.JwtSignerName;
 import de.hsh.favs.sharewise.shared.infra.security.JwtSignerPolicy;
+import de.hsh.favs.sharewise.shared.infra.security.JwtSignatureService;
 import de.hsh.favs.sharewise.shared.infra.security.OpaqueCredential;
 import de.hsh.favs.sharewise.shared.infra.security.PkixCertificates;
 import de.hsh.favs.sharewise.shared.infra.security.PkixJwtSignatureService;
@@ -32,6 +34,7 @@ import java.security.cert.Certificate;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.List;
@@ -45,10 +48,12 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.function.Supplier;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
+import java.util.stream.Stream;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 import com.sun.net.httpserver.HttpsConfigurator;
@@ -60,6 +65,8 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.BeansException;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpMethod;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtClaimsSet;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 class InterServiceHttpClientTests {
@@ -93,6 +100,14 @@ class InterServiceHttpClientTests {
     private final AtomicReference<String> problemContentType = new AtomicReference<>("application/problem+json");
     private final AtomicReference<String> posted = new AtomicReference<>();
     private final AtomicLong chunkedBytesWritten = new AtomicLong();
+    private final AtomicBoolean chunkedAborted = new AtomicBoolean();
+    private CountDownLatch chunkedFinished = new CountDownLatch(1);
+    private final AtomicBoolean slowWriteAborted = new AtomicBoolean();
+    private CountDownLatch slowFinished = new CountDownLatch(1);
+    private final AtomicBoolean streamAborted = new AtomicBoolean();
+    private final AtomicInteger streamFinished = new AtomicInteger();
+    private CountDownLatch streamWriting = new CountDownLatch(1);
+    private final AtomicInteger stalledFinished = new AtomicInteger();
     private final AtomicReference<byte[]> successBody = new AtomicReference<>(
         "{\"ok\":\"true\"}".getBytes(StandardCharsets.UTF_8));
     private final AtomicReference<String> successContentType = new AtomicReference<>("application/json");
@@ -111,6 +126,14 @@ class InterServiceHttpClientTests {
         successContentType.set("application/json");
         problemContentType.set("application/problem+json");
         chunkedBytesWritten.set(0);
+        chunkedAborted.set(false);
+        chunkedFinished = new CountDownLatch(1);
+        slowWriteAborted.set(false);
+        slowFinished = new CountDownLatch(1);
+        streamAborted.set(false);
+        streamFinished.set(0);
+        streamWriting = new CountDownLatch(1);
+        stalledFinished.set(0);
         PkixTestCertificates.Authority transportCa = PkixTestCertificates.ca(CERT_NBF, CERT_EXP);
         PkixTestCertificates.Issued tls = PkixTestCertificates.dnsServer(transportCa, "localhost", CERT_NBF, CERT_EXP);
         trustFile = directory.resolve("transport-ca.pem");
@@ -209,8 +232,35 @@ class InterServiceHttpClientTests {
                     chunkedBytesWritten.addAndGet(chunk.length);
                     output.flush();
                 }
-            } catch (IOException ignored) {
-                // Client aborted the remaining chunks.
+            } catch (IOException aborted) {
+                chunkedAborted.set(true);
+            } finally {
+                chunkedFinished.countDown();
+            }
+        });
+        server.createContext("/v1/slow-stream", exchange -> {
+            hits.incrementAndGet();
+            byte[] chunk = "x".repeat(256).getBytes(StandardCharsets.UTF_8);
+            try {
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, 0);
+                try (OutputStream output = exchange.getResponseBody()) {
+                    output.write(chunk);
+                    output.flush();
+                    streamWriting.countDown();
+                    for (int i = 0; i < 1_023; i++) {
+                        output.write(chunk);
+                        output.flush();
+                        Thread.sleep(50);
+                    }
+                }
+            } catch (IOException aborted) {
+                streamAborted.set(true);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            } finally {
+                streamWriting.countDown();
+                streamFinished.incrementAndGet();
             }
         });
         server.createContext("/v1/slow-body", exchange -> {
@@ -228,6 +278,10 @@ class InterServiceHttpClientTests {
             }
             try (OutputStream output = exchange.getResponseBody()) {
                 output.write(body);
+            } catch (IOException ignored) {
+                // Content-Length stall may finish the write after the client times out.
+            } finally {
+                stalledFinished.incrementAndGet();
             }
         });
         server.createContext("/v1/slow", exchange -> {
@@ -239,9 +293,15 @@ class InterServiceHttpClientTests {
             }
             byte[] body = "{\"ok\":\"true\"}".getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "application/json");
-            exchange.sendResponseHeaders(200, body.length);
-            try (OutputStream output = exchange.getResponseBody()) {
-                output.write(body);
+            try {
+                exchange.sendResponseHeaders(200, body.length);
+                try (OutputStream output = exchange.getResponseBody()) {
+                    output.write(body);
+                }
+            } catch (IOException aborted) {
+                slowWriteAborted.set(true);
+            } finally {
+                slowFinished.countDown();
             }
         });
         server.createContext("/v1/flaky", exchange -> {
@@ -853,31 +913,237 @@ class InterServiceHttpClientTests {
     }
 
     @Test
+    void stalledBodyTimeoutIsRecordedAsBreakerFailure() throws Exception {
+        DestinationEndpoint endpoint = new DestinationEndpoint(GROUPS, URI.create("https://localhost:" + port()),
+            "urn:sharewise:api:groups", false, testResilience().withRequestTimeout(Duration.ofMillis(200))
+                .withMaxRetries(0));
+        InterServiceHttpClient client = register(DestinationHttpClients.create(List.of(endpoint), FINANCE,
+            serviceLeaf.signing(credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
+            trustFile, provider(() -> Optional::empty), CLOCK));
+        hits.set(0);
+        flakyRemaining.set(100);
+        for (int i = 0; i < 4; i++) {
+            Result<Probe, DestinationHttpFailure> timedOut = client.execute(GROUPS,
+                DestinationCall.get("/v1/slow-body"), Probe.class);
+            assertEquals("timeout", ((DestinationHttpFailure.Unavailable) timedOut.fold(value -> {
+                throw new AssertionError(value);
+            }, failure -> failure)).reason());
+        }
+        int openedHits = hits.get();
+        Result<Probe, DestinationHttpFailure> open = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
+            Probe.class);
+        assertEquals("circuit_open", ((DestinationHttpFailure.Unavailable) open.fold(value -> {
+            throw new AssertionError(value);
+        }, failure -> failure)).reason());
+        assertEquals(openedHits, hits.get());
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+        while (stalledFinished.get() < 4 && System.nanoTime() < deadline) {
+            Thread.sleep(10);
+        }
+        assertEquals(4, stalledFinished.get());
+    }
+
+    @Test
+    void timeoutCancelsAStalledChunkedBody() throws Exception {
+        DestinationEndpoint endpoint = new DestinationEndpoint(GROUPS, URI.create("https://localhost:" + port()),
+            "urn:sharewise:api:groups", false, testResilience().withRequestTimeout(Duration.ofMillis(200))
+                .withMaxRetries(0));
+        InterServiceHttpClient client = register(DestinationHttpClients.create(List.of(endpoint), FINANCE,
+            serviceLeaf.signing(credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
+            trustFile, provider(() -> Optional::empty), CLOCK));
+        Result<Probe, DestinationHttpFailure> timedOut = client.execute(GROUPS,
+            DestinationCall.get("/v1/slow-stream"), Probe.class);
+        assertEquals("timeout", ((DestinationHttpFailure.Unavailable) timedOut.fold(value -> {
+            throw new AssertionError(value);
+        }, failure -> failure)).reason());
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+        while (streamFinished.get() < 1 && System.nanoTime() < deadline) {
+            Thread.sleep(10);
+        }
+        assertEquals(1, streamFinished.get());
+        assertTrue(streamAborted.get(), "timeout did not abort the peer write");
+    }
+
+    @Test
+    void bulkheadIsHeldDuringRetryBackoff() throws Exception {
+        AtomicInteger signedAttempts = new AtomicInteger();
+        CountDownLatch enteredBackoff = new CountDownLatch(1);
+        JwtSignatureService signatures = serviceLeaf.signing(
+            credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK);
+        JwtSignatureService counting = new JwtSignatureService() {
+            @Override
+            public String sign(String tokenType, JwtClaimsSet claims) {
+                String token = signatures.sign(tokenType, claims);
+                signedAttempts.incrementAndGet();
+                return token;
+            }
+
+            @Override
+            public Jwt verify(String token, String expectedType) {
+                return signatures.verify(token, expectedType);
+            }
+        };
+        Clock backoffClock = new Clock() {
+            @Override
+            public ZoneId getZone() {
+                return CLOCK.getZone();
+            }
+
+            @Override
+            public Clock withZone(ZoneId zone) {
+                return CLOCK.withZone(zone);
+            }
+
+            @Override
+            public Instant instant() {
+                if (signedAttempts.get() == 1) {
+                    enteredBackoff.countDown();
+                }
+                return CLOCK.instant();
+            }
+        };
+        DestinationEndpoint endpoint = new DestinationEndpoint(GROUPS, URI.create("https://localhost:" + port()),
+            "urn:sharewise:api:groups", false, testResilience().withBulkheadPermits(1)
+                .withRetryBackoff(Duration.ofMillis(400)));
+        InterServiceHttpClient client = register(DestinationHttpClients.create(List.of(endpoint), FINANCE,
+            counting, trustFile, provider(() -> Optional::empty), backoffClock));
+        status.set(503);
+        hits.set(0);
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        try {
+            Future<Result<Probe, DestinationHttpFailure>> retrying = pool.submit(
+                () -> client.execute(GROUPS, DestinationCall.get("/v1/verify"), Probe.class));
+            assertTrue(enteredBackoff.await(2, TimeUnit.SECONDS));
+            assertFalse(retrying.isDone());
+            assertEquals(1, hits.get());
+            assertEquals(1, signedAttempts.get());
+            Result<Probe, DestinationHttpFailure> shed = client.execute(GROUPS, DestinationCall.get("/v1/echo"),
+                Probe.class);
+            assertEquals("bulkhead", ((DestinationHttpFailure.Unavailable) shed.fold(value -> {
+                throw new AssertionError(value);
+            }, failure -> failure)).reason());
+            assertEquals(1, hits.get());
+            retrying.get(2, TimeUnit.SECONDS);
+            assertEquals(2, hits.get());
+            assertEquals(2, signedAttempts.get());
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void concurrentHalfOpenAllowsOnlyOneProbe() throws Exception {
+        DestinationEndpoint endpoint = new DestinationEndpoint(GROUPS, URI.create("https://localhost:" + port()),
+            "urn:sharewise:api:groups", false, testResilience().withBreakerWait(Duration.ofMillis(50)));
+        InterServiceHttpClient client = register(DestinationHttpClients.create(List.of(endpoint), FINANCE,
+            serviceLeaf.signing(credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
+            trustFile, provider(() -> Optional::empty), CLOCK));
+        status.set(503);
+        for (int i = 0; i < 4; i++) {
+            client.execute(GROUPS, DestinationCall.get("/v1/verify"), Probe.class);
+        }
+        int openHits = hits.get();
+        Thread.sleep(80);
+        status.set(200);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch go = new CountDownLatch(1);
+        try {
+            Future<Result<Probe, DestinationHttpFailure>> first = pool.submit(() -> {
+                ready.countDown();
+                go.await(2, TimeUnit.SECONDS);
+                return client.execute(GROUPS, DestinationCall.get("/v1/slow"), Probe.class);
+            });
+            Future<Result<Probe, DestinationHttpFailure>> second = pool.submit(() -> {
+                ready.countDown();
+                go.await(2, TimeUnit.SECONDS);
+                return client.execute(GROUPS, DestinationCall.get("/v1/slow"), Probe.class);
+            });
+            assertTrue(ready.await(2, TimeUnit.SECONDS));
+            go.countDown();
+            Result<Probe, DestinationHttpFailure> a = first.get(3, TimeUnit.SECONDS);
+            Result<Probe, DestinationHttpFailure> b = second.get(3, TimeUnit.SECONDS);
+            long open = Stream.of(a, b)
+                .filter(Result::isFailure)
+                .map(result -> result.fold(value -> "", failure ->
+                    failure instanceof DestinationHttpFailure.Unavailable unavailable ? unavailable.reason() : ""))
+                .filter("circuit_open"::equals)
+                .count();
+            assertEquals(1, open, "exactly one concurrent call should see circuit_open");
+            assertEquals(openHits + 1, hits.get());
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void slowSigningIsExcludedFromRequestTimeout() {
+        JwtSignatureService signatures = serviceLeaf.signing(
+            credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK);
+        JwtSignatureService delayed = new JwtSignatureService() {
+            @Override
+            public String sign(String tokenType, JwtClaimsSet claims) {
+                try {
+                    Thread.sleep(400);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(interrupted);
+                }
+                return signatures.sign(tokenType, claims);
+            }
+
+            @Override
+            public Jwt verify(String token, String expectedType) {
+                return signatures.verify(token, expectedType);
+            }
+        };
+        DestinationEndpoint endpoint = new DestinationEndpoint(GROUPS, URI.create("https://localhost:" + port()),
+            "urn:sharewise:api:groups", false, testResilience().withRequestTimeout(Duration.ofMillis(200)));
+        InterServiceHttpClient client = register(DestinationHttpClients.create(List.of(endpoint), FINANCE,
+            delayed, trustFile, provider(() -> Optional::empty), CLOCK));
+        Result<Probe, DestinationHttpFailure> ok = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
+            Probe.class);
+        assertEquals("true", ok.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
+    }
+
+    @Test
     void interruptCancelsTheExchangeWithoutRetry() throws Exception {
-        InterServiceHttpClient client = client(false, Optional::empty);
+        DestinationEndpoint endpoint = new DestinationEndpoint(GROUPS, URI.create("https://localhost:" + port()),
+            "urn:sharewise:api:groups", false, testResilience().withRequestTimeout(Duration.ofSeconds(5)));
+        InterServiceHttpClient client = register(DestinationHttpClients.create(List.of(endpoint), FINANCE,
+            serviceLeaf.signing(credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
+            trustFile, provider(() -> Optional::empty), CLOCK));
         hits.set(0);
         AtomicReference<Result<Probe, DestinationHttpFailure>> outcome = new AtomicReference<>();
         CountDownLatch done = new CountDownLatch(1);
         Thread worker = new Thread(() -> {
             try {
-                outcome.set(client.execute(GROUPS, DestinationCall.get("/v1/slow"), Probe.class));
+                outcome.set(client.execute(GROUPS, DestinationCall.get("/v1/slow-stream"), Probe.class));
             } finally {
                 done.countDown();
             }
         });
-        worker.start();
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
-        while (hits.get() == 0 && System.nanoTime() < deadline) {
-            Thread.sleep(10);
+        try {
+            worker.start();
+            assertTrue(streamWriting.await(2, TimeUnit.SECONDS), "stream never started writing");
+            assertEquals(1, hits.get());
+            worker.interrupt();
+            assertTrue(done.await(2, TimeUnit.SECONDS));
+            DestinationHttpFailure.Unavailable unavailable = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+                outcome.get().fold(value -> { throw new AssertionError(value); }, failure -> failure));
+            assertEquals("interrupted", unavailable.reason());
+            assertEquals(1, hits.get());
+            assertTrue(worker.isInterrupted());
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (streamFinished.get() < 1 && System.nanoTime() < deadline) {
+                Thread.sleep(10);
+            }
+            assertEquals(1, streamFinished.get());
+            assertTrue(streamAborted.get(), "interrupt did not abort the peer write");
+        } finally {
+            worker.interrupt();
+            worker.join(2_000);
         }
-        assertEquals(1, hits.get());
-        worker.interrupt();
-        assertTrue(done.await(2, TimeUnit.SECONDS));
-        DestinationHttpFailure.Unavailable unavailable = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
-            outcome.get().fold(value -> { throw new AssertionError(value); }, failure -> failure));
-        assertEquals("interrupted", unavailable.reason());
-        assertEquals(1, hits.get());
-        assertTrue(worker.isInterrupted());
     }
 
     @Test
