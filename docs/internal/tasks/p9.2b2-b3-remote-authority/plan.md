@@ -435,6 +435,8 @@ Dispositions: `RemoteAuthorityMaterial` still uses nullable factory slots. C5/C1
 
 **H1 F6 closed 2026-12-26** at `f1a177e6`. Problem documents are parsed once before denial.
 
+**H1 F6 follow-up (2026-12-27):** Present RFC 9457 members are type-checked (`status` must be an integer equal to the HTTP status; `type`/`title`/`detail`/`instance` must be strings). Contradictory or mistyped members cannot establish denial. Multiple `Content-Type` values are protocol failures before success or denial. Ordinary 503 with a valid problem stays retryable. Adapters map the contradictory document to `UNAVAILABLE`. Close-reviews `01a2b88d-90ab-7f51-af32-4ffc66522c47` and `01a2b88d-90ab-7f51-af32-500378159231`: no demonstrated production defects.
+
 **H1 F7 closed 2026-12-26** at `717ff4dd`. Local preparation and closed destinations do not count as transport.
 
 **H1 F8 closed 2026-12-26** at `35da7738`. HTTP clients and test HTTPS executors are closed on every path.
