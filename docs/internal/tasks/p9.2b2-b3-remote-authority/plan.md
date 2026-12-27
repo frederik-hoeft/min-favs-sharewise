@@ -376,7 +376,24 @@ Self-review: first candidate counted nested `execute()` as a second IAM wire and
 
 Independent review: two adversarial passes (`01a2b4fe-8549-7010-97c7-51a45a9e2980`, `01a2b4fe-8549-7010-97c7-51b84ffdcbdf`). Close-reviews reported no demonstrated production defects.
 
-Dispositions: nested-hop `UNAVAILABLE` is not pinned to `delegation_missing`. Expired/duplicate/untrusted 401s are on Groups HTTPS verify; IAM HTTPS still uses the shared ingress filter. Snapshot compares logical principal, not deployment. F11 still owns consolidating HTTPS fixtures. C4/C5 remote invalid-reply fault injection remains residual.
+Dispositions: nested-hop `UNAVAILABLE` is not pinned to `delegation_missing`. Expired/duplicate/untrusted 401s are on Groups HTTPS verify; IAM HTTPS still uses the shared ingress filter. Snapshot compares logical principal, not deployment. C4/C5 remote invalid-reply fault injection remains residual.
+
+### F11 - Consolidate duplicated remote HTTPS fixtures
+
+- [x] Replace per-class static destination wiring in C4, C5 and C11 with instance-owned PKI, HTTPS, client and observation helpers. Register those instances into each disposable context. C11 obtains the Group attestation from the Groups HTTPS receiver.
+
+**Agent-verified F11 (2026-12-27):** Predecessor `af0d1a47`. Resulting `39b0fad1`. `HttpsTestMaterial` and `CountingInterServiceHttpClient` live in test-support. Host tests own `RemoteAuthorityMaterial`, `RemoteDestinationBinding` and `RemoteAdmissionProbe`. `IntegrationTestContext` accepts instance singletons. C11 archive issues membership attestation over Groups HTTPS.
+
+Verification:
+- `./mvnw -B -ntp -Pe2e-tests -DtestParallelism=2 -Dit.test=RemoteAuthorityAcceptanceE2E,GroupRemoteIdentityReconciliationE2E,FinanceRemoteGroupAuthorizationE2E verify` from `src/backend/sharewise` — BUILD SUCCESS, 12 tests.
+- Overlay follow-up: `./mvnw -B -ntp -Pe2e-tests -DtestParallelism=2 -Dit.test=RemoteAuthorityAcceptanceE2E verify` — BUILD SUCCESS, 2 tests.
+- `git diff --check` — clean.
+
+Self-review: first C11 Groups consumer still inlined `groupsServletSettings()`. Follow-up overlays `sharewise.iam.remote-identity.enabled` on that helper.
+
+Independent review: two adversarial passes (`01a2b733-f049-7ef1-815f-05ce16f5ec1f`, `01a2b733-f049-7ef1-815f-05d27260021c`); two close-reviews of the revised candidate (`01a2b73c-0851-71b1-918b-c2d8271484f3`, `01a2b73c-0851-71b1-918b-c2eb9977d89b`). Close-reviews reported no demonstrated production defects.
+
+Dispositions: `RemoteAuthorityMaterial` still uses nullable factory slots. C5/C11 Finance consumer property maps remain similar. Nested-hop instrumentation lives on `RemoteAdmissionProbe`. Unit `HttpsServer` PKCS12 setup is out of this E2E scope. C5 still mints attestations for stale/forged cases.
 
 ## E - Documentation reconciliation (after H1 acceptance)
 
@@ -422,4 +439,6 @@ Dispositions: nested-hop `UNAVAILABLE` is not pinned to `delegation_missing`. Ex
 
 **H1 F9 closed 2026-12-26** at `c7fbc95d`. Per-attempt timeout is the cancellable exchange wait; C6–C9 cancel/accounting/isolation evidence is in place.
 
-**H1 F10 closed 2026-12-27** at `b0b18011`. Receiving operations expose mediator provenance; an admitted second hop does not reach IAM. Remaining PR #69 P2 finding F11 is still open. Phase E still waits for human H1 acceptance.
+**H1 F10 closed 2026-12-27** at `b0b18011`. Receiving operations expose mediator provenance; an admitted second hop does not reach IAM.
+
+**H1 F11 closed 2026-12-27** at `39b0fad1`. Remote HTTPS E2E fixtures are instance-owned; C11 issues Group attestations from the Groups receiver. All PR #69 P2 findings F1–F11 are closed. Phase E still waits for human H1 acceptance.
