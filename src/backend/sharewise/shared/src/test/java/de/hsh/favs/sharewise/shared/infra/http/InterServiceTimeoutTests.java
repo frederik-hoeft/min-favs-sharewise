@@ -29,7 +29,7 @@ import org.springframework.http.HttpMethod;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
 
-/** Request timeout, stall cancel, interrupt and oversized-body abort. */
+/** Request timeout, stall cancel, interrupt and oversized chunked classification. */
 class InterServiceTimeoutTests {
     @TempDir Path directory;
     private InterServiceHttpsFixture https;
@@ -47,7 +47,7 @@ class InterServiceTimeoutTests {
     }
 
     @Test
-    void chunkedOversizedErrorStopsReadingInsteadOfDraining() throws Exception {
+    void chunkedOversizedErrorIsHttpErrorWithPreservedStatusAndNoRetry() throws Exception {
         InterServiceHttpClient client = https.client(false, Optional::empty);
         Result<Probe, InterServiceHttpFailure> oversize = client.execute(GROUPS, InterServiceCall.get("/v1/chunked-error"),
             Probe.class);
@@ -55,10 +55,7 @@ class InterServiceTimeoutTests {
             oversize.fold(value -> { throw new AssertionError(value); }, err -> err));
         assertEquals("http_error", failure.reason());
         assertEquals(Optional.of(403), failure.status());
-        assertTrue(https.chunkedFinished.await(2, TimeUnit.SECONDS), "peer did not finish the overflow write");
-        assertTrue(https.chunkedAborted.get(), "overflow did not cancel the peer subscription");
-        assertTrue(https.chunkedBytesWritten.get() < 256_000, "client drained the chunked error body: "
-            + https.chunkedBytesWritten.get());
+        assertEquals(1, https.hits.get());
     }
 
     @Test

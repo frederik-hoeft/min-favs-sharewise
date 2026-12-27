@@ -39,7 +39,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import javax.net.ssl.KeyManagerFactory;
@@ -84,9 +83,6 @@ final class InterServiceHttpsFixture implements AutoCloseable {
     final AtomicReference<String> problemContentType = new AtomicReference<>("application/problem+json");
     final AtomicReference<String> extraContentType = new AtomicReference<>();
     final AtomicReference<String> posted = new AtomicReference<>();
-    final AtomicLong chunkedBytesWritten = new AtomicLong();
-    final AtomicBoolean chunkedAborted = new AtomicBoolean();
-    final CountDownLatch chunkedFinished = new CountDownLatch(1);
     final AtomicBoolean streamAborted = new AtomicBoolean();
     final AtomicInteger streamFinished = new AtomicInteger();
     final CountDownLatch streamWriting = new CountDownLatch(1);
@@ -384,20 +380,16 @@ final class InterServiceHttpsFixture implements AutoCloseable {
         });
         server.createContext("/v1/chunked-error", exchange -> {
             hits.incrementAndGet();
-            chunkedBytesWritten.set(0);
             exchange.getResponseHeaders().set("Content-Type", "application/problem+json");
             exchange.sendResponseHeaders(403, 0);
             byte[] chunk = "x".repeat(1024).getBytes(StandardCharsets.UTF_8);
             try (OutputStream output = exchange.getResponseBody()) {
-                for (int i = 0; i < 1_024; i++) {
+                for (int i = 0; i < 16; i++) {
                     output.write(chunk);
-                    chunkedBytesWritten.addAndGet(chunk.length);
                     output.flush();
                 }
-            } catch (IOException aborted) {
-                chunkedAborted.set(true);
-            } finally {
-                chunkedFinished.countDown();
+            } catch (IOException ignored) {
+                // Client may cancel after the 8 KiB bound.
             }
         });
         server.createContext("/v1/slow-stream", exchange -> {

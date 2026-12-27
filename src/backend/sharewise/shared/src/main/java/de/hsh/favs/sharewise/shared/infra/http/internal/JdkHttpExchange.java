@@ -25,7 +25,8 @@ import javax.net.ssl.SSLException;
  * One cancellable JDK HTTPS exchange with a bounded body.
  *
  * <p>The request timeout covers connect remainder, headers and complete body
- * consumption. Overflow cancels the subscription instead of draining.
+ * consumption. The subscriber requests one Flow item at a time and cancels
+ * on overflow instead of draining.
  */
 class JdkHttpExchange {
     static final int MAX_BODY_BYTES = 8_192;
@@ -154,7 +155,7 @@ class JdkHttpExchange {
         }
     }
 
-    private static final class BoundedSubscriber implements HttpResponse.BodySubscriber<Body> {
+    static final class BoundedSubscriber implements HttpResponse.BodySubscriber<Body> {
         private final CompletableFuture<Body> future = new CompletableFuture<>();
         private final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
         private Flow.Subscription subscription;
@@ -163,7 +164,7 @@ class JdkHttpExchange {
         @Override
         public void onSubscribe(Flow.Subscription subscription) {
             this.subscription = subscription;
-            subscription.request(Long.MAX_VALUE);
+            subscription.request(1);
         }
 
         @Override
@@ -183,6 +184,7 @@ class JdkHttpExchange {
                 item.get(chunk);
                 buffer.write(chunk, 0, remaining);
             }
+            subscription.request(1);
         }
 
         @Override
