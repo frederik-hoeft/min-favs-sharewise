@@ -21,7 +21,7 @@ _K3D = Path(__file__).resolve().parent
 if str(_K3D) not in sys.path:
     sys.path.insert(0, str(_K3D))
 
-from appstate import require_developer_tls  # noqa: E402
+from appstate import apply_monitor_role, ensure_monitor_secret, require_developer_tls  # noqa: E402
 from infra import cluster_dir, describe_identity, resolve_infra_checkout  # noqa: E402
 from launch import (  # noqa: E402
     DISPOSABLE_CLIENT_NAMESPACE,
@@ -340,6 +340,7 @@ def _ensure_disposable_secrets(
         ]),
         "create disposable sharewise-db-backend",
     )
+    ensure_monitor_secret(plan, tools, run, namespace, smoke_assets)
     _require_ok(
         run([
             tools["kubectl"], *kube, "create", "secret", "tls", "sharewise-tls",
@@ -404,6 +405,9 @@ def deploy(
         _kubectl(plan, tools, run, ["apply", "-k", str(overlay)])
         wait_certificates(plan, tools, run, DISPOSABLE_NAMESPACE)
         wait_app_workloads(plan, tools, run, DISPOSABLE_NAMESPACE)
+        apply_monitor_role(
+            plan, tools, run, DISPOSABLE_NAMESPACE, Path(str(plan["state_dir"])) / "smoke-assets",
+        )
         _require_ok(
             run([
                 tools["kubectl"],

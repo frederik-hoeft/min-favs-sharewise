@@ -25,6 +25,7 @@ sys.modules["k3d_cluster"] = cluster
 SPEC.loader.exec_module(cluster)
 sys.path.insert(0, str(ROOT / "deploy" / "k3d"))
 import infra  # noqa: E402
+import runtime as k3d_runtime  # noqa: E402
 
 LAUNCH_MODULE = ROOT / "deploy" / "k3d" / "launch.py"
 LAUNCH_SPEC = importlib.util.spec_from_file_location("k3d_launch_cluster_tests", LAUNCH_MODULE)
@@ -73,6 +74,17 @@ class PostgresPinTests(unittest.TestCase):
         source = CLUSTER_MODULE.read_text(encoding="utf-8")
         self.assertNotIn("ensure_pinned_postgres", source)
         self.assertNotIn("docker pull", source)
+
+    def test_app_ready_does_not_wait_on_the_postgres_exporter(self) -> None:
+        self.assertEqual(
+            k3d_runtime.APP_CONTROLLERS,
+            (
+                "statefulset/postgres",
+                "deployment/backend",
+                "deployment/frontend",
+            ),
+        )
+        self.assertNotIn("postgres-exporter", k3d_runtime.APP_CONTROLLERS)
 
 
 class ProbeManifestTests(unittest.TestCase):

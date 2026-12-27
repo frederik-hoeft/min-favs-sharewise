@@ -50,6 +50,15 @@ else
     echo "$kept_secrets"
 fi
 
+monitor_name=sharewise.database.monitor-password
+if [[ ! -e "$secrets/$monitor_name" && ! -L "$secrets/$monitor_name" ]]; then
+    openssl rand -hex 32 | tr -d '\n' > "$secrets/$monitor_name"
+    chmod 0600 "$secrets/$monitor_name"
+    echo 'Generated local PostgreSQL monitor password.'
+else
+    echo 'Preserving existing local PostgreSQL monitor password.'
+fi
+
 cert_count=0
 for name in fullchain.pem privkey.pem; do
     [[ ! -e "$tls/$name" && ! -L "$tls/$name" ]] || ((cert_count+=1))

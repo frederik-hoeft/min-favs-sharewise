@@ -5,10 +5,11 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 _K3D = Path(__file__).resolve().parent
@@ -29,6 +30,124 @@ from runtime import (  # noqa: E402
     retire_postgres_deployment,
     wait_app_workloads,
 )
+
+MONITOR_ROLE = "sharewise_monitor"
+MONITOR_SECRET = "sharewise-db-monitor"
+MONITOR_PASSWORD_NAME = "sharewise.database.monitor-password"
+HEX_PASSWORD = re.compile(r"^[0-9a-f]{64,128}$")
+IDENTIFIER = re.compile(r"^[a-z][a-z0-9_]*$")
+Pipe = Callable[[list[str], str], subprocess.CompletedProcess[str]]
+
+
+def _read_hex_password(path: Path) -> str:
+    raw = path.read_bytes()
+    if b"\n" in raw or b"\r" in raw:
+        raise ClusterError("PostgreSQL monitor password must not contain newlines")
+    try:
+        text = raw.decode("ascii")
+    except UnicodeDecodeError as error:
+        raise ClusterError("PostgreSQL monitor password must be lowercase hexadecimal") from error
+    if not HEX_PASSWORD.fullmatch(text):
+        raise ClusterError(
+            "PostgreSQL monitor password must be 64 to 128 lowercase hexadecimal characters"
+        )
+    return text
+
+
+def monitor_role_sql(password: str, database: str = "sharewise") -> str:
+    """Idempotent CREATE/GRANT/PASSWORD SQL for sharewise_monitor."""
+    if not HEX_PASSWORD.fullmatch(password):
+        raise ClusterError(
+            "PostgreSQL monitor password must be 64 to 128 lowercase hexadecimal characters"
+        )
+    if not IDENTIFIER.fullmatch(database):
+        raise ClusterError("refusing a non-identifier database name for the monitor role SQL")
+    return (
+        "DO $monitor$\n"
+        "BEGIN\n"
+        "    IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'sharewise_monitor') THEN\n"
+        "        CREATE ROLE sharewise_monitor LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION INHERIT;\n"
+        "    END IF;\n"
+        "END\n"
+        "$monitor$;\n"
+        "ALTER ROLE sharewise_monitor WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION INHERIT NOBYPASSRLS;\n"
+        "GRANT pg_monitor TO sharewise_monitor;\n"
+        f'GRANT CONNECT ON DATABASE "{database}" TO sharewise_monitor;\n'
+        f"ALTER ROLE sharewise_monitor PASSWORD '{password}';\n"
+    )
+
+
+def _pipe_stdin(argv: list[str], body: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(argv, input=body, text=True, capture_output=True, check=False)
+
+
+def ensure_monitor_secret(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+    namespace: str,
+    assets: Path,
+) -> None:
+    """Create sharewise-db-monitor from the local password file. Never mount it on postgres."""
+    if inspect_namespaced(plan, tools, run, "secret", MONITOR_SECRET, namespace):
+        return
+    password_file = assets / "secrets" / MONITOR_PASSWORD_NAME
+    if not password_file.is_file():
+        progress("Skipping sharewise-db-monitor; monitor password file is absent")
+        return
+    _read_hex_password(password_file)
+    kube = ["--kubeconfig", str(plan["kubeconfig"])]
+    _require_ok(
+        run([
+            tools["kubectl"], *kube, "create", "secret", "generic", MONITOR_SECRET,
+            "-n", namespace,
+            "--from-file", f"password={password_file}",
+        ]),
+        "create sharewise-db-monitor secret",
+    )
+
+
+def apply_monitor_role(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    _run: Execute,
+    namespace: str,
+    assets: Path,
+    *,
+    pipe: Pipe | None = None,
+) -> None:
+    """Apply the monitor role as the postgres superuser. Missing password skips."""
+    password_file = assets / "secrets" / MONITOR_PASSWORD_NAME
+    if not password_file.is_file():
+        progress("Skipping sharewise_monitor role; monitor password file is absent")
+        return
+    password = _read_hex_password(password_file)
+    argv = [
+        tools["kubectl"],
+        "--kubeconfig",
+        str(plan["kubeconfig"]),
+        "exec",
+        "-i",
+        "statefulset/postgres",
+        "-n",
+        namespace,
+        "--",
+        "psql",
+        "-X",
+        "-q",
+        "-v",
+        "ON_ERROR_STOP=1",
+        "--username",
+        "postgres",
+        "--dbname",
+        "sharewise",
+    ]
+    sender = pipe if pipe is not None else _pipe_stdin
+    completed = sender(argv, monitor_role_sql(password))
+    if completed.returncode != 0:
+        raise ClusterError(
+            "apply sharewise_monitor role failed; the exporter will stay down until the role SQL succeeds"
+        )
 
 
 def _tls_covers_host(cert: Path, host: str) -> bool:
@@ -269,6 +388,7 @@ def _ensure_local_secrets(
     generate = checkout / "deploy" / "scripts" / "generate-assets.sh"
     _prepare_application_tls(assets, str(plan["application_host"]), generate, run)
     ensure_database_secrets(plan, tools, run, ns, assets)
+    ensure_monitor_secret(plan, tools, run, ns, assets)
     _apply_tls_secret(plan, tools, run, ns, assets)
 
 
@@ -306,6 +426,7 @@ def _apply_modulith(
     )
     wait_certificates(plan, tools, run, ns)
     wait_app_workloads(plan, tools, run, ns)
+    apply_monitor_role(plan, tools, run, ns, Path(str(plan["state_dir"])) / "assets")
     created = run([
         tools["kubectl"],
         "--kubeconfig",
