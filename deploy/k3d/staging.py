@@ -14,7 +14,7 @@ import argparse
 import json
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 _K3D = Path(__file__).resolve().parent
@@ -81,16 +81,16 @@ def developer_kubeconfig_path(checkout: Path) -> Path:
     return checkout.resolve() / "deploy" / ".k3d" / DEVELOPER_KUBECONFIG_NAME
 
 
-def overlay_path(checkout: Path) -> Path:
-    return cluster_dir(checkout) / "overlays" / "staging"
+def overlay_path(checkout: Path, *, environ: Mapping[str, str] | None = None) -> Path:
+    return cluster_dir(checkout, environ=environ) / "overlays" / "staging"
 
 
-def connector_overlay_path(checkout: Path) -> Path:
-    return cluster_dir(checkout) / "overlays" / "cloudflared"
+def connector_overlay_path(checkout: Path, *, environ: Mapping[str, str] | None = None) -> Path:
+    return cluster_dir(checkout, environ=environ) / "overlays" / "cloudflared"
 
 
-def secrets_path(checkout: Path) -> Path:
-    return overlay_path(checkout) / "secrets.enc.yaml"
+def secrets_path(checkout: Path, *, environ: Mapping[str, str] | None = None) -> Path:
+    return overlay_path(checkout, environ=environ) / "secrets.enc.yaml"
 
 
 def age_key_path(checkout: Path) -> Path:
@@ -165,6 +165,7 @@ def plan(
     confirm: bool = False,
     versions_file: Path | None = None,
     infra_branch: str | None = None,
+    environ: Mapping[str, str] | None = None,
 ) -> dict[str, object]:
     admitted_command = resolve_command(command, confirm=confirm)
     admitted_branch = resolve_infra_branch_flag(admitted_command, infra_branch)
@@ -177,9 +178,9 @@ def plan(
     connector_overlay = ""
     secrets = ""
     if admitted_command in WORKLOAD_COMMANDS:
-        overlay = str(overlay_path(root))
-        connector_overlay = str(connector_overlay_path(root))
-        secrets = str(secrets_path(root))
+        overlay = str(overlay_path(root, environ=environ))
+        connector_overlay = str(connector_overlay_path(root, environ=environ))
+        secrets = str(secrets_path(root, environ=environ))
     return {
         "command": admitted_command,
         "checkout": str(root),
@@ -199,7 +200,7 @@ def plan(
         "connector_overlay": connector_overlay,
         "secrets": secrets,
         "age_key": str(age_key_path(root)),
-        "flux_overlay": str(cluster_dir(root) / "flux" / "staging") if overlay else "",
+        "flux_overlay": str(cluster_dir(root, environ=environ) / "flux" / "staging") if overlay else "",
         "flux_git": str(root / "deploy" / ".k3d" / "flux-git"),
         "infra_branch": admitted_branch,
         "reset_command": "staging-k3d.sh destroy --yes",
