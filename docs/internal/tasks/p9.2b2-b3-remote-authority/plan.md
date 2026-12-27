@@ -457,6 +457,8 @@ Dispositions: `RemoteAuthorityMaterial` still uses nullable factory slots. C5/C1
 
 **H1 InterService naming (2026-12-27):** Facility types are `InterServiceHttpClients`, `InterServiceCall`, `InterServiceCallAuth`, `InterServiceHttpFailure` and `ReplaySafety`. Destination-scoped configuration remains `HttpDestination`, `DestinationId` and `DestinationRuntime`. Close-reviews `01a2b8f6-ed6a-7b10-b32f-6a3053bc448a` and `01a2b8f6-ed6a-7b10-b32f-6a4e8fe00e9c`: no demonstrated production defects.
 
+**H1 route admission (2026-12-27):** `ApiRouteAuthorizationManager` validates declared route metadata separately from verified caller evaluation. SERVICE and DELEGATED both require principals and the capability audience. Same-principal tokens for the other audience are refused. Close-reviews `01a2b8ff-663d-7c13-b7c5-ef749e5505e4` and `01a2b8ff-663d-7c13-b7c5-ef83593e7dcc`: no demonstrated production defects.
+
 **H1 F10 closed 2026-12-27** at `b0b18011`. Receiving operations expose mediator provenance; an admitted second hop does not reach IAM.
 
 **H1 F10 follow-up (2026-12-27):** C4/C5 HTTPS receivers rewrite one success field after the real authority operation. Groups does not provision on a mismatched IAM 200; Finance does not archive on a mismatched Groups 200. Tests assert a successful rewrite, one consumer dispatch, `UNAVAILABLE`, and unchanged committed state. Close-reviews `01a2b8ba-464e-7b62-9c56-a2efa307dcda` and `01a2b8ba-464f-7e81-8e93-d8c0f268c94b`: no demonstrated production defects.
