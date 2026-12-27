@@ -362,6 +362,22 @@ Independent review: two adversarial passes on the first candidate (`01a2b486-6b8
 
 Dispositions: facade concurrent HALF_OPEN still uses a timed probe rather than a held inner attempt (handler test is latched). Facade backoff uniqueness depends on `RetryHandler`'s unused `clock.instant()` read; handler `Wait` remains the robust seam. C8 “successful second attempt does not erase first” is structural. Unused `/v1/slow` abort flags and C7 stalled-connect remain residual.
 
+### F10 - C2/C11 mediator provenance and admitted multi-hop prevention
+
+- [x] Observe the receiving operation's user/session, Service Principal and mediator on both certified HTTPS verify hops. An admitted mediated Groups operation that calls `IdentityPort` must be unavailable with no extra IAM servlet hit. Direct Groups create remains forwardable. Expired, duplicate, malformed and untrusted delegated evidence is 401 on the certified Groups verify route.
+
+**Agent-verified F10 (2026-12-27):** Predecessor `9c81c440`. Resulting `b0b18011`. C11 records operation-scope snapshots after admission. Nested `IdentityPort.verifyCurrent()` from mediated Groups verify is `UNAVAILABLE` and does not increment IAM receiver hits. Exact forwarded IAM compact remains on the servlet header.
+
+Verification:
+- `./mvnw -B -ntp -Pe2e-tests -DtestParallelism=2 -Dit.test=RemoteAuthorityAcceptanceE2E verify` from `src/backend/sharewise` — BUILD SUCCESS, 2 tests.
+- `git diff --check` — clean.
+
+Self-review: first candidate counted nested `execute()` as a second IAM wire and signed expired IAM with a verification-only codec. Follow-up distinguishes facade dispatch from servlet hits and signs expired tokens from the IAM signing material.
+
+Independent review: two adversarial passes (`01a2b4fe-8549-7010-97c7-51a45a9e2980`, `01a2b4fe-8549-7010-97c7-51b84ffdcbdf`). Close-reviews reported no demonstrated production defects.
+
+Dispositions: nested-hop `UNAVAILABLE` is not pinned to `delegation_missing`. Expired/duplicate/untrusted 401s are on Groups HTTPS verify; IAM HTTPS still uses the shared ingress filter. Snapshot compares logical principal, not deployment. F11 still owns consolidating HTTPS fixtures. C4/C5 remote invalid-reply fault injection remains residual.
+
 ## E - Documentation reconciliation (after H1 acceptance)
 
 **Intent:** The documented, supported system accurately reflects the implementation the human accepted.
@@ -404,4 +420,6 @@ Dispositions: facade concurrent HALF_OPEN still uses a timed probe rather than a
 
 **H1 F8 closed 2026-12-26** at `35da7738`. HTTP clients and test HTTPS executors are closed on every path.
 
-**H1 F9 closed 2026-12-26** at `c7fbc95d`. Per-attempt timeout is the cancellable exchange wait; C6–C9 cancel/accounting/isolation evidence is in place. Remaining PR #69 P2 findings F10–F11 are still open. Phase E still waits for human H1 acceptance.
+**H1 F9 closed 2026-12-26** at `c7fbc95d`. Per-attempt timeout is the cancellable exchange wait; C6–C9 cancel/accounting/isolation evidence is in place.
+
+**H1 F10 closed 2026-12-27** at `b0b18011`. Receiving operations expose mediator provenance; an admitted second hop does not reach IAM. Remaining PR #69 P2 finding F11 is still open. Phase E still waits for human H1 acceptance.
