@@ -198,6 +198,7 @@ class BrokerPublicationE2E {
         properties.put("sharewise.messaging.broker.iam-publisher.password", broker.password("iam-publisher"));
         properties.put("sharewise.messaging.broker.groups-publisher.username", broker.user("groups-publisher"));
         properties.put("sharewise.messaging.broker.groups-publisher.password", broker.password("groups-publisher"));
+        properties.put("sharewise.groups.iam-user-projection.broker-consumer.enabled", "false");
         properties.put("sharewise.events.externalized-resubmission.interval", "PT1S");
         properties.put("sharewise.events.externalized-resubmission.initial-backoff", "PT1S");
         properties.put("sharewise.events.externalized-resubmission.max-backoff", "PT2S");

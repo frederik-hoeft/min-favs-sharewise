@@ -41,7 +41,9 @@ class UserRegisteredBrokerPublicationE2E {
                      "sharewise.messaging.broker.iam-publisher.username", broker.user("iam-publisher"),
                      "sharewise.messaging.broker.iam-publisher.password", broker.password("iam-publisher"),
                      "sharewise.messaging.broker.groups-publisher.username", broker.user("groups-publisher"),
-                     "sharewise.messaging.broker.groups-publisher.password", broker.password("groups-publisher")),
+                     "sharewise.messaging.broker.groups-publisher.password", broker.password("groups-publisher"),
+                     // The test reads the raw message itself instead of the Groups consumer.
+                     "sharewise.groups.iam-user-projection.broker-consumer.enabled", "false"),
                  ShareWiseApplication.class, ProductionEntityScanConfiguration.class,
                  IamAuthenticationE2E.Fixtures.class)) {
             Result<AuthenticationResult, RegistrationFailure> registered = fixture.context()

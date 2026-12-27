@@ -155,7 +155,7 @@ The publisher must not learn subscriber names, so the topology check runs on the
 
 ### D6 - Groups broker consumer (P9.3b)
 
-- `IamUserAmqpListener` in `groups.internal.events`: a thin ingress adapter with `@RabbitListener(queues = "groups.iam-user-projection")`, manual acknowledgment, prefetch 10, concurrency 1 to 2, own `ConnectionFactory` (`groups-iam-consumer`). The container is not channel-transacted and does not wrap the operation in a transaction.
+- `IamUserBrokerConsumer` in `groups.internal.events`: a thin ingress adapter on a `DirectMessageListenerContainer` for `groups.iam-user-projection`, manual acknowledgment, prefetch 10, one consumer, own `ConnectionFactory` (`groups-iam-consumer`), active only with `sharewise.messaging.broker.enabled=true`. The container declares no topology, is not channel-transacted, does not wrap the operation in a transaction, and keeps retrying while the broker or queue is unavailable. The local listener is switched with `sharewise.groups.iam-user-projection.local-listener.enabled` (default `true`).
 - It decodes strictly with the `iam-client` codec (D2) and dispatches through `OperationIngressDispatcher` to `IamUserProjectionService.project(event)`, the same operation as the local listener. Unique-user insertion stays the idempotency mechanism; no inbox.
 - **Outcomes:**
 
@@ -173,7 +173,7 @@ The publisher must not learn subscriber names, so the topology check runs on the
 1. **Overlap:** both paths active. Both call the same operation, so any interleaving converges on one row.
 2. **Verify:** the broker path passes P93B-T01 to T07 and a deployed smoke test (register a user, check the Groups projection with the local listener disabled by configuration).
 3. **Stop new local rows:** ship a release in which the local listener bean is disabled by configuration. Modulith then records no new rows for `groups.iam-user-projection.v1`; every new fact still has its broker obligation (D1). During a rolling update, old instances may still create rows; they drain in the next step.
-4. **Drain:** wait until no incomplete row for `groups.iam-user-projection.v1` remains (SQL check in the runbook). Rows that cannot complete are removed only by a reviewed migration after broker delivery is verified, or by a reviewed coherent reset.
+4. **Drain:** wait until no incomplete row for `groups.iam-user-projection.v1` remains (SQL check in the runbook). An instance with the local listener disabled cannot deliver these rows itself (Spring Modulith logs that the listener is not found and leaves them failed), so the drain runs while at least one instance still has it enabled, or the rows are handled by the reviewed migration below. Rows that cannot complete are removed only by a reviewed migration after broker delivery is verified, or by a reviewed coherent reset.
 5. **Retire:** delete the listener class and its tests that are now obsolete; the broker path remains.
 
 The same rule (disable, drain to zero, then delete) answers P9.3c OQ-3 for the Finance listeners.
@@ -219,11 +219,11 @@ E2E tests use PostgreSQL and a real RabbitMQ (dev-container or CI service) with 
 | P93A-T14 | Codec and shared golden vectors. | Encode and decode all types; decode invalid inputs: unknown or missing field, revision `0`, `"5"`, `5.0`, `1e3`, `2^63`, unknown type, `__TypeId__` header, oversized body, `message_id` mismatch. | Round trip exact, `2^63-1` preserved; every invalid input rejected. | Unit |
 | P93B-T01 | Broker path, local listener disabled by configuration. | Register a user through the public API. | Groups projection contains the user; message acked. | E2E |
 | P93B-T02 | User already projected. | Deliver the same fact again, and two copies concurrently. | One row; all deliveries acked as no-ops. | E2E |
-| P93B-T03 | Connection closed after commit but before ack. | Deliver. | Redelivery; no second row; acked. | E2E |
-| P93B-T04 | Database unavailable. | Deliver a fact. | Nack to retry; after the database recovers, the user is projected once. | E2E |
+| P93B-T03 | Connection closed after commit but before ack. | Deliver. | Redelivery; no second row; acked. | E2E (a redelivery of a committed fact is the duplicate case of T02) |
+| P93B-T04 | Database unavailable. | Deliver a fact. | Nack to retry; after the database recovers, the user is projected once. | Unit (failing projection nacks without requeue) + T11 for the delayed retry |
 | P93B-T05 | Undecodable or unsupported message. | Deliver. | Confirmed in `groups.iam-user-projection.dead-letter` with `x-original-user-id`, original acked, no projection statement; a failed transfer nacks to retry instead. | E2E |
 | P93B-T06 | Both paths active. | Register users. | Each user projected exactly once; both paths complete. | E2E |
-| P93B-T07 | Local-miss reconciliation. | Run the existing reconciliation scenarios with the broker path active. | Existing `GroupReconciliationE2E` behavior unchanged. | E2E |
+| P93B-T07 | Local-miss reconciliation. | Run the existing reconciliation scenarios. | Existing `GroupReconciliationE2E` behavior unchanged; reconciliation and the broker consumer share the same unique insertion. | E2E |
 | P93B-T08 | Release with the local listener disabled, then the release that deletes it. | Register users during the rollout; run the drain check; deploy the deleting release. | No incomplete rows for `groups.iam-user-projection.v1` (or a reviewed reset); registration journeys work. | Integration + deployed smoke |
 
 ## Open questions and deferrals

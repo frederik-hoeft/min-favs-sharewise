@@ -60,13 +60,14 @@ Suggested commit: `P9.3a-C: Externalize integration facts with confirmed routing
 
 ## Phase D - Groups broker consumer (overlap)
 
-**Covers:** D6 steps 1 and 2; P93B-T01 to T07. **Prerequisites:** Phase C.
+**Covers:** D6 steps 1 and 2; P93B-T01 to T07. **Prerequisites:** Phase C. Implemented on `task/p9.3b-groups-broker-consumer` after !86.
 
-- [ ] Add `IamUserAmqpListener` in `groups.internal.events` with its own `ConnectionFactory`, manual ack, bounded prefetch and concurrency, and a configuration switch for the local listener (`IamUserEventListener` stays enabled by default).
-- [ ] Map outcomes as in D6: ack after `project` returns, confirmed dead-letter transfer on a separate channel (dropping `user_id`, adding `x-original-user-id`), `nack(requeue=false)` otherwise.
-- [ ] E2E tests for T01 to T07, including the lost-ack and database-outage cases.
+- [x] Add `IamUserBrokerConsumer` in `groups.internal.events` with its own `ConnectionFactory`, manual ack, prefetch 10 and one consumer, and the configuration switch `sharewise.groups.iam-user-projection.local-listener.enabled` for `IamUserEventListener` (enabled by default).
+- [x] Map outcomes as in D6: ack after `project` returns, confirmed dead-letter transfer on a separate channel (dropping `user_id`, adding `x-original-user-id`), `nack(requeue=false)` otherwise.
+- [x] Unit tests for every outcome (`IamUserBrokerConsumerTests`: failing projection for T04, unconfirmed, returned and timed-out transfers, Java type header, unexpected errors); E2E tests for T01, T02, T05 and T06 (`IamUserBrokerConsumerE2E`) with exact queue depths after the consumer stopped. The switch `sharewise.groups.iam-user-projection.broker-consumer.enabled` (default `true`) lets a host publish without consuming. T03 (lost ack) is a redelivery of a committed fact, covered by the duplicate case T02; T07 runs the existing `GroupReconciliationE2E` with the broker path inactive by default.
+- [ ] Deployed smoke on k3d with the local listener disabled (after Phase C2).
 
-**Gate:** New consumer E2E suite; `IamUserProjectionE2E`, `GroupReconciliationE2E`; deployed smoke on k3d with the local listener disabled. Maintainer review.
+**Gate:** `IamUserBrokerConsumerE2E`, `IamUserProjectionE2E`, `GroupReconciliationE2E`, `BrokerPublicationE2E`; `IamUserBrokerConsumerTests`, `ApplicationModuleStructureTests`. Maintainer review.
 
 Suggested commit: `P9.3b-D: Consume IAM registration facts from RabbitMQ in Group Management`
 

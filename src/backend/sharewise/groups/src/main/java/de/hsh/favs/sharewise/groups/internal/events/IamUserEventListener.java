@@ -6,6 +6,7 @@ import de.hsh.favs.sharewise.shared.infra.di.ContributingOperationDispatcher;
 import de.hsh.favs.sharewise.shared.infra.di.OperationDispatcher;
 import de.hsh.favs.sharewise.shared.infra.di.OperationIngressDispatcher;
 import java.util.List;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionalEventListener;
@@ -21,8 +22,14 @@ import org.springframework.transaction.event.TransactionalEventListener;
  *
  * <p>Uses the ingress abstraction with event-side contributors. Events carry no caller evidence,
  * so there are none today; the HTTP ingress dispatcher is request-scoped and cannot be used here.
+ *
+ * <p>P9.3b transition (D6): enabled by default. Deployments that consume the same facts from
+ * RabbitMQ ({@link IamUserBrokerConsumer}) disable it, drain its outstanding publications, and only
+ * then is the class retired.
  */
 @Component
+@ConditionalOnProperty(name = "sharewise.groups.iam-user-projection.local-listener.enabled", havingValue = "true",
+    matchIfMissing = true)
 class IamUserEventListener {
 
     static final String LISTENER_ID = "groups.iam-user-projection.v1";
