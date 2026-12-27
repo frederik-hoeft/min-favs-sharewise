@@ -69,7 +69,7 @@ def merge_traefik_values(metrics_values: str, disposable_values: str | None) -> 
     metrics = _top_level_blocks(metrics_values)
     if "metrics" not in metrics or "ports" not in metrics:
         raise ClusterError("Traefik metrics values must declare metrics and ports")
-    extra_keys = [key for key in metrics if key not in ("metrics", "ports")]
+    extra_keys = [key for key in metrics if key not in ("metrics", "ports", "providers")]
     if extra_keys:
         raise ClusterError(
             "Traefik metrics values have unsupported keys: " + ", ".join(extra_keys)
@@ -80,7 +80,10 @@ def merge_traefik_values(metrics_values: str, disposable_values: str | None) -> 
         if "ports" not in extra:
             raise ClusterError("Disposable Traefik config must declare ports")
         ports = ports + _ports_entries(extra["ports"])
-    parts = [metrics["metrics"].rstrip(), "ports:", ports.rstrip()]
+    parts = [metrics["metrics"].rstrip()]
+    if "providers" in metrics:
+        parts.append(metrics["providers"].rstrip())
+    parts.extend(["ports:", ports.rstrip()])
     return "\n".join(parts) + "\n"
 
 

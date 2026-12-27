@@ -50,6 +50,8 @@ class TraefikMergeTests(unittest.TestCase):
         merged = merge_traefik_values(metrics, extra + "\n")
         self.assertIn("metrics:", merged)
         self.assertIn("port: 9100", merged)
+        self.assertIn("allowExternalNameServices: true", merged)
+        self.assertIn("allowCrossNamespace: false", merged)
         self.assertIn("smokeweb:", merged)
         self.assertIn("fixturewebsecure:", merged)
         self.assertIn("port: 9444", merged)
@@ -63,6 +65,8 @@ class TraefikMergeTests(unittest.TestCase):
         metrics = INFRA_METRICS.read_text(encoding="utf-8")
         merged = merge_traefik_values(metrics, None)
         self.assertIn("port: 9100", merged)
+        self.assertIn("allowExternalNameServices: true", merged)
+        self.assertIn("allowCrossNamespace: false", merged)
         self.assertNotIn("smokeweb", merged)
         self.assertNotIn("fixturewebsecure", merged)
 
