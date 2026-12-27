@@ -44,6 +44,9 @@ REQUIRED_KEYS = (
     "FLUX_INSTALL_SHA256",
     "FLUX_SHA256_LINUX_AMD64",
     "FLUX_SHA256_LINUX_ARM64",
+    "HELM_VERSION",
+    "HELM_SHA256_LINUX_AMD64",
+    "HELM_SHA256_LINUX_ARM64",
 )
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
@@ -62,6 +65,7 @@ class K3dVersionFileTests(unittest.TestCase):
         self.assertRegex(values["SOPS_VERSION"], r"^v\d+\.\d+\.\d+$")
         self.assertRegex(values["AGE_VERSION"], r"^v\d+\.\d+\.\d+$")
         self.assertRegex(values["FLUX_VERSION"], r"^v\d+\.\d+\.\d+$")
+        self.assertRegex(values["HELM_VERSION"], r"^v\d+\.\d+\.\d+$")
         self.assertTrue(
             values["FLUX_INSTALL_URL"].startswith(
                 "https://github.com/fluxcd/flux2/releases/download/"
@@ -104,6 +108,11 @@ class K3dVersionFileTests(unittest.TestCase):
         source = INSTALLER.read_text(encoding="utf-8")
         self.assertIn('cmctl" version --client', source)
         self.assertNotRegex(source, r'cmctl" version 2>/dev/null')
+
+    def test_installer_probes_helm_version_from_the_binary(self) -> None:
+        source = INSTALLER.read_text(encoding="utf-8")
+        self.assertIn('helm" version --template', source)
+        self.assertIn("https://get.helm.sh/helm-", source)
 
     def test_installer_usage_documents_kubectl_only(self) -> None:
         result = subprocess.run(

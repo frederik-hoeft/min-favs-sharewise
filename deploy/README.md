@@ -6,7 +6,7 @@ Supported operator paths from this tree are the developer k3d cluster, disposabl
 
 ## Prerequisites
 
-You need Docker Desktop and this repository opened in the Dev Container. After a rebuild that includes the pins in `deploy/k3d/versions.env`, the container has k3d, kubectl, sops, age, flux and cmctl on `PATH`. The launchers talk to the host Docker daemon; they do not run a nested daemon. `k3d.sh up`, `test-k3d.sh`, `bench-k3d.sh`, and staging `up`, `encrypt`, `flux` and `bootstrap` need `SHAREWISE_INFRA_CHECKOUT` pointing at a worktree that contains `cluster/base/kustomization.yaml`. Outside the Dev Container, export that variable yourself. `status`, `logs`, `down` and `destroy` do not need it.
+You need Docker Desktop and this repository opened in the Dev Container. After a rebuild that includes the pins in `deploy/k3d/versions.env`, the container has k3d, kubectl, sops, age, flux, helm and cmctl on `PATH`. The launchers talk to the host Docker daemon; they do not run a nested daemon. `k3d.sh up`, `test-k3d.sh`, `bench-k3d.sh`, and staging `up`, `encrypt`, `flux` and `bootstrap` need `SHAREWISE_INFRA_CHECKOUT` pointing at a worktree that contains `cluster/base/kustomization.yaml`. Outside the Dev Container, export that variable yourself. `status`, `logs`, `down` and `destroy` do not need it.
 
 ## Local k3d cluster
 

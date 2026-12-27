@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Install the pinned k3d, kubectl, sops, age, flux and cmctl binaries from deploy/k3d/versions.env.
+# Install the pinned k3d, kubectl, sops, age, flux, helm and cmctl binaries from deploy/k3d/versions.env.
 set -euo pipefail
 
 usage() {
     echo "Usage: $0 VERSIONS_FILE [PREFIX] [--kubectl-only]" >&2
-    echo "Install k3d, kubectl, sops, age, flux and cmctl into PREFIX/bin (default PREFIX=/usr/local)." >&2
+    echo "Install k3d, kubectl, sops, age, flux, helm and cmctl into PREFIX/bin (default PREFIX=/usr/local)." >&2
     echo "--kubectl-only installs the pinned kubectl for kustomize renders without k3d." >&2
     exit 2
 }
@@ -88,6 +88,9 @@ required_keys=(
     FLUX_VERSION
     FLUX_SHA256_LINUX_AMD64
     FLUX_SHA256_LINUX_ARM64
+    HELM_VERSION
+    HELM_SHA256_LINUX_AMD64
+    HELM_SHA256_LINUX_ARM64
     CMCTL_VERSION
     CMCTL_SHA256_LINUX_AMD64
     CMCTL_SHA256_LINUX_ARM64
@@ -165,6 +168,20 @@ printf '%s  %s\n' "$FLUX_SHA" "$WORKDIR/flux.tar.gz" | sha256sum -c -
 tar -xzf "$WORKDIR/flux.tar.gz" -C "$WORKDIR"
 install -m 0755 "$WORKDIR/flux" "$PREFIX/bin/flux"
 
+helm_sha_key="HELM_SHA256_LINUX_${arch_key}"
+HELM_SHA=${VERSIONS[$helm_sha_key]}
+HELM_VERSION=${VERSIONS[HELM_VERSION]}
+helm_url="https://get.helm.sh/helm-${HELM_VERSION}-linux-${ARCH}.tar.gz"
+curl -fsSL "$helm_url" -o "$WORKDIR/helm.tar.gz"
+printf '%s  %s\n' "$HELM_SHA" "$WORKDIR/helm.tar.gz" | sha256sum -c -
+tar -xzf "$WORKDIR/helm.tar.gz" -C "$WORKDIR"
+install -m 0755 "$WORKDIR/linux-${ARCH}/helm" "$PREFIX/bin/helm"
+actual_helm=$("$PREFIX/bin/helm" version --template '{{.Version}}')
+if [[ "$actual_helm" != "$HELM_VERSION" ]]; then
+    echo "Installed helm reports ${actual_helm:-unknown}, expected ${HELM_VERSION}." >&2
+    exit 1
+fi
+
 cmctl_sha_key="CMCTL_SHA256_LINUX_${arch_key}"
 CMCTL_SHA=${VERSIONS[$cmctl_sha_key]}
 CMCTL_VERSION=${VERSIONS[CMCTL_VERSION]}
@@ -177,4 +194,4 @@ if ! "$PREFIX/bin/cmctl" version --client 2>/dev/null | grep -F "$CMCTL_VERSION"
     exit 1
 fi
 
-echo "Installed k3d ${K3D_VERSION}, kubectl ${KUBECTL_VERSION}, sops ${SOPS_VERSION}, age ${AGE_VERSION}, flux ${FLUX_VERSION} and cmctl ${CMCTL_VERSION} (${ARCH}) into ${PREFIX}/bin."
+echo "Installed k3d ${K3D_VERSION}, kubectl ${KUBECTL_VERSION}, sops ${SOPS_VERSION}, age ${AGE_VERSION}, flux ${FLUX_VERSION}, helm ${HELM_VERSION} and cmctl ${CMCTL_VERSION} (${ARCH}) into ${PREFIX}/bin."
