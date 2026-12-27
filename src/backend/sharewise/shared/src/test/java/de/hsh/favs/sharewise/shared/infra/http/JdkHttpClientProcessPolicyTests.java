@@ -11,8 +11,7 @@ import org.springframework.http.HttpMethod;
 
 class JdkHttpClientProcessPolicyTests {
     @Test
-    void applyLoadsMultiExchangeWithConnectRetryDisabled() throws Exception {
-        JdkHttpClientProcessPolicy.apply();
+    void launcherFlagsAreCapturedByMultiExchange() throws Exception {
         JdkHttpClientProcessPolicy.require();
         assertEquals("true", System.getProperty(JdkHttpClientProcessPolicy.DISABLE_RETRY_CONNECT));
         assertEquals("false", System.getProperty(JdkHttpClientProcessPolicy.ENABLE_ALL_METHOD_RETRY));

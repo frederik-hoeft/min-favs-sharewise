@@ -58,7 +58,7 @@ public class AuthorizationSmokeApplication {
     private static final String PROFILE = "smoke-fixture";
 
     public static void main(String[] args) {
-        JdkHttpClientProcessPolicy.apply();
+        JdkHttpClientProcessPolicy.require();
         String project = System.getenv("SHAREWISE_SMOKE_PROJECT");
         if (project == null || !project.matches("sharewise-local-smoke[a-z0-9_-]*")) {
             throw new IllegalStateException("Fixture requires a reserved disposable Compose project");

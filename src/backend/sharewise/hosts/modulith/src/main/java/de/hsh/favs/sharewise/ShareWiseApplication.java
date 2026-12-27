@@ -21,7 +21,7 @@ import org.springframework.context.annotation.Import;
 public class ShareWiseApplication {
 
     public static void main(String[] args) {
-        JdkHttpClientProcessPolicy.apply();
+        JdkHttpClientProcessPolicy.require();
         SpringApplication.run(ShareWiseApplication.class, args);
     }
 

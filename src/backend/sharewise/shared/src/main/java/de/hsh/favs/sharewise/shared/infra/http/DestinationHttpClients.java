@@ -13,7 +13,9 @@ import org.springframework.beans.factory.ObjectProvider;
 /**
  * Host composition entry for destination-scoped authenticated HTTP.
  *
- * <p>Calling hosts register an {@link InterServiceHttpClient} bean from this factory.
+ * <p>Construction {@link JdkHttpClientProcessPolicy#require() requires} the JDK
+ * HTTP retry flags established at JVM start. Calling hosts register an
+ * {@link InterServiceHttpClient} bean from this factory.
  * Optional {@link PreExecutionGuard}s run on the caller thread before request
  * preparation and before each attempt, including retries. The six-argument
  * factory uses none; database-backed hosts add a transaction guard and other

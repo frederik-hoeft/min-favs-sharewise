@@ -30,10 +30,6 @@ import tools.jackson.databind.json.JsonMapper;
  * bulkhead, classified retry and attempt-level circuit accounting.
  */
 public final class DefaultInterServiceHttpClient implements InterServiceHttpClient {
-    static {
-        JdkHttpClientProcessPolicy.apply();
-    }
-
     private static final JsonMapper JSON = StrictJson.mapper();
 
     private final Map<DestinationId, DestinationRuntime> destinations;
