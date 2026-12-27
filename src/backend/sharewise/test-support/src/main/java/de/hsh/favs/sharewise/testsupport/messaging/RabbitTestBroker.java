@@ -47,6 +47,7 @@ public final class RabbitTestBroker implements AutoCloseable {
     private final String suffix;
     private final Map<String, String> passwords = new HashMap<>();
     private final List<String> users = new ArrayList<>();
+    private JsonNode topology;
 
     /** Broker coordinates and administrative credentials. */
     public record Settings(String host, int amqpPort, int managementPort, String adminUser,
@@ -91,7 +92,8 @@ public final class RabbitTestBroker implements AutoCloseable {
         RabbitTestBroker broker = new RabbitTestBroker(Settings.fromEnvironment());
         try {
             broker.awaitReady();
-            broker.provision(topology(), retryDelay);
+            broker.topology = topology();
+            broker.provision(broker.topology, retryDelay);
             return broker;
         } catch (RuntimeException e) {
             try {
@@ -147,6 +149,86 @@ public final class RabbitTestBroker implements AutoCloseable {
         factory.setPassword(password);
         factory.setAutomaticRecoveryEnabled(false);
         return factory;
+    }
+
+    public String host() {
+        return settings.host();
+    }
+
+    public int amqpPort() {
+        return settings.amqpPort();
+    }
+
+    /** The random password of a topology identity in this vhost. */
+    public String password(String identity) {
+        String password = passwords.get(identity);
+        if (password == null) {
+            throw new IllegalArgumentException("unknown identity " + identity);
+        }
+        return password;
+    }
+
+    /** Removes one binding, as a broken topology would. */
+    public void unbind(String exchange, String queue, String routingKey) {
+        request("DELETE", "/api/bindings/" + encode(vhost) + "/e/" + encode(exchange) + "/q/" + encode(queue)
+            + "/" + encode(routingKey), null);
+    }
+
+    /** Adds one binding without arguments. */
+    public void bind(String exchange, String queue, String routingKey) {
+        ObjectNode body = JSON.createObjectNode();
+        body.put("routing_key", routingKey);
+        request("POST", "/api/bindings/" + encode(vhost) + "/e/" + encode(exchange) + "/q/" + encode(queue), body);
+    }
+
+    /** Takes all write permission from an identity, so its publications are refused. */
+    public void revokeWrite(String identity) {
+        JsonNode production = identity(identity);
+        ObjectNode permissions = JSON.createObjectNode();
+        permissions.put("configure", production.get("configure").asString());
+        permissions.put("write", "^$");
+        permissions.put("read", production.get("read").asString());
+        request("PUT", "/api/permissions/" + encode(vhost) + "/" + encode(user(identity)), permissions);
+    }
+
+    /** Restores the production permissions of an identity. */
+    public void restorePermissions(String identity) {
+        JsonNode production = identity(identity);
+        ObjectNode permissions = JSON.createObjectNode();
+        permissions.put("configure", production.get("configure").asString());
+        permissions.put("write", production.get("write").asString());
+        permissions.put("read", production.get("read").asString());
+        request("PUT", "/api/permissions/" + encode(vhost) + "/" + encode(user(identity)), permissions);
+    }
+
+    /**
+     * A classic queue that refuses every message, so publications routed to it are confirmed
+     * negatively (a quorum queue would still accept the first message over its length limit).
+     */
+    public void addRejectingQueue(String queue, String exchange, String routingKey) {
+        ObjectNode arguments = JSON.createObjectNode();
+        arguments.put("x-queue-type", "classic");
+        arguments.put("x-max-length", 0);
+        arguments.put("x-overflow", "reject-publish");
+        ObjectNode body = JSON.createObjectNode();
+        body.put("durable", true);
+        body.put("auto_delete", false);
+        body.set("arguments", arguments);
+        request("PUT", "/api/queues/" + encode(vhost) + "/" + encode(queue), body);
+        bind(exchange, queue, routingKey);
+    }
+
+    public void deleteQueue(String queue) {
+        request("DELETE", "/api/queues/" + encode(vhost) + "/" + encode(queue), null);
+    }
+
+    private JsonNode identity(String name) {
+        for (JsonNode identity : topology.get("identities")) {
+            if (identity.get("name").asString().equals(name)) {
+                return identity;
+            }
+        }
+        throw new IllegalArgumentException("unknown identity " + name);
     }
 
     /** Ready messages in a queue as reported by the management API (eventually consistent). */

@@ -33,18 +33,19 @@ Today IAM and Group Management deliver their integration facts in-process: the S
 
 Spring Modulith's event externalization is evaluated first, as the backlog requires. It reuses what already works: the publication obligation is written in the producer transaction, outstanding rows survive crashes, and the existing staleness check and `FailedPublicationResubmitter` retry them without automatic abandonment.
 
-The default AMQP externalizer is not enough on its own, because a successful `convertAndSend` does not prove durable acceptance **and routing**. ShareWise therefore supplies its own transport through Modulith's externalization extension point (a `DelegatingEventExternalizer` whose function returns a `CompletableFuture`):
+The default AMQP externalizer is not enough on its own, because a successful `convertAndSend` does not prove durable acceptance **and routing**. ShareWise therefore registers its own registry-backed listener `BrokerFactExternalizer` (listener ID `sharewise.broker-fact-publication.v1`) with Modulith's externalization configuration and its own `EventExternalizationTransport`, whose future decides completion (Spring Modulith 2.2: the registry's completion interceptor marks the publication completed when the future succeeds and failed when it fails):
 
 - `RabbitTemplate` with `publisher-confirm-type=correlated`, `publisher-returns=true` and `mandatory=true`.
 - The future completes successfully only after a positive publisher confirm **and** no return for that message. A negative confirm, a return (unroutable), a closed channel or a confirm timeout (10 s) completes it exceptionally.
 - An exceptional completion leaves the publication incomplete. It is retried by the existing recovery path; nothing is discarded.
 - Messages are persistent (`delivery_mode=2`).
-- The transport never blocks the committing request thread: it hands the send to a bounded executor and returns the future immediately. Connection, confirm and send timeouts are bounded.
-- Externalized publications get their own resubmission budget (batch size and a backoff cap of five minutes) instead of the local listeners' four rows per minute. Opening the gate or reconnecting to the broker triggers an immediate resubmission run.
+- The listener only hands the fact to the transport and returns its future. Sending runs on the transport's own bounded executor (a full queue fails the attempt), so neither the committing request thread nor Spring's shared application task executor waits for a connection or a blocked broker. One timeout (connection 5 s plus confirm 10 s) covers sending and confirm, and the future completes on a second small executor rather than on an AMQP connection thread.
+- Externalized publications get their own resubmission budget: every 10 s, up to 100 due `FAILED` publications, backoff from 10 s to at most one minute, instead of the local listeners' four rows per minute. It selects among all incomplete publications rather than a window of the oldest failures, so old local failures cannot starve broker publication. A backlog after an outage or a closed gate therefore drains within minutes; no separate trigger is needed. Conversely, while a large broker backlog is older than local failures, the local resubmitter's window may be filled with it; that delay ends when the backlog has drained.
+- `sharewise.messaging.broker.enabled` states whether a deployment has a broker at all. Only then is the externalizer registered; deployments and tests without RabbitMQ keep in-process delivery only. In a deployment with a broker, the externalizer is always registered and the gate below decides whether to send.
 
-Phase A starts with a short spike that proves this behavior against a real broker (P93A-T01 to T05). If Modulith cannot keep the obligation incomplete after a failed future, the fallback is a supported outbox integration (Namastack Outbox), not a custom outbox. That choice returns to H0 review.
+The Spring Modulith 2.2 sources confirm the required behavior (OQ-1, OQ-4); P93A-T01 to T05 and T10 prove it against a real broker.
 
-**Publication gate.** The externalizer is always registered, so every committed fact gets its broker obligation. A disabled gate (`sharewise.messaging.publication.enabled=false`) makes the transport fail the future without sending. Obligations then accumulate and are delivered once the gate opens. Removing the externalizer instead would silently skip obligations for facts committed in the meantime.
+**Publication gate.** The externalizer is always registered, so every committed fact gets its broker obligation. A closed gate (`sharewise.messaging.broker.publication-enabled=false`, the default) makes the transport fail the future without sending. Obligations then accumulate and are delivered once the gate opens. Removing the externalizer instead would silently skip obligations for facts committed in the meantime.
 
 **Concurrent relays.** Several instances may resubmit the same obligation. The registry's conditional claim avoids most duplicates; any remaining duplicate publication is allowed, because `message_id` stays stable and all consumers are idempotent.
 
@@ -78,6 +79,7 @@ Rules:
 - Decoders reject unknown fields, missing fields, scalar coercion, a `type` they do not support and bodies larger than 4 KiB. When `message_id` is present, it must equal the body's `eventId`.
 - D2 is the normative contract. A shared set of golden test vectors (valid and invalid messages) lives in the repository; the P9.3a codec and P9.6b's decoder both run them.
 - Group Management produces UUIDv7 `groupId`s, so consumers may check that (P9.6b does).
+- Spring AMQP adds its own correlation headers (`spring_listener_return_correlation`, `spring_returned_message_correlation`) to published messages. Consumers ignore unknown headers; only Java type headers are rejected.
 - A breaking change introduces a new logical type (`.v2`); both can run side by side.
 
 ### D3 - Topology and delayed recovery (answers P9.6b OQ-2)
@@ -149,7 +151,7 @@ The publisher must not learn subscriber names, so the topology check runs on the
 - `deploy/rabbitmq/broker.py check`, run as `topology-check`, reads the expected exchanges, queues and bindings from `topology.json` and compares them with the broker's management API (`/api/exchanges`, `/api/queues`, `/api/bindings`). It succeeds only if **every** expected binding exists. Another queue matching the same routing key does not count, which is the case publisher confirms cannot detect.
 - **Compose and rehearsal:** the backend `depends_on` the check with `condition: service_completed_successfully`, and the check sets nothing else. Publication is enabled in the backend's configuration for these stacks.
 - **k3d/K3s:** the check runs as a Job before producer rollout. P9.4b owns that ordering and the readiness dependency.
-- **Reset or topology change:** the procedure stops producers or closes the gate (D1), runs `broker.py apply` and `check` and only then opens the gate. Obligations committed in the meantime wait in the registry.
+- **Reset or topology change:** the procedure stops the producers (or restarts them with the gate closed, D1), runs `broker.py apply` and `check` and only then starts them with the gate open. Obligations committed in the meantime wait in the registry.
 
 ### D6 - Groups broker consumer (P9.3b)
 
@@ -201,16 +203,16 @@ E2E tests use PostgreSQL and a real RabbitMQ (dev-container or CI service) with 
 
 | ID | Setup | Action | Expected outcome | Verification |
 | --- | --- | --- | --- | --- |
-| P93A-T01 | Broker and topology up. | Commit each of the four producer operations. | One message per fact on the right queue with the D2 properties and body; publication row completed. | E2E |
+| P93A-T01 | Broker and topology up. | Register a user, create a group and join it (`groups.member-removed.v1` is covered by the codec and golden vectors). | One message per fact on the right queue with the D2 properties and body; publication row completed. | E2E |
 | P93A-T02 | Producer operation that fails or rolls back after publishing. | Execute. | No registry row, no message. | E2E |
-| P93A-T03 | Broker stopped. | Commit facts, start broker, wait for resubmission. | Producer request latency unaffected during the outage; facts stay outstanding and are all delivered within five minutes after the broker returns, with the original `message_id`. | E2E |
+| P93A-T03 | Publication refused (the publisher's write permission revoked, as the shared test broker cannot be stopped). | Commit facts, restore the permission, wait for resubmission. | Facts stay outstanding while refused and are delivered afterwards with the original `message_id`. A real broker stop is part of the k3d smoke (Phase C2). | E2E |
 | P93A-T04 | Binding for `finance.group-projection` removed. | Publish a Group fact. | Return received; publication stays outstanding; delivered after the binding is restored. | E2E |
 | P93A-T05 | Negative confirm or confirm timeout (test transport, or a test-only queue with `x-max-length` and `reject-publish`). | Publish. | Publication stays outstanding and is retried. | Component + E2E |
 | P93A-T06 | Messages in quorum queues. | Restart the broker container. | Messages survive and are delivered. | E2E |
 | P93A-T07 | Each runtime identity. | Publish to the default exchange, another producer's exchange, a foreign routing key, `sharewise.retry`, `sharewise.redeliver`; declare a queue; set a false `user_id`. | Every attempt is denied by the broker; no message reaches a subscription queue. | E2E |
 | P93A-T08 | Two application instances and many outstanding publications. | Run resubmission concurrently. | Every fact delivered at least once; duplicates carry the same `message_id`; no outstanding row remains. | E2E |
 | P93A-T09 | Topology with a `finance.group-projection` binding missing, but a catch-all diagnostic queue bound with `#`. | Run `broker.py check`; start the producer stack. | Check fails; publication stays disabled; obligations accumulate; after fixing and re-running, they are delivered. | Tool test + deployment test |
-| P93A-T10 | Gate closed. | Commit facts, then open the gate. | No message while closed; 1,000 pending facts delivered within five minutes after opening. | E2E |
+| P93A-T10 | Gate closed. | Commit facts, then open the gate. | No message while closed; the whole backlog delivered after opening. The drain rate (100 per 10 s) is fixed by the budget's unit test. | E2E + Unit |
 | P93A-T11 | Consumer nacks with `requeue=false`. | Deliver one message. | It reappears on `S` after about 30 s with unchanged properties and body; it is not redelivered immediately. | E2E |
 | P93A-T12 | Consumer channel closed repeatedly before ack (more than 20 times). | Deliver, then let a healthy consumer run. | The message is still delivered and acked afterwards; it was never dropped or dead-lettered. | E2E |
 | P93A-T13 | Message in `S.dead-letter` (transferred by a consumer). | Start the replay shovel as `broker.py replay` does, connecting with exactly the provisioned `sharewise-operator` identity. | Message returns to `S` with unchanged `message_id`, `type` and body; `user_id` absent, `x-original-user-id` set. | E2E + runbook |
@@ -226,9 +228,9 @@ E2E tests use PostgreSQL and a real RabbitMQ (dev-container or CI service) with 
 
 ## Open questions and deferrals
 
-- **OQ-1 - Externalization spike result (owner: Katja, at the start of Phase A).** Confirm that a failed future from the custom transport leaves the Modulith publication incomplete and that the existing resubmitter retries it. If not, return to H0 with the Namastack Outbox fallback.
+- **OQ-1 - Externalization spike result.** Resolved in Phase C: `CompletionRegisteringAdvisor` marks a publication failed when the listener's future fails, and the failed publication is resubmitted.
 - **OQ-2 - Live Compose host (owner: maintainer, with P9.3c OQ-4).** The live university Compose instance stays frozen. Confirm that releases which retire local listeners are not deployed there, or that RabbitMQ is added to the host stack as well.
 - **OQ-3 - Retry delay (owner: Katja with Daniel).** 30 s fixed delay is proposed. Confirm it fits P9.6b's deadlines and shard outage expectations.
-- **OQ-4 - Modulith externalization thread (owner: Katja, Phase A spike).** Confirm whether the externalization listener runs on the committing thread; the bounded executor in D1 is required either way.
+- **OQ-4 - Modulith externalization thread.** Resolved in Phase C: the externalizer is an asynchronous application module listener; it never runs on the committing thread.
 
 **Deferrals:** Dashboards and alerting (P9.4c), NetworkPolicies (P9.4a), AMQPS certificates (P9.2b5), Finance listener retirement (P9.3c), exponential backoff, a generic inbox and automated repair are outside this task.

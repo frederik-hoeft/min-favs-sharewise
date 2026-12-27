@@ -76,7 +76,8 @@ class FailedPublicationResubmitter {
 
     private static boolean select(EventPublication publication, Instant now, EventResubmissionSettings settings,
             AtomicInteger accepted) {
-        if (accepted.get() >= settings.maxInFlight()) {
+        // Broker-externalized publications have their own budget (ExternalizedPublicationResubmitter).
+        if (ExternalizedPublications.isExternalized(publication) || accepted.get() >= settings.maxInFlight()) {
             return false;
         }
         Instant lastAttempt = publication.getLastResubmissionDate() == null

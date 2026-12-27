@@ -39,22 +39,22 @@ Suggested commit: `P9.3a-A: Add versioned wire codecs and golden vectors for int
 - [x] E2E tests for T07, T11, T12, T13 (`BrokerTopologyE2E`); T09 as `broker.py check` tests.
 - Moved to Phase C, where the backend first connects to the broker: RabbitMQ in the k3d base and Compose rehearsal stack with the check as a deployment step (D5, D7), and the broker restart check T06 as part of the k3d smoke.
 
-**Gate:** `BrokerTopologyE2E`; `python3 -m unittest tests.test_rabbitmq_broker`; `ApplicationModuleStructureTests`; `git diff --check`. Maintainer review.
+**Gate (passed):** `BrokerTopologyE2E`; `python3 -m unittest tests.test_rabbitmq_broker`; `ApplicationModuleStructureTests`; `git diff --check`. Maintainer review.
 
 Suggested commit: `P9.3a-B: Provision RabbitMQ topology, broker identities and readiness check`
 
 ## Phase C - Confirm-aware externalization and publication gate
 
-**Covers:** D1; P93A-T01 to T05, T08, T10; resolves OQ-1 and OQ-4. **Prerequisites:** Phase B.
+**Covers:** D1; P93A-T01 to T05, T10; resolves OQ-1 and OQ-4. **Prerequisites:** Phase B.
 
-- [ ] Add RabbitMQ (digest-pinned 4.x image, persistent volume) to the k3d base and the Compose rehearsal stack, with `broker.py apply` and `check` as deployment steps before the backend starts (D5, D7). Include the broker restart check (T06) in the k3d smoke.
-- [ ] Spike first: verify with a real broker that a failed future from a `DelegatingEventExternalizer` leaves the Modulith publication incomplete and that it is retried, and on which thread the externalizer runs. Record the result in the specification. If it fails, stop and return to H0 with the Namastack Outbox fallback.
-- [ ] Implement the transport: per-producer `ConnectionFactory` and `RabbitTemplate` (correlated confirms, returns, mandatory), bounded executor, bounded timeouts, D2 properties via the Phase A codecs.
-- [ ] Register externalization for the four facts with routing by exchange and logical type; keep the local listeners unchanged.
-- [ ] Add the publication gate (`sharewise.messaging.publication.enabled`) and the separate resubmission budget for externalized publications, triggered immediately on gate opening or reconnect.
-- [ ] E2E tests for T01 to T05, T08, T10, including producer latency during the outage.
+- [x] Verify in the Spring Modulith 2.2 sources that a failed future leaves the publication failed and resubmittable, and on which thread the externalizer runs (OQ-1, OQ-4).
+- [x] Add the host module `brokerpublication`: the registry-backed `BrokerFactExternalizer` with the non-blocking `ConfirmingFactTransport` (per-producer `CachingConnectionFactory`, correlated confirms, returns, mandatory routing, D2 properties via the Phase A codecs), selection and routing of the four facts, and the `PublicationGate`. Active only with `sharewise.messaging.broker.enabled=true`; composed through `BrokerPublicationCompositionConfiguration`.
+- [x] Give externalized publications their own resubmission budget in the shared recovery configuration; the local resubmitter skips them.
+- [x] Unit tests for the transport and the budgets; E2E tests for T01 to T05 and T10 (`BrokerPublicationE2E`, `UserRegisteredBrokerPublicationE2E`). T03 revokes the publisher's write permission instead of stopping the shared broker.
+- [ ] Phase C2: RabbitMQ in the k3d base and the Compose rehearsal stack, with `broker.py apply` and `check` before the backend starts (D5, D7), the backend's broker properties from secrets, and the broker restart check (T06) in the k3d smoke.
+- [ ] T08 (two concurrent relays) with two application contexts on one database.
 
-**Gate:** Broker and registry E2E suites; existing delivery suites (`GroupFinanceDeliveryE2E`, `IamUserProjectionE2E`, `UserRegisteredPublicationE2E`) unchanged and green. Maintainer review. **After this phase, P9.6b and P9.3c can verify against real broker publication.**
+**Gate:** `BrokerPublicationE2E`, `UserRegisteredBrokerPublicationE2E`, `BrokerTopologyE2E`; `ConfirmingFactTransportTests`, `ExternalizedPublicationResubmitterTests`, `FailedPublicationResubmitterTests`, `ApplicationModuleStructureTests`; existing delivery suites unchanged. Maintainer review. **After this phase, P9.6b and P9.3c can verify against real broker publication.**
 
 Suggested commit: `P9.3a-C: Externalize integration facts with confirmed routing and a publication gate`
 
