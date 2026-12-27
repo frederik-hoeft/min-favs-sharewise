@@ -1,6 +1,6 @@
 # P9.4c1 - Observability foundation
 
-**Status:** Proposed for H0 approval.
+**Status:** approved (H0 2026-12-27).
 
 **Implementation:** [Plan and review gates](plan.md).
 
