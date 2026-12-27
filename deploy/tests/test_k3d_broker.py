@@ -65,30 +65,27 @@ class EnsureBrokerSecretsTests(unittest.TestCase):
     def ensure(self, cluster: FakeCluster) -> None:
         brokerstate.ensure_broker_secrets(self.plan, self.tools, cluster, "sharewise")
 
-    def test_fresh_namespace_gets_all_secrets_with_aligned_backend_copies(self) -> None:
+    def test_fresh_namespace_gets_admin_and_identity_secrets(self) -> None:
         cluster = FakeCluster({})
         self.ensure(cluster)
 
-        self.assertEqual(["sharewise-broker-admin", "sharewise-broker-identities", "sharewise-broker-backend"],
-                         cluster.created)
+        self.assertEqual(["sharewise-broker-admin", "sharewise-broker-identities"], cluster.created)
         identities = cluster.objects[("secret", "sharewise-broker-identities")]
-        backend = cluster.objects[("secret", "sharewise-broker-backend")]
         self.assertEqual(set(brokerstate.IDENTITIES), set(identities))
-        for identity in brokerstate.BACKEND_IDENTITIES:
-            self.assertEqual(identities[identity], backend[f"sharewise.messaging.broker.{identity}.password"])
         values = [*identities.values(), cluster.objects[("secret", "sharewise-broker-admin")]["password"]]
         self.assertEqual(len(values), len(set(values)), "every password is distinct")
         self.assertTrue(all(len(value) == 64 for value in values))
         self.assertEqual([], list(Path(self._state.name).iterdir()), "no password file is left behind")
 
     def test_complete_secrets_are_kept(self) -> None:
+        identities = {identity: identity + "-pw" for identity in brokerstate.IDENTITIES}
         cluster = FakeCluster({("secret", "sharewise-broker-admin"): {"password": "a"},
-                               ("secret", "sharewise-broker-identities"): {"iam-publisher": "x"},
-                               ("secret", "sharewise-broker-backend"): {"k": "x"},
+                               ("secret", "sharewise-broker-identities"): identities,
                                ("pvc", "data-rabbitmq-0"): {}})
         self.ensure(cluster)
 
         self.assertEqual([], cluster.created)
+        self.assertEqual([], cluster.deleted)
 
     def test_broker_data_without_admin_secret_is_refused(self) -> None:
         cluster = FakeCluster({("pvc", "data-rabbitmq-0"): {}})
@@ -99,36 +96,40 @@ class EnsureBrokerSecretsTests(unittest.TestCase):
         self.assertIn("data-rabbitmq-0", str(raised.exception))
         self.assertEqual([], cluster.created)
 
-    def test_lost_backend_copy_is_rebuilt_from_the_identities(self) -> None:
-        identities = {identity: identity + "-pw" for identity in brokerstate.IDENTITIES}
-        cluster = FakeCluster({("secret", "sharewise-broker-admin"): {"password": "a"},
-                               ("secret", "sharewise-broker-identities"): identities,
+    def test_existing_admin_password_is_never_replaced(self) -> None:
+        cluster = FakeCluster({("secret", "sharewise-broker-admin"): {"password": "kept"},
                                ("pvc", "data-rabbitmq-0"): {}})
         self.ensure(cluster)
 
-        self.assertEqual(["sharewise-broker-backend"], cluster.created)
-        self.assertEqual("groups-iam-consumer-pw", cluster.objects[("secret", "sharewise-broker-backend")]
-                         ["sharewise.messaging.broker.groups-iam-consumer.password"])
+        self.assertEqual(["sharewise-broker-identities"], cluster.created)
+        self.assertEqual("kept", cluster.objects[("secret", "sharewise-broker-admin")]["password"])
 
-    def test_lost_identities_regenerate_and_replace_the_backend_copy(self) -> None:
+    def test_incomplete_identities_are_regenerated(self) -> None:
         cluster = FakeCluster({("secret", "sharewise-broker-admin"): {"password": "a"},
-                               ("secret", "sharewise-broker-backend"): {"stale": "old"},
+                               ("secret", "sharewise-broker-identities"): {"topology-check": "x"},
                                ("pvc", "data-rabbitmq-0"): {}})
         self.ensure(cluster)
 
-        self.assertEqual(["sharewise-broker-backend"], cluster.deleted)
-        self.assertEqual(["sharewise-broker-identities", "sharewise-broker-backend"], cluster.created)
+        self.assertEqual(["sharewise-broker-identities"], cluster.deleted)
+        self.assertEqual(["sharewise-broker-identities"], cluster.created)
         identities = cluster.objects[("secret", "sharewise-broker-identities")]
-        backend = cluster.objects[("secret", "sharewise-broker-backend")]
-        self.assertEqual(identities["iam-publisher"], backend["sharewise.messaging.broker.iam-publisher.password"])
-        self.assertNotIn("stale", backend)
+        self.assertEqual(set(brokerstate.IDENTITIES), set(identities))
+        self.assertNotEqual("x", identities["topology-check"])
 
-    def test_identities_without_backend_identity_are_refused(self) -> None:
+    def test_empty_identity_value_counts_as_missing(self) -> None:
+        identities = {identity: identity + "-pw" for identity in brokerstate.IDENTITIES}
+        identities["groups-iam-consumer"] = ""
         cluster = FakeCluster({("secret", "sharewise-broker-admin"): {"password": "a"},
-                               ("secret", "sharewise-broker-identities"): {"topology-check": "x"}})
+                               ("secret", "sharewise-broker-identities"): identities})
+        self.ensure(cluster)
 
-        with self.assertRaises(ClusterError):
-            self.ensure(cluster)
+        self.assertEqual(["sharewise-broker-identities"], cluster.created)
+
+    @unittest.skipUnless((ROOT / "deploy" / "rabbitmq" / "topology.json").is_file(),
+                         "topology.json arrives with P9.3a (MR !86)")
+    def test_identities_match_the_topology(self) -> None:
+        topology = json.loads((ROOT / "deploy" / "rabbitmq" / "topology.json").read_text(encoding="utf-8"))
+        self.assertEqual({identity["name"] for identity in topology["identities"]}, set(brokerstate.IDENTITIES))
 
     def test_passwords_never_appear_in_kubectl_arguments(self) -> None:
         calls = []
