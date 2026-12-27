@@ -12,11 +12,11 @@ import de.hsh.favs.sharewise.identity.UnauthenticatedCallerException;
 import de.hsh.favs.sharewise.identity.VerifiedIdentity;
 import de.hsh.favs.sharewise.identity.protocol.IamIdentityVerificationProtocol;
 import de.hsh.favs.sharewise.identity.protocol.IdentityVerificationRequest;
-import de.hsh.favs.sharewise.shared.infra.http.DestinationCall;
-import de.hsh.favs.sharewise.shared.infra.http.DestinationCallAuth;
-import de.hsh.favs.sharewise.shared.infra.http.DestinationEndpoint;
-import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpClients;
-import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpFailure;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceCall;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceCallAuth;
+import de.hsh.favs.sharewise.shared.infra.http.HttpDestination;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpClients;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationResiliencePolicy;
 import de.hsh.favs.sharewise.shared.infra.http.DirectUserCredentialSource;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpClient;
@@ -129,12 +129,12 @@ class RemoteIdentityPortTests {
             }
         });
         server.start();
-        DestinationEndpoint endpoint = new DestinationEndpoint(
+        HttpDestination endpoint = new HttpDestination(
                 IamIdentityVerificationProtocol.DESTINATION,
                 URI.create("https://localhost:" + server.getAddress().getPort()),
                 IamIdentityVerificationProtocol.AUDIENCE, true,
                 DestinationResiliencePolicy.defaults().withRetryBackoff(Duration.ZERO));
-        http = DestinationHttpClients.create(List.of(endpoint), GROUPS,
+        http = InterServiceHttpClients.create(List.of(endpoint), GROUPS,
                 serviceLeaf.signer(credentialCa.trust(JwtSignerPolicy.service(GROUPS.principal())), CLOCK),
                 trustFile, provider(() -> this::directUser), CLOCK,
                 List.of(new ActiveTransactionPreExecutionGuard()));
@@ -230,10 +230,10 @@ class RemoteIdentityPortTests {
     void identityMismatchIsUnavailableProtocolFailure() {
         body.set(utf8("{\"userId\":\"" + UUID.randomUUID() + "\",\"sessionId\":\"" + SESSION
                 + "\",\"checkedAt\":\"" + NOW + "\"}"));
-        Result<VerifiedIdentity, DestinationHttpFailure> wire = execute();
+        Result<VerifiedIdentity, InterServiceHttpFailure> wire = execute();
         assertTrue(wire.isFailure());
-        DestinationHttpFailure.Unavailable unavailable = assertInstanceOf(
-                DestinationHttpFailure.Unavailable.class, wire.fold(value -> null, failure -> failure));
+        InterServiceHttpFailure.Unavailable unavailable = assertInstanceOf(
+                InterServiceHttpFailure.Unavailable.class, wire.fold(value -> null, failure -> failure));
         assertEquals(200, unavailable.status().orElseThrow());
         assertEquals("http_error", unavailable.reason());
         assertEquals(Result.err(IdentityVerificationFailure.UNAVAILABLE), port().verifyCurrent());
@@ -316,9 +316,9 @@ class RemoteIdentityPortTests {
     @Test
     void wildcardSuccessMediaTypeIsUnavailable() {
         contentType.set("*/*");
-        Result<VerifiedIdentity, DestinationHttpFailure> wire = execute();
-        DestinationHttpFailure.Unavailable unavailable = assertInstanceOf(
-                DestinationHttpFailure.Unavailable.class, wire.fold(value -> null, failure -> failure));
+        Result<VerifiedIdentity, InterServiceHttpFailure> wire = execute();
+        InterServiceHttpFailure.Unavailable unavailable = assertInstanceOf(
+                InterServiceHttpFailure.Unavailable.class, wire.fold(value -> null, failure -> failure));
         assertEquals(200, unavailable.status().orElseThrow());
         assertEquals("http_error", unavailable.reason());
         assertEquals(1, hits.get());
@@ -327,9 +327,9 @@ class RemoteIdentityPortTests {
     @Test
     void unexpectedSuccessMediaTypeIsUnavailable() {
         contentType.set("text/plain");
-        Result<VerifiedIdentity, DestinationHttpFailure> wire = execute();
-        DestinationHttpFailure.Unavailable unavailable = assertInstanceOf(
-                DestinationHttpFailure.Unavailable.class, wire.fold(value -> null, failure -> failure));
+        Result<VerifiedIdentity, InterServiceHttpFailure> wire = execute();
+        InterServiceHttpFailure.Unavailable unavailable = assertInstanceOf(
+                InterServiceHttpFailure.Unavailable.class, wire.fold(value -> null, failure -> failure));
         assertEquals(200, unavailable.status().orElseThrow());
         assertEquals("http_error", unavailable.reason());
         assertEquals(1, hits.get());
@@ -384,11 +384,11 @@ class RemoteIdentityPortTests {
                 IamIdentityVerificationProtocol.DESTINATION);
     }
 
-    private Result<VerifiedIdentity, DestinationHttpFailure> execute() {
+    private Result<VerifiedIdentity, InterServiceHttpFailure> execute() {
         return http.execute(IamIdentityVerificationProtocol.DESTINATION,
-                DestinationCall.replaySafePost(IamIdentityVerificationProtocol.PATH,
+                InterServiceCall.replaySafePost(IamIdentityVerificationProtocol.PATH,
                         new IdentityVerificationRequest(IamIdentityVerificationProtocol.KIND),
-                        DestinationCallAuth.DELEGATED),
+                        InterServiceCallAuth.DELEGATED),
                 new IamIdentityVerificationContract(USER, SESSION));
     }
 

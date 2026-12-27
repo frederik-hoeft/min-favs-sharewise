@@ -1,9 +1,9 @@
 package de.hsh.favs.sharewise.shared.infra.http.internal;
 
-import de.hsh.favs.sharewise.shared.infra.http.DestinationCall;
-import de.hsh.favs.sharewise.shared.infra.http.DestinationCallAuth;
-import de.hsh.favs.sharewise.shared.infra.http.DestinationEndpoint;
-import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpFailure;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceCall;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceCallAuth;
+import de.hsh.favs.sharewise.shared.infra.http.HttpDestination;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationId;
 import de.hsh.favs.sharewise.shared.infra.http.DirectUserCredentialSource;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpClient;
@@ -38,13 +38,13 @@ public final class DefaultInterServiceHttpClient implements InterServiceHttpClie
     private final List<PreExecutionGuard> guards;
 
     public DefaultInterServiceHttpClient(
-            List<DestinationEndpoint> endpoints,
+            List<HttpDestination> destinations,
             ServiceAudienceSigner signer,
             SSLContext trust,
             ObjectProvider<DirectUserCredentialSource> userCredentials,
             Clock clock,
             List<PreExecutionGuard> guards) {
-        Objects.requireNonNull(endpoints, "endpoints");
+        Objects.requireNonNull(destinations, "destinations");
         Objects.requireNonNull(signer, "signer");
         Objects.requireNonNull(trust, "trust");
         this.userCredentials = Objects.requireNonNull(userCredentials, "userCredentials");
@@ -53,11 +53,11 @@ public final class DefaultInterServiceHttpClient implements InterServiceHttpClie
         JdkHttpClientProcessPolicy.require();
         Map<DestinationId, DestinationRuntime> bound = new LinkedHashMap<>();
         try {
-            for (DestinationEndpoint endpoint : endpoints) {
-                DestinationRuntime runtime = new DestinationRuntime(endpoint, trust, signer, this.guards);
-                if (bound.putIfAbsent(endpoint.id(), runtime) != null) {
+            for (HttpDestination destination : destinations) {
+                DestinationRuntime runtime = new DestinationRuntime(destination, trust, signer, this.guards);
+                if (bound.putIfAbsent(destination.id(), runtime) != null) {
                     runtime.close();
-                    throw new IllegalStateException("Duplicate HTTP destination: " + endpoint.id().name());
+                    throw new IllegalStateException("Duplicate HTTP destination: " + destination.id().name());
                 }
             }
             if (bound.isEmpty()) {
@@ -71,14 +71,14 @@ public final class DefaultInterServiceHttpClient implements InterServiceHttpClie
     }
 
     @Override
-    public <T> Result<T, DestinationHttpFailure> execute(
-            DestinationId destination, DestinationCall call, Class<T> type) {
+    public <T> Result<T, InterServiceHttpFailure> execute(
+            DestinationId destination, InterServiceCall call, Class<T> type) {
         return execute(destination, call, JsonResponseContract.of(type));
     }
 
     @Override
-    public <T> Result<T, DestinationHttpFailure> execute(
-            DestinationId destination, DestinationCall call, ResponseContract<T> contract) {
+    public <T> Result<T, InterServiceHttpFailure> execute(
+            DestinationId destination, InterServiceCall call, ResponseContract<T> contract) {
         Objects.requireNonNull(destination, "destination");
         Objects.requireNonNull(call, "call");
         Objects.requireNonNull(contract, "contract");
@@ -86,17 +86,17 @@ public final class DefaultInterServiceHttpClient implements InterServiceHttpClie
         if (runtime == null) {
             throw new IllegalArgumentException("Unknown HTTP destination: " + destination.name());
         }
-        Optional<DestinationHttpFailure> blocked = firstRejection(destination, call);
+        Optional<InterServiceHttpFailure> blocked = firstRejection(destination, call);
         if (blocked.isPresent()) {
             return Result.err(blocked.get());
         }
-        Result<PreparedCall<T>, DestinationHttpFailure> prepared = prepare(runtime, call, contract);
+        Result<PreparedCall<T>, InterServiceHttpFailure> prepared = prepare(runtime, call, contract);
         return prepared.fold(runtime::dispatch, error -> Result.err(error));
     }
 
-    private Optional<DestinationHttpFailure> firstRejection(DestinationId destination, DestinationCall call) {
+    private Optional<InterServiceHttpFailure> firstRejection(DestinationId destination, InterServiceCall call) {
         for (PreExecutionGuard guard : guards) {
-            Optional<DestinationHttpFailure> rejected =
+            Optional<InterServiceHttpFailure> rejected =
                     Objects.requireNonNull(guard.reject(destination, call), "reject");
             if (rejected.isPresent()) {
                 return rejected;
@@ -128,27 +128,27 @@ public final class DefaultInterServiceHttpClient implements InterServiceHttpClie
         }
     }
 
-    private <T> Result<PreparedCall<T>, DestinationHttpFailure> prepare(
-            DestinationRuntime runtime, DestinationCall call, ResponseContract<T> contract) {
+    private <T> Result<PreparedCall<T>, InterServiceHttpFailure> prepare(
+            DestinationRuntime runtime, InterServiceCall call, ResponseContract<T> contract) {
         URI target = runtime.endpoint().baseUri().resolve(call.path());
         if (!sameOrigin(runtime.endpoint().baseUri(), target)) {
-            return Result.err(DestinationHttpFailure.unavailable(runtime.endpoint().id(), "retarget"));
+            return Result.err(InterServiceHttpFailure.unavailable(runtime.endpoint().id(), "retarget"));
         }
         Optional<byte[]> body;
         try {
             body = call.body().map(JSON::writeValueAsBytes);
         } catch (RuntimeException invalid) {
-            return Result.err(DestinationHttpFailure.unavailable(runtime.endpoint().id(), "http_error"));
+            return Result.err(InterServiceHttpFailure.unavailable(runtime.endpoint().id(), "http_error"));
         }
         Optional<OpaqueCredential> delegated = Optional.empty();
-        if (call.auth() == DestinationCallAuth.DELEGATED) {
+        if (call.auth() == InterServiceCallAuth.DELEGATED) {
             if (!runtime.endpoint().allowDirectUserDelegation()) {
-                return Result.err(DestinationHttpFailure.unavailable(runtime.endpoint().id(), "delegation_forbidden"));
+                return Result.err(InterServiceHttpFailure.unavailable(runtime.endpoint().id(), "delegation_forbidden"));
             }
             DirectUserCredentialSource source = userCredentials.getIfAvailable();
             Optional<OpaqueCredential> user = source == null ? Optional.empty() : source.directIamCredential();
             if (user.isEmpty()) {
-                return Result.err(DestinationHttpFailure.unavailable(runtime.endpoint().id(), "delegation_missing"));
+                return Result.err(InterServiceHttpFailure.unavailable(runtime.endpoint().id(), "delegation_missing"));
             }
             delegated = user;
         }

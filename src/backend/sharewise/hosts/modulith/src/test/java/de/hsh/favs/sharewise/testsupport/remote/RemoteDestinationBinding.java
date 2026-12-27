@@ -1,7 +1,7 @@
 package de.hsh.favs.sharewise.testsupport.remote;
 
-import de.hsh.favs.sharewise.shared.infra.http.DestinationEndpoint;
-import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpClients;
+import de.hsh.favs.sharewise.shared.infra.http.HttpDestination;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpClients;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationId;
 import de.hsh.favs.sharewise.shared.infra.http.DirectUserCredentialSource;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpClient;
@@ -70,8 +70,8 @@ public final class RemoteDestinationBinding {
     }
 
     public InterServiceHttpClient openClient(ObjectProvider<DirectUserCredentialSource> userCredentials) {
-        InterServiceHttpClient delegate = DestinationHttpClients.create(
-                List.of(DestinationEndpoint.of(destination, base, audience, true)),
+        InterServiceHttpClient delegate = InterServiceHttpClients.create(
+                List.of(HttpDestination.of(destination, base, audience, true)),
                 identity,
                 leaf.signer(credentialCa.trust(JwtSignerPolicy.service(identity.principal())), Clock.systemUTC()),
                 transportTrust,

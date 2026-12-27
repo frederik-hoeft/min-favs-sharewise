@@ -1,6 +1,6 @@
 package de.hsh.favs.sharewise.shared.infra.http.internal;
 
-import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpFailure;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationId;
 import de.hsh.favs.sharewise.shared.result.Result;
 import java.util.Objects;
@@ -21,9 +21,9 @@ final class BulkheadHandler implements LogicalDispatch {
     }
 
     @Override
-    public <T> Result<T, DestinationHttpFailure> dispatch(PreparedCall<T> call) {
+    public <T> Result<T, InterServiceHttpFailure> dispatch(PreparedCall<T> call) {
         if (!bulkhead.tryAcquire()) {
-            return Result.err(DestinationHttpFailure.unavailable(destination, "bulkhead"));
+            return Result.err(InterServiceHttpFailure.unavailable(destination, "bulkhead"));
         }
         try {
             return next.dispatch(call);

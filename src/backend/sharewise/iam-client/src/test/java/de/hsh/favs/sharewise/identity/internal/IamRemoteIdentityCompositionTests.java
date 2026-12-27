@@ -9,8 +9,8 @@ import de.hsh.favs.sharewise.identity.composition.IamClientConfiguration;
 import de.hsh.favs.sharewise.identity.composition.IamRemoteIdentityPortConfiguration;
 import de.hsh.favs.sharewise.shared.infra.claims.internal.AuthorizationConfiguration;
 import de.hsh.favs.sharewise.shared.infra.di.OperationDispatcher;
-import de.hsh.favs.sharewise.shared.infra.http.DestinationCall;
-import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpFailure;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceCall;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationId;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpClient;
 import de.hsh.favs.sharewise.shared.infra.http.ResponseContract;
@@ -99,14 +99,14 @@ class IamRemoteIdentityCompositionTests {
         InterServiceHttpClient interServiceHttpClient() {
             return new InterServiceHttpClient() {
                 @Override
-                public <T> Result<T, DestinationHttpFailure> execute(
-                        DestinationId destination, DestinationCall call, Class<T> type) {
+                public <T> Result<T, InterServiceHttpFailure> execute(
+                        DestinationId destination, InterServiceCall call, Class<T> type) {
                     throw new UnsupportedOperationException();
                 }
 
                 @Override
-                public <T> Result<T, DestinationHttpFailure> execute(
-                        DestinationId destination, DestinationCall call, ResponseContract<T> contract) {
+                public <T> Result<T, InterServiceHttpFailure> execute(
+                        DestinationId destination, InterServiceCall call, ResponseContract<T> contract) {
                     throw new UnsupportedOperationException();
                 }
 

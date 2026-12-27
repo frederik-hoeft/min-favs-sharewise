@@ -1,7 +1,7 @@
 package de.hsh.favs.sharewise.testsupport.http;
 
-import de.hsh.favs.sharewise.shared.infra.http.DestinationCall;
-import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpFailure;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceCall;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationId;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpClient;
 import de.hsh.favs.sharewise.shared.infra.http.ResponseContract;
@@ -20,15 +20,15 @@ public final class CountingInterServiceHttpClient implements InterServiceHttpCli
     }
 
     @Override
-    public <T> Result<T, DestinationHttpFailure> execute(
-            DestinationId destination, DestinationCall call, Class<T> type) {
+    public <T> Result<T, InterServiceHttpFailure> execute(
+            DestinationId destination, InterServiceCall call, Class<T> type) {
         dispatches.incrementAndGet();
         return delegate.execute(destination, call, type);
     }
 
     @Override
-    public <T> Result<T, DestinationHttpFailure> execute(
-            DestinationId destination, DestinationCall call, ResponseContract<T> contract) {
+    public <T> Result<T, InterServiceHttpFailure> execute(
+            DestinationId destination, InterServiceCall call, ResponseContract<T> contract) {
         dispatches.incrementAndGet();
         return delegate.execute(destination, call, contract);
     }

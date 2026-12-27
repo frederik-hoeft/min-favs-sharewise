@@ -41,7 +41,7 @@ public final class JsonResponseContract<T> implements ResponseContract<T> {
     }
 
     @Override
-    public Optional<DestinationHttpFailure.Denied> denial(
+    public Optional<InterServiceHttpFailure.Denied> denial(
             DestinationId destination, int status, Optional<String> problemCode) {
         return Optional.empty();
     }

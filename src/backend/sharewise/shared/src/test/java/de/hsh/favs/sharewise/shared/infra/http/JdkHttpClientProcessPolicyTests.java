@@ -27,10 +27,10 @@ class JdkHttpClientProcessPolicyTests {
     @Test
     void uncertainGetAndHeadAreRejected() {
         IllegalArgumentException get = assertThrows(IllegalArgumentException.class,
-            () -> DestinationCall.uncertain(HttpMethod.GET, "/v1/verify"));
+            () -> InterServiceCall.uncertain(HttpMethod.GET, "/v1/verify"));
         assertTrue(get.getMessage().contains("GET"));
         IllegalArgumentException head = assertThrows(IllegalArgumentException.class,
-            () -> DestinationCall.uncertain(HttpMethod.HEAD, "/v1/verify"));
+            () -> InterServiceCall.uncertain(HttpMethod.HEAD, "/v1/verify"));
         assertTrue(head.getMessage().contains("HEAD"));
     }
 }

@@ -4,7 +4,7 @@ import de.hsh.favs.sharewise.identity.VerifiedIdentity;
 import de.hsh.favs.sharewise.identity.protocol.IamIdentityVerificationProtocol;
 import de.hsh.favs.sharewise.identity.protocol.IdentityVerificationResponse;
 import de.hsh.favs.sharewise.shared.infra.http.CompletedHttpResponse;
-import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpFailure;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationId;
 import de.hsh.favs.sharewise.shared.infra.http.JsonResponseContract;
 import de.hsh.favs.sharewise.shared.infra.http.ResponseContract;
@@ -36,10 +36,10 @@ final class IamIdentityVerificationContract implements ResponseContract<Verified
     }
 
     @Override
-    public Optional<DestinationHttpFailure.Denied> denial(
+    public Optional<InterServiceHttpFailure.Denied> denial(
             DestinationId destination, int status, Optional<String> problemCode) {
         if (status == 403 && problemCode.filter(IamIdentityVerificationProtocol.INELIGIBLE_CODE::equals).isPresent()) {
-            return Optional.of(DestinationHttpFailure.denied(
+            return Optional.of(InterServiceHttpFailure.denied(
                     destination, status, IamIdentityVerificationProtocol.INELIGIBLE_CODE));
         }
         return Optional.empty();

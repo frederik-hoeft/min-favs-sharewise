@@ -156,7 +156,7 @@ class ReloadingServiceJwtCompositionTests {
             certificate, key, Duration.ofMinutes(1), clock);
         InterServiceHttpClient client = client(signer, clock);
         clock.now = NOW.plusSeconds(59);
-        Result<Probe, DestinationHttpFailure> original = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
+        Result<Probe, InterServiceHttpFailure> original = client.execute(GROUPS, InterServiceCall.get("/v1/verify"),
             Probe.class);
         assertEquals("true", original.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
         assertEquals("finance", admittedPrincipal.get());
@@ -169,7 +169,7 @@ class ReloadingServiceJwtCompositionTests {
         write(certificate, rotated.certificatePem());
         write(key, rotated.privateKeyPem());
         clock.now = NOW.plus(Duration.ofMinutes(1));
-        Result<Probe, DestinationHttpFailure> renewed = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
+        Result<Probe, InterServiceHttpFailure> renewed = client.execute(GROUPS, InterServiceCall.get("/v1/verify"),
             Probe.class);
         assertEquals("true", renewed.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
         assertEquals("finance", admittedPrincipal.get());
@@ -195,7 +195,7 @@ class ReloadingServiceJwtCompositionTests {
             credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())),
             certificate, key, Duration.ofMinutes(1), clock);
         InterServiceHttpClient client = client(signer, clock);
-        Result<Probe, DestinationHttpFailure> original = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
+        Result<Probe, InterServiceHttpFailure> original = client.execute(GROUPS, InterServiceCall.get("/v1/verify"),
             Probe.class);
         assertEquals("true", original.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
         String previousCompact = compact(authorization.get());
@@ -204,9 +204,9 @@ class ReloadingServiceJwtCompositionTests {
         PkixTestCertificates.Authority replacementCa = PkixTestCertificates.ca(CERT_NBF, CERT_EXP);
         ServiceCredentialVerifier previousTrust = inboundServices.get();
         inboundServices.set(verifier(replacementCa));
-        Result<Probe, DestinationHttpFailure> withdrawn = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
+        Result<Probe, InterServiceHttpFailure> withdrawn = client.execute(GROUPS, InterServiceCall.get("/v1/verify"),
             Probe.class);
-        DestinationHttpFailure.Unavailable unauthorized = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+        InterServiceHttpFailure.Unavailable unauthorized = assertInstanceOf(InterServiceHttpFailure.Unavailable.class,
             withdrawn.fold(value -> { throw new AssertionError(value); }, failure -> failure));
         assertEquals("unauthorized", unauthorized.reason());
         assertEquals(Optional.of(401), unauthorized.status());
@@ -224,8 +224,8 @@ class ReloadingServiceJwtCompositionTests {
         ReloadingJwtSigner replacementSigner = new ReloadingJwtSigner(
             replacementCa.trust(JwtSignerPolicy.service(FINANCE.principal())),
             certificate, key, Duration.ofMinutes(1), clock);
-        Result<Probe, DestinationHttpFailure> recovered = client(replacementSigner, clock)
-            .execute(GROUPS, DestinationCall.get("/v1/verify"), Probe.class);
+        Result<Probe, InterServiceHttpFailure> recovered = client(replacementSigner, clock)
+            .execute(GROUPS, InterServiceCall.get("/v1/verify"), Probe.class);
         assertEquals("true", recovered.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
         assertEquals("finance", admittedPrincipal.get());
         assertEquals(encoded(replacement), x5c(compact(authorization.get())));
@@ -233,9 +233,9 @@ class ReloadingServiceJwtCompositionTests {
     }
 
     private InterServiceHttpClient client(ReloadingJwtSigner signer, Clock clock) {
-        DestinationEndpoint endpoint = new DestinationEndpoint(GROUPS, URI.create("https://localhost:" + port()),
+        HttpDestination endpoint = new HttpDestination(GROUPS, URI.create("https://localhost:" + port()),
             "urn:sharewise:api:groups", false, InterServiceHttpClientTests.testResilience());
-        InterServiceHttpClient client = DestinationHttpClients.create(List.of(endpoint), FINANCE, signer, trustFile,
+        InterServiceHttpClient client = InterServiceHttpClients.create(List.of(endpoint), FINANCE, signer, trustFile,
             provider(() -> Optional::empty), clock);
         clients.add(client);
         return client;

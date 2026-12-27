@@ -9,16 +9,16 @@ import de.hsh.favs.sharewise.shared.result.Result;
  * attaches a fresh Service JWT and, when permitted, a direct IAM credential
  * captured from the current operation. Redirects are not followed. Non-success
  * responses, malformed problem documents and missing evidence are
- * {@link DestinationHttpFailure.Unavailable} unless a {@link ResponseContract}
+ * {@link InterServiceHttpFailure.Unavailable} unless a {@link ResponseContract}
  * recognizes an authoritative denial.
  */
 public interface InterServiceHttpClient extends AutoCloseable {
 
-    <T> Result<T, DestinationHttpFailure> execute(
-        DestinationId destination, DestinationCall call, Class<T> type);
+    <T> Result<T, InterServiceHttpFailure> execute(
+        DestinationId destination, InterServiceCall call, Class<T> type);
 
-    <T> Result<T, DestinationHttpFailure> execute(
-        DestinationId destination, DestinationCall call, ResponseContract<T> contract);
+    <T> Result<T, InterServiceHttpFailure> execute(
+        DestinationId destination, InterServiceCall call, ResponseContract<T> contract);
 
     @Override
     void close();

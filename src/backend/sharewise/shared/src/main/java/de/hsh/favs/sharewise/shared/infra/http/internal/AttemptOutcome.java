@@ -1,18 +1,18 @@
 package de.hsh.favs.sharewise.shared.infra.http.internal;
 
-import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpFailure;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpFailure;
 import de.hsh.favs.sharewise.shared.result.Result;
 
 /** Classified result of one network attempt. Retry and breaker health are independent. */
 record AttemptOutcome<T>(
-    Result<T, DestinationHttpFailure> result,
+    Result<T, InterServiceHttpFailure> result,
     BreakerClass breaker,
     RetryClass retry,
     boolean halfOpenProbe,
     Throwable cause
 ) {
     AttemptOutcome(
-            Result<T, DestinationHttpFailure> result,
+            Result<T, InterServiceHttpFailure> result,
             BreakerClass breaker,
             RetryClass retry,
             boolean halfOpenProbe) {

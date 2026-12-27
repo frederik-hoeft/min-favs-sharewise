@@ -12,7 +12,7 @@ import java.util.Optional;
  * or membership decision. Neither value includes compact credentials or
  * signing material.
  */
-public sealed interface DestinationHttpFailure {
+public sealed interface InterServiceHttpFailure {
 
     DestinationId destination();
 
@@ -37,7 +37,7 @@ public sealed interface DestinationHttpFailure {
     }
 
     record Denied(DestinationId destination, int status, Optional<String> problemCode)
-            implements DestinationHttpFailure {
+            implements InterServiceHttpFailure {
         public Denied {
             Objects.requireNonNull(destination, "destination");
             Objects.requireNonNull(problemCode, "problemCode");
@@ -48,7 +48,7 @@ public sealed interface DestinationHttpFailure {
     }
 
     record Unavailable(DestinationId destination, String reason, Optional<Integer> status,
-            Optional<String> problemCode) implements DestinationHttpFailure {
+            Optional<String> problemCode) implements InterServiceHttpFailure {
         public Unavailable {
             Objects.requireNonNull(destination, "destination");
             Objects.requireNonNull(reason, "reason");

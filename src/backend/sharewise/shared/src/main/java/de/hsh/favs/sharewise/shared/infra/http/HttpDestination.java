@@ -7,14 +7,14 @@ import java.util.Objects;
  * Configured HTTP destination: logical audience, verified HTTPS base, and
  * whether direct-user delegation is permitted.
  */
-public record DestinationEndpoint(
+public record HttpDestination(
     DestinationId id,
     URI baseUri,
     String audience,
     boolean allowDirectUserDelegation,
     DestinationResiliencePolicy resilience
 ) {
-    public DestinationEndpoint {
+    public HttpDestination {
         Objects.requireNonNull(id, "id");
         Objects.requireNonNull(baseUri, "baseUri");
         Objects.requireNonNull(audience, "audience");
@@ -27,9 +27,9 @@ public record DestinationEndpoint(
         }
     }
 
-    public static DestinationEndpoint of(
+    public static HttpDestination of(
             DestinationId id, URI baseUri, String audience, boolean allowDirectUserDelegation) {
-        return new DestinationEndpoint(id, baseUri, audience, allowDirectUserDelegation,
+        return new HttpDestination(id, baseUri, audience, allowDirectUserDelegation,
             DestinationResiliencePolicy.defaults());
     }
 }

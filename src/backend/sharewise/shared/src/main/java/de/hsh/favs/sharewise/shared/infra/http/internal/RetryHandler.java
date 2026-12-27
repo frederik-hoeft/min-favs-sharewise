@@ -1,9 +1,9 @@
 package de.hsh.favs.sharewise.shared.infra.http.internal;
 
-import de.hsh.favs.sharewise.shared.infra.http.DestinationCall;
-import de.hsh.favs.sharewise.shared.infra.http.DestinationCallSafety;
-import de.hsh.favs.sharewise.shared.infra.http.DestinationEndpoint;
-import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpFailure;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceCall;
+import de.hsh.favs.sharewise.shared.infra.http.ReplaySafety;
+import de.hsh.favs.sharewise.shared.infra.http.HttpDestination;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationId;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationResiliencePolicy;
 import de.hsh.favs.sharewise.shared.infra.http.PreExecutionGuard;
@@ -23,24 +23,24 @@ final class RetryHandler implements LogicalDispatch {
         void await(Duration duration) throws InterruptedException;
     }
 
-    private final DestinationEndpoint endpoint;
+    private final HttpDestination endpoint;
     private final AttemptDispatch attempts;
     private final Wait wait;
     private final List<PreExecutionGuard> guards;
 
-    RetryHandler(DestinationEndpoint endpoint, AttemptDispatch attempts) {
+    RetryHandler(HttpDestination endpoint, AttemptDispatch attempts) {
         this(endpoint, attempts, duration -> Thread.sleep(duration.toMillis()), List.of());
     }
 
-    RetryHandler(DestinationEndpoint endpoint, AttemptDispatch attempts, Wait wait) {
+    RetryHandler(HttpDestination endpoint, AttemptDispatch attempts, Wait wait) {
         this(endpoint, attempts, wait, List.of());
     }
 
-    RetryHandler(DestinationEndpoint endpoint, AttemptDispatch attempts, List<PreExecutionGuard> guards) {
+    RetryHandler(HttpDestination endpoint, AttemptDispatch attempts, List<PreExecutionGuard> guards) {
         this(endpoint, attempts, duration -> Thread.sleep(duration.toMillis()), guards);
     }
 
-    RetryHandler(DestinationEndpoint endpoint, AttemptDispatch attempts, Wait wait, List<PreExecutionGuard> guards) {
+    RetryHandler(HttpDestination endpoint, AttemptDispatch attempts, Wait wait, List<PreExecutionGuard> guards) {
         this.endpoint = Objects.requireNonNull(endpoint, "endpoint");
         this.attempts = Objects.requireNonNull(attempts, "attempts");
         this.wait = Objects.requireNonNull(wait, "wait");
@@ -48,11 +48,11 @@ final class RetryHandler implements LogicalDispatch {
     }
 
     @Override
-    public <T> Result<T, DestinationHttpFailure> dispatch(PreparedCall<T> call) {
+    public <T> Result<T, InterServiceHttpFailure> dispatch(PreparedCall<T> call) {
         DestinationResiliencePolicy resilience = endpoint.resilience();
-        int maxAttempts = 1 + (call.call().safety() == DestinationCallSafety.REPLAY_SAFE
+        int maxAttempts = 1 + (call.call().safety() == ReplaySafety.REPLAY_SAFE
             ? resilience.retry().maxRetries() : 0);
-        Optional<DestinationHttpFailure> blocked = reject(call);
+        Optional<InterServiceHttpFailure> blocked = reject(call);
         if (blocked.isPresent()) {
             return Result.err(blocked.get());
         }
@@ -63,7 +63,7 @@ final class RetryHandler implements LogicalDispatch {
                 && !outcome.halfOpenProbe()) {
             Duration backoff = resilience.retry().backoff();
             if (!backoff.isZero() && !sleep(backoff, call)) {
-                return Result.err(DestinationHttpFailure.unavailable(endpoint.id(), "interrupted"));
+                return Result.err(InterServiceHttpFailure.unavailable(endpoint.id(), "interrupted"));
             }
             blocked = reject(call);
             if (blocked.isPresent()) {
@@ -75,11 +75,11 @@ final class RetryHandler implements LogicalDispatch {
         return outcome.result();
     }
 
-    private Optional<DestinationHttpFailure> reject(PreparedCall<?> call) {
+    private Optional<InterServiceHttpFailure> reject(PreparedCall<?> call) {
         DestinationId destination = endpoint.id();
-        DestinationCall request = call.call();
+        InterServiceCall request = call.call();
         for (PreExecutionGuard guard : guards) {
-            Optional<DestinationHttpFailure> rejected =
+            Optional<InterServiceHttpFailure> rejected =
                     Objects.requireNonNull(guard.reject(destination, request), "reject");
             if (rejected.isPresent()) {
                 return rejected;

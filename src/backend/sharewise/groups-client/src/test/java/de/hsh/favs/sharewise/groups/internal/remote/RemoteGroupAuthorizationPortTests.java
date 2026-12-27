@@ -13,11 +13,11 @@ import de.hsh.favs.sharewise.groups.protocol.GroupMembershipVerificationProtocol
 import de.hsh.favs.sharewise.groups.protocol.GroupMembershipVerificationRequest;
 import de.hsh.favs.sharewise.identity.IdentityContext;
 import de.hsh.favs.sharewise.identity.UnauthenticatedCallerException;
-import de.hsh.favs.sharewise.shared.infra.http.DestinationCall;
-import de.hsh.favs.sharewise.shared.infra.http.DestinationCallAuth;
-import de.hsh.favs.sharewise.shared.infra.http.DestinationEndpoint;
-import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpClients;
-import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpFailure;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceCall;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceCallAuth;
+import de.hsh.favs.sharewise.shared.infra.http.HttpDestination;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpClients;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationResiliencePolicy;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpClient;
 import de.hsh.favs.sharewise.shared.infra.transactions.ActiveTransactionPreExecutionGuard;
@@ -127,12 +127,12 @@ class RemoteGroupAuthorizationPortTests {
             }
         });
         server.start();
-        DestinationEndpoint endpoint = new DestinationEndpoint(
+        HttpDestination endpoint = new HttpDestination(
                 GroupMembershipVerificationProtocol.DESTINATION,
                 URI.create("https://localhost:" + server.getAddress().getPort()),
                 GroupMembershipVerificationProtocol.AUDIENCE, true,
                 DestinationResiliencePolicy.defaults().withRetryBackoff(Duration.ZERO));
-        http = DestinationHttpClients.create(List.of(endpoint), FINANCE,
+        http = InterServiceHttpClients.create(List.of(endpoint), FINANCE,
                 serviceLeaf.signer(credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
                 trustFile, provider(() -> this::directUser), CLOCK,
                 List.of(new ActiveTransactionPreExecutionGuard()));
@@ -229,9 +229,9 @@ class RemoteGroupAuthorizationPortTests {
     void identityMismatchIsProtocolFailure() {
         body.set(utf8("{\"userId\":\"" + UUID.randomUUID() + "\",\"groupId\":\"" + GROUP
                 + "\",\"role\":\"ADMIN\",\"verifiedAt\":\"" + NOW + "\"}"));
-        Result<VerifiedGroupMembership, DestinationHttpFailure> wire = execute();
-        DestinationHttpFailure.Unavailable unavailable = assertInstanceOf(
-                DestinationHttpFailure.Unavailable.class, wire.fold(value -> null, failure -> failure));
+        Result<VerifiedGroupMembership, InterServiceHttpFailure> wire = execute();
+        InterServiceHttpFailure.Unavailable unavailable = assertInstanceOf(
+                InterServiceHttpFailure.Unavailable.class, wire.fold(value -> null, failure -> failure));
         assertEquals("http_error", unavailable.reason());
         assertEquals(Result.err(GroupAuthorizationVerificationFailure.UNAVAILABLE), port().verifyCurrent(GROUP));
     }
@@ -240,9 +240,9 @@ class RemoteGroupAuthorizationPortTests {
     void groupMismatchIsProtocolFailure() {
         body.set(utf8("{\"userId\":\"" + USER + "\",\"groupId\":\"" + UUID.randomUUID()
                 + "\",\"role\":\"ADMIN\",\"verifiedAt\":\"" + NOW + "\"}"));
-        Result<VerifiedGroupMembership, DestinationHttpFailure> wire = execute();
-        DestinationHttpFailure.Unavailable unavailable = assertInstanceOf(
-                DestinationHttpFailure.Unavailable.class, wire.fold(value -> null, failure -> failure));
+        Result<VerifiedGroupMembership, InterServiceHttpFailure> wire = execute();
+        InterServiceHttpFailure.Unavailable unavailable = assertInstanceOf(
+                InterServiceHttpFailure.Unavailable.class, wire.fold(value -> null, failure -> failure));
         assertEquals(200, unavailable.status().orElseThrow());
         assertEquals("http_error", unavailable.reason());
         assertEquals(Result.err(GroupAuthorizationVerificationFailure.UNAVAILABLE), port().verifyCurrent(GROUP));
@@ -322,9 +322,9 @@ class RemoteGroupAuthorizationPortTests {
     @Test
     void wildcardSuccessMediaTypeIsUnavailable() {
         contentType.set("application/*");
-        Result<VerifiedGroupMembership, DestinationHttpFailure> wire = execute();
-        DestinationHttpFailure.Unavailable unavailable = assertInstanceOf(
-                DestinationHttpFailure.Unavailable.class, wire.fold(value -> null, failure -> failure));
+        Result<VerifiedGroupMembership, InterServiceHttpFailure> wire = execute();
+        InterServiceHttpFailure.Unavailable unavailable = assertInstanceOf(
+                InterServiceHttpFailure.Unavailable.class, wire.fold(value -> null, failure -> failure));
         assertEquals(200, unavailable.status().orElseThrow());
         assertEquals("http_error", unavailable.reason());
         assertEquals(1, hits.get());
@@ -333,9 +333,9 @@ class RemoteGroupAuthorizationPortTests {
     @Test
     void unexpectedSuccessMediaTypeIsUnavailable() {
         contentType.set("text/plain");
-        Result<VerifiedGroupMembership, DestinationHttpFailure> wire = execute();
-        DestinationHttpFailure.Unavailable unavailable = assertInstanceOf(
-                DestinationHttpFailure.Unavailable.class, wire.fold(value -> null, failure -> failure));
+        Result<VerifiedGroupMembership, InterServiceHttpFailure> wire = execute();
+        InterServiceHttpFailure.Unavailable unavailable = assertInstanceOf(
+                InterServiceHttpFailure.Unavailable.class, wire.fold(value -> null, failure -> failure));
         assertEquals(200, unavailable.status().orElseThrow());
         assertEquals("http_error", unavailable.reason());
         assertEquals(1, hits.get());
@@ -410,13 +410,13 @@ class RemoteGroupAuthorizationPortTests {
                 GroupMembershipVerificationProtocol.DESTINATION);
     }
 
-    private Result<VerifiedGroupMembership, DestinationHttpFailure> execute() {
+    private Result<VerifiedGroupMembership, InterServiceHttpFailure> execute() {
         return http.execute(GroupMembershipVerificationProtocol.DESTINATION,
-                DestinationCall.replaySafePost(
+                InterServiceCall.replaySafePost(
                         GroupMembershipVerificationProtocol.PATH,
                         new GroupMembershipVerificationRequest(
                                 GroupMembershipVerificationProtocol.KIND, GROUP.toString()),
-                        DestinationCallAuth.DELEGATED),
+                        InterServiceCallAuth.DELEGATED),
                 new GroupMembershipVerificationContract(USER, GROUP));
     }
 

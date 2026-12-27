@@ -5,7 +5,7 @@ import de.hsh.favs.sharewise.groups.VerifiedGroupMembership;
 import de.hsh.favs.sharewise.groups.protocol.GroupMembershipVerificationProtocol;
 import de.hsh.favs.sharewise.groups.protocol.GroupMembershipVerificationResponse;
 import de.hsh.favs.sharewise.shared.infra.http.CompletedHttpResponse;
-import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpFailure;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationId;
 import de.hsh.favs.sharewise.shared.infra.http.JsonResponseContract;
 import de.hsh.favs.sharewise.shared.infra.http.ResponseContract;
@@ -44,10 +44,10 @@ final class GroupMembershipVerificationContract implements ResponseContract<Veri
     }
 
     @Override
-    public Optional<DestinationHttpFailure.Denied> denial(
+    public Optional<InterServiceHttpFailure.Denied> denial(
             DestinationId destination, int status, Optional<String> problemCode) {
         if (status == 404 && problemCode.filter(GroupMembershipVerificationProtocol.INELIGIBLE_CODE::equals).isPresent()) {
-            return Optional.of(DestinationHttpFailure.denied(
+            return Optional.of(InterServiceHttpFailure.denied(
                     destination, status, GroupMembershipVerificationProtocol.INELIGIBLE_CODE));
         }
         return Optional.empty();

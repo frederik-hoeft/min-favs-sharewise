@@ -25,5 +25,5 @@ public interface ResponseContract<T> {
      * Recognized authoritative denial for this capability. Empty means the
      * client applies its generic status classification.
      */
-    Optional<DestinationHttpFailure.Denied> denial(DestinationId destination, int status, Optional<String> problemCode);
+    Optional<InterServiceHttpFailure.Denied> denial(DestinationId destination, int status, Optional<String> problemCode);
 }

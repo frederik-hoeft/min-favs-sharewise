@@ -7,7 +7,7 @@ package de.hsh.favs.sharewise.shared.infra.http;
  * explicitly marked verification POSTs. {@link #UNCERTAIN} covers writes and
  * any call whose effect at the destination is unknown.
  */
-public enum DestinationCallSafety {
+public enum ReplaySafety {
     REPLAY_SAFE,
     UNCERTAIN
 }

@@ -1,7 +1,7 @@
 package de.hsh.favs.sharewise.shared.infra.transactions;
 
-import de.hsh.favs.sharewise.shared.infra.http.DestinationCall;
-import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpFailure;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceCall;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationId;
 import de.hsh.favs.sharewise.shared.infra.http.PreExecutionGuard;
 import java.util.Optional;
@@ -16,9 +16,9 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  */
 public final class ActiveTransactionPreExecutionGuard implements PreExecutionGuard {
     @Override
-    public Optional<DestinationHttpFailure> reject(DestinationId destination, DestinationCall call) {
+    public Optional<InterServiceHttpFailure> reject(DestinationId destination, InterServiceCall call) {
         if (TransactionSynchronizationManager.isActualTransactionActive()) {
-            return Optional.of(DestinationHttpFailure.unavailable(destination, "transaction_active"));
+            return Optional.of(InterServiceHttpFailure.unavailable(destination, "transaction_active"));
         }
         return Optional.empty();
     }

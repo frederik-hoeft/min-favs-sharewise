@@ -1,7 +1,7 @@
 package de.hsh.favs.sharewise.shared.infra.http.internal;
 
 import de.hsh.favs.sharewise.shared.infra.http.CompletedHttpResponse;
-import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpFailure;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationId;
 import de.hsh.favs.sharewise.shared.infra.http.ResponseContract;
 import de.hsh.favs.sharewise.shared.result.Result;
@@ -28,7 +28,7 @@ final class ResponseProcessor {
                     Result.ok(value), AttemptOutcome.BreakerClass.SUCCESS,
                     AttemptOutcome.RetryClass.NOT_RETRYABLE, false);
                 case Result.Err<T, String>(String reason) -> new AttemptOutcome<>(
-                    Result.err(DestinationHttpFailure.unavailable(destination, reason, status)),
+                    Result.err(InterServiceHttpFailure.unavailable(destination, reason, status)),
                     AttemptOutcome.BreakerClass.FAILURE,
                     AttemptOutcome.RetryClass.NOT_RETRYABLE, false);
             };
@@ -43,7 +43,7 @@ final class ResponseProcessor {
         Optional<String> problemCode = problem instanceof ProblemDecoder.ProblemDocument.Valid valid
             ? valid.code()
             : Optional.empty();
-        Optional<DestinationHttpFailure.Denied> denied = contract.denial(destination, status, problemCode);
+        Optional<InterServiceHttpFailure.Denied> denied = contract.denial(destination, status, problemCode);
         if (denied.isPresent()) {
             return new AttemptOutcome<>(
                 Result.err(denied.get()), AttemptOutcome.BreakerClass.SUCCESS,

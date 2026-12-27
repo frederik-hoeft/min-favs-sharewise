@@ -1,7 +1,7 @@
 package de.hsh.favs.sharewise.shared.infra.http.internal;
 
-import de.hsh.favs.sharewise.shared.infra.http.DestinationEndpoint;
-import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpFailure;
+import de.hsh.favs.sharewise.shared.infra.http.HttpDestination;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpFailure;
 import de.hsh.favs.sharewise.shared.result.Result;
 import java.net.http.HttpRequest;
 import java.util.Objects;
@@ -11,14 +11,14 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * One attempt: sign, exchange, then classify the completed response.
  */
 final class PreparedAttemptHandler implements AttemptDispatch {
-    private final DestinationEndpoint endpoint;
+    private final HttpDestination endpoint;
     private final RequestPreparation preparation;
     private final JdkHttpExchange transport;
     private final ResponseProcessor responses;
     private final AtomicBoolean closed;
 
     PreparedAttemptHandler(
-            DestinationEndpoint endpoint,
+            HttpDestination endpoint,
             RequestPreparation preparation,
             JdkHttpExchange transport,
             ResponseProcessor responses,
@@ -65,7 +65,7 @@ final class PreparedAttemptHandler implements AttemptDispatch {
             }
             JdkHttpExchange.Failure kind = JdkHttpExchange.Failure.classify(failure);
             return new AttemptOutcome<>(
-                Result.err(DestinationHttpFailure.unavailable(endpoint.id(), kind.reason())),
+                Result.err(InterServiceHttpFailure.unavailable(endpoint.id(), kind.reason())),
                 kind.breaker(),
                 kind.retry(),
                 false,
@@ -75,7 +75,7 @@ final class PreparedAttemptHandler implements AttemptDispatch {
             return responses.classify(endpoint.id(), call.contract(), wire);
         } catch (RuntimeException invalid) {
             return new AttemptOutcome<>(
-                Result.err(DestinationHttpFailure.unavailable(endpoint.id(), "http_error", wire.status())),
+                Result.err(InterServiceHttpFailure.unavailable(endpoint.id(), "http_error", wire.status())),
                 AttemptOutcome.BreakerClass.FAILURE,
                 AttemptOutcome.RetryClass.NOT_RETRYABLE,
                 false,
@@ -85,7 +85,7 @@ final class PreparedAttemptHandler implements AttemptDispatch {
 
     private <T> AttemptOutcome<T> local(String reason, Throwable cause) {
         return new AttemptOutcome<>(
-            Result.err(DestinationHttpFailure.unavailable(endpoint.id(), reason)),
+            Result.err(InterServiceHttpFailure.unavailable(endpoint.id(), reason)),
             AttemptOutcome.BreakerClass.NEUTRAL,
             AttemptOutcome.RetryClass.NOT_RETRYABLE,
             false,

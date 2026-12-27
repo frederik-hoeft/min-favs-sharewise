@@ -22,23 +22,23 @@ import org.springframework.beans.factory.ObjectProvider;
  * compositions omit it. Verification-only classpaths omit the client. Do not
  * import the {@code internal} package.
  */
-public final class DestinationHttpClients {
-    private DestinationHttpClients() {
+public final class InterServiceHttpClients {
+    private InterServiceHttpClients() {
     }
 
     public static InterServiceHttpClient create(
-        List<DestinationEndpoint> endpoints,
+        List<HttpDestination> destinations,
         ServiceIdentity identity,
         JwtSignatureService signatures,
         Path transportTrustAnchor,
         ObjectProvider<DirectUserCredentialSource> userCredentials,
         Clock clock
     ) {
-        return create(endpoints, identity, signatures, transportTrustAnchor, userCredentials, clock, List.of());
+        return create(destinations, identity, signatures, transportTrustAnchor, userCredentials, clock, List.of());
     }
 
     public static InterServiceHttpClient create(
-        List<DestinationEndpoint> endpoints,
+        List<HttpDestination> destinations,
         ServiceIdentity identity,
         JwtSignatureService signatures,
         Path transportTrustAnchor,
@@ -47,7 +47,7 @@ public final class DestinationHttpClients {
         List<PreExecutionGuard> guards
     ) {
         return new DefaultInterServiceHttpClient(
-            endpoints,
+            destinations,
             new ServiceAudienceSigner(identity, signatures, clock),
             TlsContexts.fromTrustAnchorPem(transportTrustAnchor),
             userCredentials,

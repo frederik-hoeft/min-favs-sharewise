@@ -1,6 +1,6 @@
 package de.hsh.favs.sharewise.shared.infra.http.internal;
 
-import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpFailure;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationId;
 import de.hsh.favs.sharewise.shared.result.Result;
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
@@ -36,7 +36,7 @@ final class CircuitBreakerHandler implements AttemptDispatch {
         Admission admission = admit();
         if (!admission.permitted()) {
             return new AttemptOutcome<>(
-                Result.err(DestinationHttpFailure.unavailable(destination, "circuit_open")),
+                Result.err(InterServiceHttpFailure.unavailable(destination, "circuit_open")),
                 AttemptOutcome.BreakerClass.NEUTRAL,
                 AttemptOutcome.RetryClass.NOT_RETRYABLE,
                 false);

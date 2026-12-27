@@ -10,5 +10,5 @@ import java.util.Optional;
  */
 @FunctionalInterface
 public interface PreExecutionGuard {
-    Optional<DestinationHttpFailure> reject(DestinationId destination, DestinationCall call);
+    Optional<InterServiceHttpFailure> reject(DestinationId destination, InterServiceCall call);
 }

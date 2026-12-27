@@ -7,10 +7,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import de.hsh.favs.sharewise.shared.infra.http.CompletedHttpResponse;
-import de.hsh.favs.sharewise.shared.infra.http.DestinationCall;
-import de.hsh.favs.sharewise.shared.infra.http.DestinationCallAuth;
-import de.hsh.favs.sharewise.shared.infra.http.DestinationEndpoint;
-import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpFailure;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceCall;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceCallAuth;
+import de.hsh.favs.sharewise.shared.infra.http.HttpDestination;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationId;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationResiliencePolicy;
 import de.hsh.favs.sharewise.shared.infra.http.JsonResponseContract;
@@ -50,7 +50,7 @@ import org.springframework.security.oauth2.jwt.JwtClaimsSet;
 class DispatchHandlerTests {
     private static final DestinationId GROUPS = new DestinationId("groups");
     private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-11-20T12:00:00Z"), ZoneOffset.UTC);
-    private static final DestinationEndpoint ENDPOINT = new DestinationEndpoint(
+    private static final HttpDestination ENDPOINT = new HttpDestination(
         GROUPS, URI.create("https://groups.test"), "urn:sharewise:api:groups", false,
         DestinationResiliencePolicy.defaults().withBulkheadPermits(1).withRetryBackoff(Duration.ofSeconds(5)));
     private static final ResponseContract<String> BODY = new ResponseContract<>() {
@@ -60,10 +60,10 @@ class DispatchHandlerTests {
         }
 
         @Override
-        public Optional<DestinationHttpFailure.Denied> denial(
+        public Optional<InterServiceHttpFailure.Denied> denial(
                 DestinationId destination, int status, Optional<String> problemCode) {
             if (status == 404 && problemCode.filter("group_not_found"::equals).isPresent()) {
-                return Optional.of(DestinationHttpFailure.denied(destination, status, "group_not_found"));
+                return Optional.of(InterServiceHttpFailure.denied(destination, status, "group_not_found"));
             }
             return Optional.empty();
         }
@@ -93,14 +93,14 @@ class DispatchHandlerTests {
         BulkheadHandler pipeline = new BulkheadHandler(GROUPS, new Semaphore(1, true), retry);
         ExecutorService pool = Executors.newSingleThreadExecutor();
         try {
-            Future<Result<String, DestinationHttpFailure>> logical = pool.submit(
-                () -> pipeline.dispatch(prepared(DestinationCall.get("/v1/flaky"))));
+            Future<Result<String, InterServiceHttpFailure>> logical = pool.submit(
+                () -> pipeline.dispatch(prepared(InterServiceCall.get("/v1/flaky"))));
             assertTrue(enteredBackoff.await(2, TimeUnit.SECONDS));
             assertEquals(1, attempts.get());
             assertFalse(logical.isDone());
-            Result<String, DestinationHttpFailure> shed = pipeline.dispatch(prepared(DestinationCall.get("/v1/echo")));
-            DestinationHttpFailure.Unavailable unavailable = assertInstanceOf(
-                DestinationHttpFailure.Unavailable.class,
+            Result<String, InterServiceHttpFailure> shed = pipeline.dispatch(prepared(InterServiceCall.get("/v1/echo")));
+            InterServiceHttpFailure.Unavailable unavailable = assertInstanceOf(
+                InterServiceHttpFailure.Unavailable.class,
                 shed.fold(value -> { throw new AssertionError(value); }, error -> error));
             assertEquals("bulkhead", unavailable.reason());
             finishBackoff.countDown();
@@ -125,7 +125,7 @@ class DispatchHandlerTests {
                 return recovered();
             }
         }, duration -> { });
-        Result<String, DestinationHttpFailure> recovered = retry.dispatch(prepared(DestinationCall.get("/v1/flaky")));
+        Result<String, InterServiceHttpFailure> recovered = retry.dispatch(prepared(InterServiceCall.get("/v1/flaky")));
         assertEquals("ok", recovered.fold(value -> value, error -> { throw new AssertionError(error); }));
         assertEquals(2, attempts.get());
     }
@@ -136,7 +136,7 @@ class DispatchHandlerTests {
         AtomicInteger checks = new AtomicInteger();
         PreExecutionGuard secondCall = (destination, call) -> {
             if (checks.incrementAndGet() > 1) {
-                return Optional.of(DestinationHttpFailure.unavailable(destination, "transaction_active"));
+                return Optional.of(InterServiceHttpFailure.unavailable(destination, "transaction_active"));
             }
             return Optional.empty();
         };
@@ -147,8 +147,8 @@ class DispatchHandlerTests {
                 return retryable();
             }
         }, duration -> { }, List.of(secondCall));
-        Result<String, DestinationHttpFailure> blocked = retry.dispatch(prepared(DestinationCall.get("/v1/flaky")));
-        DestinationHttpFailure.Unavailable unavailable = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+        Result<String, InterServiceHttpFailure> blocked = retry.dispatch(prepared(InterServiceCall.get("/v1/flaky")));
+        InterServiceHttpFailure.Unavailable unavailable = assertInstanceOf(InterServiceHttpFailure.Unavailable.class,
             blocked.fold(value -> { throw new AssertionError(value); }, error -> error));
         assertEquals("transaction_active", unavailable.reason());
         assertEquals(1, attempts.get());
@@ -163,14 +163,14 @@ class DispatchHandlerTests {
             public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
                 attempts.incrementAndGet();
                 return new AttemptOutcome<>(
-                    Result.err(DestinationHttpFailure.unavailable(GROUPS, "http_error", 503)),
+                    Result.err(InterServiceHttpFailure.unavailable(GROUPS, "http_error", 503)),
                     AttemptOutcome.BreakerClass.FAILURE,
                     AttemptOutcome.RetryClass.RETRYABLE,
                     true);
             }
         }, duration -> { throw new AssertionError("backoff"); });
-        Result<String, DestinationHttpFailure> probe = retry.dispatch(prepared(DestinationCall.get("/v1/flaky")));
-        DestinationHttpFailure.Unavailable unavailable = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+        Result<String, InterServiceHttpFailure> probe = retry.dispatch(prepared(InterServiceCall.get("/v1/flaky")));
+        InterServiceHttpFailure.Unavailable unavailable = assertInstanceOf(InterServiceHttpFailure.Unavailable.class,
             probe.fold(value -> { throw new AssertionError(value); }, error -> error));
         assertEquals(Optional.of(503), unavailable.status());
         assertEquals(1, attempts.get());
@@ -187,8 +187,8 @@ class DispatchHandlerTests {
                 return retryable();
             }
         }, duration -> { throw new InterruptedException("stopped"); });
-        Result<String, DestinationHttpFailure> interrupted = retry.dispatch(prepared(DestinationCall.get("/v1/flaky")));
-        DestinationHttpFailure.Unavailable unavailable = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+        Result<String, InterServiceHttpFailure> interrupted = retry.dispatch(prepared(InterServiceCall.get("/v1/flaky")));
+        InterServiceHttpFailure.Unavailable unavailable = assertInstanceOf(InterServiceHttpFailure.Unavailable.class,
             interrupted.fold(value -> { throw new AssertionError(value); }, error -> error));
         assertEquals("interrupted", unavailable.reason());
         assertEquals(1, attempts.get());
@@ -212,17 +212,17 @@ class DispatchHandlerTests {
             public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
                 inner.incrementAndGet();
                 return new AttemptOutcome<>(
-                    Result.err(DestinationHttpFailure.unavailable(GROUPS, "http_error", 503)),
+                    Result.err(InterServiceHttpFailure.unavailable(GROUPS, "http_error", 503)),
                     AttemptOutcome.BreakerClass.FAILURE,
                     AttemptOutcome.RetryClass.RETRYABLE,
                     false,
                     new IllegalStateException("upstream"));
             }
         });
-        handler.attempt(prepared(DestinationCall.get("/v1/a")));
-        handler.attempt(prepared(DestinationCall.get("/v1/b")));
-        AttemptOutcome<String> open = handler.attempt(prepared(DestinationCall.get("/v1/c")));
-        DestinationHttpFailure.Unavailable unavailable = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+        handler.attempt(prepared(InterServiceCall.get("/v1/a")));
+        handler.attempt(prepared(InterServiceCall.get("/v1/b")));
+        AttemptOutcome<String> open = handler.attempt(prepared(InterServiceCall.get("/v1/c")));
+        InterServiceHttpFailure.Unavailable unavailable = assertInstanceOf(InterServiceHttpFailure.Unavailable.class,
             open.result().fold(value -> { throw new AssertionError(value); }, error -> error));
         assertEquals("circuit_open", unavailable.reason());
         assertEquals(2, inner.get());
@@ -257,13 +257,13 @@ class DispatchHandlerTests {
                         throw new IllegalStateException(interrupted);
                     }
                     return new AttemptOutcome<>(
-                        Result.err(DestinationHttpFailure.unavailable(GROUPS, "signing")),
+                        Result.err(InterServiceHttpFailure.unavailable(GROUPS, "signing")),
                         AttemptOutcome.BreakerClass.NEUTRAL,
                         AttemptOutcome.RetryClass.NOT_RETRYABLE,
                         false);
                 }
                 return new AttemptOutcome<>(
-                    Result.err(DestinationHttpFailure.unavailable(GROUPS, "http_error", 503)),
+                    Result.err(InterServiceHttpFailure.unavailable(GROUPS, "http_error", 503)),
                     AttemptOutcome.BreakerClass.FAILURE,
                     AttemptOutcome.RetryClass.RETRYABLE,
                     false,
@@ -273,32 +273,32 @@ class DispatchHandlerTests {
         ExecutorService pool = Executors.newFixedThreadPool(2);
         try {
             Future<AttemptOutcome<String>> first = pool.submit(
-                () -> handler.attempt(prepared(DestinationCall.get("/v1/held"))));
+                () -> handler.attempt(prepared(InterServiceCall.get("/v1/held"))));
             assertTrue(firstAcquired.await(2, TimeUnit.SECONDS));
-            handler.attempt(prepared(DestinationCall.get("/v1/fail-a")));
-            handler.attempt(prepared(DestinationCall.get("/v1/fail-b")));
+            handler.attempt(prepared(InterServiceCall.get("/v1/fail-a")));
+            handler.attempt(prepared(InterServiceCall.get("/v1/fail-b")));
             assertEquals(CircuitBreaker.State.OPEN, breaker.getState());
             Thread.sleep(80);
-            AttemptOutcome<String> duringInFlight = handler.attempt(prepared(DestinationCall.get("/v1/premature")));
-            DestinationHttpFailure.Unavailable premature = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+            AttemptOutcome<String> duringInFlight = handler.attempt(prepared(InterServiceCall.get("/v1/premature")));
+            InterServiceHttpFailure.Unavailable premature = assertInstanceOf(InterServiceHttpFailure.Unavailable.class,
                 duringInFlight.result().fold(value -> { throw new AssertionError(value); }, error -> error));
             assertEquals("circuit_open", premature.reason());
             assertEquals(CircuitBreaker.State.OPEN, breaker.getState());
             assertEquals(3, inner.get());
             finishFirst.countDown();
             AttemptOutcome<String> held = first.get(2, TimeUnit.SECONDS);
-            DestinationHttpFailure.Unavailable signing = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+            InterServiceHttpFailure.Unavailable signing = assertInstanceOf(InterServiceHttpFailure.Unavailable.class,
                 held.result().fold(value -> { throw new AssertionError(value); }, error -> error));
             assertEquals("signing", signing.reason());
             assertEquals(CircuitBreaker.State.OPEN, breaker.getState());
-            AttemptOutcome<String> probe = handler.attempt(prepared(DestinationCall.get("/v1/probe")));
-            DestinationHttpFailure.Unavailable probed = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+            AttemptOutcome<String> probe = handler.attempt(prepared(InterServiceCall.get("/v1/probe")));
+            InterServiceHttpFailure.Unavailable probed = assertInstanceOf(InterServiceHttpFailure.Unavailable.class,
                 probe.result().fold(value -> { throw new AssertionError(value); }, error -> error));
             assertEquals("http_error", probed.reason());
             assertTrue(probe.halfOpenProbe());
             assertEquals(4, inner.get());
-            AttemptOutcome<String> secondProbe = handler.attempt(prepared(DestinationCall.get("/v1/second-probe")));
-            DestinationHttpFailure.Unavailable denied = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+            AttemptOutcome<String> secondProbe = handler.attempt(prepared(InterServiceCall.get("/v1/second-probe")));
+            InterServiceHttpFailure.Unavailable denied = assertInstanceOf(InterServiceHttpFailure.Unavailable.class,
                 secondProbe.result().fold(value -> { throw new AssertionError(value); }, error -> error));
             assertEquals("circuit_open", denied.reason());
             assertEquals(4, inner.get());
@@ -338,7 +338,7 @@ class DispatchHandlerTests {
                     return success("stale");
                 }
                 return new AttemptOutcome<>(
-                    Result.err(DestinationHttpFailure.unavailable(GROUPS, "http_error", 503)),
+                    Result.err(InterServiceHttpFailure.unavailable(GROUPS, "http_error", 503)),
                     AttemptOutcome.BreakerClass.FAILURE,
                     AttemptOutcome.RetryClass.RETRYABLE,
                     false,
@@ -348,25 +348,25 @@ class DispatchHandlerTests {
         ExecutorService pool = Executors.newFixedThreadPool(2);
         try {
             Future<AttemptOutcome<String>> first = pool.submit(
-                () -> handler.attempt(prepared(DestinationCall.get("/v1/held"))));
+                () -> handler.attempt(prepared(InterServiceCall.get("/v1/held"))));
             assertTrue(firstAcquired.await(2, TimeUnit.SECONDS));
-            handler.attempt(prepared(DestinationCall.get("/v1/fail-a")));
-            handler.attempt(prepared(DestinationCall.get("/v1/fail-b")));
+            handler.attempt(prepared(InterServiceCall.get("/v1/fail-a")));
+            handler.attempt(prepared(InterServiceCall.get("/v1/fail-b")));
             assertEquals(CircuitBreaker.State.OPEN, breaker.getState());
             Thread.sleep(80);
-            AttemptOutcome<String> duringInFlight = handler.attempt(prepared(DestinationCall.get("/v1/premature")));
-            DestinationHttpFailure.Unavailable premature = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+            AttemptOutcome<String> duringInFlight = handler.attempt(prepared(InterServiceCall.get("/v1/premature")));
+            InterServiceHttpFailure.Unavailable premature = assertInstanceOf(InterServiceHttpFailure.Unavailable.class,
                 duringInFlight.result().fold(value -> { throw new AssertionError(value); }, error -> error));
             assertEquals("circuit_open", premature.reason());
             finishFirst.countDown();
             AttemptOutcome<String> held = first.get(2, TimeUnit.SECONDS);
             assertEquals("stale", held.result().fold(value -> value, error -> { throw new AssertionError(error); }));
             assertEquals(CircuitBreaker.State.OPEN, breaker.getState());
-            AttemptOutcome<String> probe = handler.attempt(prepared(DestinationCall.get("/v1/probe")));
+            AttemptOutcome<String> probe = handler.attempt(prepared(InterServiceCall.get("/v1/probe")));
             assertTrue(probe.halfOpenProbe());
             assertEquals(CircuitBreaker.State.OPEN, breaker.getState());
-            AttemptOutcome<String> secondProbe = handler.attempt(prepared(DestinationCall.get("/v1/second-probe")));
-            DestinationHttpFailure.Unavailable denied = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+            AttemptOutcome<String> secondProbe = handler.attempt(prepared(InterServiceCall.get("/v1/second-probe")));
+            InterServiceHttpFailure.Unavailable denied = assertInstanceOf(InterServiceHttpFailure.Unavailable.class,
                 secondProbe.result().fold(value -> { throw new AssertionError(value); }, error -> error));
             assertEquals("circuit_open", denied.reason());
         } finally {
@@ -392,7 +392,7 @@ class DispatchHandlerTests {
                 int n = inner.incrementAndGet();
                 if (n <= 2) {
                     return new AttemptOutcome<>(
-                        Result.err(DestinationHttpFailure.unavailable(GROUPS, "http_error", 503)),
+                        Result.err(InterServiceHttpFailure.unavailable(GROUPS, "http_error", 503)),
                         AttemptOutcome.BreakerClass.FAILURE,
                         AttemptOutcome.RetryClass.RETRYABLE,
                         false,
@@ -402,22 +402,22 @@ class DispatchHandlerTests {
                     throw new IllegalStateException("probe exploded");
                 }
                 return new AttemptOutcome<>(
-                    Result.err(DestinationHttpFailure.unavailable(GROUPS, "http_error", 503)),
+                    Result.err(InterServiceHttpFailure.unavailable(GROUPS, "http_error", 503)),
                     AttemptOutcome.BreakerClass.FAILURE,
                     AttemptOutcome.RetryClass.RETRYABLE,
                     false,
                     new IllegalStateException("upstream"));
             }
         });
-        handler.attempt(prepared(DestinationCall.get("/v1/fail-a")));
-        handler.attempt(prepared(DestinationCall.get("/v1/fail-b")));
+        handler.attempt(prepared(InterServiceCall.get("/v1/fail-a")));
+        handler.attempt(prepared(InterServiceCall.get("/v1/fail-b")));
         assertEquals(CircuitBreaker.State.OPEN, breaker.getState());
         Thread.sleep(80);
         IllegalStateException thrown = assertThrows(IllegalStateException.class,
-            () -> handler.attempt(prepared(DestinationCall.get("/v1/probe"))));
+            () -> handler.attempt(prepared(InterServiceCall.get("/v1/probe"))));
         assertEquals("probe exploded", thrown.getMessage());
-        AttemptOutcome<String> nextTrial = handler.attempt(prepared(DestinationCall.get("/v1/retry-probe")));
-        DestinationHttpFailure.Unavailable probed = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+        AttemptOutcome<String> nextTrial = handler.attempt(prepared(InterServiceCall.get("/v1/retry-probe")));
+        InterServiceHttpFailure.Unavailable probed = assertInstanceOf(InterServiceHttpFailure.Unavailable.class,
             nextTrial.result().fold(value -> { throw new AssertionError(value); }, error -> error));
         assertEquals("http_error", probed.reason());
         assertEquals(4, inner.get());
@@ -452,24 +452,24 @@ class DispatchHandlerTests {
                     }
                 }
                 return new AttemptOutcome<>(
-                    Result.err(DestinationHttpFailure.unavailable(GROUPS, "http_error", 503)),
+                    Result.err(InterServiceHttpFailure.unavailable(GROUPS, "http_error", 503)),
                     AttemptOutcome.BreakerClass.FAILURE,
                     AttemptOutcome.RetryClass.RETRYABLE,
                     false,
                     new IllegalStateException("upstream"));
             }
         });
-        handler.attempt(prepared(DestinationCall.get("/v1/fail-a")));
-        handler.attempt(prepared(DestinationCall.get("/v1/fail-b")));
+        handler.attempt(prepared(InterServiceCall.get("/v1/fail-a")));
+        handler.attempt(prepared(InterServiceCall.get("/v1/fail-b")));
         assertEquals(CircuitBreaker.State.OPEN, breaker.getState());
         Thread.sleep(80);
         ExecutorService pool = Executors.newSingleThreadExecutor();
         try {
             Future<AttemptOutcome<String>> probe = pool.submit(
-                () -> handler.attempt(prepared(DestinationCall.get("/v1/probe"))));
+                () -> handler.attempt(prepared(InterServiceCall.get("/v1/probe"))));
             assertTrue(probeStarted.await(2, TimeUnit.SECONDS));
-            AttemptOutcome<String> concurrent = handler.attempt(prepared(DestinationCall.get("/v1/other")));
-            DestinationHttpFailure.Unavailable denied = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+            AttemptOutcome<String> concurrent = handler.attempt(prepared(InterServiceCall.get("/v1/other")));
+            InterServiceHttpFailure.Unavailable denied = assertInstanceOf(InterServiceHttpFailure.Unavailable.class,
                 concurrent.result().fold(value -> { throw new AssertionError(value); }, error -> error));
             assertEquals("circuit_open", denied.reason());
             assertEquals(3, inner.get());
@@ -494,7 +494,7 @@ class DispatchHandlerTests {
         AttemptOutcome<String> denied = processor.classify(GROUPS, BODY,
             new JdkHttpExchange.WireResponse(404, "{\"code\":\"group_not_found\"}".getBytes(StandardCharsets.UTF_8),
                 false, Optional.of("application/problem+json")));
-        assertInstanceOf(DestinationHttpFailure.Denied.class,
+        assertInstanceOf(InterServiceHttpFailure.Denied.class,
             denied.result().fold(value -> { throw new AssertionError(value); }, error -> error));
         assertEquals(AttemptOutcome.BreakerClass.SUCCESS, denied.breaker());
 
@@ -524,7 +524,7 @@ class DispatchHandlerTests {
             new JdkHttpExchange.WireResponse(202, jsonBody, false, Optional.of("application/json")));
         assertEquals(AttemptOutcome.BreakerClass.FAILURE, accepted202.breaker());
         assertEquals(AttemptOutcome.RetryClass.NOT_RETRYABLE, accepted202.retry());
-        assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+        assertInstanceOf(InterServiceHttpFailure.Unavailable.class,
             accepted202.result().fold(value -> { throw new AssertionError(value); }, error -> error));
 
         AttemptOutcome<OkBody> plain = processor.classify(GROUPS, json,
@@ -539,7 +539,7 @@ class DispatchHandlerTests {
         byte[] denial = "{\"code\":\"group_not_found\"}".getBytes(StandardCharsets.UTF_8);
         AttemptOutcome<String> textPlain = processor.classify(GROUPS, BODY,
             new JdkHttpExchange.WireResponse(404, denial, false, Optional.of("text/plain")));
-        assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+        assertInstanceOf(InterServiceHttpFailure.Unavailable.class,
             textPlain.result().fold(value -> { throw new AssertionError(value); }, error -> error));
         assertEquals(AttemptOutcome.BreakerClass.NEUTRAL, textPlain.breaker());
         assertEquals(AttemptOutcome.RetryClass.NOT_RETRYABLE, textPlain.retry());
@@ -547,7 +547,7 @@ class DispatchHandlerTests {
         AttemptOutcome<String> problemJson = processor.classify(GROUPS, BODY,
             new JdkHttpExchange.WireResponse(404, denial, false,
                 Optional.of("application/problem+json;charset=utf-8")));
-        assertInstanceOf(DestinationHttpFailure.Denied.class,
+        assertInstanceOf(InterServiceHttpFailure.Denied.class,
             problemJson.result().fold(value -> { throw new AssertionError(value); }, error -> error));
         assertEquals(AttemptOutcome.BreakerClass.SUCCESS, problemJson.breaker());
 
@@ -567,7 +567,7 @@ class DispatchHandlerTests {
             new JdkHttpExchange.WireResponse(503, unknown, false, Optional.of("application/problem+json")));
         assertEquals(AttemptOutcome.BreakerClass.FAILURE, transientProblem.breaker());
         assertEquals(AttemptOutcome.RetryClass.RETRYABLE, transientProblem.retry());
-        DestinationHttpFailure.Unavailable unavailable = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+        InterServiceHttpFailure.Unavailable unavailable = assertInstanceOf(InterServiceHttpFailure.Unavailable.class,
             transientProblem.result().fold(value -> { throw new AssertionError(value); }, error -> error));
         assertEquals(Optional.of("proxy_timeout"), unavailable.problemCode());
 
@@ -580,7 +580,7 @@ class DispatchHandlerTests {
         AttemptOutcome<String> matching = processor.classify(GROUPS, BODY,
             new JdkHttpExchange.WireResponse(404, matchingStatus, false,
                 Optional.of("application/problem+json")));
-        assertInstanceOf(DestinationHttpFailure.Denied.class,
+        assertInstanceOf(InterServiceHttpFailure.Denied.class,
             matching.result().fold(value -> { throw new AssertionError(value); }, error -> error));
         assertEquals(AttemptOutcome.BreakerClass.SUCCESS, matching.breaker());
 
@@ -589,14 +589,14 @@ class DispatchHandlerTests {
         AttemptOutcome<String> invalidMembers = processor.classify(GROUPS, BODY,
             new JdkHttpExchange.WireResponse(404, contradictory, false,
                 Optional.of("application/problem+json")));
-        assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+        assertInstanceOf(InterServiceHttpFailure.Unavailable.class,
             invalidMembers.result().fold(value -> { throw new AssertionError(value); }, error -> error));
         assertEquals(AttemptOutcome.BreakerClass.FAILURE, invalidMembers.breaker());
         assertEquals(AttemptOutcome.RetryClass.NOT_RETRYABLE, invalidMembers.retry());
 
         AttemptOutcome<String> ambiguous = processor.classify(GROUPS, BODY,
             new JdkHttpExchange.WireResponse(404, denial, false, Optional.of("application/problem+json"), true));
-        assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+        assertInstanceOf(InterServiceHttpFailure.Unavailable.class,
             ambiguous.result().fold(value -> { throw new AssertionError(value); }, error -> error));
         assertEquals(AttemptOutcome.BreakerClass.FAILURE, ambiguous.breaker());
         assertEquals(AttemptOutcome.RetryClass.NOT_RETRYABLE, ambiguous.retry());
@@ -619,14 +619,14 @@ class DispatchHandlerTests {
             }
         };
         PreparedAttemptHandler attempts = preparedAttempt(preparation, countingExchange(sends));
-        DestinationEndpoint retrying = new DestinationEndpoint(
+        HttpDestination retrying = new HttpDestination(
             GROUPS, URI.create("https://groups.test"), "urn:sharewise:api:groups", false,
             DestinationResiliencePolicy.defaults().withRetryBackoff(Duration.ZERO));
         PreparedCall<String> call = new PreparedCall<>(retrying,
-            DestinationCall.replaySafePost("/v1/verify", Map.of("kind", "identity"), DestinationCallAuth.SERVICE_ONLY),
+            InterServiceCall.replaySafePost("/v1/verify", Map.of("kind", "identity"), InterServiceCallAuth.SERVICE_ONLY),
             URI.create("https://groups.test/v1/verify"), Optional.of("{}".getBytes(StandardCharsets.UTF_8)),
             Optional.empty(), BODY, CLOCK);
-        DestinationHttpFailure.Unavailable unavailable = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+        InterServiceHttpFailure.Unavailable unavailable = assertInstanceOf(InterServiceHttpFailure.Unavailable.class,
             new RetryHandler(retrying, attempts).dispatch(call)
                 .fold(value -> { throw new AssertionError(value); }, error -> error));
         assertEquals("preparation", unavailable.reason());
@@ -655,16 +655,16 @@ class DispatchHandlerTests {
     void closedDuringSendIsLocalAndChannelAbortStillRetries() throws Exception {
         AtomicInteger sends = new AtomicInteger();
         AtomicBoolean closed = new AtomicBoolean();
-        DestinationEndpoint retrying = new DestinationEndpoint(
+        HttpDestination retrying = new HttpDestination(
             GROUPS, URI.create("https://groups.test"), "urn:sharewise:api:groups", false,
             DestinationResiliencePolicy.defaults().withRetryBackoff(Duration.ZERO));
         PreparedCall<String> call = new PreparedCall<>(retrying,
-            DestinationCall.replaySafePost("/v1/verify", Map.of("kind", "identity"), DestinationCallAuth.SERVICE_ONLY),
+            InterServiceCall.replaySafePost("/v1/verify", Map.of("kind", "identity"), InterServiceCallAuth.SERVICE_ONLY),
             URI.create("https://groups.test/v1/verify"), Optional.of("{}".getBytes(StandardCharsets.UTF_8)),
             Optional.empty(), BODY, CLOCK);
         JdkHttpExchange closing = countingExchange(sends, new IOException("closed"), closed);
         RetryHandler closedRetry = new RetryHandler(retrying, preparedAttempt(tokenPreparation(), closing, closed));
-        DestinationHttpFailure.Unavailable local = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+        InterServiceHttpFailure.Unavailable local = assertInstanceOf(InterServiceHttpFailure.Unavailable.class,
             closedRetry.dispatch(call).fold(value -> { throw new AssertionError(value); }, error -> error));
         assertEquals("local", local.reason());
         assertEquals(1, sends.get());
@@ -672,7 +672,7 @@ class DispatchHandlerTests {
         sends.set(0);
         RetryHandler channel = new RetryHandler(retrying,
             preparedAttempt(tokenPreparation(), countingExchange(sends, new ClosedChannelException())));
-        DestinationHttpFailure.Unavailable aborted = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+        InterServiceHttpFailure.Unavailable aborted = assertInstanceOf(InterServiceHttpFailure.Unavailable.class,
             channel.dispatch(call).fold(value -> { throw new AssertionError(value); }, error -> error));
         assertEquals("transport", aborted.reason());
         assertEquals(2, sends.get());
@@ -680,7 +680,7 @@ class DispatchHandlerTests {
         sends.set(0);
         RetryHandler transport = new RetryHandler(retrying,
             preparedAttempt(tokenPreparation(), countingExchange(sends, new ConnectException("refused"))));
-        DestinationHttpFailure.Unavailable refused = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+        InterServiceHttpFailure.Unavailable refused = assertInstanceOf(InterServiceHttpFailure.Unavailable.class,
             transport.dispatch(call).fold(value -> { throw new AssertionError(value); }, error -> error));
         assertEquals("transport", refused.reason());
         assertEquals(2, sends.get());
@@ -698,14 +698,14 @@ class DispatchHandlerTests {
             }
         };
         PreparedAttemptHandler attempts = preparedAttempt(preparation, countingExchange(sends));
-        DestinationEndpoint retrying = new DestinationEndpoint(
+        HttpDestination retrying = new HttpDestination(
             GROUPS, URI.create("https://groups.test"), "urn:sharewise:api:groups", false,
             DestinationResiliencePolicy.defaults().withRetryBackoff(Duration.ZERO));
         PreparedCall<String> call = new PreparedCall<>(retrying,
-            DestinationCall.replaySafePost("/v1/verify", Map.of("kind", "identity"), DestinationCallAuth.SERVICE_ONLY),
+            InterServiceCall.replaySafePost("/v1/verify", Map.of("kind", "identity"), InterServiceCallAuth.SERVICE_ONLY),
             URI.create("https://groups.test/v1/verify"), Optional.of("{}".getBytes(StandardCharsets.UTF_8)),
             Optional.empty(), BODY, CLOCK);
-        DestinationHttpFailure.Unavailable unavailable = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+        InterServiceHttpFailure.Unavailable unavailable = assertInstanceOf(InterServiceHttpFailure.Unavailable.class,
             new RetryHandler(retrying, attempts).dispatch(call)
                 .fold(value -> { throw new AssertionError(value); }, error -> error));
         assertEquals("signing", unavailable.reason());
@@ -729,14 +729,14 @@ class DispatchHandlerTests {
     private record OkBody(String ok) {
     }
 
-    private static PreparedCall<String> prepared(DestinationCall call) {
+    private static PreparedCall<String> prepared(InterServiceCall call) {
         return new PreparedCall<>(ENDPOINT, call, URI.create("https://groups.test" + call.path()),
             Optional.empty(), Optional.empty(), BODY, CLOCK);
     }
 
     private static <T> AttemptOutcome<T> retryable() {
         return new AttemptOutcome<>(
-            Result.err(DestinationHttpFailure.unavailable(GROUPS, "http_error", 503)),
+            Result.err(InterServiceHttpFailure.unavailable(GROUPS, "http_error", 503)),
             AttemptOutcome.BreakerClass.FAILURE,
             AttemptOutcome.RetryClass.RETRYABLE,
             false);

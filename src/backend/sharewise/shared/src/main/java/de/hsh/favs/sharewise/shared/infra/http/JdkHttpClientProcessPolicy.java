@@ -13,7 +13,7 @@ package de.hsh.favs.sharewise.shared.infra.http;
  *
  * <p>With the pinned flags, {@code ConnectException} is not retried for any
  * method. {@code ConnectionExpiredException} may still retry GET and HEAD once
- * (stale keep-alive). Uncertain GET/HEAD are rejected by {@link DestinationCall}
+ * (stale keep-alive). Uncertain GET/HEAD are rejected by {@link InterServiceCall}
  * so that residual cannot replay a non-replay-safe call. {@code enableAllMethodRetry}
  * must stay false or non-GET methods would also be retried on connection expiry.
  */

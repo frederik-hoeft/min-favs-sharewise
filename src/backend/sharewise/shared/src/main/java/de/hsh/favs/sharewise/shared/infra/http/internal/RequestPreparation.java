@@ -1,7 +1,7 @@
 package de.hsh.favs.sharewise.shared.infra.http.internal;
 
-import de.hsh.favs.sharewise.shared.infra.http.DestinationCallAuth;
-import de.hsh.favs.sharewise.shared.infra.http.DestinationEndpoint;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceCallAuth;
+import de.hsh.favs.sharewise.shared.infra.http.HttpDestination;
 import de.hsh.favs.sharewise.shared.infra.web.DelegatedAuthorizationTransport;
 import java.net.http.HttpRequest;
 import java.util.Objects;
@@ -13,10 +13,10 @@ import org.springframework.http.MediaType;
  * Delegated IAM proof is captured with the logical call and is not re-resolved.
  */
 class RequestPreparation {
-    private final DestinationEndpoint endpoint;
+    private final HttpDestination endpoint;
     private final ServiceAudienceSigner signer;
 
-    RequestPreparation(ServiceAudienceSigner signer, DestinationEndpoint endpoint) {
+    RequestPreparation(ServiceAudienceSigner signer, HttpDestination endpoint) {
         this.signer = Objects.requireNonNull(signer, "signer");
         this.endpoint = Objects.requireNonNull(endpoint, "endpoint");
     }
@@ -37,7 +37,7 @@ class RequestPreparation {
         } else {
             builder.method(call.call().method().name(), HttpRequest.BodyPublishers.noBody());
         }
-        if (call.call().auth() == DestinationCallAuth.DELEGATED) {
+        if (call.call().auth() == InterServiceCallAuth.DELEGATED) {
             builder.header(DelegatedAuthorizationTransport.HEADER, "Bearer " + call.delegatedIam().orElseThrow().compact());
         }
         return builder.build();

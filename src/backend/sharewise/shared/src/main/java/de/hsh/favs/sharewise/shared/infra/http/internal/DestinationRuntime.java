@@ -1,7 +1,7 @@
 package de.hsh.favs.sharewise.shared.infra.http.internal;
 
-import de.hsh.favs.sharewise.shared.infra.http.DestinationEndpoint;
-import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpFailure;
+import de.hsh.favs.sharewise.shared.infra.http.HttpDestination;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationResiliencePolicy;
 import de.hsh.favs.sharewise.shared.infra.http.PreExecutionGuard;
 import de.hsh.favs.sharewise.shared.result.Result;
@@ -27,13 +27,13 @@ import javax.net.ssl.SSLContext;
  * attempt. One logical-call permit is held across retries and backoff.
  */
 final class DestinationRuntime {
-    private final DestinationEndpoint endpoint;
+    private final HttpDestination endpoint;
     private final HttpClient http;
     private final ExecutorService workers;
     private final LogicalDispatch pipeline;
     private final AtomicBoolean closed = new AtomicBoolean();
 
-    DestinationRuntime(DestinationEndpoint endpoint, SSLContext trust, ServiceAudienceSigner signer,
+    DestinationRuntime(HttpDestination endpoint, SSLContext trust, ServiceAudienceSigner signer,
             List<PreExecutionGuard> guards) {
         this.endpoint = endpoint;
         DestinationResiliencePolicy resilience = endpoint.resilience();
@@ -97,13 +97,13 @@ final class DestinationRuntime {
         this.pipeline = pipeline;
     }
 
-    DestinationEndpoint endpoint() {
+    HttpDestination endpoint() {
         return endpoint;
     }
 
-    <T> Result<T, DestinationHttpFailure> dispatch(PreparedCall<T> call) {
+    <T> Result<T, InterServiceHttpFailure> dispatch(PreparedCall<T> call) {
         if (closed.get()) {
-            return Result.err(DestinationHttpFailure.unavailable(endpoint.id(), "local"));
+            return Result.err(InterServiceHttpFailure.unavailable(endpoint.id(), "local"));
         }
         return pipeline.dispatch(call);
     }

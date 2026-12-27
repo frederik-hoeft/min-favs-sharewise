@@ -1,6 +1,6 @@
 package de.hsh.favs.sharewise.shared.infra.http.internal;
 
-import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpFailure;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpFailure;
 import de.hsh.favs.sharewise.shared.result.Result;
 
 /**
@@ -8,5 +8,5 @@ import de.hsh.favs.sharewise.shared.result.Result;
  */
 @FunctionalInterface
 interface LogicalDispatch {
-    <T> Result<T, DestinationHttpFailure> dispatch(PreparedCall<T> call);
+    <T> Result<T, InterServiceHttpFailure> dispatch(PreparedCall<T> call);
 }

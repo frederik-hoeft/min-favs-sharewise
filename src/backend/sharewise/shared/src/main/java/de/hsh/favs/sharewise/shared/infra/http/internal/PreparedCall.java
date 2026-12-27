@@ -1,7 +1,7 @@
 package de.hsh.favs.sharewise.shared.infra.http.internal;
 
-import de.hsh.favs.sharewise.shared.infra.http.DestinationCall;
-import de.hsh.favs.sharewise.shared.infra.http.DestinationEndpoint;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceCall;
+import de.hsh.favs.sharewise.shared.infra.http.HttpDestination;
 import de.hsh.favs.sharewise.shared.infra.http.ResponseContract;
 import de.hsh.favs.sharewise.shared.infra.security.OpaqueCredential;
 import java.net.URI;
@@ -10,8 +10,8 @@ import java.util.Optional;
 
 /** Immutable logical-call inputs captured on the operation thread before dispatch. */
 final class PreparedCall<T> {
-    private final DestinationEndpoint endpoint;
-    private final DestinationCall call;
+    private final HttpDestination endpoint;
+    private final InterServiceCall call;
     private final URI target;
     private final Optional<byte[]> body;
     private final Optional<OpaqueCredential> delegatedIam;
@@ -19,8 +19,8 @@ final class PreparedCall<T> {
     private final Clock clock;
 
     PreparedCall(
-            DestinationEndpoint endpoint,
-            DestinationCall call,
+            HttpDestination endpoint,
+            InterServiceCall call,
             URI target,
             Optional<byte[]> body,
             Optional<OpaqueCredential> delegatedIam,
@@ -35,11 +35,11 @@ final class PreparedCall<T> {
         this.clock = clock;
     }
 
-    DestinationEndpoint endpoint() {
+    HttpDestination endpoint() {
         return endpoint;
     }
 
-    DestinationCall call() {
+    InterServiceCall call() {
         return call;
     }
 
