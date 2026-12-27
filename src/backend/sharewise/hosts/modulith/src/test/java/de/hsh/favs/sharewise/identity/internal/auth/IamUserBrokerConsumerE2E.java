@@ -174,12 +174,9 @@ class IamUserBrokerConsumerE2E {
         }
     }
 
-    /** Exact queue depth from a passive declaration; unacked messages count once their consumer is gone. */
-    private long depth(String queue) throws Exception {
-        try (Connection connection = broker.connectionFactory("sharewise-operator").newConnection();
-             Channel channel = connection.createChannel()) {
-            return channel.queueDeclarePassive(queue).getMessageCount();
-        }
+    /** Exact queue depth; unacked messages count once their consumer is gone. */
+    private long depth(String queue) {
+        return broker.depth(queue);
     }
 
     private static long publications(IntegrationTestContext fixture, String listenerId) throws SQLException {

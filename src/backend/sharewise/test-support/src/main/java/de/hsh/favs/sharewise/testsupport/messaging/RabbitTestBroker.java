@@ -42,7 +42,9 @@ public final class RabbitTestBroker implements AutoCloseable {
     private static final Duration READY_TIMEOUT = Duration.ofSeconds(60);
 
     private final Settings settings;
-    private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+    // HTTP/1.1 keep-alive: the management server closes idle connections after about five seconds.
+    private static final HttpClient HTTP = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
+        .connectTimeout(Duration.ofSeconds(5)).build();
     private final String vhost;
     private final String suffix;
     private final Map<String, String> passwords = new HashMap<>();
@@ -231,6 +233,26 @@ public final class RabbitTestBroker implements AutoCloseable {
         throw new IllegalArgumentException("unknown identity " + name);
     }
 
+    /**
+     * Exact number of ready messages, from a passive declaration as the administrator (who owns
+     * full permissions on the vhost). Unacknowledged messages count once their consumer is gone.
+     */
+    public long depth(String queue) {
+        ConnectionFactory factory = new ConnectionFactory();
+        factory.setHost(settings.host());
+        factory.setPort(settings.amqpPort());
+        factory.setVirtualHost(vhost);
+        factory.setUsername(settings.adminUser());
+        factory.setPassword(settings.adminPassword());
+        factory.setAutomaticRecoveryEnabled(false);
+        try (com.rabbitmq.client.Connection connection = factory.newConnection();
+             com.rabbitmq.client.Channel channel = connection.createChannel()) {
+            return channel.queueDeclarePassive(queue).getMessageCount();
+        } catch (IOException | java.util.concurrent.TimeoutException e) {
+            throw new IllegalStateException("cannot inspect queue " + queue, e);
+        }
+    }
+
     /** Ready messages in a queue as reported by the management API (eventually consistent). */
     public long messages(String queue) {
         JsonNode node = request("GET", "/api/queues/" + encode(vhost) + "/" + encode(queue), null);
@@ -360,14 +382,23 @@ public final class RabbitTestBroker implements AutoCloseable {
             builder.header("Content-Type", "application/json")
                 .method(method, HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body)));
         }
-        HttpResponse<String> response;
-        try {
-            response = HTTP.send(builder.build(), HttpResponse.BodyHandlers.ofString());
-        } catch (IOException e) {
-            throw new BrokerUnavailableException(method + " " + path + " failed", e);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException(method + " " + path + " interrupted", e);
+        // A pooled connection may already be closed by the server; the JDK retries only GET and
+        // HEAD then. All management calls used here are idempotent, so retry transport failures.
+        HttpRequest httpRequest = builder.build();
+        HttpResponse<String> response = null;
+        IOException transport = null;
+        for (int attempt = 0; attempt < 3 && response == null; attempt++) {
+            try {
+                response = HTTP.send(httpRequest, HttpResponse.BodyHandlers.ofString());
+            } catch (IOException e) {
+                transport = e;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(method + " " + path + " interrupted", e);
+            }
+        }
+        if (response == null) {
+            throw new BrokerUnavailableException(method + " " + path + " failed: " + transport, transport);
         }
         if (response.statusCode() == 503) {
             throw new BrokerUnavailableException(method + " " + path + " returned HTTP 503", null);
