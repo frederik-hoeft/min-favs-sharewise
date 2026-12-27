@@ -23,6 +23,8 @@ cluster = importlib.util.module_from_spec(SPEC)
 assert SPEC.loader is not None
 sys.modules["k3d_cluster"] = cluster
 SPEC.loader.exec_module(cluster)
+sys.path.insert(0, str(ROOT / "deploy" / "k3d"))
+import infra  # noqa: E402
 
 LAUNCH_MODULE = ROOT / "deploy" / "k3d" / "launch.py"
 LAUNCH_SPEC = importlib.util.spec_from_file_location("k3d_launch_cluster_tests", LAUNCH_MODULE)
@@ -209,9 +211,8 @@ class FailedBuildTests(unittest.TestCase):
             directory = Path(temp)
             checkout = directory / "checkout"
             shutil.copytree(ROOT / "deploy" / "k3d", checkout / "deploy" / "k3d")
-            infra_base = (
-                checkout / "deploy" / ".infra" / "sharewise-infra" / "cluster" / "base"
-            )
+            infra_root = checkout / "deploy" / ".infra" / "infrastructure"
+            infra_base = infra_root / "cluster" / "base"
             infra_base.mkdir(parents=True)
             (infra_base / "kustomization.yaml").write_text(
                 "kind: Kustomization\n", encoding="utf-8"
@@ -238,7 +239,7 @@ class FailedBuildTests(unittest.TestCase):
                 "K3D_BIN": str(fake_dir / "k3d"),
                 "KUBECTL_BIN": str(fake_dir / "kubectl"),
             }
-            environ.pop("SHAREWISE_INFRA_CHECKOUT", None)
+            environ[infra.INFRA_ENV] = str(infra_root)
             stdout = io.StringIO()
             stderr = io.StringIO()
             with patch.dict(os.environ, environ, clear=True):

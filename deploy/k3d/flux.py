@@ -107,8 +107,8 @@ def _wait_flux(
         )
 
 
-def flux_overlay(checkout: Path) -> Path:
-    return cluster_dir(checkout) / "flux" / "staging"
+def flux_overlay(checkout: Path, *, environ: Mapping[str, str] | None = None) -> Path:
+    return cluster_dir(checkout, environ=environ) / "flux" / "staging"
 
 
 def git_secret_path(checkout: Path) -> Path:

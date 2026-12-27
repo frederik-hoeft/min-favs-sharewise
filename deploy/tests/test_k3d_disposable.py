@@ -94,10 +94,12 @@ class OriginOverlayTests(unittest.TestCase):
         self.assertIn("port: 9444", traefik)
 
 
-def write_infra_marker(root: Path) -> None:
-    base = root / "deploy" / ".infra" / "sharewise-infra" / "cluster" / "base"
+def write_infra_marker(root: Path) -> Path:
+    checkout = (root / "deploy" / ".infra" / "infrastructure").resolve()
+    base = checkout / "cluster" / "base"
     base.mkdir(parents=True, exist_ok=True)
     (base / "kustomization.yaml").write_text("kind: Kustomization\n", encoding="utf-8")
+    return checkout
 
 
 class CheckoutPlanTests(unittest.TestCase):
@@ -111,8 +113,9 @@ class CheckoutPlanTests(unittest.TestCase):
             )
             (checkout / "deploy" / ".k3d").mkdir(parents=True, exist_ok=True)
             (checkout / "deploy" / ".k3d" / "kubeconfig").write_text("app-kube\n", encoding="utf-8")
-            write_infra_marker(checkout)
-            document = disposable.origin_plan(checkout=checkout)
+            marker = write_infra_marker(checkout)
+            with patch.dict(os.environ, {infra.INFRA_ENV: str(marker)}):
+                document = disposable.origin_plan(checkout=checkout)
         self.assertEqual(document["checkout"], str(checkout.resolve()))
         self.assertEqual(document["harness"], str(checkout.resolve()))
         self.assertEqual(document["kubeconfig"], str(checkout.resolve() / "deploy" / ".k3d" / "kubeconfig"))
@@ -192,15 +195,16 @@ class CompatibilityTests(unittest.TestCase):
         try:
             infra.cluster_dir(ROOT)
         except infra.LaunchError:
-            self.skipTest("nested infrastructure checkout is not present")
+            self.skipTest("SHAREWISE_INFRA_CHECKOUT is unset or invalid")
         disposable.compatible_checkout(ROOT)
 
     def test_rendered_overlay_rewrites_infra_base_paths(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             app = Path(temp) / "app"
             shutil.copytree(K3D / "origin", app / "deploy" / "k3d" / "origin")
-            infra_base = app / "deploy" / ".infra" / "sharewise-infra" / "cluster" / "base"
-            infra_base.mkdir(parents=True)
+            infra_root = write_infra_marker(app)
+            infra_base = infra_root / "cluster" / "base"
+            infra_base.mkdir(parents=True, exist_ok=True)
             (infra_base / "kustomization.yaml").write_text(
                 "apiVersion: kustomize.config.k8s.io/v1beta1\n"
                 "kind: Kustomization\n"
@@ -229,12 +233,7 @@ class CompatibilityTests(unittest.TestCase):
                 "kind: PersistentVolumeClaim\n", encoding="utf-8",
             )
             dest = Path(temp) / "origin"
-            env = {
-                key: value
-                for key, value in os.environ.items()
-                if key != "SHAREWISE_INFRA_CHECKOUT"
-            }
-            with patch.dict(os.environ, env, clear=True):
+            with patch.dict(os.environ, {infra.INFRA_ENV: str(infra_root)}):
                 disposable._render_overlay(app, dest, "smoke-test")
             text = (dest / "kustomization.yaml").read_text(encoding="utf-8")
             ingress = (dest / "ingress.yaml").read_text(encoding="utf-8")
@@ -256,7 +255,7 @@ class CompatibilityTests(unittest.TestCase):
         try:
             infra.cluster_dir(ROOT)
         except infra.LaunchError:
-            self.skipTest("nested infrastructure checkout is not present")
+            self.skipTest("SHAREWISE_INFRA_CHECKOUT is unset or invalid")
         kubectl = shutil.which("kubectl")
         if kubectl is None:
             self.skipTest("kubectl is not available")
@@ -492,8 +491,9 @@ class DisposableOwnershipTests(unittest.TestCase):
                 checkout / "deploy",
                 ignore=shutil.ignore_patterns(".infra", ".k3d", "__pycache__"),
             )
-            write_infra_marker(checkout)
-            document = disposable.origin_plan(checkout=checkout)
+            marker = write_infra_marker(checkout)
+            with patch.dict(os.environ, {infra.INFRA_ENV: str(marker)}):
+                document = disposable.origin_plan(checkout=checkout)
         self.assertEqual(document["harness"], str(checkout.resolve()))
         self.assertEqual(document["checkout"], str(checkout.resolve()))
 
