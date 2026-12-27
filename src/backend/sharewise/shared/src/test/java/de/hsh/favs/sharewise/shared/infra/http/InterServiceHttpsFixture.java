@@ -3,8 +3,8 @@ package de.hsh.favs.sharewise.shared.infra.http;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
-import com.nimbusds.jwt.SignedJWT;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
+import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialException;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
 import de.hsh.favs.sharewise.shared.infra.security.JwtSignerName;
 import de.hsh.favs.sharewise.shared.infra.security.JwtSignerPolicy;
@@ -190,11 +190,17 @@ final class InterServiceHttpsFixture implements AutoCloseable {
         return oversize;
     }
 
-    static String serviceJwtId(String authorization) {
+    String verifiedServiceJwtId(String authorization) {
+        if (authorization == null || !authorization.startsWith("Bearer ")) {
+            throw new AssertionError("retry Service JWT must be a Bearer credential");
+        }
         try {
-            return SignedJWT.parse(authorization.substring("Bearer ".length())).getJWTClaimsSet().getJWTID();
-        } catch (Exception invalid) {
-            throw new AssertionError("retry Service JWT must be parseable");
+            return inboundServices.verify(authorization.substring("Bearer ".length()))
+                .evidence().origin().credentialId()
+                .filter(id -> !id.isBlank())
+                .orElseThrow(() -> new AssertionError("verified Service JWT must have a JTI"));
+        } catch (JwtCredentialException invalid) {
+            throw new AssertionError("retry Service JWT must verify", invalid);
         }
     }
 
@@ -412,6 +418,7 @@ final class InterServiceHttpsFixture implements AutoCloseable {
                 streamAborted.set(true);
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
+                streamAborted.set(true);
             } finally {
                 streamWriting.countDown();
                 streamFinished.incrementAndGet();

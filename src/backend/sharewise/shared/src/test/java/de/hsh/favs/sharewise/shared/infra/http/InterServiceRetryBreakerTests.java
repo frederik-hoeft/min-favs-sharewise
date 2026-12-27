@@ -4,7 +4,6 @@ import static de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpsFixture.C
 import static de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpsFixture.FINANCE;
 import static de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpsFixture.GROUPS;
 import static de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpsFixture.provider;
-import static de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpsFixture.serviceJwtId;
 import static de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpsFixture.testResilience;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -55,7 +54,8 @@ class InterServiceRetryBreakerTests {
             assertEquals(2, https.serviceTokens.size());
             assertTrue(https.serviceTokens.get(0).startsWith("Bearer "));
             assertTrue(https.serviceTokens.get(1).startsWith("Bearer "));
-            assertNotEquals(serviceJwtId(https.serviceTokens.get(0)), serviceJwtId(https.serviceTokens.get(1)));
+            assertNotEquals(https.verifiedServiceJwtId(https.serviceTokens.get(0)),
+                https.verifiedServiceJwtId(https.serviceTokens.get(1)));
         }
     }
 

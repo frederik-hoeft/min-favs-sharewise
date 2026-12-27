@@ -26,7 +26,8 @@ import javax.net.ssl.SSLException;
  *
  * <p>The request timeout covers connect remainder, headers and complete body
  * consumption. The subscriber requests one Flow item at a time and cancels
- * on overflow instead of draining.
+ * on overflow instead of draining. Timeout and interrupt cancel the body
+ * subscription, not only the {@code sendAsync} wrapper future.
  */
 class JdkHttpExchange {
     static final int MAX_BODY_BYTES = 8_192;
@@ -52,7 +53,8 @@ class JdkHttpExchange {
         if (Thread.currentThread().isInterrupted()) {
             throw new InterruptedException();
         }
-        CompletableFuture<HttpResponse<Body>> future = http.sendAsync(request, new BoundedBodyHandler());
+        BoundedBodyHandler handler = new BoundedBodyHandler();
+        CompletableFuture<HttpResponse<Body>> future = http.sendAsync(request, handler);
         try {
             HttpResponse<Body> response = future.get(timeoutMillis, TimeUnit.MILLISECONDS);
             Body body = response.body();
@@ -65,9 +67,11 @@ class JdkHttpExchange {
                 contentType, contentTypes.size() > 1);
         } catch (TimeoutException timeout) {
             future.cancel(true);
+            handler.abort();
             throw timeout;
         } catch (InterruptedException interrupted) {
             future.cancel(true);
+            handler.abort();
             throw interrupted;
         } catch (CompletionException | ExecutionException failure) {
             throw unwrap(failure);
@@ -149,27 +153,50 @@ class JdkHttpExchange {
     }
 
     private static final class BoundedBodyHandler implements HttpResponse.BodyHandler<Body> {
+        private final BoundedSubscriber subscriber = new BoundedSubscriber();
+
         @Override
         public HttpResponse.BodySubscriber<Body> apply(HttpResponse.ResponseInfo responseInfo) {
-            return new BoundedSubscriber();
+            return subscriber;
+        }
+
+        void abort() {
+            subscriber.abort();
         }
     }
 
     static final class BoundedSubscriber implements HttpResponse.BodySubscriber<Body> {
         private final CompletableFuture<Body> future = new CompletableFuture<>();
         private final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-        private Flow.Subscription subscription;
+        private volatile Flow.Subscription subscription;
+        private volatile boolean aborted;
         private boolean overflow;
+
+        void abort() {
+            aborted = true;
+            future.cancel(true);
+            Flow.Subscription current = subscription;
+            if (current != null) {
+                current.cancel();
+            }
+        }
 
         @Override
         public void onSubscribe(Flow.Subscription subscription) {
             this.subscription = subscription;
+            if (aborted || future.isCancelled()) {
+                subscription.cancel();
+                return;
+            }
             subscription.request(1);
+            if (aborted || future.isCancelled()) {
+                subscription.cancel();
+            }
         }
 
         @Override
         public void onNext(List<ByteBuffer> items) {
-            if (overflow) {
+            if (overflow || aborted || future.isCancelled()) {
                 return;
             }
             for (ByteBuffer item : items) {
@@ -183,6 +210,9 @@ class JdkHttpExchange {
                 byte[] chunk = new byte[remaining];
                 item.get(chunk);
                 buffer.write(chunk, 0, remaining);
+            }
+            if (aborted || future.isCancelled()) {
+                return;
             }
             subscription.request(1);
         }

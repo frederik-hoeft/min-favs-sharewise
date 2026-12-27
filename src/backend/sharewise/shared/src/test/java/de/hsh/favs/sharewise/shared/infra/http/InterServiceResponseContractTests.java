@@ -143,6 +143,32 @@ class InterServiceResponseContractTests {
     }
 
     @Test
+    void combinedContentTypeOnTransientStatusIsProtocolFailureWithoutRetryAndOpensTheBreaker() {
+        https.problemStatus.set(503);
+        https.problemContentType.set("application/problem+json, text/plain");
+        https.problemBody.set(utf8("{\"code\":\"temporary\"}"));
+        InterServiceHttpClient client = https.client(false, Optional::empty);
+        https.hits.set(0);
+        for (int i = 0; i < 4; i++) {
+            Result<Probe, InterServiceHttpFailure> failed = client.execute(GROUPS, InterServiceCall.get("/v1/problem"),
+                Probe.class);
+            InterServiceHttpFailure.Unavailable unavailable = assertInstanceOf(
+                InterServiceHttpFailure.Unavailable.class,
+                failed.fold(value -> { throw new AssertionError(value); }, failure -> failure));
+            assertEquals("http_error", unavailable.reason());
+            assertEquals(Optional.of(503), unavailable.status());
+            assertEquals(Optional.empty(), unavailable.problemCode());
+        }
+        assertEquals(4, https.hits.get());
+        Result<Probe, InterServiceHttpFailure> open = client.execute(GROUPS, InterServiceCall.get("/v1/problem"),
+            Probe.class);
+        assertEquals("circuit_open", ((InterServiceHttpFailure.Unavailable) open.fold(value -> {
+            throw new AssertionError(value);
+        }, failure -> failure)).reason());
+        assertEquals(4, https.hits.get());
+    }
+
+    @Test
     void malformedClaimedProblemOnTransientStatusIsNotRetried() {
         https.problemStatus.set(503);
         https.problemBody.set(utf8("{\"code\":123}"));
