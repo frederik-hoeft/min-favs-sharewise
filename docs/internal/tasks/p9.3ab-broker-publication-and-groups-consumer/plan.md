@@ -20,9 +20,9 @@ Select tests by the boundary a change can break, following the [backend test gui
 
 **Covers:** D2; P93A-T14. **Prerequisites:** H0. No broker needed.
 
-- [ ] Add one explicit codec per logical type next to the records in `iam-client` and `groups-client`: encode to the D2 body and properties, decode strictly (closed field set, canonical UUIDs, lossless 64-bit `membershipRevision` in `[1, 2^63-1]`, ISO-8601 `occurredAt`, 4 KiB limit, `message_id` equals `eventId`, no `__TypeId__`). Reuse the existing strict JSON support rather than a second mechanism.
-- [ ] Add the shared golden test vectors (valid and invalid messages as JSON files) under a test resource location that P9.6b can reuse.
-- [ ] Unit tests: round trip for all four types, every invalid vector rejected, `2^63-1` preserved.
+- [x] Add one explicit codec per logical type next to the records in `iam-client` and `groups-client`: encode to the D2 body and properties, decode strictly (closed field set, canonical UUIDs, lossless 64-bit `membershipRevision` in `[1, 2^63-1]`, ISO-8601 `occurredAt`, 4 KiB limit, `message_id` equals `eventId`, no `__TypeId__`). Reuse the existing strict JSON support rather than a second mechanism.
+- [x] Add the shared golden test vectors (valid and invalid messages as JSON files) under a test resource location that P9.6b can reuse.
+- [x] Unit tests: round trip for all four types, every invalid vector rejected, `2^63-1` preserved.
 
 **Gate:** Focused Unit tests in `iam-client` and `groups-client`; `ApplicationModuleStructureTests`. Maintainer review.
 
@@ -30,17 +30,16 @@ Suggested commit: `P9.3a-A: Add versioned wire codecs and golden vectors for int
 
 ## Phase B - Broker topology, identities and readiness check
 
-**Covers:** D3, D4, D5, D7; P93A-T06, T07, T09, T11, T12, T13. **Prerequisites:** Phase A.
+**Covers:** D3, D4, D5; P93A-T07, T09, T11, T12, T13. **Prerequisites:** Phase A.
 
-- [ ] Add `deploy/rabbitmq/definitions.json` with vhost, exchanges, quorum queues, bindings (including `sharewise.redeliver` → `S`), users without passwords, permissions and topic permissions exactly as in D3/D4. Passwords come from mounted secrets.
-- [ ] Add the `topology-check` tool (small script or Java main in test-support) that compares the expected bindings with the management API and fails on any missing one.
-- [ ] Add RabbitMQ (digest-pinned 4.x image, management and Prometheus plugins, persistent volume) to the Compose development and rehearsal stacks, with the topology check as a completed-successfully dependency of the backend. Do not change the frozen live host stack.
-- [ ] Add a RabbitMQ StatefulSet, ConfigMap and Secrets to the k3d base, and the check as a Job.
-- [ ] Add a Testcontainers RabbitMQ fixture to `test-support` that loads the production definitions file.
-- [ ] Add the operator replay script and its runbook section.
-- [ ] E2E tests for T06, T07, T11, T12, T13; deployment test for T09.
+- [x] Add `deploy/rabbitmq/topology.json` with vhost, exchanges, quorum queues, bindings (including `sharewise.redeliver` → `S`), identities, permissions and topic permissions exactly as in D3/D4.
+- [x] Add `deploy/rabbitmq/broker.py` with `apply` (passwords from secret files), `check` (fails on any missing binding, even if another queue matches) and `replay` (one-off operator shovel with `ack-mode=on-confirm`), and its source-level tests.
+- [x] Add RabbitMQ 4 with the shovel plugins to the dev container and as a CI service of the PostgreSQL test jobs.
+- [x] Add the `RabbitTestBroker` fixture to `test-support`: one disposable vhost per test with the production topology file.
+- [x] E2E tests for T07, T11, T12, T13 (`BrokerTopologyE2E`); T09 as `broker.py check` tests.
+- Moved to Phase C, where the backend first connects to the broker: RabbitMQ in the k3d base and Compose rehearsal stack with the check as a deployment step (D5, D7), and the broker restart check T06 as part of the k3d smoke.
 
-**Gate:** New broker E2E suites; Compose rehearsal stack starts with the check; k3d smoke; `git diff --check`. Maintainer review.
+**Gate:** `BrokerTopologyE2E`; `python3 -m unittest tests.test_rabbitmq_broker`; `ApplicationModuleStructureTests`; `git diff --check`. Maintainer review.
 
 Suggested commit: `P9.3a-B: Provision RabbitMQ topology, broker identities and readiness check`
 
@@ -48,6 +47,7 @@ Suggested commit: `P9.3a-B: Provision RabbitMQ topology, broker identities and r
 
 **Covers:** D1; P93A-T01 to T05, T08, T10; resolves OQ-1 and OQ-4. **Prerequisites:** Phase B.
 
+- [ ] Add RabbitMQ (digest-pinned 4.x image, persistent volume) to the k3d base and the Compose rehearsal stack, with `broker.py apply` and `check` as deployment steps before the backend starts (D5, D7). Include the broker restart check (T06) in the k3d smoke.
 - [ ] Spike first: verify with a real broker that a failed future from a `DelegatingEventExternalizer` leaves the Modulith publication incomplete and that it is retried, and on which thread the externalizer runs. Record the result in the specification. If it fails, stop and return to H0 with the Namastack Outbox fallback.
 - [ ] Implement the transport: per-producer `ConnectionFactory` and `RabbitTemplate` (correlated confirms, returns, mandatory), bounded executor, bounded timeouts, D2 properties via the Phase A codecs.
 - [ ] Register externalization for the four facts with routing by exchange and logical type; keep the local listeners unchanged.

@@ -112,21 +112,21 @@ flowchart LR
 | Resource | Type | Arguments |
 | --- | --- | --- |
 | `S` | quorum, bound to its producer exchange (table above) **and** to `sharewise.redeliver` with key `S` | `x-dead-letter-exchange=sharewise.retry`, `x-dead-letter-routing-key=S`, `x-dead-letter-strategy=at-least-once`, `x-overflow=reject-publish`, `x-delivery-limit=-1` (unlimited) |
-| `S.retry` | quorum, bound to `sharewise.retry` with key `S` | `x-message-ttl=30000`, `x-dead-letter-exchange=sharewise.redeliver`, `x-dead-letter-routing-key=S`, `x-dead-letter-strategy=at-least-once`, `x-overflow=reject-publish` |
-| `S.dead-letter` | quorum, bound to `sharewise.dead-letter` with key `S` | none, no TTL |
+| `S.retry` | quorum, bound to `sharewise.retry` with key `S` | `x-message-ttl=30000`, `x-dead-letter-exchange=sharewise.redeliver`, `x-dead-letter-routing-key=S`, `x-dead-letter-strategy=at-least-once`, `x-overflow=reject-publish`, `x-delivery-limit=-1` |
+| `S.dead-letter` | quorum, bound to `sharewise.dead-letter` with key `S` | `x-delivery-limit=-1`, no TTL (RabbitMQ 4 would otherwise discard a message returned more than 20 times, e.g. by repeated inspection) |
 | `sharewise.retry`, `sharewise.redeliver`, `sharewise.dead-letter` | topic exchanges | none |
 
 - **Transient failure:** the consumer calls `basicNack(requeue=false)`. The broker moves the message into `S.retry` with at-least-once dead-lettering; after 30 s it returns to `S`. Properties and body stay unchanged. There is no immediate requeue loop.
 - **Delivery limit disabled:** RabbitMQ drops a dead-lettered message whose cycle contains no rejection, so a delivery-limit dead-letter `S` → `S.retry` → `S` would be lost. `S` therefore has no delivery limit. A consumer crash or a channel closed before the nack arrives makes the broker requeue the message to `S` immediately; that is a crash, not a retry loop, and the bounded consumer concurrency limits it.
 - **Permanent failure** (undecodable, unsupported type, or a consumer-defined permanent outcome such as P9.6b's `DeadLetter`): the consumer publishes the message to `sharewise.dead-letter` with routing key `S`, mandatory and confirmed, and only then acks the original. It keeps `message_id`, `type`, `app_id`, `content_type` and the body bytes; it drops `user_id` (RabbitMQ would reject a foreign value) and records it in the header `x-original-user-id`. The transfer uses a separate publishing channel, so a channel error cannot requeue the consumer's in-flight deliveries. If the transfer is not confirmed, the consumer nacks with `requeue=false`, so the message goes to retry. P9.6b D5/INV-3 should use the same wording.
 - **Retention:** no TTL and no length limit on `S` or `S.dead-letter`. Outstanding messages are never expired automatically. Retry frequency is bounded by the fixed 30 s delay.
-- **Replay:** a runbook script, run with the `sharewise-operator` identity, consumes from `S.dead-letter`, publishes each message confirmed to `sharewise.redeliver` with key `S` (same property rule as above) and acks it only afterwards. No shovel plugin and no configure permission are needed.
+- **Replay:** `deploy/rabbitmq/broker.py replay --queue S` starts a one-off dynamic shovel from `S.dead-letter` to `sharewise.redeliver` with key `S` (`ack-mode=on-confirm`, `src-predeclared`, `src-delete-after=queue-length`). A message leaves the dead-letter queue only after its republication is confirmed. Creating the shovel needs the administrator (shovel parameters require the policymaker or administrator tag); the shovel itself connects with the `sharewise-operator` credentials, which need no configure permission. Dead-lettered messages already carry no `user_id` (transfer rule above), so the shovel republishes them unchanged. The broker therefore runs the `rabbitmq_shovel` and `rabbitmq_shovel_management` plugins.
 
 A fixed delay is deliberately simple. Exponential backoff over several TTL queues can be added later without changing the consumer contract.
 
 ### D4 - Provisioning and least-privilege identities
 
-Topology, users and permissions are provisioned from a versioned definitions file (`deploy/rabbitmq/definitions.json`) that RabbitMQ imports at startup (`load_definitions`). This is privileged configuration; no runtime client declares or changes topology. Passwords come from mounted secrets, never from the repository.
+Topology, identities and permissions are declared in the versioned file `deploy/rabbitmq/topology.json` and applied through the management API by `deploy/rabbitmq/broker.py apply`, a privileged deployment step with administrator credentials. No runtime client declares or changes topology. Identity passwords come from mounted secret files, never from the repository. Tests apply the same file to a disposable vhost.
 
 | Identity | configure | write | read | Notes |
 | --- | --- | --- | --- | --- |
@@ -135,7 +135,7 @@ Topology, users and permissions are provisioned from a versioned definitions fil
 | `groups-publisher` | none | `^sharewise\.groups\.events$` | none | Topic permission: routing keys `^groups\.` |
 | `groups-iam-consumer` | none | `^sharewise\.dead-letter$` | `^groups\.iam-user-projection$` | Topic permission on `sharewise.dead-letter`: key `^groups\.iam-user-projection$` |
 | `finance-messaging-gateway` | none | `^sharewise\.dead-letter$` | `^finance\.group-projection$` | Topic permission on `sharewise.dead-letter`: key `^finance\.group-projection$` |
-| `sharewise-operator` | none | `^sharewise\.redeliver$` | `\.dead-letter$` | Replay only; not mounted into any application |
+| `sharewise-operator` | none | `^sharewise\.redeliver$` | `\.dead-letter$` | Replay shovel credentials only; not mounted into any application |
 | `topology-check` | none | none | none | `monitoring` tag; reads the management HTTP API |
 
 - "none" is the empty pattern `^$`. None of the write patterns matches the default exchange (`""` / `amq.default`), so publishing through the default exchange is denied.
@@ -146,10 +146,10 @@ Topology, users and permissions are provisioned from a versioned definitions fil
 
 The publisher must not learn subscriber names, so the topology check runs on the deployment side:
 
-- A small `topology-check` step reads the expected exchanges, queues and bindings from the same definitions file and compares them with the broker's management API (`/api/exchanges`, `/api/queues`, `/api/bindings`). It succeeds only if **every** expected binding exists. Another queue matching the same routing key does not count, which is the case publisher confirms cannot detect.
+- `deploy/rabbitmq/broker.py check`, run as `topology-check`, reads the expected exchanges, queues and bindings from `topology.json` and compares them with the broker's management API (`/api/exchanges`, `/api/queues`, `/api/bindings`). It succeeds only if **every** expected binding exists. Another queue matching the same routing key does not count, which is the case publisher confirms cannot detect.
 - **Compose and rehearsal:** the backend `depends_on` the check with `condition: service_completed_successfully`, and the check sets nothing else. Publication is enabled in the backend's configuration for these stacks.
 - **k3d/K3s:** the check runs as a Job before producer rollout. P9.4b owns that ordering and the readiness dependency.
-- **Reset or topology change:** the procedure stops producers or closes the gate (D1), applies the definitions, runs the check and only then opens the gate. Obligations committed in the meantime wait in the registry.
+- **Reset or topology change:** the procedure stops producers or closes the gate (D1), runs `broker.py apply` and `check` and only then opens the gate. Obligations committed in the meantime wait in the registry.
 
 ### D6 - Groups broker consumer (P9.3b)
 
@@ -179,7 +179,7 @@ The same rule (disable, drain to zero, then delete) answers P9.3c OQ-3 for the F
 ### D7 - Deployment and local development
 
 - RabbitMQ 4.x with the management plugin, image pinned by digest, persistent volume for the quorum queue data.
-- **k3d:** one RabbitMQ StatefulSet with the definitions mounted from a ConfigMap and secrets from Secrets.
+- **k3d:** one RabbitMQ StatefulSet with the shovel plugins; `broker.py apply` and `check` run as a Job with secrets from Secrets.
 - **Compose:** RabbitMQ is added to the development and rehearsal stacks. The frozen live university Compose instance (P9.2b1) is not changed by P9.3a; see OQ-2.
 - **TLS:** the client configuration supports AMQPS with Spring Boot SSL bundles. Deployed profiles switch to AMQPS when P9.2b5 provides the internal CA. Until then, plaintext is limited to local development, tests and the k3d cluster network.
 - **Observability:** the management API and the Prometheus plugin expose queue depth, messages in `S.retry` and `S.dead-letter`, and consumer counts. The registry continues to expose outstanding publications and their age. Dashboards and alerts belong to P9.4c.
@@ -197,7 +197,7 @@ The same rule (disable, drain to zero, then delete) answers P9.3c OQ-3 for the F
 
 ## Acceptance criteria and test cases
 
-E2E tests use PostgreSQL and a real RabbitMQ (Testcontainers) with the production definitions file.
+E2E tests use PostgreSQL and a real RabbitMQ (dev-container or CI service) with the production `topology.json`, applied to one disposable vhost per test.
 
 | ID | Setup | Action | Expected outcome | Verification |
 | --- | --- | --- | --- | --- |
@@ -209,11 +209,11 @@ E2E tests use PostgreSQL and a real RabbitMQ (Testcontainers) with the productio
 | P93A-T06 | Messages in quorum queues. | Restart the broker container. | Messages survive and are delivered. | E2E |
 | P93A-T07 | Each runtime identity. | Publish to the default exchange, another producer's exchange, a foreign routing key, `sharewise.retry`, `sharewise.redeliver`; declare a queue; set a false `user_id`. | Every attempt is denied by the broker; no message reaches a subscription queue. | E2E |
 | P93A-T08 | Two application instances and many outstanding publications. | Run resubmission concurrently. | Every fact delivered at least once; duplicates carry the same `message_id`; no outstanding row remains. | E2E |
-| P93A-T09 | Topology with `finance.group-projection` binding missing, but a catch-all diagnostic queue bound with `#`. | Run the topology check; start the producer stack. | Check fails; publication stays disabled; obligations accumulate; after fixing and re-running, they are delivered. | Deployment test |
+| P93A-T09 | Topology with a `finance.group-projection` binding missing, but a catch-all diagnostic queue bound with `#`. | Run `broker.py check`; start the producer stack. | Check fails; publication stays disabled; obligations accumulate; after fixing and re-running, they are delivered. | Tool test + deployment test |
 | P93A-T10 | Gate closed. | Commit facts, then open the gate. | No message while closed; 1,000 pending facts delivered within five minutes after opening. | E2E |
 | P93A-T11 | Consumer nacks with `requeue=false`. | Deliver one message. | It reappears on `S` after about 30 s with unchanged properties and body; it is not redelivered immediately. | E2E |
 | P93A-T12 | Consumer channel closed repeatedly before ack (more than 20 times). | Deliver, then let a healthy consumer run. | The message is still delivered and acked afterwards; it was never dropped or dead-lettered. | E2E |
-| P93A-T13 | Message in `S.dead-letter` (transferred by a consumer). | Run the replay script with exactly the provisioned `sharewise-operator` identity. | Message returns to `S` with unchanged `message_id`, `type` and body; `user_id` absent, `x-original-user-id` set. | E2E + runbook |
+| P93A-T13 | Message in `S.dead-letter` (transferred by a consumer). | Start the replay shovel as `broker.py replay` does, connecting with exactly the provisioned `sharewise-operator` identity. | Message returns to `S` with unchanged `message_id`, `type` and body; `user_id` absent, `x-original-user-id` set. | E2E + runbook |
 | P93A-T14 | Codec and shared golden vectors. | Encode and decode all types; decode invalid inputs: unknown or missing field, revision `0`, `"5"`, `5.0`, `1e3`, `2^63`, unknown type, `__TypeId__` header, oversized body, `message_id` mismatch. | Round trip exact, `2^63-1` preserved; every invalid input rejected. | Unit |
 | P93B-T01 | Broker path, local listener disabled by configuration. | Register a user through the public API. | Groups projection contains the user; message acked. | E2E |
 | P93B-T02 | User already projected. | Deliver the same fact again, and two copies concurrently. | One row; all deliveries acked as no-ops. | E2E |
