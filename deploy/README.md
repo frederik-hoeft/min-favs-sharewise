@@ -124,7 +124,7 @@ export KUBECONFIG="$PWD/deploy/.k3d/kubeconfig"
 kubectl exec -n sharewise statefulset/postgres -- psql -U postgres -d sharewise
 ```
 
-Prefer the `sharewise_app` role for inspection once you have its password from `secret/sharewise-db-backend`. The PostgreSQL exporter uses `sharewise_monitor` from `secret/sharewise-db-monitor`; that Secret is not mounted into PostgreSQL. Local `k3d.sh up` and disposable smoke generate the monitor password and apply `20-monitor-role.sh` as the postgres superuser after the database is Ready. Disposable smoke never publishes PostgreSQL on the host.
+Prefer the `sharewise_app` role for inspection once you have its password from `secret/sharewise-db-backend`. The PostgreSQL exporter uses `sharewise_monitor` from `secret/sharewise-db-monitor`; that Secret is not mounted into PostgreSQL. Local `k3d.sh up` and disposable smoke generate the monitor password, apply `sharewise-db-monitor` from that file, and run `cluster/base/initdb/20-monitor-role.sh` as the postgres superuser after the database is Ready. A failed monitor-role apply leaves PostgreSQL and the application Ready; the exporter stays down. Disposable smoke never publishes PostgreSQL on the host.
 
 ## Local staging k3d
 

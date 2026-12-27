@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from types import SimpleNamespace
 from unittest.mock import patch
 import unittest
@@ -40,34 +41,26 @@ def _write_password(directory: Path, value: str) -> Path:
 
 
 class MonitorRoleSqlTests(unittest.TestCase):
-    def test_sql_is_idempotent_and_interpolates_a_validated_password(self) -> None:
-        password = "a" * 64
-        sql = appstate.monitor_role_sql(password)
-        self.assertIn("CREATE ROLE sharewise_monitor", sql)
-        self.assertIn("GRANT pg_monitor TO sharewise_monitor", sql)
-        self.assertIn('GRANT CONNECT ON DATABASE "sharewise"', sql)
-        self.assertIn(f"PASSWORD '{password}'", sql)
-        self.assertIn("NOSUPERUSER", sql)
-        self.assertNotIn("pg_read_all_data", sql)
-        with self.assertRaises(appstate.ClusterError):
-            appstate.monitor_role_sql("password")
-        with self.assertRaises(appstate.ClusterError):
-            appstate.monitor_role_sql(password, database="sharewise; DROP ROLE x")
-
-    def test_sql_matches_the_initdb_script(self) -> None:
-        checkout = infra.resolve_infra_checkout(ROOT)
+    def test_launcher_applies_the_infra_init_script(self) -> None:
+        try:
+            checkout = infra.resolve_infra_checkout(ROOT)
+        except infra.LaunchError:
+            self.skipTest("SHAREWISE_INFRA_CHECKOUT is unset or invalid")
         script = (
             checkout / "cluster" / "base" / "initdb" / "20-monitor-role.sh"
         ).read_text(encoding="utf-8")
-        sql = appstate.monitor_role_sql("b" * 64)
+        self.assertEqual(
+            appstate.MONITOR_SCRIPT,
+            Path("base") / "initdb" / "20-monitor-role.sh",
+        )
         for snippet in (
             "CREATE ROLE sharewise_monitor LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION INHERIT",
             "GRANT pg_monitor TO sharewise_monitor",
             "GRANT CONNECT ON DATABASE",
             "ALTER ROLE sharewise_monitor PASSWORD",
+            "--from-stdin",
         ):
             self.assertIn(snippet, script)
-            self.assertIn(snippet, sql)
 
 
 class MonitorSecretTests(unittest.TestCase):
@@ -81,6 +74,11 @@ class MonitorSecretTests(unittest.TestCase):
                 return SimpleNamespace(
                     returncode=1, stdout="", stderr='secret "sharewise-db-monitor" not found',
                 )
+            if "create" in argv and "sharewise-db-monitor" in argv:
+                self.assertIn("--dry-run=client", argv)
+                return SimpleNamespace(
+                    returncode=0, stdout="apiVersion: v1\nkind: Secret\n", stderr="",
+                )
             return SimpleNamespace(returncode=0, stdout="", stderr="")
 
         with tempfile.TemporaryDirectory() as dirname:
@@ -92,15 +90,20 @@ class MonitorSecretTests(unittest.TestCase):
         self.assertTrue(
             any("create secret generic sharewise-db-monitor" in item for item in created)
         )
+        self.assertTrue(any("apply" in item and "-f" in item for item in created))
         self.assertTrue(any("password=" in item for item in created))
         self.assertFalse(any("c" * 64 in item for item in created))
 
-    def test_skips_when_the_monitor_secret_already_exists(self) -> None:
+    def test_reapplies_an_existing_monitor_secret_from_the_file(self) -> None:
         document = launch.plan("up", checkout=ROOT)
         created: list[str] = []
 
         def run(argv):
             created.append(" ".join(argv))
+            if "create" in argv and "sharewise-db-monitor" in argv:
+                return SimpleNamespace(
+                    returncode=0, stdout="apiVersion: v1\nkind: Secret\n", stderr="",
+                )
             return SimpleNamespace(returncode=0, stdout="sharewise-db-monitor", stderr="")
 
         with tempfile.TemporaryDirectory() as dirname:
@@ -109,15 +112,19 @@ class MonitorSecretTests(unittest.TestCase):
             appstate.ensure_monitor_secret(
                 document, {"kubectl": "kubectl"}, run, "sharewise", assets,
             )
-        self.assertFalse(any("create secret" in item for item in created))
+        self.assertTrue(any("sharewise-db-monitor" in item and "create" in item for item in created))
+        self.assertTrue(any("apply" in item and "-f" in item for item in created))
 
-    def test_apply_pipes_sql_and_keeps_the_password_off_argv(self) -> None:
+    def test_apply_copies_the_init_script_and_keeps_the_password_off_argv(self) -> None:
+        try:
+            infra.resolve_infra_checkout(ROOT)
+        except infra.LaunchError:
+            self.skipTest("SHAREWISE_INFRA_CHECKOUT is unset or invalid")
         document = launch.plan("up", checkout=ROOT)
-        captured: dict[str, object] = {}
+        calls: list[tuple[list[str], str]] = []
 
         def pipe(argv: list[str], body: str):
-            captured["argv"] = argv
-            captured["body"] = body
+            calls.append((argv, body))
             return SimpleNamespace(returncode=0, stdout="", stderr="")
 
         with tempfile.TemporaryDirectory() as dirname:
@@ -127,22 +134,42 @@ class MonitorSecretTests(unittest.TestCase):
             appstate.apply_monitor_role(
                 document, {"kubectl": "kubectl"}, lambda argv: None, "sharewise", assets, pipe=pipe,
             )
-        argv = captured["argv"]
-        body = captured["body"]
-        assert isinstance(argv, list)
-        assert isinstance(body, str)
-        self.assertIn("exec", argv)
-        self.assertIn("-i", argv)
-        self.assertIn("psql", argv)
-        self.assertNotIn(password, " ".join(str(part) for part in argv))
-        self.assertIn(password, body)
-        self.assertIn("GRANT pg_monitor TO sharewise_monitor", body)
+        self.assertEqual(len(calls), 2)
+        install_argv, install_body = calls[0]
+        apply_argv, apply_body = calls[1]
+        self.assertIn("tee", install_argv)
+        self.assertIn("/tmp/20-monitor-role.sh", install_argv)
+        self.assertIn("CREATE ROLE sharewise_monitor", install_body)
+        self.assertNotIn(password, install_body)
+        self.assertIn("--from-stdin", apply_argv)
+        self.assertEqual(apply_body, password)
+        self.assertNotIn(password, " ".join(str(part) for part in apply_argv))
+
+    def test_apply_failure_does_not_raise(self) -> None:
+        try:
+            infra.resolve_infra_checkout(ROOT)
+        except infra.LaunchError:
+            self.skipTest("SHAREWISE_INFRA_CHECKOUT is unset or invalid")
+        document = launch.plan("up", checkout=ROOT)
+
+        def pipe(argv: list[str], body: str):
+            return SimpleNamespace(returncode=1, stdout="", stderr="psql failed")
+
+        with tempfile.TemporaryDirectory() as dirname:
+            assets = Path(dirname)
+            _write_password(assets, "d" * 64)
+            appstate.apply_monitor_role(
+                document, {"kubectl": "kubectl"}, lambda argv: None, "sharewise", assets, pipe=pipe,
+            )
 
 
 @unittest.skipUnless(shutil.which("docker"), "docker is required for a live PostgreSQL check")
 class MonitorRolePostgresTests(unittest.TestCase):
     def test_monitor_login_cannot_write_or_read_business_rows(self) -> None:
-        checkout = infra.resolve_infra_checkout(ROOT)
+        try:
+            checkout = infra.resolve_infra_checkout(ROOT)
+        except infra.LaunchError:
+            self.skipTest("SHAREWISE_INFRA_CHECKOUT is unset or invalid")
         script = checkout / "cluster" / "base" / "initdb" / "20-monitor-role.sh"
         image = (
             "postgres:18-trixie@"
@@ -162,6 +189,7 @@ class MonitorRolePostgresTests(unittest.TestCase):
         if start.returncode != 0:
             self.skipTest(start.stderr.strip() or "could not start postgres")
         try:
+            ready = subprocess.CompletedProcess(["psql"], 1, "", "postgres did not start")
             for _ in range(60):
                 ready = subprocess.run(
                     [
@@ -172,6 +200,7 @@ class MonitorRolePostgresTests(unittest.TestCase):
                 )
                 if ready.returncode == 0:
                     break
+                time.sleep(0.5)
             else:
                 self.fail(ready.stderr or "postgres did not become ready")
             copy = subprocess.run(
