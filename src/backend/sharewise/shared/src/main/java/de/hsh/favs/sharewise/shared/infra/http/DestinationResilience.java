@@ -40,13 +40,16 @@ public record DestinationResilience(
         Objects.requireNonNull(requestTimeout, "requestTimeout");
         Objects.requireNonNull(retryBackoff, "retryBackoff");
         Objects.requireNonNull(breakerWait, "breakerWait");
-        requirePositive(connectTimeout, "connectTimeout");
-        requirePositive(requestTimeout, "requestTimeout");
+        requireMillis(connectTimeout, "connectTimeout", 1, 30_000);
+        requireMillis(requestTimeout, "requestTimeout", 1, 60_000);
         if (maxRetries < 0 || maxRetries > 8) {
             throw new IllegalArgumentException("maxRetries must be between 0 and 8");
         }
-        if (retryBackoff.isNegative() || retryBackoff.compareTo(Duration.ofSeconds(5)) > 0) {
-            throw new IllegalArgumentException("retryBackoff must be between zero and five seconds");
+        if (retryBackoff.isNegative()) {
+            throw new IllegalArgumentException("retryBackoff must not be negative");
+        }
+        if (!retryBackoff.isZero()) {
+            requireMillis(retryBackoff, "retryBackoff", 1, 5_000);
         }
         if (bulkheadPermits < 1 || bulkheadPermits > 256) {
             throw new IllegalArgumentException("bulkheadPermits must be between 1 and 256");
@@ -57,10 +60,11 @@ public record DestinationResilience(
         if (breakerMinimumCalls < 1 || breakerMinimumCalls > breakerSlidingWindowSize) {
             throw new IllegalArgumentException("breakerMinimumCalls must be within the sliding window");
         }
-        if (breakerFailureRateThreshold <= 0 || breakerFailureRateThreshold > 100) {
+        if (!Float.isFinite(breakerFailureRateThreshold)
+                || breakerFailureRateThreshold <= 0 || breakerFailureRateThreshold > 100) {
             throw new IllegalArgumentException("breakerFailureRateThreshold must be in (0, 100]");
         }
-        requirePositive(breakerWait, "breakerWait");
+        requireMillis(breakerWait, "breakerWait", 1, 60_000);
         if (breakerHalfOpenCalls < 1 || breakerHalfOpenCalls > 8) {
             throw new IllegalArgumentException("breakerHalfOpenCalls must be between 1 and 8");
         }
@@ -96,9 +100,21 @@ public record DestinationResilience(
             breakerSlidingWindowSize, breakerMinimumCalls, breakerFailureRateThreshold, breakerWait, breakerHalfOpenCalls);
     }
 
-    private static void requirePositive(Duration duration, String field) {
-        if (duration.isNegative() || duration.isZero()) {
-            throw new IllegalArgumentException(field + " must be positive");
+    public DestinationResilience withFailureRate(float breakerFailureRateThreshold) {
+        return new DestinationResilience(connectTimeout, requestTimeout, maxRetries, retryBackoff, bulkheadPermits,
+            breakerSlidingWindowSize, breakerMinimumCalls, breakerFailureRateThreshold, breakerWait, breakerHalfOpenCalls);
+    }
+
+    private static void requireMillis(Duration duration, String field, long minimumMillis, long maximumMillis) {
+        long millis;
+        try {
+            millis = duration.toMillis();
+        } catch (ArithmeticException overflow) {
+            throw new IllegalArgumentException(field + " exceeds representable milliseconds");
+        }
+        if (millis < minimumMillis || millis > maximumMillis) {
+            throw new IllegalArgumentException(field + " must be between " + minimumMillis
+                + " and " + maximumMillis + " milliseconds");
         }
     }
 }

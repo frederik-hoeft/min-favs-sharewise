@@ -39,9 +39,18 @@ class JdkHttpExchange {
     }
 
     WireResponse send(HttpRequest request) throws Exception {
+        long timeoutMillis;
+        try {
+            timeoutMillis = requestTimeout.toMillis();
+        } catch (ArithmeticException overflow) {
+            throw new IllegalArgumentException("requestTimeout exceeds representable milliseconds");
+        }
+        if (timeoutMillis < 1) {
+            throw new IllegalArgumentException("requestTimeout must be at least one millisecond");
+        }
         CompletableFuture<HttpResponse<Body>> future = http.sendAsync(request, new BoundedBodyHandler());
         try {
-            HttpResponse<Body> response = future.get(requestTimeout.toMillis(), TimeUnit.MILLISECONDS);
+            HttpResponse<Body> response = future.get(timeoutMillis, TimeUnit.MILLISECONDS);
             Body body = response.body();
             byte[] bytes = body == null ? null : body.bytes();
             List<String> contentTypes = response.headers().allValues("Content-Type");

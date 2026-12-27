@@ -41,7 +41,7 @@ final class DestinationRuntime {
             return thread;
         };
         int permits = resilience.bulkheadPermits();
-        this.workers = new ThreadPoolExecutor(
+        ThreadPoolExecutor workers = new ThreadPoolExecutor(
             permits,
             permits,
             0L,
@@ -49,31 +49,49 @@ final class DestinationRuntime {
             new ArrayBlockingQueue<>(permits),
             threads,
             new ThreadPoolExecutor.AbortPolicy());
-        this.http = HttpClient.newBuilder()
-            .connectTimeout(resilience.connectTimeout())
-            .followRedirects(HttpClient.Redirect.NEVER)
-            .proxy(HttpClient.Builder.NO_PROXY)
-            .executor(workers)
-            .sslContext(trust)
-            .version(HttpClient.Version.HTTP_1_1)
-            .build();
-        CircuitBreakerConfig breakerConfig = CircuitBreakerConfig.custom()
-            .failureRateThreshold(resilience.breakerFailureRateThreshold())
-            .slidingWindowSize(resilience.breakerSlidingWindowSize())
-            .minimumNumberOfCalls(resilience.breakerMinimumCalls())
-            .waitDurationInOpenState(resilience.breakerWait())
-            .permittedNumberOfCallsInHalfOpenState(resilience.breakerHalfOpenCalls())
-            .build();
-        CircuitBreaker breaker = CircuitBreaker.of(endpoint.id().name(), breakerConfig);
-        Semaphore bulkhead = new Semaphore(resilience.bulkheadPermits(), true);
-        RequestPreparation preparation = new RequestPreparation(signer, endpoint);
-        JdkHttpExchange transport = new JdkHttpExchange(http, resilience.requestTimeout());
-        ResponseProcessor responses = new ResponseProcessor();
-        AttemptDispatch preparedAttempt =
-            new PreparedAttemptHandler(endpoint, preparation, transport, responses, closed);
-        AttemptDispatch attempts = new CircuitBreakerHandler(endpoint.id(), breaker, preparedAttempt);
-        LogicalDispatch retry = new RetryHandler(endpoint, attempts);
-        this.pipeline = new BulkheadHandler(endpoint.id(), bulkhead, retry);
+        HttpClient http = null;
+        LogicalDispatch pipeline;
+        try {
+            http = HttpClient.newBuilder()
+                .connectTimeout(resilience.connectTimeout())
+                .followRedirects(HttpClient.Redirect.NEVER)
+                .proxy(HttpClient.Builder.NO_PROXY)
+                .executor(workers)
+                .sslContext(trust)
+                .version(HttpClient.Version.HTTP_1_1)
+                .build();
+            CircuitBreakerConfig breakerConfig = CircuitBreakerConfig.custom()
+                .failureRateThreshold(resilience.breakerFailureRateThreshold())
+                .slidingWindowSize(resilience.breakerSlidingWindowSize())
+                .minimumNumberOfCalls(resilience.breakerMinimumCalls())
+                .waitDurationInOpenState(resilience.breakerWait())
+                .permittedNumberOfCallsInHalfOpenState(resilience.breakerHalfOpenCalls())
+                .build();
+            CircuitBreaker breaker = CircuitBreaker.of(endpoint.id().name(), breakerConfig);
+            Semaphore bulkhead = new Semaphore(resilience.bulkheadPermits(), true);
+            RequestPreparation preparation = new RequestPreparation(signer, endpoint);
+            JdkHttpExchange transport = new JdkHttpExchange(http, resilience.requestTimeout());
+            ResponseProcessor responses = new ResponseProcessor();
+            AttemptDispatch preparedAttempt =
+                new PreparedAttemptHandler(endpoint, preparation, transport, responses, closed);
+            AttemptDispatch attempts = new CircuitBreakerHandler(endpoint.id(), breaker, preparedAttempt);
+            LogicalDispatch retry = new RetryHandler(endpoint, attempts);
+            pipeline = new BulkheadHandler(endpoint.id(), bulkhead, retry);
+        } catch (RuntimeException | Error failure) {
+            if (http != null) {
+                try {
+                    http.close();
+                } finally {
+                    workers.shutdownNow();
+                }
+            } else {
+                workers.shutdownNow();
+            }
+            throw failure;
+        }
+        this.workers = workers;
+        this.http = http;
+        this.pipeline = pipeline;
     }
 
     DestinationEndpoint endpoint() {
