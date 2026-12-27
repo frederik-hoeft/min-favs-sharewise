@@ -3,6 +3,7 @@ package de.hsh.favs.sharewise.shared.infra.http.internal;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import de.hsh.favs.sharewise.shared.infra.http.CompletedHttpResponse;
@@ -278,6 +279,121 @@ class DispatchHandlerTests {
             finishFirst.countDown();
             pool.shutdownNow();
         }
+    }
+
+    @Test
+    void closedSuccessAfterOpenDoesNotCloseTheBreaker() throws Exception {
+        CircuitBreakerConfig config = CircuitBreakerConfig.custom()
+            .failureRateThreshold(50.0f)
+            .slidingWindowSize(2)
+            .minimumNumberOfCalls(2)
+            .waitDurationInOpenState(Duration.ofMillis(50))
+            .permittedNumberOfCallsInHalfOpenState(1)
+            .build();
+        CircuitBreaker breaker = CircuitBreaker.of("closed-success-after-open", config);
+        AtomicInteger inner = new AtomicInteger();
+        CountDownLatch firstAcquired = new CountDownLatch(1);
+        CountDownLatch finishFirst = new CountDownLatch(1);
+        CircuitBreakerHandler handler = new CircuitBreakerHandler(GROUPS, breaker, new AttemptDispatch() {
+            @Override
+            public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
+                int n = inner.incrementAndGet();
+                if (n == 1) {
+                    firstAcquired.countDown();
+                    try {
+                        if (!finishFirst.await(2, TimeUnit.SECONDS)) {
+                            throw new IllegalStateException("first attempt was not released");
+                        }
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        throw new IllegalStateException(interrupted);
+                    }
+                    return success("stale");
+                }
+                return new AttemptOutcome<>(
+                    Result.err(DestinationHttpFailure.unavailable(GROUPS, "http_error", 503)),
+                    AttemptOutcome.BreakerClass.FAILURE,
+                    AttemptOutcome.RetryClass.RETRYABLE,
+                    false,
+                    new IllegalStateException("upstream"));
+            }
+        });
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<AttemptOutcome<String>> first = pool.submit(
+                () -> handler.attempt(prepared(DestinationCall.get("/v1/held"))));
+            assertTrue(firstAcquired.await(2, TimeUnit.SECONDS));
+            handler.attempt(prepared(DestinationCall.get("/v1/fail-a")));
+            handler.attempt(prepared(DestinationCall.get("/v1/fail-b")));
+            assertEquals(CircuitBreaker.State.OPEN, breaker.getState());
+            Thread.sleep(80);
+            AttemptOutcome<String> duringInFlight = handler.attempt(prepared(DestinationCall.get("/v1/premature")));
+            DestinationHttpFailure.Unavailable premature = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+                duringInFlight.result().fold(value -> { throw new AssertionError(value); }, error -> error));
+            assertEquals("circuit_open", premature.reason());
+            finishFirst.countDown();
+            AttemptOutcome<String> held = first.get(2, TimeUnit.SECONDS);
+            assertEquals("stale", held.result().fold(value -> value, error -> { throw new AssertionError(error); }));
+            assertEquals(CircuitBreaker.State.OPEN, breaker.getState());
+            AttemptOutcome<String> probe = handler.attempt(prepared(DestinationCall.get("/v1/probe")));
+            assertTrue(probe.halfOpenProbe());
+            assertEquals(CircuitBreaker.State.OPEN, breaker.getState());
+            AttemptOutcome<String> secondProbe = handler.attempt(prepared(DestinationCall.get("/v1/second-probe")));
+            DestinationHttpFailure.Unavailable denied = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+                secondProbe.result().fold(value -> { throw new AssertionError(value); }, error -> error));
+            assertEquals("circuit_open", denied.reason());
+        } finally {
+            finishFirst.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void unexpectedProbeFailureReleasesInFlightForTheNextTrial() throws Exception {
+        CircuitBreakerConfig config = CircuitBreakerConfig.custom()
+            .failureRateThreshold(50.0f)
+            .slidingWindowSize(2)
+            .minimumNumberOfCalls(2)
+            .waitDurationInOpenState(Duration.ofMillis(50))
+            .permittedNumberOfCallsInHalfOpenState(1)
+            .build();
+        CircuitBreaker breaker = CircuitBreaker.of("probe-throw", config);
+        AtomicInteger inner = new AtomicInteger();
+        CircuitBreakerHandler handler = new CircuitBreakerHandler(GROUPS, breaker, new AttemptDispatch() {
+            @Override
+            public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
+                int n = inner.incrementAndGet();
+                if (n <= 2) {
+                    return new AttemptOutcome<>(
+                        Result.err(DestinationHttpFailure.unavailable(GROUPS, "http_error", 503)),
+                        AttemptOutcome.BreakerClass.FAILURE,
+                        AttemptOutcome.RetryClass.RETRYABLE,
+                        false,
+                        new IllegalStateException("upstream"));
+                }
+                if (n == 3) {
+                    throw new IllegalStateException("probe exploded");
+                }
+                return new AttemptOutcome<>(
+                    Result.err(DestinationHttpFailure.unavailable(GROUPS, "http_error", 503)),
+                    AttemptOutcome.BreakerClass.FAILURE,
+                    AttemptOutcome.RetryClass.RETRYABLE,
+                    false,
+                    new IllegalStateException("upstream"));
+            }
+        });
+        handler.attempt(prepared(DestinationCall.get("/v1/fail-a")));
+        handler.attempt(prepared(DestinationCall.get("/v1/fail-b")));
+        assertEquals(CircuitBreaker.State.OPEN, breaker.getState());
+        Thread.sleep(80);
+        IllegalStateException thrown = assertThrows(IllegalStateException.class,
+            () -> handler.attempt(prepared(DestinationCall.get("/v1/probe"))));
+        assertEquals("probe exploded", thrown.getMessage());
+        AttemptOutcome<String> nextTrial = handler.attempt(prepared(DestinationCall.get("/v1/retry-probe")));
+        DestinationHttpFailure.Unavailable probed = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+            nextTrial.result().fold(value -> { throw new AssertionError(value); }, error -> error));
+        assertEquals("http_error", probed.reason());
+        assertEquals(4, inner.get());
     }
 
     @Test
@@ -575,7 +691,12 @@ class DispatchHandlerTests {
 
     @SuppressWarnings("unchecked")
     private static <T> AttemptOutcome<T> recovered() {
-        return (AttemptOutcome<T>) new AttemptOutcome<String>(Result.ok("ok"), AttemptOutcome.BreakerClass.SUCCESS,
+        return success("ok");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> AttemptOutcome<T> success(String value) {
+        return (AttemptOutcome<T>) new AttemptOutcome<String>(Result.ok(value), AttemptOutcome.BreakerClass.SUCCESS,
             AttemptOutcome.RetryClass.NOT_RETRYABLE, false);
     }
 
