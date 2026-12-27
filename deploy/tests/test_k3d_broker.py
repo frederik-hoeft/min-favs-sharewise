@@ -24,6 +24,7 @@ class FakeCluster:
         self.objects = dict(present)
         self.created: list[str] = []
         self.deleted: list[str] = []
+        self.restarted: list[str] = []
 
     def __call__(self, argv):
         args = argv[argv.index("--kubeconfig") + 2:] if "--kubeconfig" in argv else argv[1:]
@@ -40,6 +41,9 @@ class FakeCluster:
         if args[:1] == ["delete"]:
             self.objects.pop((args[1], args[2]), None)
             self.deleted.append(args[2])
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        if args[:2] == ["rollout", "restart"]:
+            self.restarted.append(args[2])
             return SimpleNamespace(returncode=0, stdout="", stderr="")
         if args[:1] == ["get"]:
             key = (args[1], args[2])
@@ -115,6 +119,21 @@ class EnsureBrokerSecretsTests(unittest.TestCase):
         identities = cluster.objects[("secret", "sharewise-broker-identities")]
         self.assertEqual(set(brokerstate.IDENTITIES), set(identities))
         self.assertNotEqual("x", identities["topology-check"])
+        self.assertEqual([], cluster.restarted, "no backend yet, nothing to restart")
+
+    def test_regenerated_identities_restart_a_running_backend(self) -> None:
+        cluster = FakeCluster({("secret", "sharewise-broker-admin"): {"password": "a"},
+                               ("secret", "sharewise-broker-identities"): {"topology-check": "x"},
+                               ("deployment", "backend"): {}})
+        self.ensure(cluster)
+
+        self.assertEqual(["deployment/backend"], cluster.restarted)
+
+    def test_fresh_identities_do_not_restart_anything(self) -> None:
+        cluster = FakeCluster({("deployment", "backend"): {}})
+        self.ensure(cluster)
+
+        self.assertEqual([], cluster.restarted)
 
     def test_empty_identity_value_counts_as_missing(self) -> None:
         identities = {identity: identity + "-pw" for identity in brokerstate.IDENTITIES}
