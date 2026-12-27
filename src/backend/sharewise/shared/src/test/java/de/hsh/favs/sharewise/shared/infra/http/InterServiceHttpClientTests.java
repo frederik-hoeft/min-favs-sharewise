@@ -807,7 +807,7 @@ class InterServiceHttpClientTests {
 
     @Test
     void saturatedBulkheadDoesNotBlockAnotherDestination() throws Exception {
-        DestinationResilience tight = testResilience().withBulkheadPermits(1);
+        DestinationResiliencePolicy tight = testResilience().withBulkheadPermits(1);
         DestinationEndpoint groups = new DestinationEndpoint(GROUPS, URI.create("https://localhost:" + port()),
             "urn:sharewise:api:groups", false, tight);
         DestinationId iam = new DestinationId("iam");
@@ -949,9 +949,11 @@ class InterServiceHttpClientTests {
     void timeoutThenSuccessfulRetryOpensTheBreaker() {
         flakyRemaining.set(1);
         DestinationEndpoint endpoint = new DestinationEndpoint(GROUPS, URI.create("https://localhost:" + port()),
-            "urn:sharewise:api:groups", false, new DestinationResilience(
-                Duration.ofSeconds(2), Duration.ofMillis(200), 1, Duration.ZERO, 32, 2, 2, 50.0f,
-                Duration.ofSeconds(5), 1));
+            "urn:sharewise:api:groups", false, DestinationResiliencePolicy.defaults()
+                .withRequestTimeout(Duration.ofMillis(200))
+                .withMaxRetries(1)
+                .withRetryBackoff(Duration.ZERO)
+                .withBreaker(2, 2, 50.0f));
         InterServiceHttpClient client = register(DestinationHttpClients.create(List.of(endpoint), FINANCE,
             serviceLeaf.signing(credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
             trustFile, provider(() -> Optional::empty), CLOCK));
@@ -1414,8 +1416,8 @@ class InterServiceHttpClientTests {
         return oversize;
     }
 
-    static DestinationResilience testResilience() {
-        return DestinationResilience.defaults()
+    static DestinationResiliencePolicy testResilience() {
+        return DestinationResiliencePolicy.defaults()
             .withConnectTimeout(Duration.ofSeconds(2))
             .withRequestTimeout(Duration.ofSeconds(2))
             .withRetryBackoff(Duration.ZERO)

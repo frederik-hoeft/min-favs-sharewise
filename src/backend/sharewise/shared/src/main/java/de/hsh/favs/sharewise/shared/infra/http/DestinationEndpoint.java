@@ -12,7 +12,7 @@ public record DestinationEndpoint(
     URI baseUri,
     String audience,
     boolean allowDirectUserDelegation,
-    DestinationResilience resilience
+    DestinationResiliencePolicy resilience
 ) {
     public DestinationEndpoint {
         Objects.requireNonNull(id, "id");
@@ -29,6 +29,7 @@ public record DestinationEndpoint(
 
     public static DestinationEndpoint of(
             DestinationId id, URI baseUri, String audience, boolean allowDirectUserDelegation) {
-        return new DestinationEndpoint(id, baseUri, audience, allowDirectUserDelegation, DestinationResilience.defaults());
+        return new DestinationEndpoint(id, baseUri, audience, allowDirectUserDelegation,
+            DestinationResiliencePolicy.defaults());
     }
 }

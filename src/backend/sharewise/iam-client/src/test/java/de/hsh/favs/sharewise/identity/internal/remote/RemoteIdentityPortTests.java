@@ -17,7 +17,7 @@ import de.hsh.favs.sharewise.shared.infra.http.DestinationCallAuth;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationEndpoint;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpClients;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpFailure;
-import de.hsh.favs.sharewise.shared.infra.http.DestinationResilience;
+import de.hsh.favs.sharewise.shared.infra.http.DestinationResiliencePolicy;
 import de.hsh.favs.sharewise.shared.infra.http.DirectUserCredentialSource;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpClient;
 import de.hsh.favs.sharewise.shared.infra.transactions.ActiveTransactionPreExecutionGuard;
@@ -133,7 +133,7 @@ class RemoteIdentityPortTests {
                 IamIdentityVerificationProtocol.DESTINATION,
                 URI.create("https://localhost:" + server.getAddress().getPort()),
                 IamIdentityVerificationProtocol.AUDIENCE, true,
-                DestinationResilience.defaults().withRetryBackoff(Duration.ZERO));
+                DestinationResiliencePolicy.defaults().withRetryBackoff(Duration.ZERO));
         http = DestinationHttpClients.create(List.of(endpoint), GROUPS,
                 serviceLeaf.signer(credentialCa.trust(JwtSignerPolicy.service(GROUPS.principal())), CLOCK),
                 trustFile, provider(() -> this::directUser), CLOCK,

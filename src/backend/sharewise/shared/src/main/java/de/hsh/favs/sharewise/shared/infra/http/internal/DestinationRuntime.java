@@ -2,7 +2,7 @@ package de.hsh.favs.sharewise.shared.infra.http.internal;
 
 import de.hsh.favs.sharewise.shared.infra.http.DestinationEndpoint;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpFailure;
-import de.hsh.favs.sharewise.shared.infra.http.DestinationResilience;
+import de.hsh.favs.sharewise.shared.infra.http.DestinationResiliencePolicy;
 import de.hsh.favs.sharewise.shared.infra.http.PreExecutionGuard;
 import de.hsh.favs.sharewise.shared.result.Result;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
@@ -36,14 +36,14 @@ final class DestinationRuntime {
     DestinationRuntime(DestinationEndpoint endpoint, SSLContext trust, ServiceAudienceSigner signer,
             List<PreExecutionGuard> guards) {
         this.endpoint = endpoint;
-        DestinationResilience resilience = endpoint.resilience();
+        DestinationResiliencePolicy resilience = endpoint.resilience();
         AtomicInteger workerIndex = new AtomicInteger();
         ThreadFactory threads = runnable -> {
             Thread thread = new Thread(runnable, "inter-service-" + endpoint.id().name() + "-" + workerIndex.incrementAndGet());
             thread.setDaemon(true);
             return thread;
         };
-        int permits = resilience.bulkheadPermits();
+        int permits = resilience.bulkhead().permits();
         ThreadPoolExecutor workers = new ThreadPoolExecutor(
             permits,
             permits,
@@ -56,7 +56,7 @@ final class DestinationRuntime {
         LogicalDispatch pipeline;
         try {
             http = HttpClient.newBuilder()
-                .connectTimeout(resilience.connectTimeout())
+                .connectTimeout(resilience.timeouts().connect())
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .proxy(HttpClient.Builder.NO_PROXY)
                 .executor(workers)
@@ -64,16 +64,16 @@ final class DestinationRuntime {
                 .version(HttpClient.Version.HTTP_1_1)
                 .build();
             CircuitBreakerConfig breakerConfig = CircuitBreakerConfig.custom()
-                .failureRateThreshold(resilience.breakerFailureRateThreshold())
-                .slidingWindowSize(resilience.breakerSlidingWindowSize())
-                .minimumNumberOfCalls(resilience.breakerMinimumCalls())
-                .waitDurationInOpenState(resilience.breakerWait())
-                .permittedNumberOfCallsInHalfOpenState(resilience.breakerHalfOpenCalls())
+                .failureRateThreshold(resilience.breaker().failureRateThreshold())
+                .slidingWindowSize(resilience.breaker().slidingWindowSize())
+                .minimumNumberOfCalls(resilience.breaker().minimumCalls())
+                .waitDurationInOpenState(resilience.breaker().openWait())
+                .permittedNumberOfCallsInHalfOpenState(resilience.breaker().halfOpenCalls())
                 .build();
             CircuitBreaker breaker = CircuitBreaker.of(endpoint.id().name(), breakerConfig);
-            Semaphore bulkhead = new Semaphore(resilience.bulkheadPermits(), true);
+            Semaphore bulkhead = new Semaphore(resilience.bulkhead().permits(), true);
             RequestPreparation preparation = new RequestPreparation(signer, endpoint);
-            JdkHttpExchange transport = new JdkHttpExchange(http, resilience.requestTimeout());
+            JdkHttpExchange transport = new JdkHttpExchange(http, resilience.timeouts().request());
             ResponseProcessor responses = new ResponseProcessor();
             AttemptDispatch preparedAttempt =
                 new PreparedAttemptHandler(endpoint, preparation, transport, responses, closed);

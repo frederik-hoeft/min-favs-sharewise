@@ -12,7 +12,7 @@ import de.hsh.favs.sharewise.shared.infra.http.DestinationCallAuth;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationEndpoint;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationId;
-import de.hsh.favs.sharewise.shared.infra.http.DestinationResilience;
+import de.hsh.favs.sharewise.shared.infra.http.DestinationResiliencePolicy;
 import de.hsh.favs.sharewise.shared.infra.http.JsonResponseContract;
 import de.hsh.favs.sharewise.shared.infra.http.PreExecutionGuard;
 import de.hsh.favs.sharewise.shared.infra.http.ResponseContract;
@@ -52,7 +52,7 @@ class DispatchHandlerTests {
     private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-11-20T12:00:00Z"), ZoneOffset.UTC);
     private static final DestinationEndpoint ENDPOINT = new DestinationEndpoint(
         GROUPS, URI.create("https://groups.test"), "urn:sharewise:api:groups", false,
-        DestinationResilience.defaults().withBulkheadPermits(1).withRetryBackoff(Duration.ofSeconds(5)));
+        DestinationResiliencePolicy.defaults().withBulkheadPermits(1).withRetryBackoff(Duration.ofSeconds(5)));
     private static final ResponseContract<String> BODY = new ResponseContract<>() {
         @Override
         public Result<String, String> readSuccess(CompletedHttpResponse response) {
@@ -621,7 +621,7 @@ class DispatchHandlerTests {
         PreparedAttemptHandler attempts = preparedAttempt(preparation, countingExchange(sends));
         DestinationEndpoint retrying = new DestinationEndpoint(
             GROUPS, URI.create("https://groups.test"), "urn:sharewise:api:groups", false,
-            DestinationResilience.defaults().withRetryBackoff(Duration.ZERO));
+            DestinationResiliencePolicy.defaults().withRetryBackoff(Duration.ZERO));
         PreparedCall<String> call = new PreparedCall<>(retrying,
             DestinationCall.replaySafePost("/v1/verify", Map.of("kind", "identity"), DestinationCallAuth.SERVICE_ONLY),
             URI.create("https://groups.test/v1/verify"), Optional.of("{}".getBytes(StandardCharsets.UTF_8)),
@@ -657,7 +657,7 @@ class DispatchHandlerTests {
         AtomicBoolean closed = new AtomicBoolean();
         DestinationEndpoint retrying = new DestinationEndpoint(
             GROUPS, URI.create("https://groups.test"), "urn:sharewise:api:groups", false,
-            DestinationResilience.defaults().withRetryBackoff(Duration.ZERO));
+            DestinationResiliencePolicy.defaults().withRetryBackoff(Duration.ZERO));
         PreparedCall<String> call = new PreparedCall<>(retrying,
             DestinationCall.replaySafePost("/v1/verify", Map.of("kind", "identity"), DestinationCallAuth.SERVICE_ONLY),
             URI.create("https://groups.test/v1/verify"), Optional.of("{}".getBytes(StandardCharsets.UTF_8)),
@@ -700,7 +700,7 @@ class DispatchHandlerTests {
         PreparedAttemptHandler attempts = preparedAttempt(preparation, countingExchange(sends));
         DestinationEndpoint retrying = new DestinationEndpoint(
             GROUPS, URI.create("https://groups.test"), "urn:sharewise:api:groups", false,
-            DestinationResilience.defaults().withRetryBackoff(Duration.ZERO));
+            DestinationResiliencePolicy.defaults().withRetryBackoff(Duration.ZERO));
         PreparedCall<String> call = new PreparedCall<>(retrying,
             DestinationCall.replaySafePost("/v1/verify", Map.of("kind", "identity"), DestinationCallAuth.SERVICE_ONLY),
             URI.create("https://groups.test/v1/verify"), Optional.of("{}".getBytes(StandardCharsets.UTF_8)),

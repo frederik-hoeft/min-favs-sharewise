@@ -18,7 +18,7 @@ import de.hsh.favs.sharewise.shared.infra.http.DestinationCallAuth;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationEndpoint;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpClients;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpFailure;
-import de.hsh.favs.sharewise.shared.infra.http.DestinationResilience;
+import de.hsh.favs.sharewise.shared.infra.http.DestinationResiliencePolicy;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpClient;
 import de.hsh.favs.sharewise.shared.infra.transactions.ActiveTransactionPreExecutionGuard;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
@@ -131,7 +131,7 @@ class RemoteGroupAuthorizationPortTests {
                 GroupMembershipVerificationProtocol.DESTINATION,
                 URI.create("https://localhost:" + server.getAddress().getPort()),
                 GroupMembershipVerificationProtocol.AUDIENCE, true,
-                DestinationResilience.defaults().withRetryBackoff(Duration.ZERO));
+                DestinationResiliencePolicy.defaults().withRetryBackoff(Duration.ZERO));
         http = DestinationHttpClients.create(List.of(endpoint), FINANCE,
                 serviceLeaf.signer(credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
                 trustFile, provider(() -> this::directUser), CLOCK,

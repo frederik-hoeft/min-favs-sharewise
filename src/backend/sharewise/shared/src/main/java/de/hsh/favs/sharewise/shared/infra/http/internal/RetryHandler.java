@@ -5,7 +5,7 @@ import de.hsh.favs.sharewise.shared.infra.http.DestinationCallSafety;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationEndpoint;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationId;
-import de.hsh.favs.sharewise.shared.infra.http.DestinationResilience;
+import de.hsh.favs.sharewise.shared.infra.http.DestinationResiliencePolicy;
 import de.hsh.favs.sharewise.shared.infra.http.PreExecutionGuard;
 import de.hsh.favs.sharewise.shared.result.Result;
 import java.time.Duration;
@@ -49,8 +49,9 @@ final class RetryHandler implements LogicalDispatch {
 
     @Override
     public <T> Result<T, DestinationHttpFailure> dispatch(PreparedCall<T> call) {
-        DestinationResilience resilience = endpoint.resilience();
-        int maxAttempts = 1 + (call.call().safety() == DestinationCallSafety.REPLAY_SAFE ? resilience.maxRetries() : 0);
+        DestinationResiliencePolicy resilience = endpoint.resilience();
+        int maxAttempts = 1 + (call.call().safety() == DestinationCallSafety.REPLAY_SAFE
+            ? resilience.retry().maxRetries() : 0);
         Optional<DestinationHttpFailure> blocked = reject(call);
         if (blocked.isPresent()) {
             return Result.err(blocked.get());
@@ -60,7 +61,7 @@ final class RetryHandler implements LogicalDispatch {
         while (completed < maxAttempts
                 && outcome.retry() == AttemptOutcome.RetryClass.RETRYABLE
                 && !outcome.halfOpenProbe()) {
-            Duration backoff = resilience.retryBackoff();
+            Duration backoff = resilience.retry().backoff();
             if (!backoff.isZero() && !sleep(backoff, call)) {
                 return Result.err(DestinationHttpFailure.unavailable(endpoint.id(), "interrupted"));
             }
