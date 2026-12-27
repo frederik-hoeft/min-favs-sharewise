@@ -24,6 +24,35 @@ class InfraCheckoutTests(unittest.TestCase):
             with self.assertRaises(launch.LaunchError) as raised:
                 infra.resolve_infra_checkout(Path(temp), environ={})
             self.assertIn("Missing infrastructure checkout", str(raised.exception))
+            self.assertIn(str(infra.DEFAULT_RELATIVE), str(raised.exception))
+            self.assertNotIn("sharewise-infra", str(raised.exception))
+
+    def test_default_checkout_uses_the_repository_name(self) -> None:
+        self.assertEqual(infra.DEFAULT_CHECKOUT_NAME, "infrastructure")
+        self.assertEqual(
+            infra.DEFAULT_RELATIVE,
+            Path("deploy") / ".infra" / "infrastructure",
+        )
+
+    def test_named_subdirectory_checkout_is_used(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            app = Path(temp) / "app"
+            checkout = infra.default_checkout(app)
+            base = checkout / "cluster" / "base"
+            base.mkdir(parents=True)
+            (base / "kustomization.yaml").write_text("kind: Kustomization\n", encoding="utf-8")
+            found = infra.resolve_infra_checkout(app, environ={})
+            self.assertEqual(found, checkout.resolve())
+
+    def test_legacy_subdirectory_checkout_is_still_found(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            app = Path(temp) / "app"
+            legacy = app / "deploy" / ".infra" / "sharewise-infra"
+            base = legacy / "cluster" / "base"
+            base.mkdir(parents=True)
+            (base / "kustomization.yaml").write_text("kind: Kustomization\n", encoding="utf-8")
+            found = infra.resolve_infra_checkout(app, environ={})
+            self.assertEqual(found, legacy.resolve())
 
     def test_explicit_override_is_used(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -140,8 +169,11 @@ class InfraCheckoutTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             app = Path(temp) / "app"
             nested = app / "deploy" / ".infra"
-            other = nested / "sharewise-infra"
-            for path in (nested, other):
+            siblings = (
+                nested / infra.DEFAULT_CHECKOUT_NAME,
+                nested / "sharewise-infra",
+            )
+            for path in siblings:
                 base = path / "cluster" / "base"
                 base.mkdir(parents=True)
                 (base / "kustomization.yaml").write_text("kind: Kustomization\n", encoding="utf-8")

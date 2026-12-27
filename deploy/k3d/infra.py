@@ -21,6 +21,9 @@ from launch import LaunchError  # noqa: E402
 
 INFRA_ENV = "SHAREWISE_INFRA_CHECKOUT"
 NESTED_DIR = Path("deploy") / ".infra"
+DEFAULT_CHECKOUT_NAME = "infrastructure"
+DEFAULT_RELATIVE = NESTED_DIR / DEFAULT_CHECKOUT_NAME
+CLONE_URL = "git@gitlab.gwdg.de:min-favs/infrastructure.git"
 MARKER = "cluster/base/kustomization.yaml"
 
 
@@ -28,9 +31,24 @@ def _is_infra_root(path: Path) -> bool:
     return (path / MARKER).is_file()
 
 
+def default_checkout(app_root: Path) -> Path:
+    """Default nested worktree path, whether or not it exists yet."""
+    return app_root.resolve() / DEFAULT_RELATIVE
+
+
 def default_candidates(app_root: Path) -> tuple[Path, ...]:
     nested = app_root.resolve() / NESTED_DIR
-    return (nested, nested / "sharewise-infra")
+    preferred = nested / DEFAULT_CHECKOUT_NAME
+    ordered: list[Path] = [preferred, nested]
+    if nested.is_dir():
+        for child in sorted(nested.iterdir()):
+            if not child.is_dir():
+                continue
+            resolved = child.resolve()
+            if resolved in {preferred.resolve(), nested.resolve()}:
+                continue
+            ordered.append(child)
+    return tuple(ordered)
 
 
 def resolve_infra_checkout(
@@ -61,8 +79,7 @@ def resolve_infra_checkout(
     if not found:
         raise LaunchError(
             "Missing infrastructure checkout. Clone "
-            "git@gitlab.gwdg.de:min-favs/infrastructure.git to "
-            f"deploy/.infra/sharewise-infra so {MARKER} exists, or set {INFRA_ENV}."
+            f"{CLONE_URL} to {DEFAULT_RELATIVE} so {MARKER} exists, or set {INFRA_ENV}."
         )
     if len(found) > 1:
         raise LaunchError(

@@ -1,6 +1,6 @@
 # Deployment
 
-This guide is the operator runbook for ShareWise's Kubernetes deployments. The [deployment topology](../docs/architecture/deployment.md) explains the shared workload graph, the developer, staging and production profiles and repository ownership. Cluster manifests, overlay composition, SOPS creation rules and Flux objects live in the [infrastructure repository](https://gitlab.gwdg.de/min-favs/infrastructure); clone it to `deploy/.infra/sharewise-infra` (or set `SHAREWISE_INFRA_CHECKOUT`) and read that repository's README for render, promotion and diagnosis of desired state. Tooling never fetches or rebases the nested checkout.
+This guide is the operator runbook for ShareWise's Kubernetes deployments. The [deployment topology](../docs/architecture/deployment.md) explains the shared workload graph, the developer, staging and production profiles and repository ownership. Cluster manifests, overlay composition, SOPS creation rules and Flux objects live in the [infrastructure repository](https://gitlab.gwdg.de/min-favs/infrastructure); clone it to `deploy/.infra/infrastructure` (or set `SHAREWISE_INFRA_CHECKOUT`) and read that repository's README for render, promotion and diagnosis of desired state. Rename an existing `deploy/.infra/sharewise-infra` directory to `infrastructure` rather than cloning a second copy; two valid checkouts fail closed. Tooling never fetches or rebases the nested checkout.
 
 Supported operator paths from this tree are the developer k3d cluster, disposable smoke and benchmark on that cluster, and Flux-managed local staging. The production overlay names `https://sharewise.hoeft.foo`; native university K3s bootstrap and cutover are a [separate rollout task](../docs/internal/tasks/p9.1c-production/plan.md#deferred-task---p91c-university-rollout-original-c1). Frozen-host SSH and last-known Compose operations live in the [university access guide](university.md).
 
@@ -169,7 +169,7 @@ Environment Secrets (GitLab pull access, database passwords and the optional tun
 
 First-time provisioning of an environment that has no `secrets.enc.yaml` yet: copy the example to that path, replace placeholders, then encrypt. Do not add a dockerconfigjson `auth` field; Kubernetes prefers it over username/password. Replace the GitLab username and password and the tunnel token. Replace each database password with `openssl rand -hex 32` (64 lowercase hex characters, no newline). Application and migrator passwords must differ from each other. The `sharewise-db-backend` app and migrator values must be the same bytes as the matching keys on `sharewise-db-postgres`; PostgreSQL init reads the postgres Secret and the backend mounts the backend Secret. `10-create-roles.sh` rejects invalid hex and a failed first start leaves a non-empty PVC that will not re-init. For an established `postgres-data` volume, reuse the passwords already in the cluster instead of minting new ones.
 
-Ciphertext lives in the infrastructure Git repository (`deploy/.infra/sharewise-infra/cluster/overlays/<env>/secrets.enc.yaml` from this tree). Staging already tracks that file; edit it with `sops`. First-time provisioning is only for an overlay whose `secrets.enc.yaml` is **absent** (production in this tree). Use the guarded copy, placeholder-edit, encrypt and stage sequence in `docs/gitops-bootstrap.md` in the infrastructure checkout. Do not `git add` until encryption has succeeded.
+Ciphertext lives in the infrastructure Git repository (`deploy/.infra/infrastructure/cluster/overlays/<env>/secrets.enc.yaml` from this tree). Staging already tracks that file; edit it with `sops`. First-time provisioning is only for an overlay whose `secrets.enc.yaml` is **absent** (production in this tree). Use the guarded copy, placeholder-edit, encrypt and stage sequence in `docs/gitops-bootstrap.md` in the infrastructure checkout. Do not `git add` until encryption has succeeded.
 
 Local staging's first encrypt of a new plaintext file, if you ever recreate it, is `./deploy/scripts/staging-k3d.sh encrypt` from the application root.
 
@@ -179,9 +179,9 @@ Routine edits of tracked ciphertext use the established age key and keep the fil
 
 ```sh
 SOPS_AGE_KEY_FILE="$PWD/deploy/.k3d/sops-age-staging.key" \
-  sops deploy/.infra/sharewise-infra/cluster/overlays/staging/secrets.enc.yaml
-git -C deploy/.infra/sharewise-infra add cluster/overlays/staging/secrets.enc.yaml
-git -C deploy/.infra/sharewise-infra diff --cached -- cluster/overlays/staging/secrets.enc.yaml
+  sops deploy/.infra/infrastructure/cluster/overlays/staging/secrets.enc.yaml
+git -C deploy/.infra/infrastructure add cluster/overlays/staging/secrets.enc.yaml
+git -C deploy/.infra/infrastructure diff --cached -- cluster/overlays/staging/secrets.enc.yaml
 ```
 
 Verify the staged file still contains `sops:` and `ENC[` values before committing in the infrastructure repository. Do not generate a new age key for those edits. List `secrets.enc.yaml` in the overlay `resources` so Flux can decrypt it. `bootstrap` installs the age key into `flux-system` as `sops-age`.
@@ -247,7 +247,7 @@ CI publishes a complete backend `production` plus frontend `static` digest pair 
 
 Failed first PostgreSQL init with placeholder passwords dirties the PVC. Destroy that cluster rather than retrying init against the leftover volume. Recreating hashed `sharewise-origin` or image digests rolls backend and frontend; postgres PVC is kept and init does not rerun.
 
-Rotating compromised staging tokens: revoke the old GitLab deploy and Cloudflare connector credentials first. Edit the tracked ciphertext with `SOPS_AGE_KEY_FILE="$PWD/deploy/.k3d/sops-age-staging.key" sops deploy/.infra/sharewise-infra/cluster/overlays/staging/secrets.enc.yaml`; `staging-k3d.sh encrypt` refuses an already-encrypted file. Merge that ciphertext so Flux replaces `gitlab-registry` and `cloudflared-tunnel`. Replace `deploy/.k3d/flux-git` and run `bootstrap` so the `flux-git` Secret in `flux-system` is rewritten. Restart `deployment/cloudflared` after a tunnel-token change. `destroy --yes` wipes Postgres, CAs and database passwords and is unrelated to token rotation. If the tunnel UUID changes, retarget DNS/cfargotunnel.com; origin TLS stays `sharewise-staging.hoeft.foo` with CA pool `/run/origin-ca/ca.pem`.
+Rotating compromised staging tokens: revoke the old GitLab deploy and Cloudflare connector credentials first. Edit the tracked ciphertext with `SOPS_AGE_KEY_FILE="$PWD/deploy/.k3d/sops-age-staging.key" sops deploy/.infra/infrastructure/cluster/overlays/staging/secrets.enc.yaml`; `staging-k3d.sh encrypt` refuses an already-encrypted file. Merge that ciphertext so Flux replaces `gitlab-registry` and `cloudflared-tunnel`. Replace `deploy/.k3d/flux-git` and run `bootstrap` so the `flux-git` Secret in `flux-system` is rewritten. Restart `deployment/cloudflared` after a tunnel-token change. `destroy --yes` wipes Postgres, CAs and database passwords and is unrelated to token rotation. If the tunnel UUID changes, retarget DNS/cfargotunnel.com; origin TLS stays `sharewise-staging.hoeft.foo` with CA pool `/run/origin-ca/ca.pem`.
 
 ## State reset and root replacement
 

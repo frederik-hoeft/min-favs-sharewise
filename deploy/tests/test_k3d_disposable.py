@@ -95,7 +95,7 @@ class OriginOverlayTests(unittest.TestCase):
 
 
 def write_infra_marker(root: Path) -> None:
-    base = root / "deploy" / ".infra" / "sharewise-infra" / "cluster" / "base"
+    base = infra.default_checkout(root) / "cluster" / "base"
     base.mkdir(parents=True, exist_ok=True)
     (base / "kustomization.yaml").write_text("kind: Kustomization\n", encoding="utf-8")
 
@@ -199,7 +199,7 @@ class CompatibilityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             app = Path(temp) / "app"
             shutil.copytree(K3D / "origin", app / "deploy" / "k3d" / "origin")
-            infra_base = app / "deploy" / ".infra" / "sharewise-infra" / "cluster" / "base"
+            infra_base = infra.default_checkout(app) / "cluster" / "base"
             infra_base.mkdir(parents=True)
             (infra_base / "kustomization.yaml").write_text(
                 "apiVersion: kustomize.config.k8s.io/v1beta1\n"

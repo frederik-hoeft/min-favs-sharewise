@@ -14,6 +14,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "deploy" / "k3d"))
 import flux  # noqa: E402
+import infra  # noqa: E402
 import launch  # noqa: E402
 import runtime  # noqa: E402
 import staging  # noqa: E402
@@ -39,7 +40,7 @@ def write_versions(directory: Path) -> Path:
 
 
 def write_infra(root: Path) -> Path:
-    infra_root = root / "deploy" / ".infra" / "sharewise-infra"
+    infra_root = infra.default_checkout(root)
     base = infra_root / "cluster" / "base"
     base.mkdir(parents=True, exist_ok=True)
     (base / "kustomization.yaml").write_text("kind: Kustomization\n", encoding="utf-8")
@@ -133,7 +134,7 @@ class StagingPlanTests(unittest.TestCase):
             )
             self.assertNotEqual(document["kubeconfig"], document["developer_kubeconfig"])
             self.assertFalse(document["kubeconfig_update_default"])
-            infra_root = root / "deploy" / ".infra" / "sharewise-infra"
+            infra_root = infra.default_checkout(root)
             self.assertEqual(
                 document["overlay"],
                 str(infra_root / "cluster" / "overlays" / "staging"),
@@ -226,11 +227,14 @@ class StagingIsolationSourceTests(unittest.TestCase):
     def test_readme_documents_sops_and_origin_ca(self) -> None:
         readme = (ROOT / "deploy" / "README.md").read_text(encoding="utf-8")
         self.assertIn("staging-k3d.sh encrypt", readme)
-        self.assertIn("sops deploy/.infra/sharewise-infra/cluster/overlays/staging/secrets.enc.yaml", readme)
+        self.assertIn(
+            f"sops {infra.DEFAULT_RELATIVE.as_posix()}/cluster/overlays/staging/secrets.enc.yaml",
+            readme,
+        )
         self.assertIn('SOPS_AGE_KEY_FILE="$PWD/deploy/.k3d/sops-age-staging.key"', readme)
         self.assertNotIn("export SOPS_AGE_KEY_FILE=", readme)
         self.assertIn("Never copy `secrets.example.yaml` over a file that already exists", readme)
-        self.assertIn("git -C deploy/.infra/sharewise-infra", readme)
+        self.assertIn(f"git -C {infra.DEFAULT_RELATIVE.as_posix()}", readme)
         self.assertIn("docs/gitops-bootstrap.md", readme)
         self.assertNotIn("test ! -e cluster/overlays/production/secrets.enc.yaml", readme)
         self.assertIn("staging-k3d.sh bootstrap", readme)
@@ -354,7 +358,13 @@ class StagingRunnerGuardTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / "checkout"
             write_infra(root)
-            secrets = root / "deploy" / ".infra" / "sharewise-infra" / "cluster" / "overlays" / "staging" / "secrets.enc.yaml"
+            secrets = (
+                infra.default_checkout(root)
+                / "cluster"
+                / "overlays"
+                / "staging"
+                / "secrets.enc.yaml"
+            )
             secrets.write_text("apiVersion: v1\nkind: Secret\n", encoding="utf-8")
             key = root / "deploy" / ".k3d" / "sops-age-staging.key"
             key.parent.mkdir(parents=True)
@@ -389,8 +399,11 @@ class StagingRunnerGuardTests(unittest.TestCase):
             root = Path(temp) / "checkout"
             write_infra(root)
             secrets = (
-                root / "deploy" / ".infra" / "sharewise-infra" / "cluster"
-                / "overlays" / "staging" / "secrets.enc.yaml"
+                infra.default_checkout(root)
+                / "cluster"
+                / "overlays"
+                / "staging"
+                / "secrets.enc.yaml"
             )
             secrets.write_text("apiVersion: v1\nsops:\n  age: []\n", encoding="utf-8")
             (root / "deploy" / "k3d").mkdir(parents=True)
@@ -410,7 +423,13 @@ class StagingRunnerGuardTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / "checkout"
             write_infra(root)
-            secrets = root / "deploy" / ".infra" / "sharewise-infra" / "cluster" / "overlays" / "staging" / "secrets.enc.yaml"
+            secrets = (
+                infra.default_checkout(root)
+                / "cluster"
+                / "overlays"
+                / "staging"
+                / "secrets.enc.yaml"
+            )
             secrets.write_text("apiVersion: v1\nkind: Secret\n", encoding="utf-8")
             key = root / "deploy" / ".k3d" / "sops-age-staging.key"
             key.parent.mkdir(parents=True)

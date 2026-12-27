@@ -68,7 +68,7 @@ The **infrastructure repository** owns Namespace, workload base, one-time `postg
 
 The **cluster** owns runtime state: PersistentVolumeClaims, CA private material, decrypted Secrets, leaf certificates issued by cert-manager and observed readiness. Flux applies desired state; it does not recreate a missing `postgres-data` claim as an empty database. Prune is disabled on Namespace, CA Issuers, every cert-manager `Certificate` in the workload graph (signing leaves and origin TLS) and environment Secrets.
 
-Local tooling never fetches or rebases the nested infrastructure checkout. Clone to `deploy/.infra/sharewise-infra` or set `SHAREWISE_INFRA_CHECKOUT` so `cluster/base/kustomization.yaml` is reachable. Commands that render or bootstrap desired state (`k3d.sh up`, `test-k3d.sh`, `bench-k3d.sh`, and staging `up`, `flux` and `bootstrap`) fail closed when that checkout is missing, invalid or ambiguous. Staging `encrypt` also needs that checkout and is first-time only. `status`, `logs`, `down` and `destroy` do not need it.
+Local tooling never fetches or rebases the nested infrastructure checkout. Clone to `deploy/.infra/infrastructure` or set `SHAREWISE_INFRA_CHECKOUT` so `cluster/base/kustomization.yaml` is reachable. Rename an existing `deploy/.infra/sharewise-infra` directory to that name rather than cloning a second copy; two valid checkouts fail closed. Commands that render or bootstrap desired state (`k3d.sh up`, `test-k3d.sh`, `bench-k3d.sh`, and staging `up`, `flux` and `bootstrap`) fail closed when that checkout is missing, invalid or ambiguous. Staging `encrypt` also needs that checkout and is first-time only. `status`, `logs`, `down` and `destroy` do not need it.
 
 ## Origins, trust and forwarded identity
 
