@@ -92,7 +92,7 @@ public final class IntegrationTestContext implements AutoCloseable {
         List<String> migrationLocations,
         Class<?>... applicationSources
     ) {
-        return startConfigured(connections, preparation, WebApplicationType.NONE, Map.of(), true,
+        return startConfigured(connections, preparation, WebApplicationType.NONE, Map.of(), Map.of(), true,
             migrationLocations, applicationSources);
     }
 
@@ -104,7 +104,20 @@ public final class IntegrationTestContext implements AutoCloseable {
         Class<?>... applicationSources
     ) {
         Objects.requireNonNull(properties, "properties");
-        return startConfigured(connections, preparation, WebApplicationType.NONE, properties, true,
+        return start(connections, preparation, properties, Map.of(), applicationSources);
+    }
+
+    /** Starts a non-web application with extra properties and instance-owned singleton beans. */
+    public static IntegrationTestContext start(
+        PostgresTestDatabase.ConnectionSettings connections,
+        DatabasePreparation preparation,
+        Map<String, Object> properties,
+        Map<String, Object> singletons,
+        Class<?>... applicationSources
+    ) {
+        Objects.requireNonNull(properties, "properties");
+        Objects.requireNonNull(singletons, "singletons");
+        return startConfigured(connections, preparation, WebApplicationType.NONE, properties, singletons, true,
             List.of("classpath:db/migration"), applicationSources);
     }
 
@@ -114,7 +127,7 @@ public final class IntegrationTestContext implements AutoCloseable {
         DatabasePreparation preparation,
         Class<?>... applicationSources
     ) {
-        return startConfigured(connections, preparation, WebApplicationType.NONE, Map.of(), false,
+        return startConfigured(connections, preparation, WebApplicationType.NONE, Map.of(), Map.of(), false,
             List.of("classpath:db/migration"), applicationSources);
     }
 
@@ -126,7 +139,20 @@ public final class IntegrationTestContext implements AutoCloseable {
         Class<?>... applicationSources
     ) {
         Objects.requireNonNull(webProperties, "webProperties");
-        return startConfigured(connections, preparation, WebApplicationType.SERVLET, webProperties, true,
+        return startServlet(connections, preparation, webProperties, Map.of(), applicationSources);
+    }
+
+    /** Starts a servlet HTTP application with extra properties and instance-owned singleton beans. */
+    public static IntegrationTestContext startServlet(
+        PostgresTestDatabase.ConnectionSettings connections,
+        DatabasePreparation preparation,
+        Map<String, Object> webProperties,
+        Map<String, Object> singletons,
+        Class<?>... applicationSources
+    ) {
+        Objects.requireNonNull(webProperties, "webProperties");
+        Objects.requireNonNull(singletons, "singletons");
+        return startConfigured(connections, preparation, WebApplicationType.SERVLET, webProperties, singletons, true,
             List.of("classpath:db/migration"), applicationSources);
     }
 
@@ -135,6 +161,7 @@ public final class IntegrationTestContext implements AutoCloseable {
         DatabasePreparation preparation,
         WebApplicationType webType,
         Map<String, Object> overrides,
+        Map<String, Object> singletons,
         boolean isolatedPool,
         List<String> migrationLocations,
         Class<?>... applicationSources
@@ -177,8 +204,17 @@ public final class IntegrationTestContext implements AutoCloseable {
                 .bannerMode(Banner.Mode.OFF)
                 .logStartupInfo(false)
                 .web(webType)
-                .initializers(application -> application.getEnvironment().getPropertySources()
-                    .addFirst(new MapPropertySource("isolated-postgres-fixture", properties)))
+                .initializers(application -> {
+                    application.getEnvironment().getPropertySources()
+                        .addFirst(new MapPropertySource("isolated-postgres-fixture", properties));
+                    if (!singletons.isEmpty()) {
+                        application.addBeanFactoryPostProcessor(factory -> {
+                            for (Map.Entry<String, Object> entry : singletons.entrySet()) {
+                                factory.registerSingleton(entry.getKey(), entry.getValue());
+                            }
+                        });
+                    }
+                })
                 .run();
             return new IntegrationTestContext(database, context);
         } catch (Throwable failure) {
