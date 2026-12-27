@@ -1,6 +1,7 @@
 """Broker topology tool contract (P9.3a, D3 to D5; P93A-T09), without a running broker."""
 
 import contextlib
+import http.client
 import importlib.util
 import io
 import json
@@ -78,6 +79,23 @@ class ExitCodeTests(unittest.TestCase):
     def test_connection_errors_and_503_are_retryable(self):
         self.assertEqual(3, self.run_main(urllib.error.URLError("connection refused")))
         self.assertEqual(3, self.run_main(urllib.error.HTTPError("http://b", 503, "unavailable", {}, None)))
+        self.assertEqual(3, self.run_main(http.client.IncompleteRead(b"")))
+        self.assertEqual(3, self.run_main(ConnectionResetError()))
+
+    def test_truncated_json_is_retryable(self):
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def read(self):
+                return b'{"name": '
+
+        api = broker.ManagementApi("http://broker:15672", "u", "p", opener=lambda request, timeout: Response())
+        with self.assertRaises(broker.BrokerUnreachable):
+            api.request("GET", "/api/overview")
 
     def test_authentication_and_other_http_errors_are_permanent(self):
         self.assertEqual(2, self.run_main(urllib.error.HTTPError("http://b", 401, "unauthorized", {}, None)))

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import http.client
 import json
 import sys
 import time
@@ -69,10 +70,13 @@ class ManagementApi:
             if error.code == 503:
                 raise BrokerUnreachable(f"{method} {path} failed with HTTP 503") from None
             raise BrokerError(f"{method} {path} failed with HTTP {error.code}") from None
-        except (urllib.error.URLError, ConnectionError, TimeoutError) as error:
-            reason = getattr(error, "reason", error)
+        except (urllib.error.URLError, http.client.HTTPException, ConnectionError, TimeoutError) as error:
+            reason = getattr(error, "reason", None) or type(error).__name__
             raise BrokerUnreachable(f"{method} {path} failed: {reason}") from None
-        return json.loads(payload) if payload else None
+        try:
+            return json.loads(payload) if payload else None
+        except ValueError:
+            raise BrokerUnreachable(f"{method} {path} returned an unreadable response") from None
 
 
 def quote(value: str) -> str:
