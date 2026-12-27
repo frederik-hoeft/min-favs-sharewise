@@ -105,11 +105,23 @@ Phase A agent checkpoint is closed on this pair. Phase B follows.
 
 **Intent:** Establish the reusable host-level management contract, meaningful baseline app metrics and safe discovery (D2, D3, D7); the real app remains healthy without monitoring.
 
-- [ ] Integrate Actuator/Micrometer using managed dependencies and coherent host configuration. Preserve physical/module ownership, real Spring Security ingress and existing API/health behavior. Add standard request, JVM and pool instrumentation and bounded label/bucket configuration; examine actual auto-configured meters and endpoint inventory. Reuse normal configuration; avoid a parallel telemetry abstraction.
-- [ ] Coordinate infra named management port, precise selectors/allow rules, PodMonitor placement, actual namespace scoping and port security with local/stage/prod workload graphs including disposable composition. Ensure ordinary deployments still work without monitoring CRDs or an instrumented image during their compatible transition.
-- [ ] Exercise the real two-listener/security boundary, actual scrape discovery and HTTP traffic with adversarial URI/label inputs. Assert neither unexpected management exposure nor business auth/health changes. Negative network path checks use actual cluster enforcement; verify live sample content and aggregation across intended target(s), not mock scraping alone.
+- [x] Integrate Actuator/Micrometer using managed dependencies and coherent host configuration. Preserve physical/module ownership, real Spring Security ingress and existing API/health behavior. Add standard request, JVM and pool instrumentation and bounded label/bucket configuration; examine actual auto-configured meters and endpoint inventory. Reuse normal configuration; avoid a parallel telemetry abstraction.
+- [x] Coordinate infra named management port, precise selectors/allow rules, PodMonitor placement, actual namespace scoping and port security with local/stage/prod workload graphs including disposable composition. Ensure ordinary deployments still work without monitoring CRDs or an instrumented image during their compatible transition.
+- [x] Exercise the real two-listener/security boundary, actual scrape discovery and HTTP traffic with adversarial URI/label inputs. Assert neither unexpected management exposure nor business auth/health changes. Negative network path checks use actual cluster enforcement; verify live sample content and aggregation across intended target(s), not mock scraping alone.
 
 **Gate:** T02–T04, app-module/host/security checks, affected integration/E2E, actual local scrape and network-policy/ingress behavior, infrastructure render and script checks. Any environment-specific released staging confirmation remains assigned to F. Independent two-agent adversarial gate.
+
+**Agent-verified B (2026-12-27).** Human acceptance remains H1. Compatible pair: application `06e314c500e182a0de1cce72a7de5d019a62a52e` (predecessor `925a4073`); infrastructure `db720a0bbbc83b5486c7ea6e4f3ba97eb8cb4a84` (predecessor `86dbcce`). Not pushed.
+
+The modulith host binds Actuator Prometheus on management port 9091 with Micrometer HTTP SLO histograms, JVM and Hikari series. The business listener stays on 8080 with `GET /api/system/v1/health`. Application overlays declare named container port `metrics` and a Prometheus-only NetworkPolicy; PodMonitor `sharewise-backend` lives in `cluster/monitoring/config` and selects `sharewise` and `sharewise-smoke`. The backend Service still publishes only 8080.
+
+Checks: `ManagementListenerContractTests`, `ModulithCompositionTests`, `ApplicationModuleStructureTests`, `FullApplicationIamIngressTests`, `PhaseDIamIngressTests`, `SystemHealthControllerComponentTests` passed; `ManagementMetricsE2E` passed; infra `MonitoringDeclarationTests` and `OverlayRenderTests` passed; `git diff --check`; `check-script-modes.py`.
+
+Live `sharewise-local-k3d` after `k3d.sh up`: in-pod `GET :9091/actuator/prometheus` 200; business `:8080/actuator/prometheus` 404; origin health `UP`; Prometheus target `monitoring/sharewise-backend` `up` at pod IP:9091; HTTP series use `uri="/api/system/v1/health"` and `uri="/**"` with configured SLO buckets; a `default` namespace curl to `:9091` failed to connect (NetworkPolicy).
+
+Self-review: management child Tomcat reused the parent fallback chain (403 until `/actuator/prometheus` was permitted there while other actuator paths stay denied); servlet fixtures force `management.server.port=0` so parallel E2E workers do not bind 9091.
+
+Independent reviews of `06e314c5` / `db720a0`: both agents reported no confirmed defects. Optional residuals: overlay tests would miss a Service `targetPort: metrics`; E2E does not assert unknown-method or path-variable cardinality; management-security javadoc overstates the business deny rule; parent and child actuator matchers overlap. Staging released-image scrape remains F.
 
 ## C - Database exporter and credential lifecycle
 
