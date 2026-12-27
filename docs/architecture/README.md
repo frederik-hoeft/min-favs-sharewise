@@ -19,4 +19,8 @@ The [architecture overview](../architecture-overview.md) describes the system as
 - [Frontend architecture](frontend.md): Route composition, domain ownership, browser API transport and financial workspace.
 - [Backend test architecture](tests.md): Unit, Integration and E2E isolation boundaries and the evidence each provides.
 
+## Runtime packaging
+
+- [Deployment topology](deployment.md): Shared Kubernetes workload graph, developer/staging/production profiles, GitOps ownership and the pending native host gate.
+
 Back to [documentation index](../README.md).

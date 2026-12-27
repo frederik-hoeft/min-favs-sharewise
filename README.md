@@ -10,7 +10,7 @@ Start with the [documentation index](docs/README.md), which routes readers to th
 
 - [Architecture and domain model](docs/README.md#understand-the-system): System topology, ownership, business contracts and implemented mechanisms.
 - [Development guides](docs/development/README.md): Environment setup, testing, frontend development and contribution workflows.
-- [Deployment](deploy/README.md): Local k3d cluster, smoke, benchmark and links to host operations.
+- [Deployment](deploy/README.md): Local k3d cluster, staging Flux, smoke, benchmark and links to host operations.
 - [Implementation planning](docs/internal/README.md): Roadmap, phase foundations, specifications, plans and acceptance records.
 
 ## Repository layout
@@ -39,7 +39,7 @@ npm run dev
 
 The frontend runs on port 3000 and the backend on port 8080 in the provided starter setup. The backend exposes a readiness endpoint at `/api/system/v1/health`.
 
-For the local production-style deployment, use the [deployment guide](deploy/README.md). The backend uses PostgreSQL 18 with Flyway migrations; the Dev Container supplies a development database, and k3d runs the deployed PostgreSQL. The [development environment](docs/development.md) explains configuration and builds; the [development guides](docs/development/README.md) cover PostgreSQL Integration and E2E tests, frontend development, CI and deployment acceptance.
+For the local Kubernetes deployment, use the [deployment guide](deploy/README.md). The [deployment topology](docs/architecture/deployment.md) explains the developer, staging and production profiles. The backend uses PostgreSQL 18 with Flyway migrations; the Dev Container supplies a development database, and k3d runs the deployed PostgreSQL. The [development environment](docs/development.md) explains configuration and builds; the [development guides](docs/development/README.md) cover PostgreSQL Integration and E2E tests, frontend development, CI and deployment acceptance.
 
 ## Architecture and contribution guidance
 

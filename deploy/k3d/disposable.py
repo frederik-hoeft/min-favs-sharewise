@@ -22,6 +22,14 @@ if str(_K3D) not in sys.path:
     sys.path.insert(0, str(_K3D))
 
 from appstate import require_developer_tls  # noqa: E402
+from infra import cluster_dir, describe_identity, resolve_infra_checkout  # noqa: E402
+from launch import (  # noqa: E402
+    DISPOSABLE_CLIENT_NAMESPACE,
+    DISPOSABLE_NAMESPACE,
+    IMAGE_REGISTRY,
+    LaunchError,
+    plan as launch_plan,
+)
 from pki import ensure_cert_manager, ensure_namespace_cas, wait_certificates  # noqa: E402
 from runtime import (  # noqa: E402
     ClusterError,
@@ -35,20 +43,15 @@ from runtime import (  # noqa: E402
     remove_image_tags,
     require_docker_socket,
     require_tool_versions,
+    retire_postgres_deployment,
     unique_image_refs,
-)
-from launch import (  # noqa: E402
-    DISPOSABLE_CLIENT_NAMESPACE,
-    DISPOSABLE_NAMESPACE,
-    IMAGE_REGISTRY,
-    plan as launch_plan,
+    wait_app_workloads,
 )
 
 
-def compatible_sut(checkout: Path) -> None:
+def compatible_checkout(checkout: Path) -> None:
     """Refuse a checkout that cannot supply the k3d disposable workload tree."""
     required = (
-        checkout / "deploy" / "cluster" / "base" / "kustomization.yaml",
         checkout / "deploy" / "k3d" / "origin" / "kustomization.yaml",
         checkout / "deploy" / "k3d" / "cluster.py",
         checkout / "deploy" / "k3d" / "traefik-disposable-ports.yaml",
@@ -57,9 +60,13 @@ def compatible_sut(checkout: Path) -> None:
     missing = [str(path) for path in required if not path.is_file()]
     if missing:
         raise ClusterError(
-            "System-under-test checkout is not compatible with the k3d origin; "
-            "missing " + ", ".join(missing)
+            "This checkout is not compatible with the k3d origin; missing "
+            + ", ".join(missing)
         )
+    try:
+        cluster_dir(checkout)
+    except LaunchError as error:
+        raise ClusterError(str(error)) from error
 
 
 def occupied_namespaces(
@@ -221,7 +228,10 @@ def developer_fingerprint(
     run: Execute,
 ) -> str:
     ns = str(plan["developer_namespace"])
-    names = _kubectl(plan, tools, run, ["get", "deploy,pvc,configmap,secret", "-n", ns, "-o", "name"])
+    names = _kubectl(
+        plan, tools, run,
+        ["get", "deploy,sts,pvc,configmap,secret", "-n", ns, "-o", "name"],
+    )
     image = _kubectl(
         plan,
         tools,
@@ -231,15 +241,11 @@ def developer_fingerprint(
     return names + "\n" + image
 
 
-def origin_plan(*, harness: Path, sut: Path) -> dict[str, object]:
-    """Workload and images come from the SUT; kubeconfig stays on the running cluster."""
-    compatible_sut(sut)
-    document = launch_plan("up", checkout=sut)
-    harness_state = launch_plan("status", checkout=harness)
-    document["kubeconfig"] = harness_state["kubeconfig"]
-    document["state_dir"] = harness_state["state_dir"]
-    document["cluster"] = harness_state["cluster"]
-    document["harness"] = str(harness.resolve())
+def origin_plan(*, checkout: Path) -> dict[str, object]:
+    """Build images, manifests and kubeconfig from the same application checkout."""
+    compatible_checkout(checkout)
+    document = launch_plan("up", checkout=checkout)
+    document["harness"] = str(checkout.resolve())
     return document
 
 
@@ -285,10 +291,11 @@ def _render_overlay(checkout: Path, dest: Path, tag: str) -> Path:
     if dest.exists():
         shutil.rmtree(dest)
     shutil.copytree(checkout / "deploy" / "k3d" / "origin", dest)
-    shutil.copytree(checkout / "deploy" / "cluster" / "base", dest / "base")
+    infra = cluster_dir(checkout)
+    shutil.copytree(infra / "base", dest / "base")
+    shutil.copytree(infra / "bootstrap", dest / "bootstrap")
     kustomization = dest / "kustomization.yaml"
     text = kustomization.read_text(encoding="utf-8")
-    text = text.replace("../../cluster/base/", "base/")
     text = text.replace("newTag: dev", f"newTag: {tag}")
     kustomization.write_text(text, encoding="utf-8")
     return dest
@@ -354,7 +361,11 @@ def deploy(
     claimed: bool = False,
 ) -> str:
     """Create a fresh disposable stack. Returns the image tag applied."""
-    compatible_sut(Path(str(plan["checkout"])))
+    compatible_checkout(Path(str(plan["checkout"])))
+    progress(
+        "Using infrastructure "
+        + describe_identity(resolve_infra_checkout(Path(str(plan["checkout"]))))
+    )
     require_docker_socket(environ)
     tools = require_tool_versions(plan, environ, run)
     kubeconfig = Path(str(plan["kubeconfig"]))
@@ -389,15 +400,10 @@ def deploy(
         ensure_cert_manager(plan, tools, run)
         ensure_namespace_cas(plan, tools, run, DISPOSABLE_NAMESPACE, established=False)
         progress("Applying disposable workloads")
+        retire_postgres_deployment(plan, tools, run, DISPOSABLE_NAMESPACE)
         _kubectl(plan, tools, run, ["apply", "-k", str(overlay)])
         wait_certificates(plan, tools, run, DISPOSABLE_NAMESPACE)
-        for name in ("postgres", "backend", "frontend"):
-            _kubectl(
-                plan,
-                tools,
-                run,
-                ["rollout", "status", f"deployment/{name}", "-n", DISPOSABLE_NAMESPACE, "--timeout=300s"],
-            )
+        wait_app_workloads(plan, tools, run, DISPOSABLE_NAMESPACE)
         _require_ok(
             run([
                 tools["kubectl"],

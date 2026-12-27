@@ -10,14 +10,7 @@ version="p26ab-b-smoke"
 backend_image="sharewise-backend:${version}"
 frontend_image="sharewise-frontend:${version}"
 container_id=""
-tls_fixture="$(mktemp -d)"
-# Use a dedicated test hostname pinned to IPv4. `localhost` may resolve to
-# ::1 first, while the production HTTPS listener is IPv4-only.
-# Preserve hostname-based TLS/SNI and Host checks without changing production
-# listeners or weakening the default TLS handshake rejection.
-smoke_host="sharewise-smoke.test"
 cleanup() {
-    rm -rf "$tls_fixture"
     if [[ -n "$container_id" ]]; then
         "$container_cli" rm -f "$container_id" >/dev/null || true
     fi
@@ -26,7 +19,7 @@ trap cleanup EXIT
 
 "$container_cli" build --no-cache --build-arg "VCS_REF=$revision" --build-arg "BUILD_VERSION=$version" \
     --tag "$backend_image" "$repo_root/src/backend/sharewise"
-"$container_cli" build --no-cache --build-arg "VCS_REF=$revision" --build-arg "BUILD_VERSION=$version" \
+"$container_cli" build --no-cache --target static --build-arg "VCS_REF=$revision" --build-arg "BUILD_VERSION=$version" \
     --tag "$frontend_image" "$repo_root/src/frontend"
 
 for image in "$backend_image" "$frontend_image"; do
@@ -60,23 +53,17 @@ done
     ! test -d /app/node_modules
     ! test -e /app/server.js
     ! test -d /app/.next
-    test -s /etc/nginx/templates/default.conf.template
-    test -x /docker-entrypoint.d/15-configure-sharewise.envsh
+    test -s /etc/nginx/conf.d/default.conf
+    ! test -e /etc/nginx/templates/default.conf.template
+    ! test -e /docker-entrypoint.d/15-configure-sharewise.envsh
+    ! test -d /etc/nginx/tls
 '
 
 # Probe from within the container: Docker-outside-of-Docker and remote Docker
 # contexts do not necessarily expose host-published ports to this CLI process.
 # Keep stopped containers until cleanup so their startup logs can be inspected.
-# `docker cp` transfers files through the Docker API, so the self-signed test
-# certificate also works with Docker-outside-of-Docker and remote daemons.
-# The production image contains no certificate or private key.
-openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=$smoke_host" \
-    -addext "subjectAltName=DNS:$smoke_host" \
-    -keyout "$tls_fixture/privkey.pem" -out "$tls_fixture/fullchain.pem" >/dev/null 2>&1
-container_id="$("$container_cli" create --add-host "$smoke_host:127.0.0.1" \
-    -e "SHAREWISE_PUBLIC_HOST=$smoke_host" "$frontend_image")"
-"$container_cli" cp "$tls_fixture/privkey.pem" "$container_id:/etc/nginx/tls/privkey.pem"
-"$container_cli" cp "$tls_fixture/fullchain.pem" "$container_id:/etc/nginx/tls/fullchain.pem"
+# The static image has no TLS material and does not terminate HTTPS or /api.
+container_id="$("$container_cli" create "$frontend_image")"
 report_frontend_failure() {
     echo 'Frontend failed to start or validate; container state and logs:' >&2
     "$container_cli" inspect --format '{{.State.Status}} (exit code {{.State.ExitCode}}, OOM killed: {{.State.OOMKilled}})' "$container_id" >&2 || true
@@ -113,31 +100,37 @@ if ! "$container_cli" exec "$container_id" nginx -t; then
     report_frontend_failure
     exit 1
 fi
-check_https_route() {
-    local url="https://${smoke_host}$1"
-    if ! "$container_cli" exec "$container_id" curl -fsSk -o /dev/null "$url"; then
-        printf 'Frontend HTTPS request failed: %s\n' "$url" >&2
+check_http_route() {
+    local url="http://127.0.0.1$1"
+    if ! "$container_cli" exec "$container_id" curl -fsS -o /dev/null "$url"; then
+        printf 'Frontend HTTP request failed: %s\n' "$url" >&2
         report_frontend_failure
         return 1
     fi
 }
 for path in / /app /app/groups /app/groups/view /invite /app/dummy1 /app/dummy3/international-collaboration-project/shared-expenses-and-settlement-revision-history/overview; do
-    check_https_route "$path"
+    check_http_route "$path"
 done
 # curl without --fail exits 0 for 404. Capture headers and require HTTP 404 so a
 # connection or server error cannot masquerade as the missing route.
-if ! not_found_response="$("$container_cli" exec "$container_id" curl -sSk -D - -o /dev/null "https://${smoke_host}/no-such-route" 2>&1)"; then
-    echo "Frontend HTTPS request failed: https://${smoke_host}/no-such-route" >&2
-    report_frontend_failure
-    exit 1
-fi
-if ! grep -Eq 'HTTP/[0-9.]+ 404([[:space:]]|$)' <<<"$not_found_response"; then
-    printf 'Expected HTTP 404 for /no-such-route; received:\n%s\n' "$not_found_response" >&2
-    exit 1
-fi
+expect_http_404() {
+    local url="$1"
+    local response
+    if ! response="$("$container_cli" exec "$container_id" curl -sS -D - -o /dev/null "$url" 2>&1)"; then
+        echo "Frontend HTTP request failed: $url" >&2
+        report_frontend_failure
+        exit 1
+    fi
+    if ! grep -Eq 'HTTP/[0-9.]+ 404([[:space:]]|$)' <<<"$response"; then
+        printf 'Expected HTTP 404 for %s; received:\n%s\n' "$url" "$response" >&2
+        exit 1
+    fi
+}
+expect_http_404 "http://127.0.0.1/no-such-route"
+expect_http_404 "http://127.0.0.1/api/system/v1/health"
 asset="$("$container_cli" run --rm --entrypoint sh "$frontend_image" -c \
     'find /usr/share/nginx/html/_next/static -type f -name "*.js" -print -quit')"
 [[ "$asset" == /usr/share/nginx/html/_next/static/* ]]
-check_https_route "${asset#/usr/share/nginx/html}"
-# API transport/trust behavior is tested separately with a controlled backend.
-echo 'Production image composition and HTTPS static route smoke checks passed.'
+check_http_route "${asset#/usr/share/nginx/html}"
+# API transport/trust behavior is tested separately against Traefik.
+echo 'Production image composition and HTTP static route smoke checks passed.'
