@@ -12,6 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import de.hsh.favs.sharewise.shared.infra.http.GuardRejection;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpsFixture.Probe;
 import de.hsh.favs.sharewise.shared.infra.security.JwtSignerPolicy;
 import de.hsh.favs.sharewise.shared.infra.security.PkixTestCertificates;
@@ -72,11 +73,12 @@ class InterServiceLifecycleTests {
         https.hits.set(0);
         TransactionSynchronizationManager.setActualTransactionActive(true);
         try {
-            Result<Probe, InterServiceHttpFailure> blocked = client.execute(GROUPS, InterServiceCall.get("/v1/verify"),
-                Probe.class);
-            assertEquals("transaction_active", ((InterServiceHttpFailure.Unavailable) blocked.fold(value -> {
-                throw new AssertionError(value);
-            }, failure -> failure)).reason());
+            Optional<GuardRejection> rejected = new ActiveTransactionPreExecutionGuard()
+                .reject(GROUPS, InterServiceCall.get("/v1/verify"));
+            assertEquals("transaction_active", rejected.orElseThrow().code());
+            IllegalStateException blocked = assertThrows(IllegalStateException.class,
+                () -> client.execute(GROUPS, InterServiceCall.get("/v1/verify"), Probe.class));
+            assertTrue(blocked.getMessage().contains("active transaction"));
             assertEquals(0, https.hits.get());
         } finally {
             TransactionSynchronizationManager.setActualTransactionActive(false);

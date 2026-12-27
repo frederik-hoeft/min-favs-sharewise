@@ -17,10 +17,11 @@ import org.springframework.beans.factory.ObjectProvider;
  * HTTP retry flags established at JVM start. Calling hosts register an
  * {@link InterServiceHttpClient} bean from this factory.
  * Optional {@link PreExecutionGuard}s run on the caller thread before request
- * preparation and before each attempt, including retries. The six-argument
- * factory uses none; database-backed hosts add a transaction guard and other
- * compositions omit it. Verification-only classpaths omit the client. Do not
- * import the {@code internal} package.
+ * preparation and before each attempt, including retries. Rejection throws the
+ * guard's {@link GuardRejection#toException()} and is not an HTTP outcome.
+ * The six-argument factory uses none; database-backed hosts add a transaction
+ * guard and other compositions omit it. Verification-only classpaths omit the
+ * client. Do not import the {@code internal} package.
  */
 public final class InterServiceHttpClients {
     private InterServiceHttpClients() {

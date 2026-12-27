@@ -1,5 +1,6 @@
 package de.hsh.favs.sharewise.shared.infra.http.internal;
 
+import de.hsh.favs.sharewise.shared.infra.http.GuardRejection;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceCall;
 import de.hsh.favs.sharewise.shared.infra.http.ReplaySafety;
 import de.hsh.favs.sharewise.shared.infra.http.HttpDestination;
@@ -55,10 +56,7 @@ final class RetryHandler implements LogicalDispatch {
         if (interrupted()) {
             return Result.err(InterServiceHttpFailure.unavailable(endpoint.id(), "interrupted"));
         }
-        Optional<InterServiceHttpFailure> blocked = reject(call);
-        if (blocked.isPresent()) {
-            return Result.err(blocked.get());
-        }
+        enforceGuards(call);
         call.recordAttempt();
         AttemptOutcome<T> outcome = attempts.attempt(call);
         int completed = 1;
@@ -72,10 +70,7 @@ final class RetryHandler implements LogicalDispatch {
             if (interrupted()) {
                 return Result.err(InterServiceHttpFailure.unavailable(endpoint.id(), "interrupted"));
             }
-            blocked = reject(call);
-            if (blocked.isPresent()) {
-                return Result.err(blocked.get());
-            }
+            enforceGuards(call);
             call.recordAttempt();
             outcome = attempts.attempt(call);
             completed++;
@@ -83,17 +78,16 @@ final class RetryHandler implements LogicalDispatch {
         return outcome.result();
     }
 
-    private Optional<InterServiceHttpFailure> reject(PreparedCall<?> call) {
+    private void enforceGuards(PreparedCall<?> call) {
         DestinationId destination = endpoint.id();
         InterServiceCall request = call.call();
         for (PreExecutionGuard guard : guards) {
-            Optional<InterServiceHttpFailure> rejected =
+            Optional<GuardRejection> rejected =
                     Objects.requireNonNull(guard.reject(destination, request), "reject");
             if (rejected.isPresent()) {
-                return rejected;
+                throw Objects.requireNonNull(rejected.get().toException(), "toException");
             }
         }
-        return Optional.empty();
     }
 
     private boolean sleep(Duration backoff) {

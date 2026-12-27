@@ -44,13 +44,8 @@ public final class RemoteGroupAuthorizationPort implements GroupAuthorizationPor
             InterServiceHttpFailure failure) {
         return switch (failure) {
             case InterServiceHttpFailure.Denied ignored -> Result.err(GroupAuthorizationVerificationFailure.INELIGIBLE);
-            case InterServiceHttpFailure.Unavailable unavailable -> {
-                if ("transaction_active".equals(unavailable.reason())) {
-                    throw new IllegalStateException(
-                            "Group membership verification cannot run under an active transaction");
-                }
-                yield Result.err(GroupAuthorizationVerificationFailure.UNAVAILABLE);
-            }
+            case InterServiceHttpFailure.Unavailable ignored ->
+                Result.err(GroupAuthorizationVerificationFailure.UNAVAILABLE);
         };
     }
 }

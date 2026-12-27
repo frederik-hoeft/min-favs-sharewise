@@ -42,12 +42,7 @@ public final class RemoteIdentityPort implements IdentityPort {
     private static Result<VerifiedIdentity, IdentityVerificationFailure> mapFailure(InterServiceHttpFailure failure) {
         return switch (failure) {
             case InterServiceHttpFailure.Denied ignored -> Result.err(IdentityVerificationFailure.INELIGIBLE);
-            case InterServiceHttpFailure.Unavailable unavailable -> {
-                if ("transaction_active".equals(unavailable.reason())) {
-                    throw new IllegalStateException("IAM identity verification cannot run under an active transaction");
-                }
-                yield Result.err(IdentityVerificationFailure.UNAVAILABLE);
-            }
+            case InterServiceHttpFailure.Unavailable ignored -> Result.err(IdentityVerificationFailure.UNAVAILABLE);
         };
     }
 }

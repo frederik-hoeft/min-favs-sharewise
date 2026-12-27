@@ -10,7 +10,8 @@ import de.hsh.favs.sharewise.shared.result.Result;
  * captured from the current operation. Redirects are not followed. Non-success
  * responses, malformed problem documents and missing evidence are
  * {@link InterServiceHttpFailure.Unavailable} unless a {@link ResponseContract}
- * recognizes an authoritative denial.
+ * recognizes an authoritative denial. A {@link PreExecutionGuard} rejection
+ * throws {@link GuardRejection#toException()} and is not a {@link Result}.
  */
 public interface InterServiceHttpClient extends AutoCloseable {
 

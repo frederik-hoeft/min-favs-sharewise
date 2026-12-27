@@ -1,5 +1,6 @@
 package de.hsh.favs.sharewise.shared.infra.http.internal;
 
+import de.hsh.favs.sharewise.shared.infra.http.GuardRejection;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceCall;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceCallAuth;
 import de.hsh.favs.sharewise.shared.infra.http.HttpDestination;
@@ -82,23 +83,19 @@ public final class DefaultInterServiceHttpClient implements InterServiceHttpClie
         if (runtime == null) {
             throw new IllegalArgumentException("Unknown HTTP destination: " + destination.name());
         }
-        Optional<InterServiceHttpFailure> blocked = firstRejection(destination, call);
-        if (blocked.isPresent()) {
-            return Result.err(blocked.get());
-        }
+        enforceGuards(destination, call);
         Result<PreparedCall<T>, InterServiceHttpFailure> prepared = prepare(runtime, call, contract);
         return prepared.fold(runtime::dispatch, error -> Result.err(error));
     }
 
-    private Optional<InterServiceHttpFailure> firstRejection(DestinationId destination, InterServiceCall call) {
+    private void enforceGuards(DestinationId destination, InterServiceCall call) {
         for (PreExecutionGuard guard : guards) {
-            Optional<InterServiceHttpFailure> rejected =
+            Optional<GuardRejection> rejected =
                     Objects.requireNonNull(guard.reject(destination, call), "reject");
             if (rejected.isPresent()) {
-                return rejected;
+                throw Objects.requireNonNull(rejected.get().toException(), "toException");
             }
         }
-        return Optional.empty();
     }
 
     @Override

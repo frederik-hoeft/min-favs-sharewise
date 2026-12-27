@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import de.hsh.favs.sharewise.shared.infra.http.CompletedHttpResponse;
+import de.hsh.favs.sharewise.shared.infra.http.GuardRejection;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceCall;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceCallAuth;
 import de.hsh.favs.sharewise.shared.infra.http.HttpDestination;
@@ -136,7 +137,7 @@ class DispatchHandlerTests {
         AtomicInteger checks = new AtomicInteger();
         PreExecutionGuard secondCall = (destination, call) -> {
             if (checks.incrementAndGet() > 1) {
-                return Optional.of(InterServiceHttpFailure.unavailable(destination, "transaction_active"));
+                return Optional.of(rejection("blocked"));
             }
             return Optional.empty();
         };
@@ -147,12 +148,33 @@ class DispatchHandlerTests {
                 return retryable();
             }
         }, duration -> { }, List.of(secondCall));
-        Result<String, InterServiceHttpFailure> blocked = retry.dispatch(prepared(InterServiceCall.get("/v1/flaky")));
-        InterServiceHttpFailure.Unavailable unavailable = assertInstanceOf(InterServiceHttpFailure.Unavailable.class,
-            blocked.fold(value -> { throw new AssertionError(value); }, error -> error));
-        assertEquals("transaction_active", unavailable.reason());
+        IllegalStateException blocked = assertThrows(IllegalStateException.class,
+            () -> retry.dispatch(prepared(InterServiceCall.get("/v1/flaky"))));
+        assertEquals("blocked", blocked.getMessage());
         assertEquals(1, attempts.get());
         assertEquals(2, checks.get());
+    }
+
+    @Test
+    void guardRejectionOnRetryReleasesTheBulkhead() {
+        Semaphore bulkhead = new Semaphore(1);
+        AtomicInteger checks = new AtomicInteger();
+        PreExecutionGuard secondCall = (destination, call) -> {
+            if (checks.incrementAndGet() > 1) {
+                return Optional.of(rejection("blocked"));
+            }
+            return Optional.empty();
+        };
+        RetryHandler retry = new RetryHandler(ENDPOINT, new AttemptDispatch() {
+            @Override
+            public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
+                return retryable();
+            }
+        }, duration -> { }, List.of(secondCall));
+        BulkheadHandler pipeline = new BulkheadHandler(GROUPS, bulkhead, retry);
+        assertThrows(IllegalStateException.class,
+            () -> pipeline.dispatch(prepared(InterServiceCall.get("/v1/flaky"))));
+        assertEquals(1, bulkhead.availablePermits());
     }
 
     @Test
@@ -868,6 +890,20 @@ class DispatchHandlerTests {
                     throw exception;
                 }
                 throw new IllegalStateException(failure);
+            }
+        };
+    }
+
+    private static GuardRejection rejection(String code) {
+        return new GuardRejection() {
+            @Override
+            public String code() {
+                return code;
+            }
+
+            @Override
+            public RuntimeException toException() {
+                return new IllegalStateException(code);
             }
         };
     }
