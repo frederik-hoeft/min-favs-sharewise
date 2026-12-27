@@ -182,6 +182,15 @@ class RemoteIdentityPortTests {
     }
 
     @Test
+    void contradictoryProblemStatusIsUnavailable() {
+        status.set(403);
+        contentType.set("application/problem+json");
+        body.set(utf8("{\"status\":503,\"title\":42,\"code\":\"iam_identity_ineligible\"}"));
+        assertEquals(Result.err(IdentityVerificationFailure.UNAVAILABLE), port().verifyCurrent());
+        assertEquals(1, hits.get());
+    }
+
+    @Test
     void textPlainIneligibleCodeIsUnavailable() {
         status.set(403);
         contentType.set("text/plain");

@@ -44,8 +44,12 @@ class JdkHttpExchange {
             HttpResponse<Body> response = future.get(requestTimeout.toMillis(), TimeUnit.MILLISECONDS);
             Body body = response.body();
             byte[] bytes = body == null ? null : body.bytes();
+            List<String> contentTypes = response.headers().allValues("Content-Type");
+            Optional<String> contentType = contentTypes.size() == 1
+                ? Optional.of(contentTypes.getFirst())
+                : Optional.empty();
             return new WireResponse(response.statusCode(), bytes, body != null && body.overflow(),
-                response.headers().firstValue("Content-Type"));
+                contentType, contentTypes.size() > 1);
         } catch (TimeoutException timeout) {
             future.cancel(true);
             throw timeout;
@@ -121,7 +125,11 @@ class JdkHttpExchange {
         }
     }
 
-    record WireResponse(int status, byte[] body, boolean overflow, Optional<String> contentType) {
+    record WireResponse(int status, byte[] body, boolean overflow, Optional<String> contentType,
+            boolean ambiguousContentType) {
+        WireResponse(int status, byte[] body, boolean overflow, Optional<String> contentType) {
+            this(status, body, overflow, contentType, false);
+        }
     }
 
     record Body(byte[] bytes, boolean overflow) {

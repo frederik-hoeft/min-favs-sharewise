@@ -98,6 +98,7 @@ class InterServiceHttpClientTests {
     private final AtomicReference<byte[]> problemBody = new AtomicReference<>(
         "{\"code\":\"access_denied\"}".getBytes(StandardCharsets.UTF_8));
     private final AtomicReference<String> problemContentType = new AtomicReference<>("application/problem+json");
+    private final AtomicReference<String> extraContentType = new AtomicReference<>();
     private final AtomicReference<String> posted = new AtomicReference<>();
     private final AtomicLong chunkedBytesWritten = new AtomicLong();
     private final AtomicBoolean chunkedAborted = new AtomicBoolean();
@@ -125,6 +126,7 @@ class InterServiceHttpClientTests {
         successBody.set("{\"ok\":\"true\"}".getBytes(StandardCharsets.UTF_8));
         successContentType.set("application/json");
         problemContentType.set("application/problem+json");
+        extraContentType.set(null);
         chunkedBytesWritten.set(0);
         chunkedAborted.set(false);
         chunkedFinished = new CountDownLatch(1);
@@ -215,6 +217,10 @@ class InterServiceHttpClientTests {
             hits.incrementAndGet();
             byte[] body = problemBody.get();
             exchange.getResponseHeaders().set("Content-Type", problemContentType.get());
+            String extra = extraContentType.get();
+            if (extra != null) {
+                exchange.getResponseHeaders().add("Content-Type", extra);
+            }
             exchange.sendResponseHeaders(problemStatus.get(), body.length);
             try (OutputStream output = exchange.getResponseBody()) {
                 output.write(body);
@@ -533,6 +539,12 @@ class InterServiceHttpClientTests {
 
         DestinationHttpFailure.Unavailable exactLimit = problem(403, paddedProblem("access_denied", 8_192));
         assertEquals(Optional.of("access_denied"), exactLimit.problemCode());
+
+        DestinationHttpFailure.Unavailable contradictory = problem(403,
+            utf8("{\"status\":503,\"title\":42,\"code\":\"access_denied\"}"));
+        assertEquals("http_error", contradictory.reason());
+        assertEquals(Optional.of(403), contradictory.status());
+        assertEquals(Optional.empty(), contradictory.problemCode());
     }
 
     @Test
@@ -563,6 +575,35 @@ class InterServiceHttpClientTests {
             result.fold(value -> { throw new AssertionError(value); }, err -> err));
         assertEquals("http_error", unavailable.reason());
         assertEquals(Optional.of(404), unavailable.status());
+        assertEquals(Optional.empty(), unavailable.problemCode());
+        assertEquals(1, hits.get());
+    }
+
+    @Test
+    void contradictoryProblemMembersDoNotEstablishDenial() {
+        problemStatus.set(404);
+        problemBody.set(utf8("{\"status\":503,\"title\":42,\"code\":\"group_not_found\"}"));
+        InterServiceHttpClient client = client(false, Optional::empty);
+        hits.set(0);
+        Result<Probe, DestinationHttpFailure> result = client.execute(GROUPS, DestinationCall.get("/v1/problem"),
+            groupNotFoundContract());
+        DestinationHttpFailure.Unavailable unavailable = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+            result.fold(value -> { throw new AssertionError(value); }, err -> err));
+        assertEquals(Optional.empty(), unavailable.problemCode());
+        assertEquals(1, hits.get());
+    }
+
+    @Test
+    void ambiguousContentTypeDoesNotEstablishDenial() {
+        extraContentType.set("text/plain");
+        problemStatus.set(404);
+        problemBody.set(utf8("{\"code\":\"group_not_found\"}"));
+        InterServiceHttpClient client = client(false, Optional::empty);
+        hits.set(0);
+        Result<Probe, DestinationHttpFailure> result = client.execute(GROUPS, DestinationCall.get("/v1/problem"),
+            groupNotFoundContract());
+        DestinationHttpFailure.Unavailable unavailable = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+            result.fold(value -> { throw new AssertionError(value); }, err -> err));
         assertEquals(Optional.empty(), unavailable.problemCode());
         assertEquals(1, hits.get());
     }
@@ -1247,6 +1288,24 @@ class InterServiceHttpClientTests {
                 serviceLeaf.signing(credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
                 trustFile, provider(() -> Optional::empty), CLOCK));
         assertTrue(failure.getMessage().contains("Duplicate HTTP destination"));
+    }
+
+    private static ResponseContract<Probe> groupNotFoundContract() {
+        return new ResponseContract<>() {
+            @Override
+            public Result<Probe, String> readSuccess(CompletedHttpResponse response) {
+                return Result.err("unused");
+            }
+
+            @Override
+            public Optional<DestinationHttpFailure.Denied> denial(
+                    DestinationId destination, int status, Optional<String> problemCode) {
+                if (status == 404 && problemCode.filter("group_not_found"::equals).isPresent()) {
+                    return Optional.of(DestinationHttpFailure.denied(destination, status, "group_not_found"));
+                }
+                return Optional.empty();
+            }
+        };
     }
 
     private DestinationHttpFailure.Unavailable problem(int status, byte[] body) {

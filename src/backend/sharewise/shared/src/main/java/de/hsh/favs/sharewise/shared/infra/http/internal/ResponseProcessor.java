@@ -23,7 +23,7 @@ final class ResponseProcessor {
     <T> AttemptOutcome<T> classify(
             DestinationId destination, ResponseContract<T> contract, JdkHttpExchange.WireResponse wire) {
         int status = wire.status();
-        if (wire.overflow()) {
+        if (wire.overflow() || wire.ambiguousContentType()) {
             return protocol(destination, status, Optional.empty());
         }
         if (status >= 200 && status < 300) {
@@ -111,7 +111,7 @@ final class ResponseProcessor {
         }
         try {
             JsonNode root = JSON.readTree(body);
-            if (root == null || !root.isObject()) {
+            if (root == null || !root.isObject() || !rfc9457MembersValid(root, wire.status())) {
                 return new ProblemDocument.Malformed();
             }
             if (!root.has(ApiProblems.CODE_PROPERTY)) {
@@ -129,6 +129,27 @@ final class ResponseProcessor {
         } catch (RuntimeException invalid) {
             return new ProblemDocument.Malformed();
         }
+    }
+
+    private static boolean rfc9457MembersValid(JsonNode root, int httpStatus) {
+        if (root.has("status")) {
+            JsonNode status = root.get("status");
+            if (status == null || !status.isIntegralNumber() || status.asInt() != httpStatus) {
+                return false;
+            }
+        }
+        return stringMemberWhenPresent(root, "type")
+            && stringMemberWhenPresent(root, "title")
+            && stringMemberWhenPresent(root, "detail")
+            && stringMemberWhenPresent(root, "instance");
+    }
+
+    private static boolean stringMemberWhenPresent(JsonNode root, String name) {
+        if (!root.has(name)) {
+            return true;
+        }
+        JsonNode value = root.get(name);
+        return value != null && value.isString();
     }
 
     private sealed interface ProblemDocument {

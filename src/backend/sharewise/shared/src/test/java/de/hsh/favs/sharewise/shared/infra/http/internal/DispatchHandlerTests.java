@@ -547,6 +547,32 @@ class DispatchHandlerTests {
         AttemptOutcome<String> emptyTransient = processor.classify(GROUPS, BODY,
             new JdkHttpExchange.WireResponse(503, new byte[0], false, Optional.of("text/html")));
         assertEquals(AttemptOutcome.RetryClass.RETRYABLE, emptyTransient.retry());
+
+        byte[] matchingStatus = "{\"status\":404,\"title\":\"Missing\",\"code\":\"group_not_found\"}"
+            .getBytes(StandardCharsets.UTF_8);
+        AttemptOutcome<String> matching = processor.classify(GROUPS, BODY,
+            new JdkHttpExchange.WireResponse(404, matchingStatus, false,
+                Optional.of("application/problem+json")));
+        assertInstanceOf(DestinationHttpFailure.Denied.class,
+            matching.result().fold(value -> { throw new AssertionError(value); }, error -> error));
+        assertEquals(AttemptOutcome.BreakerClass.SUCCESS, matching.breaker());
+
+        byte[] contradictory = "{\"status\":503,\"title\":42,\"code\":\"group_not_found\"}"
+            .getBytes(StandardCharsets.UTF_8);
+        AttemptOutcome<String> invalidMembers = processor.classify(GROUPS, BODY,
+            new JdkHttpExchange.WireResponse(404, contradictory, false,
+                Optional.of("application/problem+json")));
+        assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+            invalidMembers.result().fold(value -> { throw new AssertionError(value); }, error -> error));
+        assertEquals(AttemptOutcome.BreakerClass.FAILURE, invalidMembers.breaker());
+        assertEquals(AttemptOutcome.RetryClass.NOT_RETRYABLE, invalidMembers.retry());
+
+        AttemptOutcome<String> ambiguous = processor.classify(GROUPS, BODY,
+            new JdkHttpExchange.WireResponse(404, denial, false, Optional.of("application/problem+json"), true));
+        assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+            ambiguous.result().fold(value -> { throw new AssertionError(value); }, error -> error));
+        assertEquals(AttemptOutcome.BreakerClass.FAILURE, ambiguous.breaker());
+        assertEquals(AttemptOutcome.RetryClass.NOT_RETRYABLE, ambiguous.retry());
     }
 
     @Test
