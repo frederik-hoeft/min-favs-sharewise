@@ -34,7 +34,7 @@ LABEL org.opencontainers.image.title="ShareWise backend" \
       org.opencontainers.image.revision="${VCS_REF}"
 COPY --from=builder --chown=10001:10001 /build/app.jar /app/app.jar
 USER 10001:10001
-EXPOSE 8080
+EXPOSE 8080 9091
 # The readiness endpoint returns 503 when its datasource check fails.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
     CMD curl --fail --silent --show-error --max-time 5 http://127.0.0.1:8080/api/system/v1/health > /dev/null || exit 1
