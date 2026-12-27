@@ -11,7 +11,6 @@ import sys
 import tempfile
 import time
 from types import SimpleNamespace
-from unittest.mock import patch
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -124,8 +123,23 @@ class MonitorSecretTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as dirname:
             assets = Path(dirname)
             _write_password(assets, "not-hex")
-            appstate.ensure_monitor_secret(
+            applied = appstate.ensure_monitor_secret(
                 document, {"kubectl": "kubectl"}, run, "sharewise", assets,
+            )
+        self.assertFalse(applied)
+
+    def test_apply_skips_when_the_monitor_secret_was_not_applied(self) -> None:
+        document = launch.plan("up", checkout=ROOT)
+        document["monitor_secret_applied"] = False
+
+        def pipe(argv: list[str], body: str):
+            raise AssertionError("role SQL must not run when the Secret was not applied")
+
+        with tempfile.TemporaryDirectory() as dirname:
+            assets = Path(dirname)
+            _write_password(assets, "d" * 64)
+            appstate.apply_monitor_role(
+                document, {"kubectl": "kubectl"}, lambda argv: None, "sharewise", assets, pipe=pipe,
             )
 
     def test_apply_copies_the_init_script_and_keeps_the_password_off_argv(self) -> None:
@@ -198,7 +212,8 @@ class MonitorRolePostgresTests(unittest.TestCase):
             "sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579"
         )
         name = "sharewise-monitor-role-test"
-        subprocess.run(["docker", "rm", "-f", name], check=False, capture_output=True)
+        exporter = "sharewise-monitor-exporter-test"
+        subprocess.run(["docker", "rm", "-f", name, exporter], check=False, capture_output=True)
         start = subprocess.run(
             [
                 "docker", "run", "-d", "--name", name,
@@ -253,34 +268,85 @@ class MonitorRolePostgresTests(unittest.TestCase):
                 [
                     "docker", "exec", name, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1",
                     "-U", "postgres", "-d", "sharewise", "-c",
+                    "REVOKE ALL ON DATABASE sharewise FROM PUBLIC; "
                     "CREATE TABLE ledger(id int); INSERT INTO ledger VALUES (1);",
                 ],
                 capture_output=True, text=True, check=False,
             )
             self.assertEqual(setup.returncode, 0, setup.stderr)
-            denied = subprocess.run(
+            third = subprocess.run(
                 [
-                    "docker", "exec", "-e", f"PGPASSWORD={password}", name,
-                    "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1",
-                    "-U", "sharewise_monitor", "-d", "sharewise", "-c",
-                    "SELECT * FROM ledger; INSERT INTO ledger VALUES (2); CREATE TABLE x(id int);",
+                    "docker", "exec", "-e", "POSTGRES_USER=postgres", "-e", "POSTGRES_DB=sharewise",
+                    "-i", name, "sh", "/tmp/20-monitor-role.sh", "--from-stdin",
                 ],
-                capture_output=True, text=True, check=False,
+                input=password, capture_output=True, text=True, check=False,
             )
-            self.assertNotEqual(denied.returncode, 0)
-            self.assertNotIn(password, denied.stderr)
-            stats = subprocess.run(
-                [
-                    "docker", "exec", "-e", f"PGPASSWORD={password}", name,
-                    "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1",
-                    "-U", "sharewise_monitor", "-d", "sharewise", "-tAc",
-                    "SELECT COUNT(*) FROM pg_stat_database WHERE datname = 'sharewise';",
-                ],
-                capture_output=True, text=True, check=False,
+            self.assertEqual(third.returncode, 0, third.stderr)
+
+            def as_monitor(sql: str, *psql_flags: str) -> subprocess.CompletedProcess[str]:
+                return subprocess.run(
+                    [
+                        "docker", "exec", "-e", f"PGPASSWORD={password}", name,
+                        "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1",
+                        *psql_flags,
+                        "-U", "sharewise_monitor", "-d", "sharewise", "-c", sql,
+                    ],
+                    capture_output=True, text=True, check=False,
+                )
+
+            for sql in (
+                "SELECT * FROM ledger;",
+                "INSERT INTO ledger VALUES (2);",
+                "CREATE TABLE x(id int);",
+            ):
+                denied = as_monitor(sql)
+                self.assertNotEqual(denied.returncode, 0, sql)
+                self.assertNotIn(password, denied.stderr)
+            stats = as_monitor(
+                "SELECT COUNT(*) FROM pg_stat_database WHERE datname = 'sharewise';",
+                "-tA",
             )
             self.assertEqual(stats.returncode, 0, stats.stderr)
             self.assertEqual(stats.stdout.strip(), "1")
+
+            started = subprocess.run(
+                [
+                    "docker", "run", "-d", "--name", exporter,
+                    "--network", f"container:{name}",
+                    "-e", "DATA_SOURCE_URI=127.0.0.1:5432/sharewise?sslmode=disable",
+                    "-e", "DATA_SOURCE_USER=sharewise_monitor",
+                    "-e", f"DATA_SOURCE_PASS={password}",
+                    "quay.io/prometheuscommunity/postgres-exporter:v0.17.1@"
+                    "sha256:38606faa38c54787525fb0ff2fd6b41b4cfb75d455c1df294927c5f611699b17",
+                    "--disable-default-metrics",
+                    "--collector.database",
+                    "--collector.locks",
+                    "--collector.stat_database",
+                    "--no-collector.stat_statements",
+                ],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(started.returncode, 0, started.stderr)
+            metrics = ""
+            for _ in range(20):
+                scraped = subprocess.run(
+                    [
+                        "docker", "run", "--rm", "--network", f"container:{name}",
+                        "busybox:1.36", "wget", "-qO-", "http://127.0.0.1:9187/metrics",
+                    ],
+                    capture_output=True, text=True, check=False,
+                )
+                if scraped.returncode == 0 and "pg_up" in scraped.stdout:
+                    metrics = scraped.stdout
+                    break
+                time.sleep(0.5)
+            self.assertIn("pg_up 1", metrics)
+            self.assertIn("pg_stat_database_numbackends", metrics)
+            self.assertIn("pg_database_size_bytes", metrics)
+            self.assertNotRegex(metrics, r"stat_statements|queryid")
+            self.assertNotIn(password, metrics)
         finally:
+            subprocess.run(["docker", "rm", "-f", exporter], check=False, capture_output=True)
             subprocess.run(["docker", "rm", "-f", name], check=False, capture_output=True)
 
 

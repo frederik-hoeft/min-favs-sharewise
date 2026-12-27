@@ -340,7 +340,12 @@ def _ensure_disposable_secrets(
         ]),
         "create disposable sharewise-db-backend",
     )
-    ensure_monitor_secret(plan, tools, run, namespace, smoke_assets)
+    if isinstance(plan, dict):
+        plan["monitor_secret_applied"] = ensure_monitor_secret(
+            plan, tools, run, namespace, smoke_assets,
+        )
+    else:
+        ensure_monitor_secret(plan, tools, run, namespace, smoke_assets)
     _require_ok(
         run([
             tools["kubectl"], *kube, "create", "secret", "tls", "sharewise-tls",

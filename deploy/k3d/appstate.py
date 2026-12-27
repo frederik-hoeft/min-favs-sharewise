@@ -65,12 +65,12 @@ def ensure_monitor_secret(
     run: Execute,
     namespace: str,
     assets: Path,
-) -> None:
+) -> bool:
     """Apply sharewise-db-monitor from the local password file. Never mount it on postgres."""
     password_file = assets / "secrets" / MONITOR_PASSWORD_NAME
     if not password_file.is_file():
         progress("Skipping sharewise-db-monitor; monitor password file is absent")
-        return
+        return False
     try:
         _read_hex_password(password_file)
         kube = ["--kubeconfig", str(plan["kubeconfig"])]
@@ -89,6 +89,8 @@ def ensure_monitor_secret(
         progress(
             "Skipping sharewise-db-monitor; the monitor password is invalid or the Secret could not be applied"
         )
+        return False
+    return True
 
 
 def apply_monitor_role(
@@ -101,6 +103,9 @@ def apply_monitor_role(
     pipe: Pipe | None = None,
 ) -> None:
     """Apply 20-monitor-role.sh as the postgres superuser. Failure does not block app Ready."""
+    if isinstance(plan, Mapping) and plan.get("monitor_secret_applied") is False:
+        progress("Skipping sharewise_monitor role; monitor Secret was not applied")
+        return
     password_file = assets / "secrets" / MONITOR_PASSWORD_NAME
     if not password_file.is_file():
         progress("Skipping sharewise_monitor role; monitor password file is absent")
@@ -395,7 +400,12 @@ def _ensure_local_secrets(
     generate = checkout / "deploy" / "scripts" / "generate-assets.sh"
     _prepare_application_tls(assets, str(plan["application_host"]), generate, run)
     ensure_database_secrets(plan, tools, run, ns, assets)
-    ensure_monitor_secret(plan, tools, run, ns, assets)
+    if isinstance(plan, dict):
+        plan["monitor_secret_applied"] = ensure_monitor_secret(
+            plan, tools, run, ns, assets,
+        )
+    else:
+        ensure_monitor_secret(plan, tools, run, ns, assets)
     _apply_tls_secret(plan, tools, run, ns, assets)
 
 
