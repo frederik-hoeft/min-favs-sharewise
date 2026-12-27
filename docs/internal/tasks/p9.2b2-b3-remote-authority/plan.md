@@ -451,6 +451,8 @@ Dispositions: `RemoteAuthorityMaterial` still uses nullable factory slots. C5/C1
 
 **H1 response pipeline (2026-12-27):** `ResponseProcessor` composes `WireMetadata`, `ProblemDecoder` and `HttpStatusOutcome` in a fixed order. Close-reviews `01a2b8d9-cfc1-71e2-9ff5-cbda64c4f66d` and `01a2b8d9-cfc1-71e2-9ff5-cbe0365ec834`: no demonstrated production defects.
 
+**H1 DestinationResiliencePolicy (2026-12-27):** Timeout, retry, bulkhead and circuit-breaker settings are nested records on `DestinationResiliencePolicy`. The breaker open duration is `openWait` because `wait` is illegal as a record component. Defaults and validation ranges are unchanged. Close-reviews `01a2b8e2-d521-7822-bf50-c89431014b1a` and `01a2b8e2-d521-7822-bf50-c8aa84c2f18e`: no demonstrated production defects.
+
 **H1 F10 closed 2026-12-27** at `b0b18011`. Receiving operations expose mediator provenance; an admitted second hop does not reach IAM.
 
 **H1 F10 follow-up (2026-12-27):** C4/C5 HTTPS receivers rewrite one success field after the real authority operation. Groups does not provision on a mismatched IAM 200; Finance does not archive on a mismatched Groups 200. Tests assert a successful rewrite, one consumer dispatch, `UNAVAILABLE`, and unchanged committed state. Close-reviews `01a2b8ba-464e-7b62-9c56-a2efa307dcda` and `01a2b8ba-464f-7e81-8e93-d8c0f268c94b`: no demonstrated production defects.
