@@ -40,7 +40,7 @@ def write_versions(directory: Path) -> Path:
 
 
 def write_infra(root: Path) -> Path:
-    infra_root = infra.default_checkout(root)
+    infra_root = (root / "deploy" / ".infra" / "infrastructure").resolve()
     base = infra_root / "cluster" / "base"
     base.mkdir(parents=True, exist_ok=True)
     (base / "kustomization.yaml").write_text("kind: Kustomization\n", encoding="utf-8")
@@ -68,6 +68,20 @@ def write_infra(root: Path) -> Path:
         encoding="utf-8",
     )
     return infra_root
+
+
+def plan_staging(command: str, root: Path, **kwargs: object) -> dict[str, object]:
+    checkout = write_infra(root)
+    return staging.plan(
+        command,
+        checkout=root,
+        environ={infra.INFRA_ENV: str(checkout)},
+        **kwargs,
+    )
+
+
+def run_environ(root: Path) -> dict[str, str]:
+    return {infra.INFRA_ENV: str(write_infra(root))}
 
 
 class StagingClusterNameTests(unittest.TestCase):
@@ -115,9 +129,9 @@ class StagingPlanTests(unittest.TestCase):
             (root / "deploy" / "k3d").mkdir(parents=True)
             write_versions(root / "deploy" / "k3d")
             write_infra(root)
-            document = staging.plan(
+            document = plan_staging(
                 "up",
-                checkout=root,
+                root,
                 versions_file=root / "deploy" / "k3d" / "versions.env",
             )
             self.assertEqual(document["cluster"], "sharewise-staging-k3d")
@@ -134,7 +148,7 @@ class StagingPlanTests(unittest.TestCase):
             )
             self.assertNotEqual(document["kubeconfig"], document["developer_kubeconfig"])
             self.assertFalse(document["kubeconfig_update_default"])
-            infra_root = infra.default_checkout(root)
+            infra_root = write_infra(root)
             self.assertEqual(
                 document["overlay"],
                 str(infra_root / "cluster" / "overlays" / "staging"),
@@ -191,9 +205,9 @@ class StagingConfigTests(unittest.TestCase):
             (root / "deploy" / "k3d").mkdir(parents=True)
             write_versions(root / "deploy" / "k3d")
             write_infra(root)
-            document = staging.plan(
+            document = plan_staging(
                 "up",
-                checkout=root,
+                root,
                 versions_file=root / "deploy" / "k3d" / "versions.env",
             )
             text = staging_cluster.k3d_config_text(document)
@@ -228,19 +242,20 @@ class StagingIsolationSourceTests(unittest.TestCase):
         readme = (ROOT / "deploy" / "README.md").read_text(encoding="utf-8")
         self.assertIn("staging-k3d.sh encrypt", readme)
         self.assertIn(
-            f"sops {infra.DEFAULT_RELATIVE.as_posix()}/cluster/overlays/staging/secrets.enc.yaml",
+            'sops "$SHAREWISE_INFRA_CHECKOUT/cluster/overlays/staging/secrets.enc.yaml"',
             readme,
         )
         self.assertIn('SOPS_AGE_KEY_FILE="$PWD/deploy/.k3d/sops-age-staging.key"', readme)
         self.assertNotIn("export SOPS_AGE_KEY_FILE=", readme)
         self.assertIn("Never copy `secrets.example.yaml` over a file that already exists", readme)
-        self.assertIn(f"git -C {infra.DEFAULT_RELATIVE.as_posix()}", readme)
+        self.assertIn('git -C "$SHAREWISE_INFRA_CHECKOUT"', readme)
         self.assertIn("docs/gitops-bootstrap.md", readme)
         self.assertNotIn("test ! -e cluster/overlays/production/secrets.enc.yaml", readme)
         self.assertIn("staging-k3d.sh bootstrap", readme)
         self.assertIn("Certificate Authority Pool", readme)
         self.assertIn("/run/origin-ca/ca.pem", readme)
         self.assertIn("SHAREWISE_INFRA_CHECKOUT", readme)
+        self.assertIn("/workspace/deploy/.infra/infrastructure", readme)
 
 
 class StagingRunnerGuardTests(unittest.TestCase):
@@ -250,9 +265,9 @@ class StagingRunnerGuardTests(unittest.TestCase):
             (root / "deploy" / "k3d").mkdir(parents=True)
             write_versions(root / "deploy" / "k3d")
             write_infra(root)
-            document = staging.plan(
+            document = plan_staging(
                 "status",
-                checkout=root,
+                root,
                 versions_file=root / "deploy" / "k3d" / "versions.env",
             )
 
@@ -286,9 +301,9 @@ class StagingRunnerGuardTests(unittest.TestCase):
             (root / "deploy" / "k3d").mkdir(parents=True)
             write_versions(root / "deploy" / "k3d")
             write_infra(root)
-            document = staging.plan(
+            document = plan_staging(
                 "destroy",
-                checkout=root,
+                root,
                 confirm=True,
                 versions_file=root / "deploy" / "k3d" / "versions.env",
             )
@@ -310,7 +325,7 @@ class StagingRunnerGuardTests(unittest.TestCase):
                     "staging_cluster.require_tool_versions",
                     return_value={"docker": "docker", "k3d": "k3d", "kubectl": "kubectl"},
                 ):
-                    staging_cluster.run_plan(document, environ={}, run=run)
+                    staging_cluster.run_plan(document, environ=run_environ(root), run=run)
             self.assertTrue(developer.is_file())
             self.assertEqual(developer.read_text(encoding="utf-8"), "developer-kubeconfig\n")
             self.assertFalse(staging_kube.exists())
@@ -322,9 +337,9 @@ class StagingRunnerGuardTests(unittest.TestCase):
             (root / "deploy" / "k3d").mkdir(parents=True)
             write_versions(root / "deploy" / "k3d")
             write_infra(root)
-            document = staging.plan(
+            document = plan_staging(
                 "apply",
-                checkout=root,
+                root,
                 versions_file=root / "deploy" / "k3d" / "versions.env",
             )
             kubeconfig = Path(str(document["kubeconfig"]))
@@ -336,7 +351,7 @@ class StagingRunnerGuardTests(unittest.TestCase):
 
             with patch("staging_cluster.require_tool_versions", return_value={"kubectl": "kubectl"}):
                 with self.assertRaises(staging_cluster.ClusterError) as raised:
-                    staging_cluster.run_plan(document, environ={}, run=run)
+                    staging_cluster.run_plan(document, environ=run_environ(root), run=run)
             self.assertIn("retired", str(raised.exception))
             self.assertIn("staging-k3d.sh bootstrap", str(raised.exception))
 
@@ -346,9 +361,9 @@ class StagingRunnerGuardTests(unittest.TestCase):
             (root / "deploy" / "k3d").mkdir(parents=True)
             write_versions(root / "deploy" / "k3d")
             write_infra(root)
-            document = staging.plan(
+            document = plan_staging(
                 "bootstrap",
-                checkout=root,
+                root,
                 versions_file=root / "deploy" / "k3d" / "versions.env",
             )
         self.assertTrue(str(document["flux_overlay"]).endswith("cluster/flux/staging"))
@@ -359,7 +374,7 @@ class StagingRunnerGuardTests(unittest.TestCase):
             root = Path(temp) / "checkout"
             write_infra(root)
             secrets = (
-                infra.default_checkout(root)
+                write_infra(root)
                 / "cluster"
                 / "overlays"
                 / "staging"
@@ -371,9 +386,9 @@ class StagingRunnerGuardTests(unittest.TestCase):
             key.write_text("AGE-SECRET-KEY-1TEST\n", encoding="utf-8")
             (root / "deploy" / "k3d").mkdir(parents=True)
             write_versions(root / "deploy" / "k3d")
-            document = staging.plan(
+            document = plan_staging(
                 "encrypt",
-                checkout=root,
+                root,
                 versions_file=root / "deploy" / "k3d" / "versions.env",
             )
             calls: list[list[str]] = []
@@ -386,7 +401,7 @@ class StagingRunnerGuardTests(unittest.TestCase):
 
             with patch("staging_cluster.require_tool_versions", return_value={"kubectl": "kubectl"}):
                 with patch("staging_cluster._require_binary", side_effect=lambda name: name):
-                    staging_cluster.run_plan(document, environ={}, run=run)
+                    staging_cluster.run_plan(document, environ=run_environ(root), run=run)
             joined = [" ".join(call) for call in calls]
             self.assertTrue(any("age-keygen -y" in item for item in joined))
             self.assertTrue(any("--config" in item and "--age age1localrecipient" in item for item in joined))
@@ -399,7 +414,7 @@ class StagingRunnerGuardTests(unittest.TestCase):
             root = Path(temp) / "checkout"
             write_infra(root)
             secrets = (
-                infra.default_checkout(root)
+                write_infra(root)
                 / "cluster"
                 / "overlays"
                 / "staging"
@@ -408,13 +423,13 @@ class StagingRunnerGuardTests(unittest.TestCase):
             secrets.write_text("apiVersion: v1\nsops:\n  age: []\n", encoding="utf-8")
             (root / "deploy" / "k3d").mkdir(parents=True)
             write_versions(root / "deploy" / "k3d")
-            document = staging.plan(
+            document = plan_staging(
                 "encrypt",
-                checkout=root,
+                root,
                 versions_file=root / "deploy" / "k3d" / "versions.env",
             )
             with self.assertRaises(runtime.ClusterError) as raised:
-                staging_cluster.run_plan(document, environ={}, run=lambda argv: None)
+                staging_cluster.run_plan(document, environ=run_environ(root), run=lambda argv: None)
             self.assertIn("already encrypted", str(raised.exception))
             self.assertIn("sops ", str(raised.exception))
             self.assertNotIn("secrets.example.yaml before encrypt", str(raised.exception))
@@ -424,7 +439,7 @@ class StagingRunnerGuardTests(unittest.TestCase):
             root = Path(temp) / "checkout"
             write_infra(root)
             secrets = (
-                infra.default_checkout(root)
+                write_infra(root)
                 / "cluster"
                 / "overlays"
                 / "staging"
@@ -436,9 +451,9 @@ class StagingRunnerGuardTests(unittest.TestCase):
             key.write_text("AGE-SECRET-KEY-1TEST\n", encoding="utf-8")
             (root / "deploy" / "k3d").mkdir(parents=True)
             write_versions(root / "deploy" / "k3d")
-            document = staging.plan(
+            document = plan_staging(
                 "encrypt",
-                checkout=root,
+                root,
                 versions_file=root / "deploy" / "k3d" / "versions.env",
             )
 
@@ -453,7 +468,7 @@ class StagingRunnerGuardTests(unittest.TestCase):
 
             with patch("staging_cluster._require_binary", side_effect=lambda name: name):
                 with self.assertRaises(staging_cluster.ClusterError) as raised:
-                    staging_cluster.run_plan(document, environ={}, run=run)
+                    staging_cluster.run_plan(document, environ=run_environ(root), run=run)
             self.assertIn("age-keygen -pq=false", str(raised.exception))
 
     def test_secrets_connector_and_restart_are_retired(self) -> None:
@@ -464,9 +479,9 @@ class StagingRunnerGuardTests(unittest.TestCase):
                     (root / "deploy" / "k3d").mkdir(parents=True)
                     write_versions(root / "deploy" / "k3d")
                     write_infra(root)
-                    document = staging.plan(
+                    document = plan_staging(
                         command,
-                        checkout=root,
+                        root,
                         versions_file=root / "deploy" / "k3d" / "versions.env",
                     )
                     Path(str(document["kubeconfig"])).parent.mkdir(parents=True, exist_ok=True)
@@ -480,7 +495,7 @@ class StagingRunnerGuardTests(unittest.TestCase):
                         return_value={"kubectl": "kubectl"},
                     ):
                         with self.assertRaises(staging_cluster.ClusterError) as raised:
-                            staging_cluster.run_plan(document, environ={}, run=run)
+                            staging_cluster.run_plan(document, environ=run_environ(root), run=run)
                     self.assertIn("retired", str(raised.exception))
 
     def test_bootstrap_refuses_an_established_cluster_without_postgres_data(self) -> None:
@@ -489,9 +504,9 @@ class StagingRunnerGuardTests(unittest.TestCase):
             (root / "deploy" / "k3d").mkdir(parents=True)
             write_versions(root / "deploy" / "k3d")
             write_infra(root)
-            document = staging.plan(
+            document = plan_staging(
                 "bootstrap",
-                checkout=root,
+                root,
                 versions_file=root / "deploy" / "k3d" / "versions.env",
             )
             kubeconfig = Path(str(document["kubeconfig"]))
@@ -512,7 +527,7 @@ class StagingRunnerGuardTests(unittest.TestCase):
                         backend_secret=False,
                     )
                     with self.assertRaises(staging_cluster.ClusterError) as raised:
-                        staging_cluster.run_plan(document, environ={}, run=run)
+                        staging_cluster.run_plan(document, environ=run_environ(root), run=run)
             self.assertIn("postgres-data", str(raised.exception))
             self.assertIn("staging-k3d.sh destroy --yes", str(raised.exception))
 
@@ -522,9 +537,9 @@ class StagingRunnerGuardTests(unittest.TestCase):
             (root / "deploy" / "k3d").mkdir(parents=True)
             write_versions(root / "deploy" / "k3d")
             write_infra(root)
-            document = staging.plan(
+            document = plan_staging(
                 "up",
-                checkout=root,
+                root,
                 versions_file=root / "deploy" / "k3d" / "versions.env",
             )
             kubeconfig = Path(str(document["kubeconfig"]))
@@ -549,7 +564,7 @@ class StagingRunnerGuardTests(unittest.TestCase):
                                         with patch("staging_cluster.ensure_namespace_cas") as cas:
                                             with patch("staging_cluster.persistence_state") as persistence:
                                                 staging_cluster.run_plan(
-                                                    document, environ={}, run=run,
+                                                    document, environ=run_environ(root), run=run,
                                                 )
             persistence.assert_not_called()
             cas.assert_not_called()
@@ -564,8 +579,8 @@ class StagingRunnerGuardTests(unittest.TestCase):
             write_versions(root / "deploy" / "k3d")
             write_infra(root)
             versions = root / "deploy" / "k3d" / "versions.env"
-            up = staging.plan("up", checkout=root, versions_file=versions)
-            bootstrap = staging.plan("bootstrap", checkout=root, versions_file=versions)
+            up = plan_staging("up", root, versions_file=versions)
+            bootstrap = plan_staging("bootstrap", root, versions_file=versions)
             kubeconfig = Path(str(up["kubeconfig"]))
             kubeconfig.parent.mkdir(parents=True, exist_ok=True)
             kubeconfig.write_text("staging-kubeconfig\n", encoding="utf-8")
@@ -601,10 +616,10 @@ class StagingRunnerGuardTests(unittest.TestCase):
                                                         return_value=empty,
                                                     ):
                                                         staging_cluster.run_plan(
-                                                            up, environ={}, run=run,
+                                                            up, environ=run_environ(root), run=run,
                                                         )
                                                         staging_cluster.run_plan(
-                                                            bootstrap, environ={}, run=run,
+                                                            bootstrap, environ=run_environ(root), run=run,
                                                         )
             joined = [" ".join(call) for call in calls]
             self.assertTrue(any("cluster/namespace" in item and "apply -k" in item for item in joined))
@@ -619,9 +634,9 @@ class StagingRunnerGuardTests(unittest.TestCase):
             (root / "deploy" / "k3d").mkdir(parents=True)
             write_versions(root / "deploy" / "k3d")
             write_infra(root)
-            document = staging.plan(
+            document = plan_staging(
                 "bootstrap",
-                checkout=root,
+                root,
                 versions_file=root / "deploy" / "k3d" / "versions.env",
             )
             kubeconfig = Path(str(document["kubeconfig"]))
@@ -646,7 +661,7 @@ class StagingRunnerGuardTests(unittest.TestCase):
                                     postgres_secret=False,
                                     backend_secret=False,
                                 )
-                                staging_cluster.run_plan(document, environ={}, run=run)
+                                staging_cluster.run_plan(document, environ=run_environ(root), run=run)
             joined = [" ".join(call) for call in calls]
             self.assertTrue(any("cluster/namespace" in item and "apply -k" in item for item in joined))
             self.assertFalse(any("postgres-data.yaml" in item for item in joined))
@@ -659,9 +674,9 @@ class StagingRunnerGuardTests(unittest.TestCase):
             (root / "deploy" / "k3d").mkdir(parents=True)
             write_versions(root / "deploy" / "k3d")
             write_infra(root)
-            document = staging.plan(
+            document = plan_staging(
                 "bootstrap",
-                checkout=root,
+                root,
                 versions_file=root / "deploy" / "k3d" / "versions.env",
             )
             kubeconfig = Path(str(document["kubeconfig"]))
@@ -697,7 +712,7 @@ class StagingRunnerGuardTests(unittest.TestCase):
                             backend_secret=True,
                         )
                         with self.assertRaises(staging_cluster.ClusterError) as raised:
-                            staging_cluster.run_plan(document, environ={}, run=run)
+                            staging_cluster.run_plan(document, environ=run_environ(root), run=run)
             self.assertIn("refusing to generate replacement roots", str(raised.exception))
             self.assertIn("staging-k3d.sh destroy --yes", str(raised.exception))
             flux.assert_not_called()
@@ -739,9 +754,9 @@ class InfraBranchTests(unittest.TestCase):
             (root / "deploy" / "k3d").mkdir(parents=True)
             write_versions(root / "deploy" / "k3d")
             write_infra(root)
-            document = staging.plan(
+            document = plan_staging(
                 "bootstrap",
-                checkout=root,
+                root,
                 versions_file=root / "deploy" / "k3d" / "versions.env",
             )
         self.assertEqual(document["infra_branch"], "")
@@ -752,9 +767,9 @@ class InfraBranchTests(unittest.TestCase):
             (root / "deploy" / "k3d").mkdir(parents=True)
             write_versions(root / "deploy" / "k3d")
             write_infra(root)
-            document = staging.plan(
+            document = plan_staging(
                 "bootstrap",
-                checkout=root,
+                root,
                 versions_file=root / "deploy" / "k3d" / "versions.env",
                 infra_branch="task/p9.1c-prod-k3s",
             )
@@ -770,9 +785,9 @@ class InfraBranchTests(unittest.TestCase):
             for command in ("up", "status", "destroy"):
                 with self.subTest(command=command):
                     with self.assertRaises(staging.LaunchError) as raised:
-                        staging.plan(
+                        plan_staging(
                             command,
-                            checkout=root,
+                            root,
                             confirm=command == "destroy",
                             versions_file=versions,
                             infra_branch="task/example",
@@ -807,9 +822,9 @@ class InfraBranchTests(unittest.TestCase):
             write_versions(root / "deploy" / "k3d")
             write_infra(root)
             with self.assertRaises(staging.LaunchError) as raised:
-                staging.plan(
+                plan_staging(
                     "bootstrap",
-                    checkout=root,
+                    root,
                     versions_file=root / "deploy" / "k3d" / "versions.env",
                     infra_branch="foo bar",
                 )
@@ -909,9 +924,9 @@ class InfraBranchTests(unittest.TestCase):
             (root / "deploy" / "k3d").mkdir(parents=True)
             write_versions(root / "deploy" / "k3d")
             write_infra(root)
-            document = staging.plan(
+            document = plan_staging(
                 "bootstrap",
-                checkout=root,
+                root,
                 versions_file=root / "deploy" / "k3d" / "versions.env",
             )
             payloads, calls, wrappers = self._bootstrap_payloads(
@@ -930,9 +945,9 @@ class InfraBranchTests(unittest.TestCase):
             (root / "deploy" / "k3d").mkdir(parents=True)
             write_versions(root / "deploy" / "k3d")
             write_infra(root)
-            document = staging.plan(
+            document = plan_staging(
                 "bootstrap",
-                checkout=root,
+                root,
                 versions_file=root / "deploy" / "k3d" / "versions.env",
                 infra_branch="task/example",
             )
@@ -951,9 +966,9 @@ class InfraBranchTests(unittest.TestCase):
             (root / "deploy" / "k3d").mkdir(parents=True)
             write_versions(root / "deploy" / "k3d")
             write_infra(root)
-            document = staging.plan(
+            document = plan_staging(
                 "bootstrap",
-                checkout=root,
+                root,
                 versions_file=root / "deploy" / "k3d" / "versions.env",
             )
             payloads, _calls, wrappers = self._bootstrap_payloads(
@@ -970,9 +985,9 @@ class InfraBranchTests(unittest.TestCase):
             (root / "deploy" / "k3d").mkdir(parents=True)
             write_versions(root / "deploy" / "k3d")
             write_infra(root)
-            document = staging.plan(
+            document = plan_staging(
                 "bootstrap",
-                checkout=root,
+                root,
                 versions_file=root / "deploy" / "k3d" / "versions.env",
                 infra_branch="main",
             )
@@ -990,9 +1005,9 @@ class InfraBranchTests(unittest.TestCase):
             (root / "deploy" / "k3d").mkdir(parents=True)
             write_versions(root / "deploy" / "k3d")
             write_infra(root)
-            document = staging.plan(
+            document = plan_staging(
                 "bootstrap",
-                checkout=root,
+                root,
                 versions_file=root / "deploy" / "k3d" / "versions.env",
             )
             with self.assertRaises(flux.ClusterError) as raised:

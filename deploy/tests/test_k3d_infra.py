@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import tempfile
 from types import SimpleNamespace
+from unittest.mock import patch
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -18,63 +19,63 @@ import launch  # noqa: E402
 import staging  # noqa: E402
 
 
-class InfraCheckoutTests(unittest.TestCase):
-    def test_missing_checkout_fails_closed(self) -> None:
-        with tempfile.TemporaryDirectory() as temp:
-            with self.assertRaises(launch.LaunchError) as raised:
-                infra.resolve_infra_checkout(Path(temp), environ={})
-            self.assertIn("Missing infrastructure checkout", str(raised.exception))
-            self.assertIn(str(infra.DEFAULT_RELATIVE), str(raised.exception))
+def write_marker(path: Path) -> Path:
+    base = path / "cluster" / "base"
+    base.mkdir(parents=True)
+    (base / "kustomization.yaml").write_text("kind: Kustomization\n", encoding="utf-8")
+    return path.resolve()
 
-    def test_default_checkout_uses_the_repository_name(self) -> None:
-        self.assertEqual(infra.DEFAULT_CHECKOUT_NAME, "infrastructure")
-        self.assertEqual(
-            infra.DEFAULT_RELATIVE,
-            Path("deploy") / ".infra" / "infrastructure",
+
+class InfraCheckoutTests(unittest.TestCase):
+    def test_unset_and_empty_env_fail_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            app = Path(temp) / "app"
+            write_marker(app / "deploy" / ".infra" / "infrastructure")
+            with self.assertRaises(launch.LaunchError) as raised:
+                infra.resolve_infra_checkout(app, environ={})
+            self.assertIn(infra.INFRA_ENV, str(raised.exception))
+            self.assertIn("unset", str(raised.exception))
+            with self.assertRaises(launch.LaunchError) as raised_empty:
+                infra.resolve_infra_checkout(app, environ={infra.INFRA_ENV: "  "})
+            self.assertIn("unset", str(raised_empty.exception))
+
+    def test_devcontainer_compose_sets_the_explicit_checkout(self) -> None:
+        compose = (ROOT / ".devcontainer" / "docker-compose.yml").read_text(encoding="utf-8")
+        self.assertIn(
+            f"{infra.INFRA_ENV}: {infra.DEVCONTAINER_CHECKOUT}",
+            compose,
         )
 
-    def test_named_subdirectory_checkout_is_used(self) -> None:
+    def test_explicit_valid_checkout_is_used(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             app = Path(temp) / "app"
-            checkout = infra.default_checkout(app)
-            base = checkout / "cluster" / "base"
-            base.mkdir(parents=True)
-            (base / "kustomization.yaml").write_text("kind: Kustomization\n", encoding="utf-8")
-            found = infra.resolve_infra_checkout(app, environ={})
-            self.assertEqual(found, checkout.resolve())
-
-    def test_legacy_subdirectory_checkout_is_still_found(self) -> None:
-        with tempfile.TemporaryDirectory() as temp:
-            app = Path(temp) / "app"
-            legacy = app / "deploy" / ".infra" / "sharewise-infra"
-            base = legacy / "cluster" / "base"
-            base.mkdir(parents=True)
-            (base / "kustomization.yaml").write_text("kind: Kustomization\n", encoding="utf-8")
-            found = infra.resolve_infra_checkout(app, environ={})
-            self.assertEqual(found, legacy.resolve())
-
-    def test_explicit_override_is_used(self) -> None:
-        with tempfile.TemporaryDirectory() as temp:
-            app = Path(temp) / "app"
-            other = Path(temp) / "other"
-            (other / "cluster" / "base").mkdir(parents=True)
-            (other / "cluster" / "base" / "kustomization.yaml").write_text(
-                "kind: Kustomization\n", encoding="utf-8"
-            )
+            checkout = write_marker(Path(temp) / "infra")
             found = infra.resolve_infra_checkout(
-                app, environ={infra.INFRA_ENV: str(other)},
+                app, environ={infra.INFRA_ENV: str(checkout)},
             )
-            self.assertEqual(found, other.resolve())
+            self.assertEqual(found, checkout)
 
-    def test_invalid_override_fails_closed(self) -> None:
+    def test_legacy_path_is_used_only_when_named_explicitly(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             app = Path(temp) / "app"
-            missing = Path(temp) / "missing"
-            with self.assertRaises(launch.LaunchError) as raised:
-                infra.resolve_infra_checkout(
-                    app, environ={infra.INFRA_ENV: str(missing)},
-                )
-            self.assertIn(infra.INFRA_ENV, str(raised.exception))
+            legacy = write_marker(app / "deploy" / ".infra" / "sharewise-infra")
+            found = infra.resolve_infra_checkout(
+                app, environ={infra.INFRA_ENV: str(legacy)},
+            )
+            self.assertEqual(found, legacy)
+
+    def test_unrelated_sibling_cannot_affect_selection(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            app = Path(temp) / "app"
+            nested = app / "deploy" / ".infra"
+            chosen = write_marker(nested / "infrastructure")
+            write_marker(nested / "backup-old-non-git")
+            found = infra.resolve_infra_checkout(
+                app, environ={infra.INFRA_ENV: str(chosen)},
+            )
+            self.assertEqual(found, chosen)
+            with self.assertRaises(launch.LaunchError):
+                infra.resolve_infra_checkout(app, environ={})
 
     def test_image_contexts_do_not_include_the_infra_checkout(self) -> None:
         text = (ROOT / "deploy" / "k3d" / "images.txt").read_text(encoding="utf-8")
@@ -110,14 +111,15 @@ class InfraCheckoutTests(unittest.TestCase):
                 calls.append(list(argv))
                 return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-            with self.assertRaises(launch.LaunchError) as raised:
-                k3d_cluster._up(
-                    document,
-                    {"docker": "docker", "k3d": "k3d", "kubectl": "kubectl"},
-                    run,
-                    Path(temp) / "docker.sock",
-                )
-            self.assertIn("Missing infrastructure checkout", str(raised.exception))
+            with patch.dict("os.environ", {infra.INFRA_ENV: ""}, clear=False):
+                with self.assertRaises(launch.LaunchError) as raised:
+                    k3d_cluster._up(
+                        document,
+                        {"docker": "docker", "k3d": "k3d", "kubectl": "kubectl"},
+                        run,
+                        Path(temp) / "docker.sock",
+                    )
+            self.assertIn(infra.INFRA_ENV, str(raised.exception))
             self.assertEqual(calls, [])
 
     def test_identity_refuses_a_marker_inside_the_application_repo(self) -> None:
@@ -164,21 +166,26 @@ class InfraCheckoutTests(unittest.TestCase):
         self.assertEqual(document["command"], "destroy")
         self.assertEqual(document["overlay"], "")
 
-    def test_ambiguous_checkouts_fail_closed(self) -> None:
+    def test_directory_without_marker_fails_closed(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             app = Path(temp) / "app"
-            nested = app / "deploy" / ".infra"
-            siblings = (
-                nested / infra.DEFAULT_CHECKOUT_NAME,
-                nested / "sharewise-infra",
-            )
-            for path in siblings:
-                base = path / "cluster" / "base"
-                base.mkdir(parents=True)
-                (base / "kustomization.yaml").write_text("kind: Kustomization\n", encoding="utf-8")
+            empty = Path(temp) / "empty"
+            empty.mkdir()
             with self.assertRaises(launch.LaunchError) as raised:
-                infra.resolve_infra_checkout(app, environ={})
-            self.assertIn("Multiple infrastructure checkouts", str(raised.exception))
+                infra.resolve_infra_checkout(
+                    app, environ={infra.INFRA_ENV: str(empty)},
+                )
+            self.assertIn("missing", str(raised.exception))
+
+    def test_missing_directory_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            app = Path(temp) / "app"
+            missing = Path(temp) / "missing"
+            with self.assertRaises(launch.LaunchError) as raised:
+                infra.resolve_infra_checkout(
+                    app, environ={infra.INFRA_ENV: str(missing)},
+                )
+            self.assertIn("does not exist", str(raised.exception))
 
 
 if __name__ == "__main__":

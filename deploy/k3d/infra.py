@@ -20,35 +20,13 @@ if str(_K3D) not in sys.path:
 from launch import LaunchError  # noqa: E402
 
 INFRA_ENV = "SHAREWISE_INFRA_CHECKOUT"
-NESTED_DIR = Path("deploy") / ".infra"
-DEFAULT_CHECKOUT_NAME = "infrastructure"
-DEFAULT_RELATIVE = NESTED_DIR / DEFAULT_CHECKOUT_NAME
 CLONE_URL = "git@gitlab.gwdg.de:min-favs/infrastructure.git"
 MARKER = "cluster/base/kustomization.yaml"
+DEVCONTAINER_CHECKOUT = "/workspace/deploy/.infra/infrastructure"
 
 
 def _is_infra_root(path: Path) -> bool:
     return (path / MARKER).is_file()
-
-
-def default_checkout(app_root: Path) -> Path:
-    """Default nested worktree path, whether or not it exists yet."""
-    return app_root.resolve() / DEFAULT_RELATIVE
-
-
-def default_candidates(app_root: Path) -> tuple[Path, ...]:
-    nested = app_root.resolve() / NESTED_DIR
-    preferred = nested / DEFAULT_CHECKOUT_NAME
-    ordered: list[Path] = [preferred, nested]
-    if nested.is_dir():
-        for child in sorted(nested.iterdir()):
-            if not child.is_dir():
-                continue
-            resolved = child.resolve()
-            if resolved in {preferred.resolve(), nested.resolve()}:
-                continue
-            ordered.append(child)
-    return tuple(ordered)
 
 
 def resolve_infra_checkout(
@@ -56,38 +34,33 @@ def resolve_infra_checkout(
     *,
     environ: Mapping[str, str] | None = None,
 ) -> Path:
-    """Return the infrastructure worktree. Missing or invalid input fails closed."""
+    """Return the worktree named by SHAREWISE_INFRA_CHECKOUT. Missing or invalid input fails closed."""
     env = os.environ if environ is None else environ
-    override = env.get(INFRA_ENV)
-    if override:
-        path = Path(override).expanduser()
-        if not path.is_absolute():
-            path = app_root.resolve() / path
+    raw = env.get(INFRA_ENV)
+    if raw is None or not str(raw).strip():
+        raise LaunchError(
+            f"{INFRA_ENV} is unset. Clone {CLONE_URL} and set {INFRA_ENV} to that "
+            f"worktree so {MARKER} exists. The Dev Container default is {DEVCONTAINER_CHECKOUT}."
+        )
+    path = Path(str(raw).strip()).expanduser()
+    if not path.is_absolute():
+        path = app_root.resolve() / path
+    try:
         path = path.resolve()
-        if not _is_infra_root(path):
-            raise LaunchError(
-                f"{INFRA_ENV}={path} is not a ShareWise infrastructure checkout "
-                f"(missing {MARKER})"
-            )
-        return path
-    found: list[Path] = []
-    for candidate in default_candidates(app_root):
-        if _is_infra_root(candidate):
-            resolved = candidate.resolve()
-            if resolved not in found:
-                found.append(resolved)
-    if not found:
+        exists = path.is_dir()
+        marked = _is_infra_root(path)
+    except (OSError, RuntimeError) as error:
         raise LaunchError(
-            "Missing infrastructure checkout. Clone "
-            f"{CLONE_URL} to {DEFAULT_RELATIVE} so {MARKER} exists, or set {INFRA_ENV}."
-        )
-    if len(found) > 1:
+            f"{INFRA_ENV}={raw} is not a ShareWise infrastructure checkout"
+        ) from error
+    if not exists:
+        raise LaunchError(f"{INFRA_ENV}={path} does not exist")
+    if not marked:
         raise LaunchError(
-            "Multiple infrastructure checkouts found ("
-            + ", ".join(str(path) for path in found)
-            + f"). Set {INFRA_ENV} to the intended worktree."
+            f"{INFRA_ENV}={path} is not a ShareWise infrastructure checkout "
+            f"(missing {MARKER})"
         )
-    return found[0]
+    return path
 
 
 def cluster_dir(app_root: Path, *, environ: Mapping[str, str] | None = None) -> Path:

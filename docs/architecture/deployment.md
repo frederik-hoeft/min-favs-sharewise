@@ -2,7 +2,7 @@
 
 ShareWise's supported application runtime is Kubernetes. One workload graph packages a static frontend, the Spring Boot modular monolith and a single PostgreSQL instance behind packaged Traefik. Developer, staging and intended production profiles share that graph and differ by image source, reconciler, credentials and access path. Disposable smoke and benchmark share the developer cluster as a separate namespace. Deployment packaging does not change bounded-context ownership or introduce a distributed business-service boundary.
 
-Operator commands, ports, certificates and recovery procedures live in the [deployment guide](../../deploy/README.md). Cluster manifests, overlay composition, SOPS creation rules and Flux objects live in the [infrastructure repository](https://gitlab.gwdg.de/min-favs/infrastructure); a gitignored nested checkout at `deploy/.infra/` lets local tooling consume those manifests without twin-maintaining them. Native university K3s bootstrap and production cutover remain a [separate rollout task](../internal/tasks/p9.1c-production/plan.md#deferred-task---p91c-university-rollout-original-c1).
+Operator commands, ports, certificates and recovery procedures live in the [deployment guide](../../deploy/README.md). Cluster manifests, overlay composition, SOPS creation rules and Flux objects live in the [infrastructure repository](https://gitlab.gwdg.de/min-favs/infrastructure). Local tooling consumes a gitignored nested checkout named by `SHAREWISE_INFRA_CHECKOUT` and does not twin-maintain those manifests. Native university K3s bootstrap and production cutover remain a [separate rollout task](../internal/tasks/p9.1c-production/plan.md#deferred-task---p91c-university-rollout-original-c1).
 
 ## Workload graph
 
@@ -68,7 +68,7 @@ The **infrastructure repository** owns Namespace, workload base, one-time `postg
 
 The **cluster** owns runtime state: PersistentVolumeClaims, CA private material, decrypted Secrets, leaf certificates issued by cert-manager and observed readiness. Flux applies desired state; it does not recreate a missing `postgres-data` claim as an empty database. Prune is disabled on Namespace, CA Issuers, every cert-manager `Certificate` in the workload graph (signing leaves and origin TLS) and environment Secrets.
 
-Local tooling never fetches or rebases the nested infrastructure checkout. Clone to `deploy/.infra/infrastructure` or set `SHAREWISE_INFRA_CHECKOUT` so `cluster/base/kustomization.yaml` is reachable. Commands that render or bootstrap desired state (`k3d.sh up`, `test-k3d.sh`, `bench-k3d.sh`, and staging `up`, `flux` and `bootstrap`) fail closed when that checkout is missing, invalid or ambiguous. Staging `encrypt` also needs that checkout and is first-time only. `status`, `logs`, `down` and `destroy` do not need it.
+Local tooling never fetches or rebases the nested infrastructure checkout. Commands that render or bootstrap desired state require `SHAREWISE_INFRA_CHECKOUT` to name a worktree that contains `cluster/base/kustomization.yaml`. The Dev Container Compose service sets it to `/workspace/deploy/.infra/infrastructure`; outside that container the caller sets it, including to a legacy path. Staging `encrypt` also needs that checkout and is first-time only. `status`, `logs`, `down` and `destroy` do not need it.
 
 ## Origins, trust and forwarded identity
 

@@ -145,7 +145,7 @@ def run_plan(
     elif command == "flux":
         ensure_flux(plan, tools, run)
     elif command == "bootstrap":
-        _admit_staging_state(plan, tools, run)
+        _admit_staging_state(plan, tools, run, environ)
         bootstrap_flux(plan, tools, run, environ)
     elif command in {"apply", "secrets", "connector", "restart"}:
         raise ClusterError(
@@ -267,6 +267,7 @@ def _admit_staging_state(
     plan: Mapping[str, object],
     tools: Mapping[str, str],
     run: Execute,
+    environ: Mapping[str, str],
 ) -> None:
     kubeconfig = Path(str(plan["kubeconfig"]))
     if not kubeconfig.is_file():
@@ -274,8 +275,11 @@ def _admit_staging_state(
             f"Staging kubeconfig not found at {kubeconfig}. Run staging-k3d.sh up first."
         )
     checkout = Path(str(plan["checkout"]))
-    progress(f"Using infrastructure {describe_identity(resolve_infra_checkout(checkout))}")
-    cluster = cluster_dir(checkout)
+    progress(
+        "Using infrastructure "
+        f"{describe_identity(resolve_infra_checkout(checkout, environ=environ))}"
+    )
+    cluster = cluster_dir(checkout, environ=environ)
     namespace_dir = cluster / "namespace"
     if not (namespace_dir / "kustomization.yaml").is_file():
         raise ClusterError(

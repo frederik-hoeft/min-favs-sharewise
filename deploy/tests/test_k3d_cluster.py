@@ -211,7 +211,8 @@ class FailedBuildTests(unittest.TestCase):
             directory = Path(temp)
             checkout = directory / "checkout"
             shutil.copytree(ROOT / "deploy" / "k3d", checkout / "deploy" / "k3d")
-            infra_base = infra.default_checkout(checkout) / "cluster" / "base"
+            infra_root = checkout / "deploy" / ".infra" / "infrastructure"
+            infra_base = infra_root / "cluster" / "base"
             infra_base.mkdir(parents=True)
             (infra_base / "kustomization.yaml").write_text(
                 "kind: Kustomization\n", encoding="utf-8"
@@ -238,7 +239,7 @@ class FailedBuildTests(unittest.TestCase):
                 "K3D_BIN": str(fake_dir / "k3d"),
                 "KUBECTL_BIN": str(fake_dir / "kubectl"),
             }
-            environ.pop("SHAREWISE_INFRA_CHECKOUT", None)
+            environ[infra.INFRA_ENV] = str(infra_root)
             stdout = io.StringIO()
             stderr = io.StringIO()
             with patch.dict(os.environ, environ, clear=True):
