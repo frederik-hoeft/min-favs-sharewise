@@ -23,7 +23,7 @@ From the repository root:
 `up` creates or starts `sharewise-local-k3d` and the loopback image registry, builds working-tree images, and waits until the probes and modulith are Ready. It also applies packaged Traefik metrics configuration and installs the pinned kube-prometheus-stack chart into namespace `monitoring`. A monitoring install failure is printed and does not fail application readiness. After a successful rollout it removes the previous unique image tags (not `:dev`). `down` stops the cluster and the registry and keeps their volumes. `destroy --yes` deletes the cluster, the registry, recorded unique developer and disposable tags, and local database credential files under `deploy/.k3d/assets/secrets`; it keeps ingress TLS. The dedicated kubeconfig is `deploy/.k3d/kubeconfig`; the launcher does not change `~/.kube/config`. Grafana is reached only with a loopback port-forward; there is no Grafana Host on `https://localhost:28443`.
 
 ```sh
-kubectl --kubeconfig deploy/.k3d/kubeconfig -n monitoring port-forward svc/kube-prometheus-stack-grafana 13000:80
+kubectl --kubeconfig deploy/.k3d/kubeconfig -n monitoring port-forward --address 127.0.0.1 svc/kube-prometheus-stack-grafana 13000:80
 ```
 
 Open `http://127.0.0.1:13000`. Anonymous access is disabled. The generated admin login is in Secret `kube-prometheus-stack-grafana` keys `admin-user` and `admin-password`. Staging Grafana is `https://sharewise-staging-grafana.hoeft.foo` with a separate Transport-CA leaf and Grafana authentication; Cloudflare Access is an extra control configured in the Cloudflare dashboard at H1.
@@ -236,16 +236,16 @@ kubectl delete configmap cloudflared-config -n sharewise --ignore-not-found
 kubectl delete secret cloudflared-credentials -n sharewise --ignore-not-found
 ```
 
-The connector reads `TUNNEL_TOKEN` from Secret `cloudflared-tunnel` and verifies Traefik with `TUNNEL_ORIGIN_CA_POOL=/run/origin-ca/ca.pem`. Routes live in the Cloudflare dashboard, not in generated YAML. A dashboard public hostname for this connector must send HTTPS to Traefik inside the cluster, not to a Docker-host port:
+The connector reads `TUNNEL_TOKEN` from Secret `cloudflared-tunnel` and verifies Traefik with `TUNNEL_ORIGIN_CA_POOL=/run/origin-ca/ca.pem`. Routes live in the Cloudflare dashboard, not in generated YAML. Each dashboard public hostname for this connector must send HTTPS to Traefik inside the cluster, not to a Docker-host port:
 
-| Dashboard field | Value |
-| --- | --- |
-| Service URL | `https://traefik.kube-system.svc.cluster.local:443` |
-| Origin Server Name | `sharewise-staging.hoeft.foo` |
-| HTTP Host Header | `sharewise-staging.hoeft.foo` |
-| Certificate Authority Pool | `/run/origin-ca/ca.pem` |
+| Dashboard field | Application origin | Grafana origin |
+| --- | --- | --- |
+| Service URL | `https://traefik.kube-system.svc.cluster.local:443` | same |
+| Origin Server Name | `sharewise-staging.hoeft.foo` | `sharewise-staging-grafana.hoeft.foo` |
+| HTTP Host Header | same as Origin Server Name | same as Origin Server Name |
+| Certificate Authority Pool | `/run/origin-ca/ca.pem` | same |
 
-Origin Server Name must be that hostname so Traefik presents `sharewise-tls`. If it is empty, Traefik serves its default certificate and Cloudflare returns 502. Certificate Authority Pool is the in-container Transport CA path on the connector pod; leave TLS verification enabled. The Deployment also sets `TUNNEL_ORIGIN_CA_POOL` to that same path. Enable connector-side Access JWT validation and an edge Access policy covering the complete application origin. Cloudflare's public certificate is independent of the cluster origin certificate. Do not put production tunnel credentials in the staging Secret. Removing the connector leaves the direct host path and application config unchanged.
+Origin Server Name selects the Traefik leaf: `sharewise-tls` for the application Host and `sharewise-grafana-tls` for Grafana. If it is empty, Traefik serves its default certificate and Cloudflare returns 502. Certificate Authority Pool is the in-container Transport CA path on the connector pod; leave TLS verification enabled. The Deployment also sets `TUNNEL_ORIGIN_CA_POOL` to that same path. Enable connector-side Access JWT validation and a separate Access application for each hostname, with distinct audiences. Cloudflare's public certificate is independent of the cluster origin certificate. Do not put production tunnel credentials in the staging Secret. Removing the connector leaves the direct host path and application config unchanged. The GitOps bootstrap runbook in the infrastructure checkout is the complete hostname and Access sequence.
 
 ## Promotion, rollback and recovery
 
