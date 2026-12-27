@@ -445,6 +445,8 @@ Dispositions: `RemoteAuthorityMaterial` still uses nullable factory slots. C5/C1
 
 **H1 F9 closed 2026-12-26** at `c7fbc95d`. Per-attempt timeout is the cancellable exchange wait; C6–C9 cancel/accounting/isolation evidence is in place.
 
+**H1 F9 follow-up (2026-12-27):** Overflow cancel waits for the peer and requires write abort. A timeout then successful retry with window 2 / 50% opens the breaker with no extra wire hit. Uncertain POST to a peer that closes after accept is one application dispatch (`hits==1`). Close-reviews `01a2b8c0-c311-79a2-9b0c-012ce8ccb93e` and `01a2b8c0-c311-79a2-9b0c-0135134bde72`: no demonstrated production defects.
+
 **H1 F10 closed 2026-12-27** at `b0b18011`. Receiving operations expose mediator provenance; an admitted second hop does not reach IAM.
 
 **H1 F10 follow-up (2026-12-27):** C4/C5 HTTPS receivers rewrite one success field after the real authority operation. Groups does not provision on a mismatched IAM 200; Finance does not archive on a mismatched Groups 200. Tests assert a successful rewrite, one consumer dispatch, `UNAVAILABLE`, and unchanged committed state. Close-reviews `01a2b8ba-464e-7b62-9c56-a2efa307dcda` and `01a2b8ba-464f-7e81-8e93-d8c0f268c94b`: no demonstrated production defects.
