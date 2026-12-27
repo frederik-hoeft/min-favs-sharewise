@@ -222,6 +222,29 @@ class BearerSourceAdmissionTests {
     }
 
     @Test
+    void samePrincipalWrongAudienceIsRefusedForDelegatedAndServiceCallers() throws Exception {
+        String iam = TestAccessTokens.accessToken(ALICE, SESSION.toString());
+        mvc.perform(get("/api/__test/admission/iam-identity")
+                .header(HttpHeaders.AUTHORIZATION, TestServiceTokens.bearer(TestServiceTokens.groups(),
+                    GroupMembershipVerificationProtocol.AUDIENCE))
+                .header(DelegatedAuthorizationTransport.HEADER, "Bearer " + iam))
+            .andExpect(status().isForbidden());
+        mvc.perform(get("/api/__test/admission/group-membership")
+                .header(HttpHeaders.AUTHORIZATION, TestServiceTokens.bearer(TestServiceTokens.finance(),
+                    IamIdentityVerificationProtocol.AUDIENCE))
+                .header(DelegatedAuthorizationTransport.HEADER, "Bearer " + iam))
+            .andExpect(status().isForbidden());
+        mvc.perform(get("/api/__test/admission/projection")
+                .header(HttpHeaders.AUTHORIZATION, TestServiceTokens.bearer(
+                    TestServiceTokens.messagingGateway(), IamIdentityVerificationProtocol.AUDIENCE)))
+            .andExpect(status().isForbidden());
+        mvc.perform(get("/api/__test/admission/projection")
+                .header(HttpHeaders.AUTHORIZATION, TestServiceTokens.bearer(
+                    TestServiceTokens.messagingGateway(), GroupMembershipVerificationProtocol.AUDIENCE)))
+            .andExpect(status().isForbidden());
+    }
+
+    @Test
     void delegatedSupplementaryBindsToIamPrimaryAndRejectsMismatchedAttestation() throws Exception {
         String iam = TestAccessTokens.accessToken(ALICE, SESSION.toString());
         String service = TestServiceTokens.token(TestServiceTokens.groups(), IamIdentityVerificationProtocol.AUDIENCE);
@@ -387,7 +410,8 @@ class BearerSourceAdmissionTests {
             return ingress.dispatch(AdmissionProbe.class, AdmissionProbe::snapshot);
         }
 
-        @ApiAccess(value = ApiAccess.Mode.SERVICE, principals = "finance-messaging-gateway")
+        @ApiAccess(value = ApiAccess.Mode.SERVICE, principals = "finance-messaging-gateway",
+                audience = TestServiceTokens.API_AUDIENCE)
         @GetMapping("/api/__test/admission/projection")
         Map<String, Object> projection() {
             return ingress.dispatch(AdmissionProbe.class, AdmissionProbe::snapshot);

@@ -17,7 +17,7 @@ public @interface ApiAccess {
     /**
      * Additional caller modes admitted together with {@link #value()}.
      * {@link Mode#AUTHENTICATED_IAM} remains direct-user-only. {@link Mode#SERVICE}
-     * and {@link Mode#DELEGATED} require {@link #principals()}.
+     * and {@link Mode#DELEGATED} require {@link #principals()} and {@link #audience()}.
      */
     Mode[] also() default {};
 
@@ -25,9 +25,9 @@ public @interface ApiAccess {
     String[] principals() default {};
 
     /**
-     * Logical recipient audience required for {@link Mode#DELEGATED}. Empty means
-     * delegated callers are refused. Matched against the verified Service JWT
-     * profile, not re-parsed token claims.
+     * Logical recipient audience required for {@link Mode#SERVICE} and
+     * {@link Mode#DELEGATED}. Empty refuses those callers. Matched against the
+     * verified Service JWT profile, not re-parsed token claims.
      */
     String audience() default "";
 
