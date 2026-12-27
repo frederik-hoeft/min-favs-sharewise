@@ -71,25 +71,30 @@ def ensure_monitor_secret(
     if not password_file.is_file():
         progress("Skipping sharewise-db-monitor; monitor password file is absent")
         return
-    _read_hex_password(password_file)
-    kube = ["--kubeconfig", str(plan["kubeconfig"])]
-    rendered = _require_ok(
-        run([
-            tools["kubectl"], *kube, "create", "secret", "generic", MONITOR_SECRET,
-            "-n", namespace,
-            "--from-file", f"password={password_file}",
-            "--dry-run=client",
-            "-o", "yaml",
-        ]),
-        "render sharewise-db-monitor secret",
-    )
-    _kubectl_apply_text(plan, tools, run, rendered, "apply sharewise-db-monitor secret")
+    try:
+        _read_hex_password(password_file)
+        kube = ["--kubeconfig", str(plan["kubeconfig"])]
+        rendered = _require_ok(
+            run([
+                tools["kubectl"], *kube, "create", "secret", "generic", MONITOR_SECRET,
+                "-n", namespace,
+                "--from-file", f"password={password_file}",
+                "--dry-run=client",
+                "-o", "yaml",
+            ]),
+            "render sharewise-db-monitor secret",
+        )
+        _kubectl_apply_text(plan, tools, run, rendered, "apply sharewise-db-monitor secret")
+    except ClusterError:
+        progress(
+            "Skipping sharewise-db-monitor; the monitor password is invalid or the Secret could not be applied"
+        )
 
 
 def apply_monitor_role(
     plan: Mapping[str, object],
     tools: Mapping[str, str],
-    _run: Execute,
+    run: Execute,
     namespace: str,
     assets: Path,
     *,
@@ -100,7 +105,11 @@ def apply_monitor_role(
     if not password_file.is_file():
         progress("Skipping sharewise_monitor role; monitor password file is absent")
         return
-    password = _read_hex_password(password_file)
+    try:
+        password = _read_hex_password(password_file)
+    except ClusterError:
+        progress("Skipping sharewise_monitor role; monitor password file is invalid")
+        return
     script = cluster_dir(Path(str(plan["checkout"]))) / MONITOR_SCRIPT
     if not script.is_file():
         progress("Skipping sharewise_monitor role; init script is absent")
@@ -120,13 +129,31 @@ def apply_monitor_role(
     installed = sender([*kube, "tee", MONITOR_SCRIPT_POD], script.read_text(encoding="utf-8"))
     if installed.returncode != 0:
         progress(
-            "sharewise_monitor role apply failed; PostgreSQL and the application stay Ready"
+            "sharewise_monitor role apply failed "
+            f"(exit {installed.returncode}); PostgreSQL and the application stay Ready"
         )
         return
     completed = sender([*kube, "sh", MONITOR_SCRIPT_POD, "--from-stdin"], password)
     if completed.returncode != 0:
         progress(
-            "sharewise_monitor role apply failed; PostgreSQL and the application stay Ready"
+            "sharewise_monitor role apply failed "
+            f"(exit {completed.returncode}); PostgreSQL and the application stay Ready"
+        )
+        return
+    restarted = run([
+        tools["kubectl"],
+        "--kubeconfig",
+        str(plan["kubeconfig"]),
+        "rollout",
+        "restart",
+        "deployment/postgres-exporter",
+        "-n",
+        namespace,
+    ])
+    if restarted.returncode != 0:
+        progress(
+            "postgres-exporter restart after monitor role apply failed; "
+            "the exporter may keep a previous password until the pod is recreated"
         )
 
 

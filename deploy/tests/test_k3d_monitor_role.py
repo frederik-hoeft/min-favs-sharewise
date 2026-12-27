@@ -115,6 +115,19 @@ class MonitorSecretTests(unittest.TestCase):
         self.assertTrue(any("sharewise-db-monitor" in item and "create" in item for item in created))
         self.assertTrue(any("apply" in item and "-f" in item for item in created))
 
+    def test_invalid_monitor_password_does_not_fail_secret_ensure(self) -> None:
+        document = launch.plan("up", checkout=ROOT)
+
+        def run(argv):
+            raise AssertionError(f"kubectl should not run for an invalid monitor password: {argv}")
+
+        with tempfile.TemporaryDirectory() as dirname:
+            assets = Path(dirname)
+            _write_password(assets, "not-hex")
+            appstate.ensure_monitor_secret(
+                document, {"kubectl": "kubectl"}, run, "sharewise", assets,
+            )
+
     def test_apply_copies_the_init_script_and_keeps_the_password_off_argv(self) -> None:
         try:
             infra.resolve_infra_checkout(ROOT)
@@ -122,9 +135,14 @@ class MonitorSecretTests(unittest.TestCase):
             self.skipTest("SHAREWISE_INFRA_CHECKOUT is unset or invalid")
         document = launch.plan("up", checkout=ROOT)
         calls: list[tuple[list[str], str]] = []
+        runs: list[list[str]] = []
 
         def pipe(argv: list[str], body: str):
             calls.append((argv, body))
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        def run(argv):
+            runs.append(list(argv))
             return SimpleNamespace(returncode=0, stdout="", stderr="")
 
         with tempfile.TemporaryDirectory() as dirname:
@@ -132,9 +150,13 @@ class MonitorSecretTests(unittest.TestCase):
             password = "d" * 64
             _write_password(assets, password)
             appstate.apply_monitor_role(
-                document, {"kubectl": "kubectl"}, lambda argv: None, "sharewise", assets, pipe=pipe,
+                document, {"kubectl": "kubectl"}, run, "sharewise", assets, pipe=pipe,
             )
         self.assertEqual(len(calls), 2)
+        self.assertTrue(any("rollout" in argv and "restart" in argv for argv in runs))
+        self.assertTrue(
+            any("deployment/postgres-exporter" in argv for argv in runs)
+        )
         install_argv, install_body = calls[0]
         apply_argv, apply_body = calls[1]
         self.assertIn("tee", install_argv)
@@ -159,7 +181,7 @@ class MonitorSecretTests(unittest.TestCase):
             assets = Path(dirname)
             _write_password(assets, "d" * 64)
             appstate.apply_monitor_role(
-                document, {"kubectl": "kubectl"}, lambda argv: None, "sharewise", assets, pipe=pipe,
+                document, {"kubectl": "kubectl"}, lambda argv: SimpleNamespace(returncode=0, stdout="", stderr=""), "sharewise", assets, pipe=pipe,
             )
 
 
