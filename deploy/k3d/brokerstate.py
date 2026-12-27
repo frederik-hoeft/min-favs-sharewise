@@ -70,6 +70,13 @@ def ensure_broker_secrets(
         # The backend init container re-applies identity passwords, so replacing them is safe.
         _kubectl(plan, tools, run, ["delete", "secret", IDENTITIES_SECRET, "-n", namespace])
     _create_secret(plan, tools, run, namespace, IDENTITIES_SECRET, {name: _password() for name in IDENTITIES})
+    if identities and inspect_namespaced(plan, tools, run, "deployment", "backend", namespace):
+        # Only a new pod runs the init container that applies the new passwords; a
+        # restarted container alone would read them while the broker keeps the old ones.
+        _require_ok(
+            _kubectl_process(plan, tools, run, ["rollout", "restart", "deployment/backend", "-n", namespace]),
+            "restart backend after regenerating broker identities",
+        )
 
 
 def _password() -> str:
