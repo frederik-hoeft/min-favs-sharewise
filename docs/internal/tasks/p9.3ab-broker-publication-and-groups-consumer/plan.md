@@ -51,7 +51,7 @@ Suggested commit: `P9.3a-B: Provision RabbitMQ topology, broker identities and r
 - [x] Add the host module `brokerpublication`: the registry-backed `BrokerFactExternalizer` with the non-blocking `ConfirmingFactTransport` (per-producer `CachingConnectionFactory`, correlated confirms, returns, mandatory routing, D2 properties via the Phase A codecs), selection and routing of the four facts, and the `PublicationGate`. Active only with `sharewise.messaging.broker.enabled=true`; composed through `BrokerPublicationCompositionConfiguration`.
 - [x] Give externalized publications their own resubmission budget in the shared recovery configuration; the local resubmitter skips them.
 - [x] Unit tests for the transport and the budgets; E2E tests for T01 to T05 and T10 (`BrokerPublicationE2E`, `UserRegisteredBrokerPublicationE2E`). T03 revokes the publisher's write permission instead of stopping the shared broker.
-- [ ] Phase C2: RabbitMQ in the k3d base and the Compose rehearsal stack, with `broker.py apply` and `check` before the backend starts (D5, D7), the backend's broker properties from secrets, and the broker restart check (T06) in the k3d smoke.
+- [ ] Phase C2: RabbitMQ for staging and production as the infrastructure repository component `cluster/components/broker` (proposed; the backend init container runs `broker.py apply` and `check`, D5/D7). Needs the encrypted broker Secrets before merge. Local k3d support, digest pins and the broker restart check (T06) follow.
 - [ ] T08 (two concurrent relays) with two application contexts on one database.
 
 **Gate:** `BrokerPublicationE2E`, `UserRegisteredBrokerPublicationE2E`, `BrokerTopologyE2E`; `ConfirmingFactTransportTests`, `ExternalizedPublicationResubmitterTests`, `FailedPublicationResubmitterTests`, `ApplicationModuleStructureTests`; existing delivery suites unchanged. Maintainer review. **After this phase, P9.6b and P9.3c can verify against real broker publication.**
@@ -77,7 +77,7 @@ Suggested commit: `P9.3b-D: Consume IAM registration facts from RabbitMQ in Grou
 
 - [ ] Release with `IamUserEventListener` disabled by configuration; run the drain check from the runbook until no incomplete `groups.iam-user-projection.v1` row remains.
 - [ ] Delete `IamUserEventListener` and the tests that are now obsolete; keep the broker path.
-- [ ] Reconcile documentation: messaging architecture (implemented broker path), stack messaging status, development guide (broker setup, drain check, replay), and the P9 foundation table only where it names now-final wire identifiers.
+- [x] Reconcile documentation: messaging architecture (broker path and operations table with drain check and replay), stack messaging status, test guide (broker setup).
 - [ ] Mark P9.3a and P9.3b complete in the backlog.
 
 **Gate:** Full backend suite; Compose rehearsal and k3d smoke; `git grep` for the retired listener ID; maintainer acceptance.
