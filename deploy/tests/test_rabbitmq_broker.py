@@ -1,5 +1,6 @@
 """Broker topology tool contract (P9.3a, D3 to D5; P93A-T09), without a running broker."""
 
+import contextlib
 import importlib.util
 import io
 import json
@@ -49,6 +50,38 @@ def complete_state():
 
 def api(fake):
     return broker.ManagementApi("http://broker:15672", "user", "secret", opener=fake)
+
+
+class ExitCodeTests(unittest.TestCase):
+    """Callers retry only while the broker is unreachable (exit code 3)."""
+
+    def run_main(self, opener_error):
+        def opener(request, timeout):
+            raise opener_error
+
+        original = broker.ManagementApi.__init__
+
+        def patched(self, base_url, user, password, opener_arg=None):
+            original(self, base_url, user, password, opener=opener)
+
+        with tempfile.TemporaryDirectory() as directory:
+            password = Path(directory, "password")
+            password.write_text("secret")
+            broker.ManagementApi.__init__ = patched
+            try:
+                with contextlib.redirect_stderr(io.StringIO()):
+                    return broker.main(["check", "--url", "http://broker:15672", "--user", "u",
+                                        "--password-file", str(password)])
+            finally:
+                broker.ManagementApi.__init__ = original
+
+    def test_connection_errors_and_503_are_retryable(self):
+        self.assertEqual(3, self.run_main(urllib.error.URLError("connection refused")))
+        self.assertEqual(3, self.run_main(urllib.error.HTTPError("http://b", 503, "unavailable", {}, None)))
+
+    def test_authentication_and_other_http_errors_are_permanent(self):
+        self.assertEqual(2, self.run_main(urllib.error.HTTPError("http://b", 401, "unauthorized", {}, None)))
+        self.assertEqual(2, self.run_main(urllib.error.HTTPError("http://b", 400, "bad request", {}, None)))
 
 
 class TopologyFileTests(unittest.TestCase):

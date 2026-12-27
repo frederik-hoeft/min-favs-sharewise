@@ -150,7 +150,7 @@ The publisher must not learn subscriber names, so the topology check runs on the
 
 - `deploy/rabbitmq/broker.py check`, run as `topology-check`, reads the expected exchanges, queues and bindings from `topology.json` and compares them with the broker's management API (`/api/exchanges`, `/api/queues`, `/api/bindings`). It succeeds only if **every** expected binding exists. Another queue matching the same routing key does not count, which is the case publisher confirms cannot detect.
 - **Compose and rehearsal:** the backend `depends_on` the check with `condition: service_completed_successfully`, and the check sets nothing else. Publication is enabled in the backend's configuration for these stacks.
-- **k3d/K3s:** the check runs as a Job before producer rollout. P9.4b owns that ordering and the readiness dependency.
+- **k3d/K3s (implemented in the infrastructure component `cluster/components/broker`):** the backend's init container runs `broker.py apply` and then `check`, so the backend starts, and publication opens, only after the check succeeded. It retries only while the broker is unreachable (exit code 3); any other failure fails the pod visibly. Deviation from a separate Job, accepted until P9.4b owns the ordering: the administrator and identity Secrets are mounted into this init container (never into the application container), and the NetworkPolicy opens the management port to the backend pod.
 - **Reset or topology change:** the procedure stops the producers (or restarts them with the gate closed, D1), runs `broker.py apply` and `check` and only then starts them with the gate open. Obligations committed in the meantime wait in the registry.
 
 ### D6 - Groups broker consumer (P9.3b)

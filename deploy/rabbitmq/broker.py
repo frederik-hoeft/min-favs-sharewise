@@ -14,7 +14,9 @@ Commands:
           ``sharewise.redeliver`` with a one-off shovel (``ack-mode=on-confirm``, so a message
           leaves the dead-letter queue only after the broker confirmed its republication)
 
-Passwords are read from files and never printed.
+Passwords are read from files and never printed. Exit codes: 0 success, 1 incomplete topology
+(check), 2 any other failure, 3 broker not reachable yet (connection error or HTTP 503), which a
+caller may retry; every other failure is permanent and must not be retried blindly.
 """
 
 from __future__ import annotations
@@ -39,6 +41,10 @@ class BrokerError(RuntimeError):
     """A management API call failed."""
 
 
+class BrokerUnreachable(BrokerError):
+    """The management API cannot be reached yet; retrying may help."""
+
+
 class ManagementApi:
     """Minimal client for the RabbitMQ management HTTP API."""
 
@@ -60,9 +66,12 @@ class ManagementApi:
             with self._open(request, timeout=30) as response:
                 payload = response.read()
         except urllib.error.HTTPError as error:
+            if error.code == 503:
+                raise BrokerUnreachable(f"{method} {path} failed with HTTP 503") from None
             raise BrokerError(f"{method} {path} failed with HTTP {error.code}") from None
-        except urllib.error.URLError as error:
-            raise BrokerError(f"{method} {path} failed: {error.reason}") from None
+        except (urllib.error.URLError, ConnectionError, TimeoutError) as error:
+            reason = getattr(error, "reason", error)
+            raise BrokerUnreachable(f"{method} {path} failed: {reason}") from None
         return json.loads(payload) if payload else None
 
 
@@ -185,7 +194,10 @@ def main(argv: list[str] | None = None) -> int:
             name = replay(api, topology, args.queue, read_secret(args.secrets_dir, OPERATOR),
                           args.amqp_host, args.amqp_port)
             print(f"replay shovel {name} started")
-    except BrokerError as error:
+    except BrokerUnreachable as error:
+        print(error, file=sys.stderr)
+        return 3
+    except (BrokerError, OSError) as error:
         print(error, file=sys.stderr)
         return 2
     return 0
