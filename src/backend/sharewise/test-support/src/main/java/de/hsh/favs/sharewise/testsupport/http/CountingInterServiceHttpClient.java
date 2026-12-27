@@ -34,6 +34,11 @@ public final class CountingInterServiceHttpClient implements InterServiceHttpCli
     }
 
     @Override
+    public void requireDestination(DestinationId destination) {
+        delegate.requireDestination(destination);
+    }
+
+    @Override
     public void close() {
         delegate.close();
     }

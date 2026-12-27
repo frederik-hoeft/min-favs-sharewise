@@ -15,7 +15,6 @@ import de.hsh.favs.sharewise.shared.infra.security.OpaqueCredential;
 import de.hsh.favs.sharewise.shared.infra.web.internal.StrictJson;
 import de.hsh.favs.sharewise.shared.result.Result;
 import java.net.URI;
-import java.time.Clock;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -34,7 +33,6 @@ public final class DefaultInterServiceHttpClient implements InterServiceHttpClie
 
     private final Map<DestinationId, DestinationRuntime> destinations;
     private final ObjectProvider<DirectUserCredentialSource> userCredentials;
-    private final Clock clock;
     private final List<PreExecutionGuard> guards;
 
     public DefaultInterServiceHttpClient(
@@ -42,13 +40,11 @@ public final class DefaultInterServiceHttpClient implements InterServiceHttpClie
             ServiceAudienceSigner signer,
             SSLContext trust,
             ObjectProvider<DirectUserCredentialSource> userCredentials,
-            Clock clock,
             List<PreExecutionGuard> guards) {
         Objects.requireNonNull(destinations, "destinations");
         Objects.requireNonNull(signer, "signer");
         Objects.requireNonNull(trust, "trust");
         this.userCredentials = Objects.requireNonNull(userCredentials, "userCredentials");
-        this.clock = Objects.requireNonNull(clock, "clock");
         this.guards = List.copyOf(Objects.requireNonNull(guards, "guards"));
         JdkHttpClientProcessPolicy.require();
         Map<DestinationId, DestinationRuntime> bound = new LinkedHashMap<>();
@@ -106,6 +102,14 @@ public final class DefaultInterServiceHttpClient implements InterServiceHttpClie
     }
 
     @Override
+    public void requireDestination(DestinationId destination) {
+        Objects.requireNonNull(destination, "destination");
+        if (!destinations.containsKey(destination)) {
+            throw new IllegalStateException("Unknown HTTP destination: " + destination.name());
+        }
+    }
+
+    @Override
     public void close() {
         closeAll(destinations.values());
     }
@@ -152,7 +156,7 @@ public final class DefaultInterServiceHttpClient implements InterServiceHttpClie
             }
             delegated = user;
         }
-        return Result.ok(new PreparedCall<>(runtime.endpoint(), call, target, body, delegated, contract, clock));
+        return Result.ok(new PreparedCall<>(runtime.endpoint(), call, target, body, delegated, contract));
     }
 
     private static boolean sameOrigin(URI base, URI target) {

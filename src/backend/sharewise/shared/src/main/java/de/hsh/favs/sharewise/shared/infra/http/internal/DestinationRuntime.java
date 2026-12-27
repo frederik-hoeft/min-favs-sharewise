@@ -8,6 +8,7 @@ import de.hsh.favs.sharewise.shared.result.Result;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import java.net.http.HttpClient;
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
@@ -18,6 +19,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.net.ssl.SSLContext;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Per-destination resources and the composed dispatch pipeline.
@@ -27,10 +30,13 @@ import javax.net.ssl.SSLContext;
  * attempt. One logical-call permit is held across retries and backoff.
  */
 final class DestinationRuntime {
+    private static final Logger LOG = LoggerFactory.getLogger(DestinationRuntime.class);
+
     private final HttpDestination endpoint;
     private final HttpClient http;
     private final ExecutorService workers;
     private final LogicalDispatch pipeline;
+    private final CircuitBreaker breaker;
     private final AtomicBoolean closed = new AtomicBoolean();
 
     DestinationRuntime(HttpDestination endpoint, SSLContext trust, ServiceAudienceSigner signer,
@@ -54,6 +60,7 @@ final class DestinationRuntime {
             new ThreadPoolExecutor.AbortPolicy());
         HttpClient http = null;
         LogicalDispatch pipeline;
+        CircuitBreaker breaker;
         try {
             http = HttpClient.newBuilder()
                 .connectTimeout(resilience.timeouts().connect())
@@ -63,14 +70,7 @@ final class DestinationRuntime {
                 .sslContext(trust)
                 .version(HttpClient.Version.HTTP_1_1)
                 .build();
-            CircuitBreakerConfig breakerConfig = CircuitBreakerConfig.custom()
-                .failureRateThreshold(resilience.breaker().failureRateThreshold())
-                .slidingWindowSize(resilience.breaker().slidingWindowSize())
-                .minimumNumberOfCalls(resilience.breaker().minimumCalls())
-                .waitDurationInOpenState(resilience.breaker().openWait())
-                .permittedNumberOfCallsInHalfOpenState(resilience.breaker().halfOpenCalls())
-                .build();
-            CircuitBreaker breaker = CircuitBreaker.of(endpoint.id().name(), breakerConfig);
+            breaker = CircuitBreaker.of(endpoint.id().name(), circuitBreakerConfig(resilience));
             Semaphore bulkhead = new Semaphore(resilience.bulkhead().permits(), true);
             RequestPreparation preparation = new RequestPreparation(signer, endpoint);
             JdkHttpExchange transport = new JdkHttpExchange(http, resilience.timeouts().request());
@@ -95,6 +95,7 @@ final class DestinationRuntime {
         this.workers = workers;
         this.http = http;
         this.pipeline = pipeline;
+        this.breaker = breaker;
     }
 
     HttpDestination endpoint() {
@@ -105,7 +106,38 @@ final class DestinationRuntime {
         if (closed.get()) {
             return Result.err(InterServiceHttpFailure.unavailable(endpoint.id(), "local"));
         }
-        return pipeline.dispatch(call);
+        Result<T, InterServiceHttpFailure> result = pipeline.dispatch(call);
+        String outcome = outcomeLabel(result);
+        if (result.isFailure()) {
+            LOG.info("inter-service destination={} outcome={} attempts={} breaker={}",
+                endpoint.id().name(), outcome, call.attempts(), breaker.getState());
+        } else if (LOG.isDebugEnabled()) {
+            LOG.debug("inter-service destination={} outcome={} attempts={} breaker={}",
+                endpoint.id().name(), outcome, call.attempts(), breaker.getState());
+        }
+        return result;
+    }
+
+    static CircuitBreakerConfig circuitBreakerConfig(DestinationResiliencePolicy resilience) {
+        DestinationResiliencePolicy.CircuitBreakerPolicy breaker = resilience.breaker();
+        return CircuitBreakerConfig.custom()
+            .failureRateThreshold(breaker.failureRateThreshold())
+            .slidingWindowSize(breaker.slidingWindowSize())
+            .minimumNumberOfCalls(breaker.minimumCalls())
+            .waitDurationInOpenState(breaker.openWait())
+            .permittedNumberOfCallsInHalfOpenState(breaker.halfOpenCalls())
+            .slowCallRateThreshold(100.0f)
+            .slowCallDurationThreshold(Duration.ofHours(24))
+            .build();
+    }
+
+    private static String outcomeLabel(Result<?, InterServiceHttpFailure> result) {
+        return result.fold(
+            value -> "ok",
+            failure -> switch (failure) {
+                case InterServiceHttpFailure.Denied ignored -> "denied";
+                case InterServiceHttpFailure.Unavailable unavailable -> unavailable.reason();
+            });
     }
 
     void close() {

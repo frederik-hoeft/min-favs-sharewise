@@ -48,6 +48,9 @@ class JdkHttpExchange {
         if (timeoutMillis < 1) {
             throw new IllegalArgumentException("requestTimeout must be at least one millisecond");
         }
+        if (Thread.currentThread().isInterrupted()) {
+            throw new InterruptedException();
+        }
         CompletableFuture<HttpResponse<Body>> future = http.sendAsync(request, new BoundedBodyHandler());
         try {
             HttpResponse<Body> response = future.get(timeoutMillis, TimeUnit.MILLISECONDS);

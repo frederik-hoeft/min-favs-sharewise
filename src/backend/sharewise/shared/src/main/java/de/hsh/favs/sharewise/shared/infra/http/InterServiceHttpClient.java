@@ -20,6 +20,8 @@ public interface InterServiceHttpClient extends AutoCloseable {
     <T> Result<T, InterServiceHttpFailure> execute(
         DestinationId destination, InterServiceCall call, ResponseContract<T> contract);
 
+    void requireDestination(DestinationId destination);
+
     @Override
     void close();
 }

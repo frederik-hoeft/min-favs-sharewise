@@ -5,10 +5,10 @@ import de.hsh.favs.sharewise.shared.infra.http.HttpDestination;
 import de.hsh.favs.sharewise.shared.infra.http.ResponseContract;
 import de.hsh.favs.sharewise.shared.infra.security.OpaqueCredential;
 import java.net.URI;
-import java.time.Clock;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
 
-/** Immutable logical-call inputs captured on the operation thread before dispatch. */
+/** Logical-call inputs captured on the operation thread before dispatch. */
 final class PreparedCall<T> {
     private final HttpDestination endpoint;
     private final InterServiceCall call;
@@ -16,7 +16,7 @@ final class PreparedCall<T> {
     private final Optional<byte[]> body;
     private final Optional<OpaqueCredential> delegatedIam;
     private final ResponseContract<T> contract;
-    private final Clock clock;
+    private final AtomicInteger attempts = new AtomicInteger();
 
     PreparedCall(
             HttpDestination endpoint,
@@ -24,15 +24,13 @@ final class PreparedCall<T> {
             URI target,
             Optional<byte[]> body,
             Optional<OpaqueCredential> delegatedIam,
-            ResponseContract<T> contract,
-            Clock clock) {
+            ResponseContract<T> contract) {
         this.endpoint = endpoint;
         this.call = call;
         this.target = target;
         this.body = body;
         this.delegatedIam = delegatedIam;
         this.contract = contract;
-        this.clock = clock;
     }
 
     HttpDestination endpoint() {
@@ -59,8 +57,12 @@ final class PreparedCall<T> {
         return contract;
     }
 
-    Clock clock() {
-        return clock;
+    int recordAttempt() {
+        return attempts.incrementAndGet();
+    }
+
+    int attempts() {
+        return attempts.get();
     }
 
     @Override

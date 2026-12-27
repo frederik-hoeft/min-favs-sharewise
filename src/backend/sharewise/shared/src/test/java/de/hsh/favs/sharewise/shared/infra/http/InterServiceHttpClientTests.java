@@ -35,7 +35,6 @@ import java.security.cert.Certificate;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.List;
@@ -693,8 +692,7 @@ class InterServiceHttpClientTests {
             assertEquals(2, serviceTokens.size());
             assertTrue(serviceTokens.get(0).startsWith("Bearer "));
             assertTrue(serviceTokens.get(1).startsWith("Bearer "));
-            assertNotEquals(serviceTokens.get(0), serviceTokens.get(1),
-                "retry must prepare a fresh Service JWT for the inner attempt");
+            assertNotEquals(serviceJwtId(serviceTokens.get(0)), serviceJwtId(serviceTokens.get(1)));
         }
     }
 
@@ -1040,7 +1038,6 @@ class InterServiceHttpClientTests {
     @Test
     void bulkheadIsHeldDuringRetryBackoff() throws Exception {
         AtomicInteger signedAttempts = new AtomicInteger();
-        CountDownLatch enteredBackoff = new CountDownLatch(1);
         JwtSignatureService signatures = serviceLeaf.signing(
             credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK);
         JwtSignatureService counting = new JwtSignatureService() {
@@ -1056,39 +1053,23 @@ class InterServiceHttpClientTests {
                 return signatures.verify(token, expectedType);
             }
         };
-        Clock backoffClock = new Clock() {
-            @Override
-            public ZoneId getZone() {
-                return CLOCK.getZone();
-            }
-
-            @Override
-            public Clock withZone(ZoneId zone) {
-                return CLOCK.withZone(zone);
-            }
-
-            @Override
-            public Instant instant() {
-                if (signedAttempts.get() == 1) {
-                    enteredBackoff.countDown();
-                }
-                return CLOCK.instant();
-            }
-        };
         HttpDestination endpoint = new HttpDestination(GROUPS, URI.create("https://localhost:" + port()),
             "urn:sharewise:api:groups", false, testResilience().withBulkheadPermits(1)
                 .withRetryBackoff(Duration.ofMillis(400)));
         InterServiceHttpClient client = register(InterServiceHttpClients.create(List.of(endpoint), FINANCE,
-            counting, trustFile, provider(() -> Optional::empty), backoffClock));
+            counting, trustFile, provider(() -> Optional::empty), CLOCK));
         status.set(503);
         hits.set(0);
         ExecutorService pool = Executors.newSingleThreadExecutor();
         try {
             Future<Result<Probe, InterServiceHttpFailure>> retrying = pool.submit(
                 () -> client.execute(GROUPS, InterServiceCall.get("/v1/verify"), Probe.class));
-            assertTrue(enteredBackoff.await(2, TimeUnit.SECONDS));
-            assertFalse(retrying.isDone());
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (hits.get() < 1 && System.nanoTime() < deadline) {
+                Thread.sleep(10);
+            }
             assertEquals(1, hits.get());
+            assertFalse(retrying.isDone());
             assertEquals(1, signedAttempts.get());
             Result<Probe, InterServiceHttpFailure> shed = client.execute(GROUPS, InterServiceCall.get("/v1/echo"),
                 Probe.class);
@@ -1216,6 +1197,25 @@ class InterServiceHttpClientTests {
         } finally {
             worker.interrupt();
             worker.join(2_000);
+        }
+    }
+
+    @Test
+    void preInterruptedCallDoesNotHitTheWire() {
+        InterServiceHttpClient client = client(false, Optional::empty);
+        hits.set(0);
+        Thread.currentThread().interrupt();
+        try {
+            Result<Probe, InterServiceHttpFailure> interrupted =
+                client.execute(GROUPS, InterServiceCall.get("/v1/verify"), Probe.class);
+            InterServiceHttpFailure.Unavailable unavailable = assertInstanceOf(
+                InterServiceHttpFailure.Unavailable.class,
+                interrupted.fold(value -> { throw new AssertionError(value); }, failure -> failure));
+            assertEquals("interrupted", unavailable.reason());
+            assertEquals(0, hits.get());
+            assertTrue(Thread.currentThread().isInterrupted());
+        } finally {
+            Thread.interrupted();
         }
     }
 
@@ -1414,6 +1414,14 @@ class InterServiceHttpClientTests {
         System.arraycopy(json, 0, oversize, 0, json.length);
         Arrays.fill(oversize, json.length, oversize.length, (byte) 'x');
         return oversize;
+    }
+
+    private static String serviceJwtId(String authorization) {
+        try {
+            return SignedJWT.parse(authorization.substring("Bearer ".length())).getJWTClaimsSet().getJWTID();
+        } catch (Exception invalid) {
+            throw new AssertionError("retry Service JWT must be parseable");
+        }
     }
 
     static DestinationResiliencePolicy testResilience() {

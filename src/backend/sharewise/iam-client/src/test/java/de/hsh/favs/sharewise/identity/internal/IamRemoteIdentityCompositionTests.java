@@ -1,12 +1,14 @@
 package de.hsh.favs.sharewise.identity.internal;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import de.hsh.favs.sharewise.identity.IdentityPort;
 import de.hsh.favs.sharewise.identity.composition.IamClientConfiguration;
 import de.hsh.favs.sharewise.identity.composition.IamRemoteIdentityPortConfiguration;
+import de.hsh.favs.sharewise.identity.protocol.IamIdentityVerificationProtocol;
 import de.hsh.favs.sharewise.shared.infra.claims.internal.AuthorizationConfiguration;
 import de.hsh.favs.sharewise.shared.infra.di.OperationDispatcher;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceCall;
@@ -41,8 +43,7 @@ class IamRemoteIdentityCompositionTests {
             .withUserConfiguration(IamClientConfiguration.class, IamRemoteIdentityPortConfiguration.class,
                 OperationScopeTestComponents.class, AuthorizationConfiguration.class, Fixture.class)
             .withPropertyValues("sharewise.iam.auth.enabled=true", "sharewise.iam.auth.issuer=" + ISSUER,
-                "sharewise.iam.auth.audience=sw-api-v1", "sharewise.iam.auth.trust-anchor-file=" + anchor,
-                "sharewise.iam.remote-identity.enabled=true")
+                "sharewise.iam.auth.audience=sw-api-v1", "sharewise.iam.auth.trust-anchor-file=" + anchor)
             .run(context -> {
                 assertNull(context.getStartupFailure());
                 assertThrows(ClassNotFoundException.class, () -> Class.forName(
@@ -54,7 +55,7 @@ class IamRemoteIdentityCompositionTests {
     }
 
     @Test
-    void remotePortStaysInactiveWithoutTheHostHttpClient() throws Exception {
+    void remotePortFailsWhenTheHostHttpClientIsMissing() throws Exception {
         FixtureKeys keys = keys();
         Path anchor = CredentialCertificates.writePem(directory, "iam-ca.pem", keys.ca.pem());
         new ApplicationContextRunner()
@@ -62,10 +63,7 @@ class IamRemoteIdentityCompositionTests {
                 OperationScopeTestComponents.class, AuthorizationConfiguration.class, Problems.class)
             .withPropertyValues("sharewise.iam.auth.enabled=true", "sharewise.iam.auth.issuer=" + ISSUER,
                 "sharewise.iam.auth.audience=sw-api-v1", "sharewise.iam.auth.trust-anchor-file=" + anchor)
-            .run(context -> {
-                assertNull(context.getStartupFailure());
-                assertEquals(0, context.getBeanNamesForType(IdentityPort.class).length);
-            });
+            .run(context -> assertNotNull(context.getStartupFailure()));
     }
 
     private static FixtureKeys keys() {
@@ -108,6 +106,13 @@ class IamRemoteIdentityCompositionTests {
                 public <T> Result<T, InterServiceHttpFailure> execute(
                         DestinationId destination, InterServiceCall call, ResponseContract<T> contract) {
                     throw new UnsupportedOperationException();
+                }
+
+                @Override
+                public void requireDestination(DestinationId destination) {
+                    if (!IamIdentityVerificationProtocol.DESTINATION.equals(destination)) {
+                        throw new IllegalStateException("Unknown HTTP destination: " + destination.name());
+                    }
                 }
 
                 @Override

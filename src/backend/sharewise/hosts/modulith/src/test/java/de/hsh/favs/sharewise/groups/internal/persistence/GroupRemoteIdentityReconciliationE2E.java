@@ -162,8 +162,7 @@ class GroupRemoteIdentityReconciliationE2E {
                 "sharewise.iam.auth.enabled", "true",
                 "sharewise.iam.auth.issuer", RemoteAuthorityMaterial.IAM_ISSUER,
                 "sharewise.iam.auth.audience", "sw-api-v1",
-                "sharewise.iam.auth.trust-anchor-file", material.credentialAnchor().toString(),
-                "sharewise.iam.remote-identity.enabled", "true");
+                "sharewise.iam.auth.trust-anchor-file", material.credentialAnchor().toString());
         return IntegrationTestContext.start(
                 PostgresTestDatabase.ConnectionSettings.fromEnvironment(), database -> { }, settings,
                 Map.of("iamDestination", iamDestination),

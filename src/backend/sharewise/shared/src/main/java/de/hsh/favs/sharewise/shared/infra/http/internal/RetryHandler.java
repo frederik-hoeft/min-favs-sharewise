@@ -52,23 +52,31 @@ final class RetryHandler implements LogicalDispatch {
         DestinationResiliencePolicy resilience = endpoint.resilience();
         int maxAttempts = 1 + (call.call().safety() == ReplaySafety.REPLAY_SAFE
             ? resilience.retry().maxRetries() : 0);
+        if (interrupted()) {
+            return Result.err(InterServiceHttpFailure.unavailable(endpoint.id(), "interrupted"));
+        }
         Optional<InterServiceHttpFailure> blocked = reject(call);
         if (blocked.isPresent()) {
             return Result.err(blocked.get());
         }
+        call.recordAttempt();
         AttemptOutcome<T> outcome = attempts.attempt(call);
         int completed = 1;
         while (completed < maxAttempts
                 && outcome.retry() == AttemptOutcome.RetryClass.RETRYABLE
                 && !outcome.halfOpenProbe()) {
             Duration backoff = resilience.retry().backoff();
-            if (!backoff.isZero() && !sleep(backoff, call)) {
+            if (!backoff.isZero() && !sleep(backoff)) {
+                return Result.err(InterServiceHttpFailure.unavailable(endpoint.id(), "interrupted"));
+            }
+            if (interrupted()) {
                 return Result.err(InterServiceHttpFailure.unavailable(endpoint.id(), "interrupted"));
             }
             blocked = reject(call);
             if (blocked.isPresent()) {
                 return Result.err(blocked.get());
             }
+            call.recordAttempt();
             outcome = attempts.attempt(call);
             completed++;
         }
@@ -88,14 +96,21 @@ final class RetryHandler implements LogicalDispatch {
         return Optional.empty();
     }
 
-    private boolean sleep(Duration backoff, PreparedCall<?> call) {
+    private boolean sleep(Duration backoff) {
         try {
-            call.clock().instant();
             wait.await(backoff);
             return true;
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             return false;
         }
+    }
+
+    private static boolean interrupted() {
+        if (!Thread.interrupted()) {
+            return false;
+        }
+        Thread.currentThread().interrupt();
+        return true;
     }
 }

@@ -216,7 +216,6 @@ class FinanceRemoteGroupAuthorizationE2E {
         settings.putAll(RestrictedCompositionFixture.propertyMap(material.iam()));
         settings.putAll(RestrictedCompositionFixture.propertyMap(material.groups()));
         settings.put("sharewise.groups.attestation.trusted-primary-issuer", RemoteAuthorityMaterial.IAM_ISSUER);
-        settings.put("sharewise.groups.remote-authorization.enabled", "true");
         return IntegrationTestContext.start(
                 PostgresTestDatabase.ConnectionSettings.fromEnvironment(), database -> { }, settings,
                 Map.of("groupsDestination", groupsDestination),

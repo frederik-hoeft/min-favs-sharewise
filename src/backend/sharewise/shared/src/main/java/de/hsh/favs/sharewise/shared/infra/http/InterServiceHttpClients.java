@@ -51,7 +51,6 @@ public final class InterServiceHttpClients {
             new ServiceAudienceSigner(identity, signatures, clock),
             TlsContexts.fromTrustAnchorPem(transportTrustAnchor),
             userCredentials,
-            clock,
             guards);
     }
 }

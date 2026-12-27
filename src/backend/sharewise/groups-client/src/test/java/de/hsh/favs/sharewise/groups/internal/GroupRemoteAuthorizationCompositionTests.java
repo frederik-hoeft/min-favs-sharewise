@@ -1,12 +1,14 @@
 package de.hsh.favs.sharewise.groups.internal;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import de.hsh.favs.sharewise.groups.GroupAuthorizationPort;
 import de.hsh.favs.sharewise.groups.composition.GroupClientConfiguration;
 import de.hsh.favs.sharewise.groups.composition.GroupRemoteAuthorizationPortConfiguration;
+import de.hsh.favs.sharewise.groups.protocol.GroupMembershipVerificationProtocol;
 import de.hsh.favs.sharewise.identity.composition.IamClientConfiguration;
 import de.hsh.favs.sharewise.shared.infra.claims.internal.AuthorizationConfiguration;
 import de.hsh.favs.sharewise.shared.infra.di.OperationDispatcher;
@@ -48,8 +50,7 @@ class GroupRemoteAuthorizationCompositionTests {
                 "sharewise.iam.auth.audience=sw-api-v1", "sharewise.iam.auth.trust-anchor-file=" + iamAnchor,
                 "sharewise.groups.attestation.enabled=true", "sharewise.groups.attestation.issuer=" + GROUPS,
                 "sharewise.groups.attestation.trusted-primary-issuer=" + IAM,
-                "sharewise.groups.attestation.trust-anchor-file=" + groupsAnchor,
-                "sharewise.groups.remote-authorization.enabled=true")
+                "sharewise.groups.attestation.trust-anchor-file=" + groupsAnchor)
             .run(context -> {
                 assertNull(context.getStartupFailure());
                 assertThrows(ClassNotFoundException.class, () -> Class.forName(
@@ -61,7 +62,7 @@ class GroupRemoteAuthorizationCompositionTests {
     }
 
     @Test
-    void remotePortStaysInactiveWithoutTheHostHttpClient() throws Exception {
+    void remotePortFailsWhenTheHostHttpClientIsMissing() throws Exception {
         FixtureKeys keys = keys();
         Path iamAnchor = CredentialCertificates.writePem(directory, "iam-ca.pem", keys.ca.pem());
         Path groupsAnchor = CredentialCertificates.writePem(directory, "groups-ca.pem", keys.ca.pem());
@@ -74,10 +75,7 @@ class GroupRemoteAuthorizationCompositionTests {
                 "sharewise.groups.attestation.enabled=true", "sharewise.groups.attestation.issuer=" + GROUPS,
                 "sharewise.groups.attestation.trusted-primary-issuer=" + IAM,
                 "sharewise.groups.attestation.trust-anchor-file=" + groupsAnchor)
-            .run(context -> {
-                assertNull(context.getStartupFailure());
-                assertEquals(0, context.getBeanNamesForType(GroupAuthorizationPort.class).length);
-            });
+            .run(context -> assertNotNull(context.getStartupFailure()));
     }
 
     private static FixtureKeys keys() {
@@ -120,6 +118,13 @@ class GroupRemoteAuthorizationCompositionTests {
                 public <T> Result<T, InterServiceHttpFailure> execute(
                         DestinationId destination, InterServiceCall call, ResponseContract<T> contract) {
                     throw new UnsupportedOperationException();
+                }
+
+                @Override
+                public void requireDestination(DestinationId destination) {
+                    if (!GroupMembershipVerificationProtocol.DESTINATION.equals(destination)) {
+                        throw new IllegalStateException("Unknown HTTP destination: " + destination.name());
+                    }
                 }
 
                 @Override

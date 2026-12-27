@@ -279,7 +279,6 @@ class RemoteAuthorityAcceptanceE2E {
     private IntegrationTestContext groupsConsumer(RemoteAuthorityMaterial material, IntegrationTestContext iam) {
         iamDestination.bind(iam, material.https().transportAnchor(), material.groupsLeaf(), material.iam().ca());
         Map<String, Object> settings = new HashMap<>(material.groupsServletSettings());
-        settings.put("sharewise.iam.remote-identity.enabled", "true");
         return IntegrationTestContext.startServlet(
                 PostgresTestDatabase.ConnectionSettings.fromEnvironment(), database -> { }, settings,
                 Map.of("iamDestination", iamDestination, "groupsProbe", groupsProbe),
@@ -291,7 +290,6 @@ class RemoteAuthorityAcceptanceE2E {
         Map<String, Object> settings = new HashMap<>(RestrictedCompositionFixture.propertyMap(material.iam()));
         settings.putAll(RestrictedCompositionFixture.propertyMap(material.groups()));
         settings.put("sharewise.groups.attestation.trusted-primary-issuer", RemoteAuthorityMaterial.IAM_ISSUER);
-        settings.put("sharewise.groups.remote-authorization.enabled", "true");
         return IntegrationTestContext.start(
                 PostgresTestDatabase.ConnectionSettings.fromEnvironment(), database -> { }, settings,
                 Map.of("groupsDestination", groupsDestination),
