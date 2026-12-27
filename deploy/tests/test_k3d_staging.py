@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import io
 import json
 import shutil
 import sys
@@ -273,6 +274,60 @@ class StagingIsolationSourceTests(unittest.TestCase):
 
 
 class StagingRunnerGuardTests(unittest.TestCase):
+    def test_status_reports_monitoring_independently_of_application(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "checkout"
+            (root / "deploy" / "k3d").mkdir(parents=True)
+            write_versions(root / "deploy" / "k3d")
+            write_infra(root)
+            document = plan_staging(
+                "status",
+                root,
+                versions_file=root / "deploy" / "k3d" / "versions.env",
+            )
+
+            def run(argv: list[str]) -> SimpleNamespace:
+                if "kustomization" in argv:
+                    name = argv[argv.index("kustomization") + 1]
+                    if name == "sharewise-staging":
+                        return SimpleNamespace(
+                            returncode=0, stdout="sha:app", stderr=""
+                        )
+                    return SimpleNamespace(returncode=1, stdout="", stderr="NotFound")
+                if "gitrepository" in argv:
+                    return SimpleNamespace(returncode=0, stdout="main", stderr="")
+                if "port" in argv:
+                    return SimpleNamespace(
+                        returncode=0,
+                        stdout="80/tcp -> 127.0.0.1:18182\n",
+                        stderr="",
+                    )
+                if "namespace" in argv:
+                    return SimpleNamespace(returncode=1, stdout="", stderr="NotFound")
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            stdout = io.StringIO()
+            with (
+                patch(
+                    "staging_cluster.describe_monitoring",
+                    return_value="Monitoring    not installed\n",
+                ),
+                patch("staging_cluster._kubectl", return_value="Ready\n"),
+                patch("sys.stdout", stdout),
+            ):
+                staging_cluster._status(
+                    document,
+                    {"docker": "docker", "k3d": "k3d", "kubectl": "kubectl"},
+                    run,
+                )
+            text = stdout.getvalue()
+            self.assertIn("sharewise-staging", text)
+            self.assertIn("sharewise-monitoring-stack", text)
+            self.assertIn("sharewise-monitoring-config", text)
+            self.assertIn("sharewise-traefik-metrics", text)
+            self.assertIn("Monitoring    not installed", text)
+            self.assertIn("sharewise: none", text)
+
     def test_wildcard_https_publish_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / "checkout"

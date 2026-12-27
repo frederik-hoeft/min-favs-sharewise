@@ -33,6 +33,7 @@ from pki import (  # noqa: E402
     ensure_cert_manager,
     ensure_namespace_cas,
 )
+from monitoring import describe_monitoring  # noqa: E402
 from traefik import apply_traefik_config  # noqa: E402
 from launch import LaunchError  # noqa: E402
 from runtime import (  # noqa: E402
@@ -469,9 +470,34 @@ def _status(plan: Mapping[str, object], tools: Mapping[str, str], run: Execute) 
     else:
         sys.stdout.write("  GitRepository  (none)\n")
     if applied.returncode == 0 and applied.stdout.strip():
-        sys.stdout.write(f"  Kustomization  revision={applied.stdout.strip()}\n")
+        sys.stdout.write(
+            f"  Kustomization  sharewise-staging revision={applied.stdout.strip()}\n"
+        )
     else:
-        sys.stdout.write("  Kustomization  (none)\n")
+        sys.stdout.write("  Kustomization  sharewise-staging (none)\n")
+    for name in (
+        "sharewise-monitoring-stack",
+        "sharewise-monitoring-config",
+        "sharewise-traefik-metrics",
+    ):
+        monitor = run([
+            tools["kubectl"],
+            "--kubeconfig",
+            str(plan["kubeconfig"]),
+            "-n",
+            "flux-system",
+            "get",
+            "kustomization",
+            name,
+            "-o",
+            "jsonpath={.status.lastAppliedRevision}",
+        ])
+        if monitor.returncode == 0 and monitor.stdout.strip():
+            sys.stdout.write(
+                f"  Kustomization  {name} revision={monitor.stdout.strip()}\n"
+            )
+        else:
+            sys.stdout.write(f"  Kustomization  {name} (none)\n")
     lb = f"k3d-{plan['cluster']}-serverlb"
     published = run([tools["docker"], "port", lb])
     sys.stdout.write("\nHost ports\n")
@@ -491,18 +517,20 @@ def _status(plan: Mapping[str, object], tools: Mapping[str, str], run: Execute) 
     ])
     if result.returncode != 0:
         sys.stdout.write(f"  {APPLICATION_NAMESPACE}: none\n")
-        return
-    pods = _kubectl(
-        plan, tools, run,
-        ["get", "pods", "-n", APPLICATION_NAMESPACE, "--no-headers"],
-    )
-    sys.stdout.write(f"  {APPLICATION_NAMESPACE}\n")
-    body = [line for line in pods.splitlines() if line.strip()]
-    if not body:
-        sys.stdout.write("    (no pods)\n")
-        return
-    for line in body:
-        sys.stdout.write(f"    {line}\n")
+    else:
+        pods = _kubectl(
+            plan, tools, run,
+            ["get", "pods", "-n", APPLICATION_NAMESPACE, "--no-headers"],
+        )
+        sys.stdout.write(f"  {APPLICATION_NAMESPACE}\n")
+        body = [line for line in pods.splitlines() if line.strip()]
+        if not body:
+            sys.stdout.write("    (no pods)\n")
+        else:
+            for line in body:
+                sys.stdout.write(f"    {line}\n")
+    sys.stdout.write("\n")
+    sys.stdout.write(describe_monitoring(plan, tools, run))
 
 
 def main(argv: Sequence[str] | None = None) -> int:
