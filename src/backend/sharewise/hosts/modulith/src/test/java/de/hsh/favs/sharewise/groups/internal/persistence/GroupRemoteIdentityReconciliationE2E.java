@@ -29,6 +29,7 @@ import de.hsh.favs.sharewise.shared.result.Result;
 import de.hsh.favs.sharewise.testsupport.integration.IntegrationTestContext;
 import de.hsh.favs.sharewise.testsupport.postgres.PostgresTestDatabase;
 import de.hsh.favs.sharewise.testsupport.postgres.ProductionEntityScanConfiguration;
+import de.hsh.favs.sharewise.testsupport.remote.RemoteAdmissionProbe;
 import de.hsh.favs.sharewise.testsupport.remote.RemoteAuthorityMaterial;
 import de.hsh.favs.sharewise.testsupport.remote.RemoteDestinationBinding;
 import java.nio.file.Path;
@@ -110,6 +111,24 @@ class GroupRemoteIdentityReconciliationE2E {
     }
 
     @Test
+    void mismatchedIamIdentityDoesNotProvisionOrWrite() throws Exception {
+        RemoteAuthorityMaterial material = RemoteAuthorityMaterial.iamProvider(directory);
+        RemoteAdmissionProbe.JsonFieldRewriteFilter rewrite = RemoteAdmissionProbe.rewriteSuccessField(
+                IamIdentityVerificationProtocol.PATH, "userId", UUID.randomUUID().toString());
+        try (IntegrationTestContext iam = iamProvider(material, Map.of("mismatchRewriteFilter", rewrite));
+             IntegrationTestContext groups = groupsConsumer(material, iam)) {
+            AuthenticationResult caller = register(iam, "mismatch-remote@example.test");
+            iamDestination.resetDispatches();
+            Result<GroupDetails, GroupFailure> result = create(groups, caller, "Mismatched Trip");
+            assertEquals(1, rewrite.rewritten());
+            assertEquals(Result.err(new GroupFailure.IdentityUnavailable()), result);
+            assertEquals(1, iamDestination.dispatches());
+            assertEquals(List.of(), users(groups));
+            assertEquals(0, count(groups, "groups.groups"));
+        }
+    }
+
+    @Test
     void projectedCallerDoesNotCallIam() throws Exception {
         RemoteAuthorityMaterial material = RemoteAuthorityMaterial.iamProvider(directory);
         try (IntegrationTestContext iam = iamProvider(material);
@@ -127,9 +146,13 @@ class GroupRemoteIdentityReconciliationE2E {
     }
 
     private IntegrationTestContext iamProvider(RemoteAuthorityMaterial material) {
+        return iamProvider(material, Map.of());
+    }
+
+    private IntegrationTestContext iamProvider(RemoteAuthorityMaterial material, Map<String, Object> extraSingletons) {
         return IntegrationTestContext.startServlet(
                 PostgresTestDatabase.ConnectionSettings.fromEnvironment(), database -> { },
-                material.iamServletSettings(),
+                material.iamServletSettings(), extraSingletons,
                 ShareWiseApplication.class, ProductionEntityScanConfiguration.class);
     }
 

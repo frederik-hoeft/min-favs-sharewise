@@ -15,12 +15,14 @@ import de.hsh.favs.sharewise.shared.infra.security.ServiceIdentity;
 import de.hsh.favs.sharewise.shared.infra.security.ServicePrincipalContext;
 import de.hsh.favs.sharewise.shared.infra.web.DelegatedAuthorizationTransport;
 import de.hsh.favs.sharewise.shared.result.Result;
+import de.hsh.favs.sharewise.shared.infra.web.internal.StrictJson;
 import jakarta.servlet.Filter;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -28,7 +30,11 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.core.Ordered;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.util.ContentCachingResponseWrapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * Instance-owned capture of delegated headers, servlet hits and the admitted
@@ -75,6 +81,17 @@ public final class RemoteAdmissionProbe {
         assertEquals(mediator, snapshot.mediator(), entry.getSimpleName());
         assertEquals(mediator, snapshot.service(), entry.getSimpleName());
         assertEquals(forwardable, snapshot.forwardable(), entry.getSimpleName());
+    }
+
+    /**
+     * After the real authority operation, rewrites one JSON field on HTTP 200 so
+     * the consumer sees a correlated-identity protocol failure on the wire.
+     */
+    public static JsonFieldRewriteFilter rewriteSuccessField(String path, String field, String replacement) {
+        Objects.requireNonNull(path, "path");
+        Objects.requireNonNull(field, "field");
+        Objects.requireNonNull(replacement, "replacement");
+        return new JsonFieldRewriteFilter(path, field, replacement);
     }
 
     public Filter captureFilter(String path) {
@@ -127,5 +144,60 @@ public final class RemoteAdmissionProbe {
 
     public record AdmissionSnapshot(UUID userId, UUID sessionId, String mediator, String service,
             boolean forwardable) {
+    }
+
+    public static final class JsonFieldRewriteFilter extends OncePerRequestFilter implements Ordered {
+        private final String path;
+        private final String field;
+        private final String replacement;
+        private final AtomicInteger rewritten = new AtomicInteger();
+
+        private JsonFieldRewriteFilter(String path, String field, String replacement) {
+            this.path = path;
+            this.field = field;
+            this.replacement = replacement;
+        }
+
+        public int rewritten() {
+            return rewritten.get();
+        }
+
+        @Override
+        public int getOrder() {
+            return Ordered.HIGHEST_PRECEDENCE;
+        }
+
+        @Override
+        protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
+                FilterChain chain) throws ServletException, IOException {
+            if (!request.getRequestURI().contains(path)) {
+                chain.doFilter(request, response);
+                return;
+            }
+            ContentCachingResponseWrapper wrapped = new ContentCachingResponseWrapper(response);
+            chain.doFilter(request, wrapped);
+            if (wrapped.getStatus() != 200) {
+                wrapped.copyBodyToResponse();
+                return;
+            }
+            byte[] original = wrapped.getContentAsByteArray();
+            JsonNode root = StrictJson.mapper().readTree(original);
+            if (!(root instanceof ObjectNode object) || !object.has(field)) {
+                wrapped.copyBodyToResponse();
+                return;
+            }
+            object.put(field, replacement);
+            byte[] body = StrictJson.mapper().writeValueAsBytes(object);
+            response.resetBuffer();
+            response.setStatus(200);
+            String contentType = wrapped.getContentType();
+            if (contentType != null) {
+                response.setContentType(contentType);
+            }
+            response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+            response.setContentLength(body.length);
+            response.getOutputStream().write(body);
+            rewritten.incrementAndGet();
+        }
     }
 }

@@ -35,6 +35,7 @@ import de.hsh.favs.sharewise.testsupport.configuration.RestrictedCompositionFixt
 import de.hsh.favs.sharewise.testsupport.integration.IntegrationTestContext;
 import de.hsh.favs.sharewise.testsupport.postgres.PostgresTestDatabase;
 import de.hsh.favs.sharewise.testsupport.postgres.ProductionEntityScanConfiguration;
+import de.hsh.favs.sharewise.testsupport.remote.RemoteAdmissionProbe;
 import de.hsh.favs.sharewise.testsupport.remote.RemoteAuthorityMaterial;
 import de.hsh.favs.sharewise.testsupport.remote.RemoteDestinationBinding;
 import de.hsh.favs.sharewise.testsupport.security.CredentialCertificates;
@@ -163,6 +164,26 @@ class FinanceRemoteGroupAuthorizationE2E {
     }
 
     @Test
+    void mismatchedGroupIdentityDoesNotWrite() throws Exception {
+        RemoteAuthorityMaterial material = RemoteAuthorityMaterial.groupsProvider(directory);
+        RemoteAdmissionProbe.JsonFieldRewriteFilter rewrite = RemoteAdmissionProbe.rewriteSuccessField(
+                GroupMembershipVerificationProtocol.PATH, "groupId", UUID.randomUUID().toString());
+        try (IntegrationTestContext groups = groupsProvider(material, Map.of("mismatchRewriteFilter", rewrite));
+             IntegrationTestContext finance = financeConsumer(material, groups)) {
+            UUID group = seedOpenGroup(groups, finance, ADMIN);
+            FinanceTestFixture.CommittedState before = FinanceTestFixture.committedState(finance);
+            groupsDestination.resetDispatches();
+            Result<LifecycleSnapshot, LifecycleFailure> result =
+                    transition(finance, material, group, ADMIN, "archived", ZERO);
+            assertEquals(1, rewrite.rewritten());
+            assertEquals(1, groupsDestination.dispatches());
+            assertInstanceOf(LifecycleFailure.AuthorityUnavailable.class,
+                    result.fold(value -> null, failure -> failure));
+            assertEquals(before, FinanceTestFixture.committedState(finance));
+        }
+    }
+
+    @Test
     void closeAndReopenDoNotCallGroups() throws Exception {
         RemoteAuthorityMaterial material = RemoteAuthorityMaterial.groupsProvider(directory);
         try (IntegrationTestContext groups = groupsProvider(material);
@@ -178,9 +199,14 @@ class FinanceRemoteGroupAuthorizationE2E {
     }
 
     private IntegrationTestContext groupsProvider(RemoteAuthorityMaterial material) {
+        return groupsProvider(material, Map.of());
+    }
+
+    private IntegrationTestContext groupsProvider(RemoteAuthorityMaterial material,
+            Map<String, Object> extraSingletons) {
         return IntegrationTestContext.startServlet(
                 PostgresTestDatabase.ConnectionSettings.fromEnvironment(), database -> { },
-                material.groupsServletSettings(),
+                material.groupsServletSettings(), extraSingletons,
                 ShareWiseApplication.class, ProductionEntityScanConfiguration.class);
     }
 
