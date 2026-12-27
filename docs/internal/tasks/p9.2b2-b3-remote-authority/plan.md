@@ -441,6 +441,8 @@ Dispositions: `RemoteAuthorityMaterial` still uses nullable factory slots. C5/C1
 
 **H1 F8 closed 2026-12-26** at `35da7738`. HTTP clients and test HTTPS executors are closed on every path.
 
+**H1 resilience-settings follow-up (2026-12-27):** `DestinationResilience` rejects non-finite failure rates, sub-millisecond timeouts/waits, overflow durations, and non-zero sub-millisecond backoff before any destination runtime is built. `JdkHttpExchange` converts `requestTimeout` before `sendAsync`. `DestinationRuntime` closes a partially constructed HTTP client and worker pool if later construction fails. Close-reviews `01a2b89e-0453-7b20-ba87-3bf1e9801eea` and `01a2b89e-0453-7b20-ba87-3c006ea7ebfe`: no demonstrated production defects.
+
 **H1 F9 closed 2026-12-26** at `c7fbc95d`. Per-attempt timeout is the cancellable exchange wait; C6–C9 cancel/accounting/isolation evidence is in place.
 
 **H1 F10 closed 2026-12-27** at `b0b18011`. Receiving operations expose mediator provenance; an admitted second hop does not reach IAM.
