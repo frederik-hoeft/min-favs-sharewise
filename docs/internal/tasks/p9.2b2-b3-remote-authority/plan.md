@@ -265,6 +265,8 @@ Independent review: two adversarial passes (`01a2b3e6-ab92-79a3-874f-0aa82143949
 
 Dispositions: HALF_OPEN flag is still sampled after `admit()` unlocks (benign with `breakerHalfOpenCalls = 1`). Automatic OPEN→HALF_OPEN stays at the Resilience4j default false. Facade concurrent half-open remains F9.
 
+**H1 F3 follow-up (2026-12-27):** Completion accounting and `inFlight` decrement share `admit()`'s monitor; the HALF_OPEN snapshot is taken under that lock after `acquirePermission()`. Network work stays outside. A CLOSED-admitted success after OPEN does not close the breaker. Unexpected inner failures complete NEUTRAL once and do not leak the in-flight count. Catch wraps only the inner attempt so classified `complete()` cannot double-account. `DispatchHandlerTests` 14 + `InterServiceHttpClientTests` 38 BUILD SUCCESS. Close-reviews `01a2b885-204c-7db0-832c-87110af629ae` and `01a2b885-204c-7db0-832c-872b14e2190d`: no demonstrated production defects.
+
 ### F4 - Transport retry policy before JDK HTTP initialization
 
 - [x] Establish `jdk.httpclient.disableRetryConnect` and `jdk.httpclient.enableAllMethodRetry` at JVM/host start so JDK 25 `MultiExchange` captures them. Validate on `InterServiceHttpClient` construction. Document residual GET/HEAD `ConnectionExpiredException` retry. Reject uncertain GET/HEAD. Prove captured `RETRY_CONNECT` / `RETRY_ALWAYS` are false.
