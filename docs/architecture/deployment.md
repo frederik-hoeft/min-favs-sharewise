@@ -6,7 +6,7 @@ Operator commands, ports, certificates and recovery procedures live in the [depl
 
 ## Workload graph
 
-Traefik is the only HTTP edge. It terminates TLS, routes `/api/*` to the modulith and other Host-matched paths to the frontend Service. Frontend Nginx serves the Next.js static export on port 80. The backend is the only client of PostgreSQL. The browser does not connect to PostgreSQL and does not require a Next.js runtime server. Application workloads consume ordinary configuration, DNS, URLs and mounted PEM files; they do not call the Kubernetes API, mount a Docker socket or use a Kubernetes ServiceAccount as an application identity. The diagram below is the staging and production-shaped graph, including Flux. Developer k3d applies the local overlay from the working tree and does not run Flux.
+Traefik is the only HTTP edge. It terminates TLS, routes `/api/*` to the modulith and other Host-matched paths to the frontend Service. Frontend Nginx serves the Next.js static export on port 80. The backend is the only application client of PostgreSQL. A dedicated postgres-exporter in the same namespace opens a `pg_monitor` login for operational scrape; it does not run business SQL. The browser does not connect to PostgreSQL and does not require a Next.js runtime server. Application workloads consume ordinary configuration, DNS, URLs and mounted PEM files; they do not call the Kubernetes API, mount a Docker socket or use a Kubernetes ServiceAccount as an application identity. The diagram below is the staging and production-shaped graph, including Flux. Developer k3d applies the local overlay from the working tree and does not run Flux.
 
 ```mermaid
 flowchart TB
@@ -41,7 +41,7 @@ flowchart TB
 
 The Cloudflare connector is an additive Deployment. It does not change the application origin, issuers or ingress certificate. Flux healthChecks omit it, so a missing or failed connector does not hold application readiness. Cloudflare Access, when enabled, authenticates the public hostname; it does not mint application credentials. The staging overlay includes the connector Component; the production overlay omits it until native rollout selects it. Overlay composition is documented in the [infrastructure repository](https://gitlab.gwdg.de/min-favs/infrastructure). Disposable smoke and the named benchmark run on `sharewise-local-k3d`, not on staging.
 
-Default-deny NetworkPolicy keeps PostgreSQL and the backend private. Traefik in `kube-system` may reach frontend port 80 and backend port 8080; only the backend may reach PostgreSQL port 5432. Disposable smoke adds a private fixture listener that has no host port and must not appear on the public origin.
+Default-deny NetworkPolicy keeps PostgreSQL, the backend and the PostgreSQL exporter private. Traefik in `kube-system` may reach frontend port 80 and backend port 8080. The backend and postgres-exporter may reach PostgreSQL port 5432. Prometheus in `monitoring` may reach backend port 9091 and exporter port 9187. Disposable smoke adds a private fixture listener that has no host port and must not appear on the public origin.
 
 ## Profiles
 
