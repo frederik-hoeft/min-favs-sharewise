@@ -95,11 +95,11 @@ class IamUserBrokerConsumerE2E {
     /** P93B-T05: a malformed message is dead-lettered with confirms and projects nothing. */
     @Test
     void malformedMessagesAreDeadLettered() throws Exception {
+        String messageId = UUID.randomUUID().toString();
+        byte[] body = "{\"eventId\":42}".getBytes(StandardCharsets.UTF_8);
         try (IntegrationTestContext fixture = start(false)) {
             long before = count(fixture, "select count(*) from groups.users", null);
 
-            String messageId = UUID.randomUUID().toString();
-            byte[] body = "{\"eventId\":42}".getBytes(StandardCharsets.UTF_8);
             publish(messageId, body);
 
             await("dead-lettered", () -> depth(QUEUE + ".dead-letter") == 1);
