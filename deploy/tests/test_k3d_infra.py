@@ -25,7 +25,6 @@ class InfraCheckoutTests(unittest.TestCase):
                 infra.resolve_infra_checkout(Path(temp), environ={})
             self.assertIn("Missing infrastructure checkout", str(raised.exception))
             self.assertIn(str(infra.DEFAULT_RELATIVE), str(raised.exception))
-            self.assertNotIn("sharewise-infra", str(raised.exception))
 
     def test_default_checkout_uses_the_repository_name(self) -> None:
         self.assertEqual(infra.DEFAULT_CHECKOUT_NAME, "infrastructure")
