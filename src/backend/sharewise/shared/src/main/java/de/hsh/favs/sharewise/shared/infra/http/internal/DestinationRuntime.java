@@ -3,10 +3,12 @@ package de.hsh.favs.sharewise.shared.infra.http.internal;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationEndpoint;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationResilience;
+import de.hsh.favs.sharewise.shared.infra.http.PreExecutionGuard;
 import de.hsh.favs.sharewise.shared.result.Result;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import java.net.http.HttpClient;
+import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Semaphore;
@@ -31,7 +33,8 @@ final class DestinationRuntime {
     private final LogicalDispatch pipeline;
     private final AtomicBoolean closed = new AtomicBoolean();
 
-    DestinationRuntime(DestinationEndpoint endpoint, SSLContext trust, ServiceAudienceSigner signer) {
+    DestinationRuntime(DestinationEndpoint endpoint, SSLContext trust, ServiceAudienceSigner signer,
+            List<PreExecutionGuard> guards) {
         this.endpoint = endpoint;
         DestinationResilience resilience = endpoint.resilience();
         AtomicInteger workerIndex = new AtomicInteger();
@@ -75,7 +78,7 @@ final class DestinationRuntime {
             AttemptDispatch preparedAttempt =
                 new PreparedAttemptHandler(endpoint, preparation, transport, responses, closed);
             AttemptDispatch attempts = new CircuitBreakerHandler(endpoint.id(), breaker, preparedAttempt);
-            LogicalDispatch retry = new RetryHandler(endpoint, attempts);
+            LogicalDispatch retry = new RetryHandler(endpoint, attempts, guards);
             pipeline = new BulkheadHandler(endpoint.id(), bulkhead, retry);
         } catch (RuntimeException | Error failure) {
             if (http != null) {

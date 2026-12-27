@@ -14,7 +14,11 @@ import org.springframework.beans.factory.ObjectProvider;
  * Host composition entry for destination-scoped authenticated HTTP.
  *
  * <p>Calling hosts register an {@link InterServiceHttpClient} bean from this factory.
- * Verification-only classpaths omit it. Do not import the {@code internal} package.
+ * Optional {@link PreExecutionGuard}s run on the caller thread before request
+ * preparation and before each attempt, including retries. The six-argument
+ * factory uses none; database-backed hosts add a transaction guard and other
+ * compositions omit it. Verification-only classpaths omit the client. Do not
+ * import the {@code internal} package.
  */
 public final class DestinationHttpClients {
     private DestinationHttpClients() {
@@ -28,11 +32,24 @@ public final class DestinationHttpClients {
         ObjectProvider<DirectUserCredentialSource> userCredentials,
         Clock clock
     ) {
+        return create(endpoints, identity, signatures, transportTrustAnchor, userCredentials, clock, List.of());
+    }
+
+    public static InterServiceHttpClient create(
+        List<DestinationEndpoint> endpoints,
+        ServiceIdentity identity,
+        JwtSignatureService signatures,
+        Path transportTrustAnchor,
+        ObjectProvider<DirectUserCredentialSource> userCredentials,
+        Clock clock,
+        List<PreExecutionGuard> guards
+    ) {
         return new DefaultInterServiceHttpClient(
             endpoints,
             new ServiceAudienceSigner(identity, signatures, clock),
             TlsContexts.fromTrustAnchorPem(transportTrustAnchor),
             userCredentials,
-            clock);
+            clock,
+            guards);
     }
 }

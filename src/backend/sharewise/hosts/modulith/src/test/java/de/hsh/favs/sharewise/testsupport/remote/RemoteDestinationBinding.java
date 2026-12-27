@@ -7,6 +7,7 @@ import de.hsh.favs.sharewise.shared.infra.http.DirectUserCredentialSource;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpClient;
 import de.hsh.favs.sharewise.shared.infra.security.JwtSignerPolicy;
 import de.hsh.favs.sharewise.shared.infra.security.ServiceIdentity;
+import de.hsh.favs.sharewise.shared.infra.transactions.ActiveTransactionPreExecutionGuard;
 import de.hsh.favs.sharewise.testsupport.http.CountingInterServiceHttpClient;
 import de.hsh.favs.sharewise.testsupport.integration.IntegrationTestContext;
 import de.hsh.favs.sharewise.testsupport.security.CredentialCertificates;
@@ -75,7 +76,8 @@ public final class RemoteDestinationBinding {
                 leaf.signer(credentialCa.trust(JwtSignerPolicy.service(identity.principal())), Clock.systemUTC()),
                 transportTrust,
                 userCredentials,
-                Clock.systemUTC());
+                Clock.systemUTC(),
+                List.of(new ActiveTransactionPreExecutionGuard()));
         return new CountingInterServiceHttpClient(delegate, dispatches);
     }
 }

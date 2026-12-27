@@ -21,6 +21,7 @@ import de.hsh.favs.sharewise.shared.infra.security.PkixJwtSignatureService;
 import de.hsh.favs.sharewise.shared.infra.security.PkixTestCertificates;
 import de.hsh.favs.sharewise.shared.infra.security.ServiceCredentialVerifier;
 import de.hsh.favs.sharewise.shared.infra.security.ServiceIdentity;
+import de.hsh.favs.sharewise.shared.infra.transactions.ActiveTransactionPreExecutionGuard;
 import de.hsh.favs.sharewise.shared.result.Result;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -1292,7 +1293,8 @@ class InterServiceHttpClientTests {
 
     @Test
     void activeTransactionIsRejectedBeforeTheWire() {
-        InterServiceHttpClient client = client(false, Optional::empty);
+        InterServiceHttpClient client = client(false, Optional::empty, List.of(new ActiveTransactionPreExecutionGuard()));
+        hits.set(0);
         TransactionSynchronizationManager.setActualTransactionActive(true);
         try {
             Result<Probe, DestinationHttpFailure> blocked = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
@@ -1301,6 +1303,21 @@ class InterServiceHttpClientTests {
                 throw new AssertionError(value);
             }, failure -> failure)).reason());
             assertEquals(0, hits.get());
+        } finally {
+            TransactionSynchronizationManager.setActualTransactionActive(false);
+        }
+    }
+
+    @Test
+    void compositionWithoutATransactionGuardDoesNotInspectDatabaseTransactions() {
+        InterServiceHttpClient client = client(false, Optional::empty);
+        hits.set(0);
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        try {
+            Result<Probe, DestinationHttpFailure> allowed = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
+                Probe.class);
+            assertEquals("true", allowed.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
+            assertEquals(1, hits.get());
         } finally {
             TransactionSynchronizationManager.setActualTransactionActive(false);
         }
@@ -1419,13 +1436,23 @@ class InterServiceHttpClientTests {
         return client(trust, FINANCE, serviceLeaf, delegate, user);
     }
 
+    private InterServiceHttpClient client(boolean delegate, Supplier<Optional<OpaqueCredential>> user,
+            List<PreExecutionGuard> guards) {
+        return client(trustFile, FINANCE, serviceLeaf, delegate, user, guards);
+    }
+
     private InterServiceHttpClient client(Path trust, ServiceIdentity identity, PkixTestCertificates.Issued leaf,
             boolean delegate, Supplier<Optional<OpaqueCredential>> user) {
+        return client(trust, identity, leaf, delegate, user, List.of());
+    }
+
+    private InterServiceHttpClient client(Path trust, ServiceIdentity identity, PkixTestCertificates.Issued leaf,
+            boolean delegate, Supplier<Optional<OpaqueCredential>> user, List<PreExecutionGuard> guards) {
         DestinationEndpoint endpoint = new DestinationEndpoint(GROUPS, URI.create("https://localhost:" + port()),
             "urn:sharewise:api:groups", delegate, testResilience());
         return register(DestinationHttpClients.create(List.of(endpoint), identity,
             leaf.signing(credentialCa.trust(JwtSignerPolicy.service(identity.principal())), CLOCK),
-            trust, provider(() -> user::get), CLOCK));
+            trust, provider(() -> user::get), CLOCK, guards));
     }
 
     private InterServiceHttpClient register(InterServiceHttpClient client) {

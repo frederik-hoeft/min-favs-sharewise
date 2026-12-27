@@ -14,6 +14,7 @@ import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationId;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationResilience;
 import de.hsh.favs.sharewise.shared.infra.http.JsonResponseContract;
+import de.hsh.favs.sharewise.shared.infra.http.PreExecutionGuard;
 import de.hsh.favs.sharewise.shared.infra.http.ResponseContract;
 import de.hsh.favs.sharewise.shared.infra.security.JwtSignatureService;
 import de.hsh.favs.sharewise.shared.infra.security.ServiceIdentity;
@@ -31,6 +32,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
@@ -126,6 +128,31 @@ class DispatchHandlerTests {
         Result<String, DestinationHttpFailure> recovered = retry.dispatch(prepared(DestinationCall.get("/v1/flaky")));
         assertEquals("ok", recovered.fold(value -> value, error -> { throw new AssertionError(error); }));
         assertEquals(2, attempts.get());
+    }
+
+    @Test
+    void preExecutionGuardBlocksRetryWithoutAnotherInnerAttempt() {
+        AtomicInteger attempts = new AtomicInteger();
+        AtomicInteger checks = new AtomicInteger();
+        PreExecutionGuard secondCall = (destination, call) -> {
+            if (checks.incrementAndGet() > 1) {
+                return Optional.of(DestinationHttpFailure.unavailable(destination, "transaction_active"));
+            }
+            return Optional.empty();
+        };
+        RetryHandler retry = new RetryHandler(ENDPOINT, new AttemptDispatch() {
+            @Override
+            public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
+                attempts.incrementAndGet();
+                return retryable();
+            }
+        }, duration -> { }, List.of(secondCall));
+        Result<String, DestinationHttpFailure> blocked = retry.dispatch(prepared(DestinationCall.get("/v1/flaky")));
+        DestinationHttpFailure.Unavailable unavailable = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+            blocked.fold(value -> { throw new AssertionError(value); }, error -> error));
+        assertEquals("transaction_active", unavailable.reason());
+        assertEquals(1, attempts.get());
+        assertEquals(2, checks.get());
     }
 
     @Test

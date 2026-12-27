@@ -9,6 +9,7 @@ import de.hsh.favs.sharewise.shared.infra.http.DirectUserCredentialSource;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpClient;
 import de.hsh.favs.sharewise.shared.infra.http.JdkHttpClientProcessPolicy;
 import de.hsh.favs.sharewise.shared.infra.http.JsonResponseContract;
+import de.hsh.favs.sharewise.shared.infra.http.PreExecutionGuard;
 import de.hsh.favs.sharewise.shared.infra.http.ResponseContract;
 import de.hsh.favs.sharewise.shared.infra.security.OpaqueCredential;
 import de.hsh.favs.sharewise.shared.infra.web.internal.StrictJson;
@@ -22,7 +23,6 @@ import java.util.Objects;
 import java.util.Optional;
 import javax.net.ssl.SSLContext;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -39,23 +39,26 @@ public final class DefaultInterServiceHttpClient implements InterServiceHttpClie
     private final Map<DestinationId, DestinationRuntime> destinations;
     private final ObjectProvider<DirectUserCredentialSource> userCredentials;
     private final Clock clock;
+    private final List<PreExecutionGuard> guards;
 
     public DefaultInterServiceHttpClient(
             List<DestinationEndpoint> endpoints,
             ServiceAudienceSigner signer,
             SSLContext trust,
             ObjectProvider<DirectUserCredentialSource> userCredentials,
-            Clock clock) {
+            Clock clock,
+            List<PreExecutionGuard> guards) {
         Objects.requireNonNull(endpoints, "endpoints");
         Objects.requireNonNull(signer, "signer");
         Objects.requireNonNull(trust, "trust");
         this.userCredentials = Objects.requireNonNull(userCredentials, "userCredentials");
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.guards = List.copyOf(Objects.requireNonNull(guards, "guards"));
         JdkHttpClientProcessPolicy.require();
         Map<DestinationId, DestinationRuntime> bound = new LinkedHashMap<>();
         try {
             for (DestinationEndpoint endpoint : endpoints) {
-                DestinationRuntime runtime = new DestinationRuntime(endpoint, trust, signer);
+                DestinationRuntime runtime = new DestinationRuntime(endpoint, trust, signer, this.guards);
                 if (bound.putIfAbsent(endpoint.id(), runtime) != null) {
                     runtime.close();
                     throw new IllegalStateException("Duplicate HTTP destination: " + endpoint.id().name());
@@ -87,11 +90,23 @@ public final class DefaultInterServiceHttpClient implements InterServiceHttpClie
         if (runtime == null) {
             throw new IllegalArgumentException("Unknown HTTP destination: " + destination.name());
         }
-        if (TransactionSynchronizationManager.isActualTransactionActive()) {
-            return Result.err(DestinationHttpFailure.unavailable(destination, "transaction_active"));
+        Optional<DestinationHttpFailure> blocked = firstRejection(destination, call);
+        if (blocked.isPresent()) {
+            return Result.err(blocked.get());
         }
         Result<PreparedCall<T>, DestinationHttpFailure> prepared = prepare(runtime, call, contract);
         return prepared.fold(runtime::dispatch, error -> Result.err(error));
+    }
+
+    private Optional<DestinationHttpFailure> firstRejection(DestinationId destination, DestinationCall call) {
+        for (PreExecutionGuard guard : guards) {
+            Optional<DestinationHttpFailure> rejected =
+                    Objects.requireNonNull(guard.reject(destination, call), "reject");
+            if (rejected.isPresent()) {
+                return rejected;
+            }
+        }
+        return Optional.empty();
     }
 
     @Override
