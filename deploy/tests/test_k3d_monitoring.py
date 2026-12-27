@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-import io
+from types import SimpleNamespace
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -13,6 +13,11 @@ import sys
 
 sys.path.insert(0, str(ROOT / "deploy"))
 from k3d.cluster import ClusterError, _up  # noqa: E402
+from k3d.disposable import (  # noqa: E402
+    DISPOSABLE_CLIENT_NAMESPACE,
+    DISPOSABLE_NAMESPACE,
+    teardown,
+)
 from k3d.monitoring import load_chart_pin  # noqa: E402
 from k3d.traefik import (  # noqa: E402
     helmchartconfig_yaml,
@@ -21,13 +26,18 @@ from k3d.traefik import (  # noqa: E402
 
 K3D = ROOT / "deploy" / "k3d"
 INFRA = ROOT / "deploy" / ".infra" / "infrastructure"
+INFRA_METRICS = INFRA / "cluster" / "components" / "traefik-metrics" / "values.yaml"
+
+
+def require_infra_metrics() -> None:
+    if not INFRA_METRICS.is_file():
+        raise unittest.SkipTest("infrastructure checkout is not present")
 
 
 class TraefikMergeTests(unittest.TestCase):
     def test_developer_values_include_metrics_and_disposable_ports(self) -> None:
-        metrics = (
-            INFRA / "cluster" / "components" / "traefik-metrics" / "values.yaml"
-        ).read_text(encoding="utf-8")
+        require_infra_metrics()
+        metrics = INFRA_METRICS.read_text(encoding="utf-8")
         disposable = (K3D / "traefik-disposable-ports.yaml").read_text(encoding="utf-8")
         marker = "valuesContent: |-\n"
         extra = "\n".join(
@@ -46,9 +56,8 @@ class TraefikMergeTests(unittest.TestCase):
         self.assertEqual(document.count("kind: HelmChartConfig"), 1)
 
     def test_staging_values_omit_disposable_ports(self) -> None:
-        metrics = (
-            INFRA / "cluster" / "components" / "traefik-metrics" / "values.yaml"
-        ).read_text(encoding="utf-8")
+        require_infra_metrics()
+        metrics = INFRA_METRICS.read_text(encoding="utf-8")
         merged = merge_traefik_values(metrics, None)
         self.assertIn("port: 9100", merged)
         self.assertNotIn("smokeweb", merged)
@@ -58,10 +67,18 @@ class TraefikMergeTests(unittest.TestCase):
         with self.assertRaisesRegex(Exception, "must declare metrics and ports"):
             merge_traefik_values("metrics:\n  prometheus:\n    enabled: true\n", None)
 
+    def test_unknown_top_level_keys_fail_closed(self) -> None:
+        with self.assertRaisesRegex(Exception, "unsupported keys"):
+            merge_traefik_values(
+                "metrics:\n  prometheus:\n    enabled: true\n"
+                "ports:\n  metrics:\n    port: 9100\n"
+                "additionalArguments:\n  - --ping\n",
+                None,
+            )
+
     def test_staging_merge_matches_infra_helmchartconfig(self) -> None:
-        metrics = (
-            INFRA / "cluster" / "components" / "traefik-metrics" / "values.yaml"
-        ).read_text(encoding="utf-8")
+        require_infra_metrics()
+        metrics = INFRA_METRICS.read_text(encoding="utf-8")
         config = (
             INFRA / "cluster" / "components" / "traefik-metrics" / "helmchartconfig.yaml"
         ).read_text(encoding="utf-8")
@@ -115,6 +132,9 @@ class MonitoringInstallTests(unittest.TestCase):
 
 class ChartPinTests(unittest.TestCase):
     def test_load_chart_pin_reads_infra_file(self) -> None:
+        pin_file = INFRA / "cluster" / "monitoring" / "chart.env"
+        if not pin_file.is_file():
+            raise unittest.SkipTest("infrastructure checkout is not present")
         pin = load_chart_pin(INFRA / "cluster")
         self.assertEqual(pin["KUBE_PROMETHEUS_STACK_CHART"], "kube-prometheus-stack")
         self.assertEqual(pin["KUBE_PROMETHEUS_STACK_VERSION"], "96.11.0")
@@ -142,10 +162,28 @@ class ChartPinTests(unittest.TestCase):
 
 class MonitoringIsolationTests(unittest.TestCase):
     def test_disposable_teardown_only_deletes_smoke_namespaces(self) -> None:
-        source = (K3D / "disposable.py").read_text(encoding="utf-8")
-        self.assertIn("DISPOSABLE_CLIENT_NAMESPACE, DISPOSABLE_NAMESPACE", source)
-        self.assertNotIn("monitoring", source)
-        smoke = (K3D / "smoke.py").read_text(encoding="utf-8")
-        self.assertNotIn("ensure_monitoring", smoke)
-        bench = (K3D / "bench.py").read_text(encoding="utf-8")
-        self.assertNotIn("ensure_monitoring", bench)
+        recorded: list[list[str]] = []
+
+        def run(argv: list[str]) -> SimpleNamespace:
+            recorded.append(list(argv))
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        with patch(
+            "k3d.disposable.require_tool_versions",
+            return_value={"kubectl": "kubectl", "docker": "docker", "k3d": "k3d"},
+        ):
+            teardown(
+                {"kubeconfig": "/tmp/missing-kubeconfig", "image_tag": ""},
+                environ={},
+                run=run,
+            )
+        deleted = [
+            argv[argv.index("namespace") + 1]
+            for argv in recorded
+            if "delete" in argv and "namespace" in argv
+        ]
+        self.assertEqual(
+            deleted,
+            [DISPOSABLE_CLIENT_NAMESPACE, DISPOSABLE_NAMESPACE],
+        )
+        self.assertNotIn("monitoring", deleted)
