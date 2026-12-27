@@ -18,7 +18,10 @@ from k3d.disposable import (  # noqa: E402
     DISPOSABLE_NAMESPACE,
     teardown,
 )
-from k3d.monitoring import load_chart_pin  # noqa: E402
+from k3d.monitoring import (  # noqa: E402
+    _recover_interrupted_release,
+    load_chart_pin,
+)
 from k3d.traefik import (  # noqa: E402
     helmchartconfig_yaml,
     merge_traefik_values,
@@ -158,6 +161,72 @@ class ChartPinTests(unittest.TestCase):
             )
             pin = load_chart_pin(cluster)
             self.assertEqual(pin["KUBE_PROMETHEUS_STACK_VERSION"], "96.11.0")
+
+
+class HelmRecoveryTests(unittest.TestCase):
+    def test_pending_install_is_uninstalled_before_retry(self) -> None:
+        recorded: list[list[str]] = []
+
+        def run(argv: list[str]) -> SimpleNamespace:
+            recorded.append(list(argv))
+            if "status" in argv:
+                return SimpleNamespace(
+                    returncode=0,
+                    stdout='{"info":{"status":"pending-install"}}',
+                    stderr="",
+                )
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        _recover_interrupted_release(
+            {"kubeconfig": "/tmp/kubeconfig"},
+            "helm",
+            run,
+        )
+        joined = [" ".join(argv) for argv in recorded]
+        self.assertTrue(any("status" in item for item in joined))
+        self.assertTrue(any("uninstall" in item for item in joined))
+        self.assertFalse(any("rollback" in item for item in joined))
+
+    def test_pending_upgrade_is_rolled_back_before_retry(self) -> None:
+        recorded: list[list[str]] = []
+
+        def run(argv: list[str]) -> SimpleNamespace:
+            recorded.append(list(argv))
+            if "status" in argv:
+                return SimpleNamespace(
+                    returncode=0,
+                    stdout='{"info":{"status":"pending-upgrade"}}',
+                    stderr="",
+                )
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        _recover_interrupted_release(
+            {"kubeconfig": "/tmp/kubeconfig"},
+            "helm",
+            run,
+        )
+        joined = [" ".join(argv) for argv in recorded]
+        self.assertTrue(any("rollback" in item for item in joined))
+        self.assertFalse(any("uninstall" in item for item in joined))
+
+    def test_missing_release_is_left_for_install(self) -> None:
+        recorded: list[list[str]] = []
+
+        def run(argv: list[str]) -> SimpleNamespace:
+            recorded.append(list(argv))
+            return SimpleNamespace(
+                returncode=1,
+                stdout="",
+                stderr="Error: release: not found",
+            )
+
+        _recover_interrupted_release(
+            {"kubeconfig": "/tmp/kubeconfig"},
+            "helm",
+            run,
+        )
+        self.assertEqual(len(recorded), 1)
+        self.assertIn("status", recorded[0])
 
 
 class MonitoringIsolationTests(unittest.TestCase):

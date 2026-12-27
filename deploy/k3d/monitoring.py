@@ -9,6 +9,7 @@ application workloads.
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import shutil
 import sys
@@ -130,6 +131,94 @@ def _cached_chart(
     return tarball
 
 
+def _helm_release_status(
+    plan: Mapping[str, object],
+    helm: str,
+    run: Execute,
+) -> str:
+    result = run(
+        [
+            helm,
+            "--kubeconfig",
+            str(plan["kubeconfig"]),
+            "status",
+            RELEASE_NAME,
+            "--namespace",
+            MONITORING_NAMESPACE,
+            "--output",
+            "json",
+        ]
+    )
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip().lower()
+        if "not found" in detail or "release: not found" in detail:
+            return ""
+        raise ClusterError(
+            f"helm status kube-prometheus-stack failed: {detail or f'exit {result.returncode}'}"
+        )
+    try:
+        payload = json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        raise ClusterError("helm status kube-prometheus-stack returned invalid JSON") from error
+    info = payload.get("info")
+    if not isinstance(info, dict):
+        return ""
+    status = info.get("status")
+    return str(status) if status else ""
+
+
+def _recover_interrupted_release(
+    plan: Mapping[str, object],
+    helm: str,
+    run: Execute,
+) -> None:
+    status = _helm_release_status(plan, helm, run)
+    kubeconfig = str(plan["kubeconfig"])
+    if status in {"pending-install", "uninstalling"}:
+        progress("Recovering interrupted monitoring Helm install")
+        _require_ok(
+            invoke(
+                run,
+                [
+                    helm,
+                    "--kubeconfig",
+                    kubeconfig,
+                    "uninstall",
+                    RELEASE_NAME,
+                    "--namespace",
+                    MONITORING_NAMESPACE,
+                    "--wait",
+                    "--timeout",
+                    "5m",
+                ],
+                stream=True,
+            ),
+            "helm uninstall kube-prometheus-stack",
+        )
+        return
+    if status in {"pending-upgrade", "pending-rollback"}:
+        progress("Recovering interrupted monitoring Helm upgrade")
+        _require_ok(
+            invoke(
+                run,
+                [
+                    helm,
+                    "--kubeconfig",
+                    kubeconfig,
+                    "rollback",
+                    RELEASE_NAME,
+                    "--namespace",
+                    MONITORING_NAMESPACE,
+                    "--wait",
+                    "--timeout",
+                    "5m",
+                ],
+                stream=True,
+            ),
+            "helm rollback kube-prometheus-stack",
+        )
+
+
 def ensure_monitoring(
     plan: Mapping[str, object],
     tools: Mapping[str, str],
@@ -145,6 +234,7 @@ def ensure_monitoring(
         raise ClusterError(f"Monitoring values not found: {values}")
     helm = helm_bin(environ)
     tarball = _cached_chart(plan, pin, helm, run)
+    _recover_interrupted_release(plan, helm, run)
     progress(f"Installing {RELEASE_NAME} {pin['KUBE_PROMETHEUS_STACK_VERSION']}")
     argv = [
         helm,
