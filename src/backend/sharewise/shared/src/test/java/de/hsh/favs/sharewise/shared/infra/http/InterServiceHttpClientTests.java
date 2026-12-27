@@ -325,6 +325,10 @@ class InterServiceHttpClientTests {
                 output.write(body);
             }
         });
+        server.createContext("/v1/drop", exchange -> {
+            hits.incrementAndGet();
+            exchange.close();
+        });
         server.start();
     }
 
@@ -662,7 +666,7 @@ class InterServiceHttpClientTests {
     }
 
     @Test
-    void chunkedOversizedErrorStopsReadingInsteadOfDraining() {
+    void chunkedOversizedErrorStopsReadingInsteadOfDraining() throws Exception {
         InterServiceHttpClient client = client(false, Optional::empty);
         Result<Probe, DestinationHttpFailure> oversize = client.execute(GROUPS, DestinationCall.get("/v1/chunked-error"),
             Probe.class);
@@ -670,6 +674,8 @@ class InterServiceHttpClientTests {
             oversize.fold(value -> { throw new AssertionError(value); }, err -> err));
         assertEquals("http_error", failure.reason());
         assertEquals(Optional.of(403), failure.status());
+        assertTrue(chunkedFinished.await(2, TimeUnit.SECONDS), "peer did not finish the overflow write");
+        assertTrue(chunkedAborted.get(), "overflow did not cancel the peer subscription");
         assertTrue(chunkedBytesWritten.get() < 256_000, "client drained the chunked error body: "
             + chunkedBytesWritten.get());
     }
@@ -936,6 +942,29 @@ class InterServiceHttpClientTests {
         assertEquals("http_error", unavailable.reason());
         assertEquals(Optional.of(503), unavailable.status());
         assertEquals(openHits + 1, hits.get());
+    }
+
+    @Test
+    void timeoutThenSuccessfulRetryOpensTheBreaker() {
+        flakyRemaining.set(1);
+        DestinationEndpoint endpoint = new DestinationEndpoint(GROUPS, URI.create("https://localhost:" + port()),
+            "urn:sharewise:api:groups", false, new DestinationResilience(
+                Duration.ofSeconds(2), Duration.ofMillis(200), 1, Duration.ZERO, 32, 2, 2, 50.0f,
+                Duration.ofSeconds(5), 1));
+        InterServiceHttpClient client = register(DestinationHttpClients.create(List.of(endpoint), FINANCE,
+            serviceLeaf.signing(credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
+            trustFile, provider(() -> Optional::empty), CLOCK));
+        hits.set(0);
+        Result<Probe, DestinationHttpFailure> recovered = client.execute(GROUPS, DestinationCall.get("/v1/slow-body"),
+            Probe.class);
+        assertEquals("true", recovered.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
+        assertEquals(2, hits.get());
+        Result<Probe, DestinationHttpFailure> open = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
+            Probe.class);
+        assertEquals("circuit_open", ((DestinationHttpFailure.Unavailable) open.fold(value -> {
+            throw new AssertionError(value);
+        }, failure -> failure)).reason());
+        assertEquals(2, hits.get());
     }
 
     @Test
@@ -1243,6 +1272,22 @@ class InterServiceHttpClientTests {
                 post.fold(value -> { throw new AssertionError(value); }, err -> err));
             assertEquals("transport", postFailure.reason());
         }
+    }
+
+    @Test
+    void uncertainPostPeerDisconnectIsOneApplicationDispatch() {
+        DestinationEndpoint endpoint = new DestinationEndpoint(GROUPS, URI.create("https://localhost:" + port()),
+            "urn:sharewise:api:groups", false, testResilience().withMaxRetries(0));
+        InterServiceHttpClient client = register(DestinationHttpClients.create(List.of(endpoint), FINANCE,
+            serviceLeaf.signing(credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
+            trustFile, provider(() -> Optional::empty), CLOCK));
+        hits.set(0);
+        Result<Probe, DestinationHttpFailure> dropped = client.execute(GROUPS,
+            DestinationCall.uncertain(HttpMethod.POST, "/v1/drop"), Probe.class);
+        DestinationHttpFailure.Unavailable unavailable = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+            dropped.fold(value -> { throw new AssertionError(value); }, err -> err));
+        assertEquals("transport", unavailable.reason());
+        assertEquals(1, hits.get());
     }
 
     @Test
