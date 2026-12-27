@@ -22,6 +22,7 @@ if str(_K3D) not in sys.path:
     sys.path.insert(0, str(_K3D))
 
 from appstate import require_developer_tls  # noqa: E402
+from brokerstate import ensure_broker_secrets  # noqa: E402
 from infra import cluster_dir, describe_identity, resolve_infra_checkout  # noqa: E402
 from launch import (  # noqa: E402
     DISPOSABLE_CLIENT_NAMESPACE,
@@ -294,6 +295,12 @@ def _render_overlay(checkout: Path, dest: Path, tag: str) -> Path:
     infra = cluster_dir(checkout)
     shutil.copytree(infra / "base", dest / "base")
     shutil.copytree(infra / "bootstrap", dest / "bootstrap")
+    broker = infra / "components" / "broker"
+    if not (broker / "kustomization.yaml").is_file():
+        raise ClusterError(
+            f"Missing broker component at {broker}. Update the infrastructure checkout (P9.3a)."
+        )
+    shutil.copytree(broker, dest / "components" / "broker")
     kustomization = dest / "kustomization.yaml"
     text = kustomization.read_text(encoding="utf-8")
     text = text.replace("newTag: dev", f"newTag: {tag}")
@@ -340,6 +347,7 @@ def _ensure_disposable_secrets(
         ]),
         "create disposable sharewise-db-backend",
     )
+    ensure_broker_secrets(plan, tools, run, namespace)
     _require_ok(
         run([
             tools["kubectl"], *kube, "create", "secret", "tls", "sharewise-tls",

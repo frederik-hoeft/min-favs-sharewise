@@ -122,6 +122,8 @@ LAUNCHER_IMAGE_NAMES = (
 POSTGRES_CONTROLLER = "statefulset/postgres"
 APP_CONTROLLERS = (
     POSTGRES_CONTROLLER,
+    # P9.3a: the backend's init container waits for the broker topology.
+    "statefulset/rabbitmq",
     "deployment/backend",
     "deployment/frontend",
 )
