@@ -67,6 +67,20 @@ def write_infra(root: Path) -> Path:
         "kind: PersistentVolumeClaim\nmetadata:\n  name: postgres-data\n",
         encoding="utf-8",
     )
+    metrics = infra_root / "cluster" / "components" / "traefik-metrics"
+    metrics.mkdir(parents=True, exist_ok=True)
+    (metrics / "values.yaml").write_text(
+        "metrics:\n"
+        "  prometheus:\n"
+        "    enabled: true\n"
+        "ports:\n"
+        "  metrics:\n"
+        "    port: 9100\n"
+        "    expose:\n"
+        "      default: false\n"
+        "    protocol: TCP\n",
+        encoding="utf-8",
+    )
     return infra_root
 
 

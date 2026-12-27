@@ -1,0 +1,209 @@
+"""Install the cluster monitoring stack from the infrastructure checkout.
+
+Local k3d uses Helm against the pinned kube-prometheus-stack chart and the
+shared values file. Flux applies the same chart through HelmRelease on
+staging. A monitoring failure is reported and does not roll back the
+application workloads.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import shutil
+import sys
+from collections.abc import Mapping
+from pathlib import Path
+
+_K3D = Path(__file__).resolve().parent
+if str(_K3D) not in sys.path:
+    sys.path.insert(0, str(_K3D))
+
+from infra import cluster_dir  # noqa: E402
+from runtime import (  # noqa: E402
+    ClusterError,
+    Execute,
+    _kubectl,
+    _require_ok,
+    inspect_namespaced,
+    invoke,
+    progress,
+)
+
+_CHART_PIN_KEYS = (
+    "KUBE_PROMETHEUS_STACK_CHART",
+    "KUBE_PROMETHEUS_STACK_VERSION",
+    "KUBE_PROMETHEUS_STACK_REPO",
+    "KUBE_PROMETHEUS_STACK_SHA256",
+)
+
+MONITORING_NAMESPACE = "monitoring"
+RELEASE_NAME = "kube-prometheus-stack"
+CHART_ENV = Path("monitoring") / "chart.env"
+VALUES_FILE = Path("monitoring") / "stack" / "values.yaml"
+CONFIG_KUSTOMIZATION = Path("monitoring") / "config"
+PODMONITOR_CRD = "podmonitors.monitoring.coreos.com"
+
+
+def helm_bin(environ: Mapping[str, str]) -> str:
+    override = environ.get("HELM_BIN")
+    if override:
+        return override
+    found = shutil.which("helm")
+    if not found:
+        raise ClusterError("Missing helm on PATH")
+    return found
+
+
+def load_chart_pin(cluster: Path) -> dict[str, str]:
+    path = cluster / CHART_ENV
+    if not path.is_file():
+        raise ClusterError(f"Monitoring chart pin not found: {path}")
+    values: dict[str, str] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if "=" not in stripped:
+            raise ClusterError(f"Invalid monitoring chart pin line: {stripped}")
+        key, value = stripped.split("=", 1)
+        if not re.fullmatch(r"[A-Z][A-Z0-9_]*", key):
+            raise ClusterError(f"Invalid monitoring chart pin key: {key}")
+        if any(marker in value for marker in ("$", "`")):
+            raise ClusterError(f"Monitoring chart pin values must be literals: {key}")
+        if key in values:
+            raise ClusterError(f"Duplicate monitoring chart pin key: {key}")
+        values[key] = value
+    for key in _CHART_PIN_KEYS:
+        if key not in values or not values[key]:
+            raise ClusterError(f"Missing monitoring chart pin key: {key}")
+    digest = values["KUBE_PROMETHEUS_STACK_SHA256"]
+    if not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise ClusterError("Monitoring chart pin sha256 must be 64 lowercase hex digits")
+    return values
+
+
+def _cached_chart(
+    plan: Mapping[str, object],
+    pin: Mapping[str, str],
+    helm: str,
+    run: Execute,
+) -> Path:
+    version = pin["KUBE_PROMETHEUS_STACK_VERSION"]
+    chart = pin["KUBE_PROMETHEUS_STACK_CHART"]
+    cache = Path(str(plan["state_dir"])) / "cache"
+    cache.mkdir(parents=True, exist_ok=True)
+    tarball = cache / f"{chart}-{version}.tgz"
+    expected = pin["KUBE_PROMETHEUS_STACK_SHA256"]
+    if tarball.is_file():
+        digest = hashlib.sha256(tarball.read_bytes()).hexdigest()
+        if digest == expected:
+            return tarball
+        tarball.unlink()
+    progress(f"Fetching {chart} {version}")
+    _require_ok(
+        invoke(
+            run,
+            [
+                helm,
+                "pull",
+                chart,
+                "--repo",
+                pin["KUBE_PROMETHEUS_STACK_REPO"],
+                "--version",
+                version,
+                "--destination",
+                str(cache),
+            ],
+            stream=True,
+        ),
+        "helm pull kube-prometheus-stack",
+    )
+    if not tarball.is_file():
+        raise ClusterError(f"helm pull did not write {tarball}")
+    digest = hashlib.sha256(tarball.read_bytes()).hexdigest()
+    if digest != expected:
+        tarball.unlink(missing_ok=True)
+        raise ClusterError(
+            f"{chart} {version} sha256 {digest} does not match pin {expected}"
+        )
+    return tarball
+
+
+def ensure_monitoring(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+    environ: Mapping[str, str],
+) -> None:
+    """Install or upgrade the monitoring stack. Caller reports failures."""
+    checkout = Path(str(plan["checkout"]))
+    cluster = cluster_dir(checkout, environ=environ)
+    pin = load_chart_pin(cluster)
+    values = cluster / VALUES_FILE
+    if not values.is_file():
+        raise ClusterError(f"Monitoring values not found: {values}")
+    helm = helm_bin(environ)
+    tarball = _cached_chart(plan, pin, helm, run)
+    progress(f"Installing {RELEASE_NAME} {pin['KUBE_PROMETHEUS_STACK_VERSION']}")
+    argv = [
+        helm,
+        "--kubeconfig",
+        str(plan["kubeconfig"]),
+        "upgrade",
+        "--install",
+        RELEASE_NAME,
+        str(tarball),
+        "--namespace",
+        MONITORING_NAMESPACE,
+        "--create-namespace",
+        "--values",
+        str(values),
+        "--wait",
+        "--timeout",
+        "10m",
+    ]
+    _require_ok(invoke(run, argv, stream=True), "helm upgrade kube-prometheus-stack")
+    _kubectl(
+        plan,
+        tools,
+        run,
+        ["wait", "--for=condition=Established", f"crd/{PODMONITOR_CRD}", "--timeout=120s"],
+    )
+    config = cluster / CONFIG_KUSTOMIZATION
+    if not (config / "kustomization.yaml").is_file():
+        raise ClusterError(f"Missing monitoring config Kustomization at {config}")
+    _kubectl(plan, tools, run, ["apply", "-k", str(config)])
+
+
+def monitoring_installed(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+) -> bool:
+    return inspect_namespaced(
+        plan, tools, run, "namespace", MONITORING_NAMESPACE, None
+    )
+
+
+def describe_monitoring(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+) -> str:
+    if not monitoring_installed(plan, tools, run):
+        return "Monitoring    not installed\n"
+    pods = _kubectl(
+        plan,
+        tools,
+        run,
+        ["get", "pods", "-n", MONITORING_NAMESPACE, "--no-headers"],
+    )
+    body = [line for line in pods.splitlines() if line.strip()]
+    lines = ["Monitoring    namespace monitoring"]
+    if not body:
+        lines.append("  (no pods)")
+    else:
+        for line in body:
+            lines.append(f"  {line}")
+    return "\n".join(lines) + "\n"

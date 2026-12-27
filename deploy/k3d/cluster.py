@@ -26,7 +26,9 @@ from appstate import (  # noqa: E402
     persistence_state,
 )
 from infra import cluster_dir  # noqa: E402
+from monitoring import describe_monitoring, ensure_monitoring  # noqa: E402
 from pki import ensure_cert_manager  # noqa: E402
+from traefik import apply_traefik_config  # noqa: E402
 from launch import (  # noqa: E402
     LaunchError,
     SMOKE_ENTRYPOINT_HTTP,
@@ -129,7 +131,7 @@ def run_plan(
     tools = require_tool_versions(plan, environ, run)
     command = str(plan["command"])
     if command == "up":
-        _up(plan, tools, run, socket_path)
+        _up(plan, tools, run, socket_path, environ)
     elif command == "down":
         progress(f"Stopping cluster {plan['cluster']}")
         _require_ok(run([tools["k3d"], "cluster", "stop", str(plan["cluster"])]), "k3d cluster stop")
@@ -250,6 +252,8 @@ def _status(plan: Mapping[str, object], tools: Mapping[str, str], run: Execute) 
             continue
         for line in body:
             sys.stdout.write(f"    {line}\n")
+    sys.stdout.write("\n")
+    sys.stdout.write(describe_monitoring(plan, tools, run))
     sys.stdout.write(
         "\nEvents are a Kubernetes history log, not live process state. "
         "Inspect them with:\n"
@@ -349,8 +353,14 @@ def _bring_up_cluster(
     )
 
 
-def _up(plan: Mapping[str, object], tools: Mapping[str, str], run: Execute, socket_path: Path) -> None:
-    cluster_dir(Path(str(plan["checkout"])))
+def _up(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+    socket_path: Path,
+    environ: Mapping[str, str],
+) -> None:
+    cluster_dir(Path(str(plan["checkout"])), environ=environ)
     state = Path(str(plan["state_dir"]))
     state.mkdir(parents=True, exist_ok=True)
     config_path = state / "k3d.yaml"
@@ -371,9 +381,15 @@ def _up(plan: Mapping[str, object], tools: Mapping[str, str], run: Execute, sock
         )
     _require_running_build(plan, tools, run, build_id)
     _ensure_ingress_ports(plan, tools, run)
-    _ensure_traefik_disposable_ports(plan, tools, run)
+    apply_traefik_config(
+        plan, tools, run, disposable_ports=True, environ=environ
+    )
     _ensure_local_secrets(plan, tools, run)
     _apply_modulith(plan, tools, run, build_id)
+    try:
+        ensure_monitoring(plan, tools, run, environ)
+    except ClusterError as error:
+        progress(f"Monitoring install failed (application is ready): {error}")
     previous = _read_last_build_id(state)
     if previous and previous != build_id:
         remove_image_tags(tools, run, unique_image_refs(plan, previous))
@@ -723,24 +739,6 @@ def _ensure_ingress_ports(
         (str(bindings["disposable_https"]), str(SMOKE_ENTRYPOINT_HTTPS)),
     )
     ensure_loopback_load_balancer_ports(plan, tools, run, wanted)
-
-
-def _ensure_traefik_disposable_ports(
-    plan: Mapping[str, object],
-    tools: Mapping[str, str],
-    run: Execute,
-) -> None:
-    checkout = Path(str(plan["checkout"]))
-    config = checkout / "deploy" / "k3d" / "traefik-disposable-ports.yaml"
-    if not config.is_file():
-        raise ClusterError(f"Traefik disposable port config not found: {config}")
-    _kubectl(plan, tools, run, ["apply", "-f", str(config)])
-    _kubectl(
-        plan,
-        tools,
-        run,
-        ["-n", "kube-system", "rollout", "status", "deployment/traefik", "--timeout=180s"],
-    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:

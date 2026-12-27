@@ -33,6 +33,7 @@ from pki import (  # noqa: E402
     ensure_cert_manager,
     ensure_namespace_cas,
 )
+from traefik import apply_traefik_config  # noqa: E402
 from launch import LaunchError  # noqa: E402
 from runtime import (  # noqa: E402
     ClusterError,
@@ -141,7 +142,7 @@ def run_plan(
         return
     tools = require_tool_versions(plan, environ, run)
     if command == "up":
-        _up(plan, tools, run)
+        _up(plan, tools, run, environ)
     elif command == "flux":
         ensure_flux(plan, tools, run)
     elif command == "bootstrap":
@@ -231,6 +232,7 @@ def _up(
     plan: Mapping[str, object],
     tools: Mapping[str, str],
     run: Execute,
+    environ: Mapping[str, str],
 ) -> None:
     state = Path(str(plan["state_dir"]))
     state.mkdir(parents=True, exist_ok=True)
@@ -253,6 +255,9 @@ def _up(
         ),
     )
     ensure_cert_manager(plan, tools, run)
+    apply_traefik_config(
+        plan, tools, run, disposable_ports=False, environ=environ
+    )
     ensure_flux(plan, tools, run)
     connect_host = str(plan["application_connect_host"])
     progress(
