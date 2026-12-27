@@ -1,6 +1,7 @@
 package de.hsh.favs.sharewise;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 import com.jayway.jsonpath.JsonPath;
 import de.hsh.favs.sharewise.finance.composition.FinanceConfiguration;
@@ -17,13 +18,20 @@ import de.hsh.favs.sharewise.finance.internal.persistence.FinanceTestFixture;
 import de.hsh.favs.sharewise.groups.composition.GroupAuthorityConfiguration;
 import de.hsh.favs.sharewise.groups.composition.GroupClientConfiguration;
 import de.hsh.favs.sharewise.groups.composition.GroupRemoteAuthorizationPortConfiguration;
+import de.hsh.favs.sharewise.groups.internal.application.group.GroupCreationService;
+import de.hsh.favs.sharewise.groups.internal.authorization.GroupCurrentMembershipVerification;
 import de.hsh.favs.sharewise.groups.protocol.GroupMembershipVerificationProtocol;
+import de.hsh.favs.sharewise.identity.IdentityContext;
+import de.hsh.favs.sharewise.identity.IdentityPort;
+import de.hsh.favs.sharewise.identity.IdentityVerificationFailure;
+import de.hsh.favs.sharewise.identity.VerifiedIdentity;
 import de.hsh.favs.sharewise.identity.composition.IamClientConfiguration;
 import de.hsh.favs.sharewise.identity.composition.IamRemoteIdentityPortConfiguration;
 import de.hsh.favs.sharewise.identity.internal.auth.AuthenticationResult;
 import de.hsh.favs.sharewise.identity.internal.auth.RegistrationCommand;
 import de.hsh.favs.sharewise.identity.internal.auth.RegistrationService;
 import de.hsh.favs.sharewise.identity.internal.auth.credential.PasswordPolicy;
+import de.hsh.favs.sharewise.identity.internal.verification.IamCurrentIdentityVerification;
 import de.hsh.favs.sharewise.identity.protocol.IamIdentityVerificationProtocol;
 import de.hsh.favs.sharewise.identity.transport.IamCredentialEntrySecurityContribution;
 import de.hsh.favs.sharewise.shared.composition.SharedInfrastructureConfiguration;
@@ -35,6 +43,7 @@ import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpClients;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationId;
 import de.hsh.favs.sharewise.shared.infra.http.DirectUserCredentialSource;
+import de.hsh.favs.sharewise.shared.infra.di.OperationIngressDispatcher;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpClient;
 import de.hsh.favs.sharewise.shared.infra.http.ResponseContract;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
@@ -46,6 +55,7 @@ import de.hsh.favs.sharewise.shared.infra.security.OpaqueCredential;
 import de.hsh.favs.sharewise.shared.infra.security.PkixCertificates;
 import de.hsh.favs.sharewise.shared.infra.security.ServiceCredentialVerifier;
 import de.hsh.favs.sharewise.shared.infra.security.ServiceIdentity;
+import de.hsh.favs.sharewise.shared.infra.security.ServicePrincipalContext;
 import de.hsh.favs.sharewise.shared.infra.security.SupplementaryCredentialVerifier;
 import de.hsh.favs.sharewise.shared.infra.security.VerifiedJwtCredentialCandidate;
 import de.hsh.favs.sharewise.shared.infra.web.DelegatedAuthorizationTransport;
@@ -76,9 +86,11 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.io.IOException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 import javax.net.ssl.SSLContext;
 import jakarta.servlet.Filter;
 import jakarta.servlet.FilterChain;
@@ -92,12 +104,16 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.web.server.servlet.context.ServletWebServerApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
+import org.springframework.context.annotation.ScopedProxyMode;
 import org.springframework.http.HttpHeaders;
+import org.springframework.web.context.annotation.RequestScope;
 
 /**
  * C11: both remote consumers against independently addressed HTTPS receivers.
@@ -124,8 +140,12 @@ class RemoteAuthorityAcceptanceE2E {
     private static final AtomicReference<CredentialCertificates.Authority> CREDENTIAL_CA = new AtomicReference<>();
     private static final AtomicInteger IAM_DISPATCHES = new AtomicInteger();
     private static final AtomicInteger GROUPS_DISPATCHES = new AtomicInteger();
+    private static final AtomicInteger IAM_RECEIVER_HITS = new AtomicInteger();
+    private static final AtomicInteger GROUPS_RECEIVER_HITS = new AtomicInteger();
     private static final AtomicReference<String> IAM_DELEGATED = new AtomicReference<>();
     private static final AtomicReference<String> GROUPS_DELEGATED = new AtomicReference<>();
+    private static final ConcurrentHashMap<String, AdmissionSnapshot> SNAPSHOTS = new ConcurrentHashMap<>();
+    private static final AtomicReference<String> NESTED_HOP = new AtomicReference<>();
 
     @TempDir Path directory;
 
@@ -138,13 +158,15 @@ class RemoteAuthorityAcceptanceE2E {
              HttpClient client = httpsClient(material.transportAnchor())) {
             AuthenticationResult caller = register(iam, "c11-remote@example.test");
             String iamCompact = caller.accessToken().value();
-            IAM_DISPATCHES.set(0);
-            IAM_DELEGATED.set(null);
+            resetObservations();
             HttpResponse<String> created = send(client, groupsBase(groups), "POST", "/api/groups/v1/groups",
                     "Bearer " + iamCompact, "{\"name\":\"C11 Trip\"}", Map.of());
             assertEquals(201, created.statusCode(), created.statusCode() + " " + created.body());
             assertEquals(1, IAM_DISPATCHES.get());
+            assertEquals(1, IAM_RECEIVER_HITS.get());
             assertEquals("Bearer " + iamCompact, IAM_DELEGATED.get());
+            assertSnapshot(IamCurrentIdentityVerification.class, caller, GROUPS.principal(), false);
+            assertSnapshot(GroupCreationService.class, caller, "", true);
             UUID group = UUID.fromString(JsonPath.read(created.body(), "$.id"));
 
             FinanceTestFixture.seedRoot(finance, group, FinancialGroupState.OPEN, 0);
@@ -152,10 +174,16 @@ class RemoteAuthorityAcceptanceE2E {
                     new FinancialActor(group, caller.userId(), MembershipState.ACTIVE, 1));
             GROUPS_DISPATCHES.set(0);
             GROUPS_DELEGATED.set(null);
+            GROUPS_RECEIVER_HITS.set(0);
+            NESTED_HOP.set(null);
             LifecycleSnapshot archived = ok(archive(finance, material, group, caller));
             assertEquals(1, GROUPS_DISPATCHES.get());
-            assertEquals(1, IAM_DISPATCHES.get());
+            assertEquals(1, GROUPS_RECEIVER_HITS.get());
+            assertEquals(2, IAM_DISPATCHES.get());
+            assertEquals(1, IAM_RECEIVER_HITS.get());
             assertEquals("Bearer " + iamCompact, GROUPS_DELEGATED.get());
+            assertSnapshot(GroupCurrentMembershipVerification.class, caller, FINANCE.principal(), false);
+            assertEquals("UNAVAILABLE", NESTED_HOP.get());
             assertEquals(new LifecycleSnapshot(group, ZERO.next(), FinancialGroupState.ARCHIVED), archived);
             assertEquals(new FinancialGroup(group, FinancialGroupState.ARCHIVED, ZERO.next()),
                     FinanceTestFixture.root(finance, group).orElseThrow());
@@ -163,7 +191,7 @@ class RemoteAuthorityAcceptanceE2E {
     }
 
     @Test
-    void eachReceiverRejectsTheOtherAudiencePrincipalAndMultiHop() throws Exception {
+    void eachReceiverRejectsWrongEvidenceAndRefusesASecondHop() throws Exception {
         Material material = material();
         try (IntegrationTestContext iam = iamProvider(material);
              IntegrationTestContext groups = groupsConsumer(material, iam);
@@ -171,6 +199,7 @@ class RemoteAuthorityAcceptanceE2E {
              HttpClient client = httpsClient(material.transportAnchor())) {
             AuthenticationResult caller = register(iam, "c11-negatives@example.test");
             String iamBearer = "Bearer " + caller.accessToken().value();
+            resetObservations();
             HttpResponse<String> created = send(client, groupsBase(groups), "POST", "/api/groups/v1/groups",
                     iamBearer, "{\"name\":\"C11 Isolation\"}", Map.of());
             assertEquals(201, created.statusCode(), created.statusCode() + " " + created.body());
@@ -181,6 +210,7 @@ class RemoteAuthorityAcceptanceE2E {
                     GroupMembershipVerificationProtocol.AUDIENCE);
             String groupsOnIam = "Bearer " + serviceToken(material, GROUPS, material.groupsLeaf(),
                     IamIdentityVerificationProtocol.AUDIENCE);
+            int iamHitsAfterCreate = IAM_RECEIVER_HITS.get();
 
             HttpResponse<String> admitted = send(client, groupsBase(groups), "POST",
                     GroupMembershipVerificationProtocol.PATH, financeOnGroups, membership,
@@ -188,6 +218,9 @@ class RemoteAuthorityAcceptanceE2E {
             assertEquals(200, admitted.statusCode(), admitted.body());
             assertEquals(caller.userId().toString(), JsonPath.read(admitted.body(), "$.userId"));
             assertEquals("ADMIN", JsonPath.read(admitted.body(), "$.role"));
+            assertSnapshot(GroupCurrentMembershipVerification.class, caller, FINANCE.principal(), false);
+            assertEquals("UNAVAILABLE", NESTED_HOP.get());
+            assertEquals(iamHitsAfterCreate, IAM_RECEIVER_HITS.get());
 
             HttpResponse<String> iamAdmitted = send(client, iamBase(iam), "POST",
                     IamIdentityVerificationProtocol.PATH, groupsOnIam, identity,
@@ -195,12 +228,36 @@ class RemoteAuthorityAcceptanceE2E {
             assertEquals(200, iamAdmitted.statusCode(), iamAdmitted.body());
             assertEquals(caller.userId().toString(), JsonPath.read(iamAdmitted.body(), "$.userId"));
             assertEquals(caller.sessionId().toString(), JsonPath.read(iamAdmitted.body(), "$.sessionId"));
+            assertSnapshot(IamCurrentIdentityVerification.class, caller, GROUPS.principal(), false);
 
             HttpResponse<String> delegatedCreate = send(client, groupsBase(groups), "POST", "/api/groups/v1/groups",
                     financeOnGroups, "{\"name\":\"C11 Nested\"}",
                     Map.of(DelegatedAuthorizationTransport.HEADER, iamBearer));
             assertEquals(403, delegatedCreate.statusCode(), delegatedCreate.body());
             assertEquals("access_denied", JsonPath.read(delegatedCreate.body(), "$.code"));
+
+            HttpResponse<String> expiredIam = send(client, groupsBase(groups), "POST",
+                    GroupMembershipVerificationProtocol.PATH, financeOnGroups, membership,
+                    Map.of(DelegatedAuthorizationTransport.HEADER, "Bearer " + expiredIam(material, caller)));
+            assertEquals(401, expiredIam.statusCode(), expiredIam.body());
+            assertEquals("invalid_credential", JsonPath.read(expiredIam.body(), "$.code"));
+
+            HttpResponse<String> duplicateHeaders = sendDuplicateDelegated(client, groupsBase(groups),
+                    GroupMembershipVerificationProtocol.PATH, financeOnGroups, membership, iamBearer);
+            assertEquals(401, duplicateHeaders.statusCode(), duplicateHeaders.body());
+            assertEquals("invalid_credential", JsonPath.read(duplicateHeaders.body(), "$.code"));
+
+            HttpResponse<String> malformedDelegated = send(client, groupsBase(groups), "POST",
+                    GroupMembershipVerificationProtocol.PATH, financeOnGroups, membership,
+                    Map.of(DelegatedAuthorizationTransport.HEADER, "Bearer not-a-jwt"));
+            assertEquals(401, malformedDelegated.statusCode(), malformedDelegated.body());
+            assertEquals("invalid_credential", JsonPath.read(malformedDelegated.body(), "$.code"));
+
+            HttpResponse<String> untrustedService = send(client, groupsBase(groups), "POST",
+                    GroupMembershipVerificationProtocol.PATH, "Bearer " + untrustedServiceToken(material),
+                    membership, Map.of(DelegatedAuthorizationTransport.HEADER, iamBearer));
+            assertEquals(401, untrustedService.statusCode(), untrustedService.body());
+            assertEquals("invalid_credential", JsonPath.read(untrustedService.body(), "$.code"));
 
             HttpResponse<String> iamServiceOnly = send(client, iamBase(iam), "POST",
                     IamIdentityVerificationProtocol.PATH, groupsOnIam, identity, Map.of());
@@ -263,6 +320,7 @@ class RemoteAuthorityAcceptanceE2E {
         GROUPS_LEAF.set(material.groupsLeaf());
         CREDENTIAL_CA.set(material.iam().ca());
         IAM_DISPATCHES.set(0);
+        IAM_RECEIVER_HITS.set(0);
         Map<String, Object> settings = new HashMap<>();
         settings.putAll(RestrictedCompositionFixture.propertyMap(material.iam()));
         settings.putAll(RestrictedCompositionFixture.propertyMap(material.groups()));
@@ -285,6 +343,7 @@ class RemoteAuthorityAcceptanceE2E {
         FINANCE_LEAF.set(material.financeLeaf());
         CREDENTIAL_CA.set(material.iam().ca());
         GROUPS_DISPATCHES.set(0);
+        GROUPS_RECEIVER_HITS.set(0);
         Map<String, Object> settings = new HashMap<>();
         settings.putAll(RestrictedCompositionFixture.propertyMap(material.iam()));
         settings.putAll(RestrictedCompositionFixture.propertyMap(material.groups()));
@@ -408,6 +467,18 @@ class RemoteAuthorityAcceptanceE2E {
         return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
     }
 
+    private static HttpResponse<String> sendDuplicateDelegated(HttpClient client, URI base, String path,
+            String authorization, String json, String delegated) throws Exception {
+        HttpRequest request = HttpRequest.newBuilder(base.resolve(path)).timeout(Duration.ofSeconds(20))
+                .method("POST", HttpRequest.BodyPublishers.ofString(json))
+                .header("Content-Type", "application/json")
+                .header(HttpHeaders.AUTHORIZATION, authorization)
+                .header(DelegatedAuthorizationTransport.HEADER, delegated)
+                .header(DelegatedAuthorizationTransport.HEADER, delegated)
+                .build();
+        return client.send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
     private static URI iamBase(IntegrationTestContext iam) {
         int port = ((ServletWebServerApplicationContext) iam.context()).getWebServer().getPort();
         return URI.create("https://localhost:" + port);
@@ -422,6 +493,93 @@ class RemoteAuthorityAcceptanceE2E {
         return result.fold(value -> value, failure -> {
             throw new AssertionError(failure);
         });
+    }
+
+    private static void resetObservations() {
+        IAM_DISPATCHES.set(0);
+        GROUPS_DISPATCHES.set(0);
+        IAM_RECEIVER_HITS.set(0);
+        GROUPS_RECEIVER_HITS.set(0);
+        IAM_DELEGATED.set(null);
+        GROUPS_DELEGATED.set(null);
+        SNAPSHOTS.clear();
+        NESTED_HOP.set(null);
+    }
+
+    private static void assertSnapshot(Class<?> entry, AuthenticationResult caller, String mediator,
+            boolean forwardable) {
+        AdmissionSnapshot snapshot = SNAPSHOTS.get(entry.getName());
+        assertNotNull(snapshot, "missing admission snapshot for " + entry.getSimpleName());
+        assertEquals(caller.userId(), snapshot.userId(), entry.getSimpleName());
+        assertEquals(caller.sessionId(), snapshot.sessionId(), entry.getSimpleName());
+        assertEquals(mediator, snapshot.mediator(), entry.getSimpleName());
+        assertEquals(mediator, snapshot.service(), entry.getSimpleName());
+        assertEquals(forwardable, snapshot.forwardable(), entry.getSimpleName());
+    }
+
+    private static String expiredIam(Material material, AuthenticationResult caller) {
+        Instant now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+        JwtCredentialProfile profile = new JwtCredentialProfile(
+                "iam-access", IAM_ISSUER, "sw-iam-access+jwt", Set.of("sw-api-v1"),
+                JwtCredentialProfile.Kind.PRIMARY, Set.of(), Duration.ofMinutes(5), Duration.ofSeconds(30), 8192);
+        return signer(profile, material.iam()).sign(new JwtIssueRequest(caller.userId(),
+                caller.sessionId().toString(), "expired-c11", now.minusSeconds(240), now.minusSeconds(240),
+                now.minusSeconds(120), Optional.empty(), Map.of()));
+    }
+
+    private static String untrustedServiceToken(Material material) throws Exception {
+        Instant notBefore = Instant.now().minus(Duration.ofDays(1));
+        Instant notAfter = Instant.now().plus(Duration.ofDays(7));
+        CredentialCertificates.Authority rogue = CredentialCertificates.credentialCa(notBefore, notAfter);
+        CredentialCertificates.Issued leaf = CredentialCertificates.issue(rogue,
+                JwtSignerName.service(FINANCE.principal(), FINANCE.deployment()), notBefore, notAfter);
+        Instant now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+        JwtCredentialProfile profile = new JwtCredentialProfile(
+                "service", FINANCE.issuer(), ServiceCredentialVerifier.TOKEN_TYPE,
+                Set.of(GroupMembershipVerificationProtocol.AUDIENCE),
+                JwtCredentialProfile.Kind.SERVICE, Set.of(), Duration.ofSeconds(60), Duration.ofSeconds(5),
+                ServiceCredentialVerifier.MAX_HTTP_SERVICE_TOKEN_LENGTH);
+        JwtCredentialCodec codec = new JwtCredentialCodec(profile,
+                leaf.signer(rogue.trust(JwtSignerPolicy.service(FINANCE.principal())), Clock.systemUTC()),
+                Clock.systemUTC());
+        return codec.sign(JwtIssueRequest.service(FINANCE, UUID.randomUUID().toString(), now, now, now.plusSeconds(30)));
+    }
+
+    private static OperationIngressDispatcher capturing(
+            OperationIngressDispatcher delegate,
+            ObjectProvider<IdentityContext> identity,
+            ObjectProvider<ServicePrincipalContext> service,
+            ObjectProvider<DirectUserCredentialSource> source,
+            ObjectProvider<IdentityPort> identityPort) {
+        return new OperationIngressDispatcher() {
+            @Override
+            public <S, R> R dispatch(Class<S> entryType, Function<S, R> action) {
+                return delegate.dispatch(entryType, entry -> {
+                    IdentityContext caller = identity.getObject();
+                    ServicePrincipalContext principal = service.getIfAvailable();
+                    DirectUserCredentialSource credentials = source.getIfAvailable();
+                    SNAPSHOTS.put(entryType.getName(), new AdmissionSnapshot(
+                            caller.userId().orElse(null),
+                            caller.sessionId().orElse(null),
+                            caller.mediator().map(ServiceIdentity::principal).orElse(""),
+                            principal == null ? "" : principal.service().map(ServiceIdentity::principal).orElse(""),
+                            credentials != null && credentials.directIamCredential().isPresent()));
+                    if (GroupCurrentMembershipVerification.class.equals(entryType)
+                            && caller.mediator().isPresent()) {
+                        IdentityPort port = identityPort.getIfAvailable();
+                        if (port != null) {
+                            Result<VerifiedIdentity, IdentityVerificationFailure> nested = port.verifyCurrent();
+                            NESTED_HOP.set(nested.fold(verified -> "success", failure -> failure.name()));
+                        }
+                    }
+                    return action.apply(entry);
+                });
+            }
+        };
+    }
+
+    private record AdmissionSnapshot(UUID userId, UUID sessionId, String mediator, String service,
+            boolean forwardable) {
     }
 
     private record Material(TrustMaterial iam, TrustMaterial groups, Path keystore, Path transportAnchor,
@@ -448,7 +606,19 @@ class RemoteAuthorityAcceptanceE2E {
     static class IamCaptureWiring {
         @Bean
         Filter iamDelegatedHeaderCaptureFilter() {
-            return capture(IamIdentityVerificationProtocol.PATH, IAM_DELEGATED);
+            return capture(IamIdentityVerificationProtocol.PATH, IAM_DELEGATED, IAM_RECEIVER_HITS);
+        }
+
+        @Bean
+        @Primary
+        @RequestScope(proxyMode = ScopedProxyMode.INTERFACES)
+        OperationIngressDispatcher capturingIngress(
+                @Qualifier("httpOperationIngressDispatcher") OperationIngressDispatcher delegate,
+                ObjectProvider<IdentityContext> identity,
+                ObjectProvider<ServicePrincipalContext> service,
+                ObjectProvider<DirectUserCredentialSource> source,
+                ObjectProvider<IdentityPort> identityPort) {
+            return capturing(delegate, identity, service, source, identityPort);
         }
     }
 
@@ -461,7 +631,19 @@ class RemoteAuthorityAcceptanceE2E {
 
         @Bean
         Filter groupsDelegatedHeaderCaptureFilter() {
-            return capture(GroupMembershipVerificationProtocol.PATH, GROUPS_DELEGATED);
+            return capture(GroupMembershipVerificationProtocol.PATH, GROUPS_DELEGATED, GROUPS_RECEIVER_HITS);
+        }
+
+        @Bean
+        @Primary
+        @RequestScope(proxyMode = ScopedProxyMode.INTERFACES)
+        OperationIngressDispatcher capturingIngress(
+                @Qualifier("httpOperationIngressDispatcher") OperationIngressDispatcher delegate,
+                ObjectProvider<IdentityContext> identity,
+                ObjectProvider<ServicePrincipalContext> service,
+                ObjectProvider<DirectUserCredentialSource> source,
+                ObjectProvider<IdentityPort> identityPort) {
+            return capturing(delegate, identity, service, source, identityPort);
         }
 
         @Bean(destroyMethod = "close")
@@ -502,12 +684,13 @@ class RemoteAuthorityAcceptanceE2E {
         }
     }
 
-    private static Filter capture(String path, AtomicReference<String> delegated) {
+    private static Filter capture(String path, AtomicReference<String> delegated, AtomicInteger hits) {
         return new org.springframework.web.filter.OncePerRequestFilter() {
             @Override
             protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
                     FilterChain chain) throws ServletException, IOException {
                 if (request.getRequestURI().contains(path)) {
+                    hits.incrementAndGet();
                     delegated.set(request.getHeader(DelegatedAuthorizationTransport.HEADER));
                 }
                 chain.doFilter(request, response);
