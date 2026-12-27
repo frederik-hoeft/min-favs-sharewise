@@ -234,7 +234,7 @@ class ReloadingServiceJwtCompositionTests {
 
     private InterServiceHttpClient client(ReloadingJwtSigner signer, Clock clock) {
         HttpDestination endpoint = new HttpDestination(GROUPS, URI.create("https://localhost:" + port()),
-            "urn:sharewise:api:groups", false, InterServiceHttpClientTests.testResilience());
+            "urn:sharewise:api:groups", false, InterServiceHttpsFixture.testResilience());
         InterServiceHttpClient client = InterServiceHttpClients.create(List.of(endpoint), FINANCE, signer, trustFile,
             provider(() -> Optional::empty), clock);
         clients.add(client);
