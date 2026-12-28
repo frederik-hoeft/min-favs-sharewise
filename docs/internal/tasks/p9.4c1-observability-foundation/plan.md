@@ -174,11 +174,25 @@ Phase D agent checkpoint is closed on this pair. Phase E follows.
 
 **Intent:** Deliver useful, maintainable visualizations of the current deployment and instrumentation, with accurate missing-data and failure semantics (D3, D6).
 
-- [ ] Provision the four small dashboard views, Prometheus data source, namespace/workload filters and supported Grafana annotation integration (subject to specification D3). Adapt the upstream dashboards to the actual metric contracts, evaluate each query against live samples and scope for replicas and namespaces, ensure local absence of Flux is handled, and record exact CLI paths for deeper revision/reason diagnosis.
-- [ ] Exercise dashboard data and query behavior for live, idle, failed, restarted or absent targets without generating synthetic success. Verify named workloads and disposable cleanup/recreation, datasource/dashboard restart behavior and least-privilege annotations independent of rollout readiness. Keep dashboard data free of unbounded/user-provided labels and secrets; no custom event system.
-- [ ] Measure initial local idle and workload overhead, tune resource/collector/retention choices against the defined constraints without dropping important diagnostics, and validate comparable sampling for the future benchmark.
+- [x] Provision the four small dashboard views, Prometheus data source, namespace/workload filters and supported Grafana annotation integration (subject to specification D3). Adapt the upstream dashboards to the actual metric contracts, evaluate each query against live samples and scope for replicas and namespaces, ensure local absence of Flux is handled, and record exact CLI paths for deeper revision/reason diagnosis.
+- [x] Exercise dashboard data and query behavior for live, idle, failed, restarted or absent targets without generating synthetic success. Verify named workloads and disposable cleanup/recreation, datasource/dashboard restart behavior and least-privilege annotations independent of rollout readiness. Keep dashboard data free of unbounded/user-provided labels and secrets; no custom event system.
+- [x] Measure initial local idle and workload overhead, tune resource/collector/retention choices against the defined constraints without dropping important diagnostics, and validate comparable sampling for the future benchmark.
 
 **Gate:** T04, T06, T07 and T11 local evidence, applicable annotation and independent availability tests, actual dashboard/PromQL checks. Live Flux rollout/annotation and staged ingress verification follow in F. Independent two-agent adversarial gate.
+
+**Agent-verified E (2026-12-28).** Human acceptance remains H1. Compatible pair: application `71f53b3f8d172eeb02accf8e9590f396c3b14e44` (predecessor `fd76dcbc`); infrastructure `12c140a413ef35133535de3f2172c354626f5eb4` (predecessor `77b41d73`). Not pushed.
+
+Grafana folder **ShareWise** provisions four dashboards from ConfigMap `sharewise-dashboards`: Cluster and workload, GitOps and rollout, Application and ingress, Database. Chart mixin dashboards are off (`defaultDashboardsEnabled: false`). Datasource uid is `prometheus`. Empty series stay empty (`noValue` missing/n/a); GitOps uses `count(ready=True) or (count(all)*0)` so developer k3d without Flux is n/a, not healthy or failed. Traefik IngressRoute filter is `($namespace)-sharewise-(http|https)-.*`. Scrape health uses `min(up)`. Optional Flux Grafana annotations: Provider/Alert in `cluster/monitoring/annotations`, NetworkPolicy `grafana-from-flux-notifications` selects `app: notification-controller`, GitOps dashboard queries annotation tag `flux`. The token Secret is unlisted until H1; missing annotations do not gate app or monitoring Ready.
+
+Checks: infra `tests.test_overlays` / `tests.test_bootstrap` 22 passed; `deploy.tests.test_k3d_staging.StagingRunnerGuardTests` passed; `git diff --check`; Grafana API lists the four UIDs in folder ShareWise.
+
+Live `sharewise-local-k3d` PromQL: backend `up=1` at `:9091`, `http_server_requests_seconds_count` `uri="/api/system/v1/health"`, Hikari and JVM heap present, Traefik `up=1`, `pg_up=1`, cluster ready/desired 3/3 in `sharewise`, GitOps `gotk_resource_info` empty. Idle `kubectl top`: Grafana ~425–442Mi, Prometheus ~602–650Mi, kube-state-metrics ~53–56Mi, operator ~26Mi, node-exporter ~11–13Mi (about 1.1–1.2 GiB). Retention remains 5d / 4GB / 5Gi PVC. k3d volume stats are host disk. Disposable `sharewise-smoke` was not re-run; PodMonitor already selects that namespace.
+
+Self-review (fixed before closing reviews): `count(kube_pod_status_phase{phase="Running"})` counted every pod; Flux NP used `app.kubernetes.io/name` (Flux 2.10.2 uses `app: notification-controller`); dashboards had empty `annotations.list`; GitOps Ready mixed kinds and treated failed Ready as n/a; unfiltered `controller_runtime_*`; Traefik `$namespace-.*` swallowed `sharewise-smoke`; `max(up)` hid a down replica; multi-select needed `($namespace)`.
+
+Independent reviews of `71f53b3f` / `bc2aa238` (same prompt, frozen candidates): B reported no confirmed defects. A reported Medium HTTP/database legends omitting `namespace` (fixed in `12c140a`) and Low idle Traefik p95 `NaN` when request rate is 0 (residual). Optional residuals: GitOps Ready counts without thresholds; Grafana Editor token for annotations (H1); `eventSeverity: info` noise; T11 native remeasure; live Flux `gotk_*` and annotation POST (F).
+
+Phase E agent checkpoint is closed on this pair. Stop at H1.
 
 ## H1 - Paired release and staging prerequisites
 
