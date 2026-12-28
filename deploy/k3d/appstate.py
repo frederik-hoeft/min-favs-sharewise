@@ -15,6 +15,7 @@ _K3D = Path(__file__).resolve().parent
 if str(_K3D) not in sys.path:
     sys.path.insert(0, str(_K3D))
 
+from brokerstate import ensure_broker_secrets  # noqa: E402
 from infra import cluster_dir, describe_identity, resolve_infra_checkout  # noqa: E402
 from pki import ensure_namespace_cas, namespace_cas_present, wait_certificates  # noqa: E402
 from runtime import (  # noqa: E402
@@ -269,6 +270,7 @@ def _ensure_local_secrets(
     generate = checkout / "deploy" / "scripts" / "generate-assets.sh"
     _prepare_application_tls(assets, str(plan["application_host"]), generate, run)
     ensure_database_secrets(plan, tools, run, ns, assets)
+    ensure_broker_secrets(plan, tools, run, ns)
     _apply_tls_secret(plan, tools, run, ns, assets)
 
 
