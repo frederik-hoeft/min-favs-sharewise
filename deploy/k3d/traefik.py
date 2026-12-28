@@ -34,6 +34,7 @@ from runtime import (  # noqa: E402
 
 DISPOSABLE_PORTS_FILE = "traefik-disposable-ports.yaml"
 METRICS_VALUES = Path("components") / "traefik-metrics" / "values.yaml"
+METRICS_NETWORK_POLICY = Path("components") / "traefik-metrics" / "networkpolicy.yaml"
 ALLOWED_METRICS_KEYS = frozenset({"metrics", "ports", "providers"})
 
 
@@ -143,6 +144,11 @@ def apply_traefik_config(
     metrics_path = cluster / METRICS_VALUES
     if not metrics_path.is_file():
         raise ClusterError(f"Traefik metrics values not found: {metrics_path}")
+    policy = cluster / METRICS_NETWORK_POLICY
+    if not policy.is_file():
+        raise ClusterError(f"Traefik metrics NetworkPolicy not found: {policy}")
+    progress("Applying Traefik metrics NetworkPolicy")
+    _kubectl(plan, tools, run, ["apply", "-f", str(policy)])
     metrics = metrics_path.read_text(encoding="utf-8")
     extra = disposable_values_content(checkout) if disposable_ports else None
     values = merge_traefik_values(metrics, extra)

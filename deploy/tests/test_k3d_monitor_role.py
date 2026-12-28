@@ -198,6 +198,43 @@ class MonitorSecretTests(unittest.TestCase):
                 document, {"kubectl": "kubectl"}, lambda argv: SimpleNamespace(returncode=0, stdout="", stderr=""), "sharewise", assets, pipe=pipe,
             )
 
+    def test_apply_skips_when_the_password_file_is_unreadable(self) -> None:
+        document = launch.plan("up", checkout=ROOT)
+
+        def pipe(argv: list[str], body: str):
+            raise AssertionError("role SQL must not run when the password file is unreadable")
+
+        with tempfile.TemporaryDirectory() as dirname:
+            assets = Path(dirname)
+            secrets = assets / "secrets"
+            secrets.mkdir()
+            (secrets / appstate.MONITOR_PASSWORD_NAME).mkdir()
+            appstate.apply_monitor_role(
+                document, {"kubectl": "kubectl"}, lambda argv: None, "sharewise", assets, pipe=pipe,
+            )
+
+    def test_exporter_restart_oserror_does_not_raise(self) -> None:
+        try:
+            infra.resolve_infra_checkout(ROOT)
+        except infra.LaunchError:
+            self.skipTest("SHAREWISE_INFRA_CHECKOUT is unset or invalid")
+        document = launch.plan("up", checkout=ROOT)
+
+        def pipe(argv: list[str], body: str):
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        def run(argv):
+            if "rollout" in argv:
+                raise OSError("connection refused")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        with tempfile.TemporaryDirectory() as dirname:
+            assets = Path(dirname)
+            _write_password(assets, "d" * 64)
+            appstate.apply_monitor_role(
+                document, {"kubectl": "kubectl"}, run, "sharewise", assets, pipe=pipe,
+            )
+
     def test_apply_timeout_does_not_raise(self) -> None:
         try:
             infra.resolve_infra_checkout(ROOT)

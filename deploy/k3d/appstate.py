@@ -122,7 +122,7 @@ def apply_monitor_role(
         return
     try:
         password = _read_hex_password(password_file)
-    except ClusterError:
+    except (ClusterError, OSError):
         progress("Skipping sharewise_monitor role; monitor password file is invalid")
         return
     script = cluster_dir(Path(str(plan["checkout"]))) / MONITOR_SCRIPT
@@ -168,16 +168,23 @@ def apply_monitor_role(
             f"(exit {completed.returncode}); PostgreSQL and the application stay Ready"
         )
         return
-    restarted = run([
-        tools["kubectl"],
-        "--kubeconfig",
-        str(plan["kubeconfig"]),
-        "rollout",
-        "restart",
-        "deployment/postgres-exporter",
-        "-n",
-        namespace,
-    ])
+    try:
+        restarted = run([
+            tools["kubectl"],
+            "--kubeconfig",
+            str(plan["kubeconfig"]),
+            "rollout",
+            "restart",
+            "deployment/postgres-exporter",
+            "-n",
+            namespace,
+        ])
+    except (OSError, subprocess.TimeoutExpired) as error:
+        progress(
+            f"postgres-exporter restart after monitor role apply failed ({error}); "
+            "the exporter may keep a previous password until the pod is recreated"
+        )
+        return
     if restarted.returncode != 0:
         progress(
             "postgres-exporter restart after monitor role apply failed; "

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
+import os
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -28,6 +29,7 @@ from k3d.monitoring import (  # noqa: E402
     print_grafana_login,
 )
 from k3d.traefik import (  # noqa: E402
+    apply_traefik_config,
     helmchartconfig_yaml,
     merge_traefik_values,
 )
@@ -124,6 +126,41 @@ class TraefikMergeTests(unittest.TestCase):
             return yaml.safe_load(loaded["spec"]["valuesContent"])
 
         self.assertEqual(values_mapping(document), values_mapping(config))
+
+    def test_developer_apply_installs_metrics_networkpolicy_before_helmchartconfig(self) -> None:
+        require_infra_metrics()
+        recorded: list[str] = []
+        applied: list[str] = []
+
+        def fake_kubectl(plan, tools, run, args):
+            recorded.append(" ".join(str(part) for part in args))
+            return ""
+
+        def fake_apply_text(plan, tools, run, document, label):
+            applied.append(label)
+            self.assertIn("kind: HelmChartConfig", document)
+            self.assertNotIn("traefik-metrics-from-prometheus", document)
+
+        with (
+            patch("k3d.traefik._kubectl", fake_kubectl),
+            patch("k3d.traefik._kubectl_apply_text", fake_apply_text),
+            patch("k3d.traefik.progress"),
+        ):
+            apply_traefik_config(
+                {"checkout": str(ROOT), "kubeconfig": "/tmp/kubeconfig"},
+                {"kubectl": "kubectl"},
+                lambda argv: None,
+                disposable_ports=True,
+                environ=os.environ,
+            )
+        self.assertTrue(any("networkpolicy.yaml" in item for item in recorded))
+        self.assertTrue(any("apply -f" in item for item in recorded))
+        self.assertFalse(any("helmchartconfig.yaml" in item for item in recorded))
+        self.assertEqual(applied, ["traefik HelmChartConfig"])
+        self.assertTrue(any("rollout" in item and "traefik" in item for item in recorded))
+        policy_index = next(i for i, item in enumerate(recorded) if "networkpolicy.yaml" in item)
+        rollout_index = next(i for i, item in enumerate(recorded) if "rollout" in item)
+        self.assertLess(policy_index, rollout_index)
 
 
 class MonitoringInstallTests(unittest.TestCase):
