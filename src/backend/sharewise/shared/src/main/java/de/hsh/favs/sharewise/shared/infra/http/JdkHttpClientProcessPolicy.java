@@ -5,11 +5,12 @@ package de.hsh.favs.sharewise.shared.infra.http;
  *
  * <p>JDK 25's {@code MultiExchange} captures {@code jdk.httpclient.disableRetryConnect}
  * and {@code jdk.httpclient.enableAllMethodRetry} into static fields when that
- * class first loads. Launchers set those properties at JVM start (image
- * {@code ENTRYPOINT} {@code -D} flags and Maven Surefire/Failsafe system
- * properties). Hosts and {@link InterServiceHttpClient} construction
- * {@link #require()} the live properties. This type does not mutate process
- * properties or load {@code MultiExchange}.
+ * class first loads. Launchers set those properties at JVM start: image
+ * {@code ENTRYPOINT} {@code -D} flags, {@code spring-boot.run.jvmArguments},
+ * {@code java -jar -D} and Maven Surefire/Failsafe system properties. Hosts
+ * and {@link InterServiceHttpClient} construction {@link #require()} the live
+ * properties. This type does not mutate process properties or load
+ * {@code MultiExchange}.
  *
  * <p>With the pinned flags, {@code ConnectException} is not retried for any
  * method. {@code ConnectionExpiredException} may still retry GET and HEAD once

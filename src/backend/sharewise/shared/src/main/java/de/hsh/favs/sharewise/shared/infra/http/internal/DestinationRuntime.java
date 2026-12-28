@@ -28,6 +28,10 @@ import org.slf4j.LoggerFactory;
  * <p>Bulkhead, retry, attempt-breaker, request preparation, transport and
  * response processing are fixed at construction. Retry invokes a fresh inner
  * attempt. One logical-call permit is held across retries and backoff.
+ * Dispatch logs {@code attempts} as the number of application attempts
+ * recorded for that logical call, including classified retries and
+ * short-circuits that never reach the wire; it does not count JDK-internal
+ * retries.
  */
 final class DestinationRuntime {
     private static final Logger LOG = LoggerFactory.getLogger(DestinationRuntime.class);

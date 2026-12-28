@@ -17,7 +17,10 @@ public interface ResponseContract<T> {
      * failure, with the supplied reason and the wire status preserved by the client.
      *
      * <p>The contract owns the exact success status and media type. Shared HTTP
-     * only treats the 2xx family as a candidate success.
+     * only treats the 2xx family as a candidate success. The error string
+     * becomes {@link InterServiceHttpFailure.Unavailable#reason()}; use a
+     * stable, non-sensitive diagnostic code such as {@code http_error}, never
+     * credentials, bodies, identities or exception messages.
      */
     Result<T, String> readSuccess(CompletedHttpResponse response);
 

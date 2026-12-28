@@ -132,6 +132,10 @@
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
+                <configuration>
+                    <!-- JDK 25 MultiExchange captures these at class load; see JdkHttpClientProcessPolicy. -->
+                    <jvmArguments>-Djdk.httpclient.disableRetryConnect=true -Djdk.httpclient.enableAllMethodRetry=false</jvmArguments>
+                </configuration>
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>

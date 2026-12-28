@@ -12,7 +12,6 @@ class WireMetadataTests {
     @Test
     void absentAndValidMediaTypesAreNotProtocolViolations() {
         assertFalse(WireMetadata.invalidContentType(Optional.empty()));
-        assertFalse(WireMetadata.invalidContentType(Optional.of("")));
         assertFalse(WireMetadata.invalidContentType(Optional.of("text/plain")));
         assertEquals(Optional.of(MediaType.APPLICATION_PROBLEM_JSON),
             WireMetadata.contentType(Optional.of("application/problem+json")));
@@ -23,8 +22,12 @@ class WireMetadataTests {
     }
 
     @Test
-    void combinedOrUnparseableContentTypeIsAProtocolViolation() {
+    void presentBlankOrUnparseableContentTypeIsAProtocolViolation() {
+        assertTrue(WireMetadata.invalidContentType(Optional.of("")));
+        assertTrue(WireMetadata.invalidContentType(Optional.of(" ")));
         assertTrue(WireMetadata.invalidContentType(Optional.of("application/problem+json, text/plain")));
+        assertTrue(WireMetadata.protocolViolation(
+            new JdkHttpExchange.WireResponse(503, new byte[0], false, Optional.of(""))));
         assertTrue(WireMetadata.protocolViolation(new JdkHttpExchange.WireResponse(503, new byte[0], false,
             Optional.of("application/problem+json, text/plain"))));
         assertTrue(WireMetadata.protocolViolation(

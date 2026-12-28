@@ -172,7 +172,7 @@ A backend restart is not needed. Inspect the [Finance projection](#inspect-the-f
 
 ## Build, test and run
 
-Backend, from the repository root (`clean verify` without a profile runs all three when PostgreSQL is available). See [Backend testing](development/tests.md) for prerequisites, focused execution and troubleshooting:
+Backend, from the repository root (`clean verify` without a profile runs all three when PostgreSQL is available). See [Backend testing](development/tests.md) for prerequisites, focused execution and troubleshooting. The host `require()`s `jdk.httpclient.disableRetryConnect=true` and `jdk.httpclient.enableAllMethodRetry=false` at JVM start because JDK 25 captures those properties when `MultiExchange` first loads. The backend image `ENTRYPOINT`, `spring-boot.run.jvmArguments` on the modulith plugin, and Surefire/Failsafe already pin them. A residual GET/HEAD retry on a stale keep-alive connection remains; uncertain GET/HEAD calls are rejected so that residual cannot replay a non-replay-safe operation.
 
 ```sh
 cd src/backend/sharewise
@@ -180,7 +180,7 @@ cd src/backend/sharewise
 ./mvnw -Pintegration-tests clean verify
 ./mvnw -Pe2e-tests clean verify
 ./mvnw -Punit-tests -DskipUnitTests=true clean package
-java -jar hosts/modulith/target/sharewise-0.0.1-SNAPSHOT.jar
+java -Djdk.httpclient.disableRetryConnect=true -Djdk.httpclient.enableAllMethodRetry=false -jar hosts/modulith/target/sharewise-0.0.1-SNAPSHOT.jar
 ```
 
 Frontend development, API-client tests, styling conventions and quality checks are documented together in the [frontend development guide](development/frontend.md). Its commands run from `src/frontend/` using the checked-in npm lockfile; the isolated Vitest project includes the API-client test suite.

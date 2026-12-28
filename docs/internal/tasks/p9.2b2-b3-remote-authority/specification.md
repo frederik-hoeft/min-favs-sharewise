@@ -1,6 +1,6 @@
 # P9.2b2/b3 - Remote authority verification and inter-service HTTP
 
-**Status:** Approved at H0 (2026-12-26). **Scope:** [P9.2b2 and P9.2b3](../backlog.md#p92---database-ownership-and-incremental-service-extraction), one integration branch. **Plan:** [Implementation plan](plan.md). **Reference baseline:** merged P9.2b1/b4, `9016e5866035ce365099a7edadd2731e10fe7480`. **H0 product tree:** `2520e6a42c01e60808e54853f684170c60225181` (`task/p9.2b2+b3-remote-authority`).
+**Status:** Approved at H0 (2026-12-26). Implementation of A–D is on the integration branch pending H2 merge; the production modulith still binds local authority ports. **Scope:** [P9.2b2 and P9.2b3](../backlog.md#p92---database-ownership-and-incremental-service-extraction), one integration branch. **Plan:** [Implementation plan](plan.md). **Reference baseline:** merged P9.2b1/b4, `9016e5866035ce365099a7edadd2731e10fe7480`. **H0 product tree:** `2520e6a42c01e60808e54853f684170c60225181` (`task/p9.2b2+b3-remote-authority`).
 
 ## Purpose and governing contracts
 

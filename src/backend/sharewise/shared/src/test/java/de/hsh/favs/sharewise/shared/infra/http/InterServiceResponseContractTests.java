@@ -143,6 +143,24 @@ class InterServiceResponseContractTests {
     }
 
     @Test
+    void blankContentTypeOnTransientStatusIsProtocolFailureWithoutRetry() {
+        https.problemStatus.set(503);
+        https.problemContentType.set("");
+        https.problemBody.set(utf8("{\"code\":\"temporary\"}"));
+        InterServiceHttpClient client = https.client(false, Optional::empty);
+        https.hits.set(0);
+        Result<Probe, InterServiceHttpFailure> failed = client.execute(GROUPS, InterServiceCall.get("/v1/problem"),
+            Probe.class);
+        InterServiceHttpFailure.Unavailable unavailable = assertInstanceOf(
+            InterServiceHttpFailure.Unavailable.class,
+            failed.fold(value -> { throw new AssertionError(value); }, failure -> failure));
+        assertEquals("http_error", unavailable.reason());
+        assertEquals(Optional.of(503), unavailable.status());
+        assertEquals(Optional.empty(), unavailable.problemCode());
+        assertEquals(1, https.hits.get());
+    }
+
+    @Test
     void combinedContentTypeOnTransientStatusIsProtocolFailureWithoutRetryAndOpensTheBreaker() {
         https.problemStatus.set(503);
         https.problemContentType.set("application/problem+json, text/plain");

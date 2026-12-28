@@ -26,7 +26,7 @@ Backend:
 ```sh
 cd src/backend/sharewise
 ./mvnw -Punit-tests clean verify
-java -jar hosts/modulith/target/sharewise-0.0.1-SNAPSHOT.jar
+java -Djdk.httpclient.disableRetryConnect=true -Djdk.httpclient.enableAllMethodRetry=false -jar hosts/modulith/target/sharewise-0.0.1-SNAPSHOT.jar
 ```
 
 Frontend (separate terminal):

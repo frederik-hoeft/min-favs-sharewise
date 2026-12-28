@@ -30,6 +30,7 @@ Select a library and its reactor dependencies with `-pl <directory> -am`; use Su
 ./mvnw -B -ntp -pl shared -Punit-tests -Dtest=ServiceScopeTests clean test
 ./mvnw -B -ntp -Pintegration-tests -Dit.test=PostgresRollbackOperationIT verify
 ./mvnw -B -ntp -Pe2e-tests -Dit.test=PostgresDatabaseLifecycleE2E verify
+./mvnw -B -ntp -Pe2e-tests -Dit.test=RemoteAuthorityAcceptanceE2E,GroupRemoteIdentityReconciliationE2E,FinanceRemoteGroupAuthorizationE2E verify
 ```
 
 Maven Surefire selects the Unit `*Test`/`*Tests` classes; Failsafe selects `*IT` or `*E2E` under the corresponding PostgreSQL profile. Each database-backed profile skips Unit execution; the Unit profile skips the database-backed suites. Plain `./mvnw clean verify` runs all three when PostgreSQL is available. The parent POM defines the suite profiles and Unit conventions; only `hosts/modulith` binds Failsafe. PostgreSQL `*IT` and `*E2E` classes therefore live in the modulith host; a library module's Unit suite does not execute them. Every production library and the host must execute nonempty Unit suites; the fixture-only `test-support` artifact is exempt. Missing specified tests fail by default.

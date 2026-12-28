@@ -30,7 +30,7 @@ final class WireMetadata {
         }
         String value = raw.get().trim();
         if (value.isEmpty()) {
-            return new Parsed.Absent();
+            return new Parsed.Invalid();
         }
         try {
             return new Parsed.Valid(MediaType.parseMediaType(value));

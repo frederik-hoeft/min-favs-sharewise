@@ -11,6 +11,16 @@ import java.util.Optional;
  * construct {@link Denied} after they have established an authoritative user
  * or membership decision. Neither value includes compact credentials or
  * signing material.
+ *
+ * <p>{@link Unavailable#reason()} is a stable, non-sensitive diagnostic code
+ * for logs and tests. Shared HTTP uses short snake_case values such as
+ * {@code timeout}, {@code tls}, {@code transport}, {@code local},
+ * {@code http_error}, {@code redirect}, {@code unauthorized}, {@code bulkhead},
+ * {@code circuit_open}, {@code signing}, {@code preparation},
+ * {@code interrupted}, {@code retarget}, {@code delegation_forbidden} and
+ * {@code delegation_missing}. A {@link ResponseContract#readSuccess} error
+ * becomes that reason unchanged. Reasons never include credentials, bodies,
+ * identities or exception messages.
  */
 public sealed interface InterServiceHttpFailure {
 
