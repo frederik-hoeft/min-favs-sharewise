@@ -1,7 +1,7 @@
 FROM mcr.microsoft.com/devcontainers/java:25-trixie
 
 # Needed by setup-shell.sh when fetching the shared shell dotfiles.
-RUN apt-get update && apt-get install -y --no-install-recommends wget python3 vim curl ca-certificates \
+RUN apt-get update && apt-get install -y --no-install-recommends wget python3 python3-yaml vim curl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 # Pinned k3d, kubectl, sops, age, flux, helm and cmctl clients; versions live in deploy/k3d/versions.env.

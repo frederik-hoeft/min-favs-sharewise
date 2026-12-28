@@ -67,7 +67,7 @@ class ClusterNameTests(unittest.TestCase):
 
 class CommandTests(unittest.TestCase):
     def test_admitted_commands(self) -> None:
-        for command in ("up", "down", "status", "logs"):
+        for command in ("up", "down", "status", "logs", "grafana"):
             with self.subTest(command=command):
                 self.assertEqual(launch.resolve_command(command, confirm=False), command)
 

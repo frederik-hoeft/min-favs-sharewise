@@ -55,8 +55,18 @@ def _read_hex_password(path: Path) -> str:
     return text
 
 
+MONITOR_ROLE_TIMEOUT_SECONDS = 90
+
+
 def _pipe_stdin(argv: list[str], body: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(argv, input=body, text=True, capture_output=True, check=False)
+    return subprocess.run(
+        argv,
+        input=body,
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=MONITOR_ROLE_TIMEOUT_SECONDS,
+    )
 
 
 def ensure_monitor_secret(
@@ -85,7 +95,7 @@ def ensure_monitor_secret(
             "render sharewise-db-monitor secret",
         )
         _kubectl_apply_text(plan, tools, run, rendered, "apply sharewise-db-monitor secret")
-    except ClusterError:
+    except (ClusterError, OSError):
         progress(
             "Skipping sharewise-db-monitor; the monitor password is invalid or the Secret could not be applied"
         )
@@ -131,14 +141,27 @@ def apply_monitor_role(
         "--",
     ]
     sender = pipe if pipe is not None else _pipe_stdin
-    installed = sender([*kube, "tee", MONITOR_SCRIPT_POD], script.read_text(encoding="utf-8"))
+    try:
+        script_text = script.read_text(encoding="utf-8")
+        installed = sender([*kube, "tee", MONITOR_SCRIPT_POD], script_text)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        progress(
+            f"sharewise_monitor role apply failed ({error}); PostgreSQL and the application stay Ready"
+        )
+        return
     if installed.returncode != 0:
         progress(
             "sharewise_monitor role apply failed "
             f"(exit {installed.returncode}); PostgreSQL and the application stay Ready"
         )
         return
-    completed = sender([*kube, "sh", MONITOR_SCRIPT_POD, "--from-stdin"], password)
+    try:
+        completed = sender([*kube, "sh", MONITOR_SCRIPT_POD, "--from-stdin"], password)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        progress(
+            f"sharewise_monitor role apply failed ({error}); PostgreSQL and the application stay Ready"
+        )
+        return
     if completed.returncode != 0:
         progress(
             "sharewise_monitor role apply failed "

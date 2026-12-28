@@ -26,7 +26,12 @@ from appstate import (  # noqa: E402
     persistence_state,
 )
 from infra import cluster_dir  # noqa: E402
-from monitoring import describe_monitoring, ensure_monitoring  # noqa: E402
+from monitoring import (  # noqa: E402
+    MONITORING_OPERATIONAL_ERRORS,
+    describe_monitoring,
+    ensure_monitoring,
+    print_grafana_login,
+)
 from pki import ensure_cert_manager  # noqa: E402
 from traefik import apply_traefik_config  # noqa: E402
 from launch import (  # noqa: E402
@@ -152,6 +157,8 @@ def run_plan(
         _gc_recorded_image_tags(plan, tools, run)
     elif command == "status":
         _status(plan, tools, run)
+    elif command == "grafana":
+        print_grafana_login(plan, tools, run)
     elif command == "logs":
         sys.stdout.write(_kubectl(
             plan,
@@ -394,7 +401,7 @@ def _up(
     _apply_modulith(plan, tools, run, build_id)
     try:
         ensure_monitoring(plan, tools, run, environ)
-    except ClusterError as error:
+    except MONITORING_OPERATIONAL_ERRORS as error:
         progress(f"Monitoring install failed (application is ready): {error}")
     previous = _read_last_build_id(state)
     if previous and previous != build_id:

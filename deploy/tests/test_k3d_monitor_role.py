@@ -198,6 +198,28 @@ class MonitorSecretTests(unittest.TestCase):
                 document, {"kubectl": "kubectl"}, lambda argv: SimpleNamespace(returncode=0, stdout="", stderr=""), "sharewise", assets, pipe=pipe,
             )
 
+    def test_apply_timeout_does_not_raise(self) -> None:
+        try:
+            infra.resolve_infra_checkout(ROOT)
+        except infra.LaunchError:
+            self.skipTest("SHAREWISE_INFRA_CHECKOUT is unset or invalid")
+        document = launch.plan("up", checkout=ROOT)
+
+        def pipe(argv: list[str], body: str):
+            raise subprocess.TimeoutExpired(cmd=argv, timeout=1)
+
+        with tempfile.TemporaryDirectory() as dirname:
+            assets = Path(dirname)
+            _write_password(assets, "d" * 64)
+            appstate.apply_monitor_role(
+                document,
+                {"kubectl": "kubectl"},
+                lambda argv: SimpleNamespace(returncode=0, stdout="", stderr=""),
+                "sharewise",
+                assets,
+                pipe=pipe,
+            )
+
 
 @unittest.skipUnless(shutil.which("docker"), "docker is required for a live PostgreSQL check")
 class MonitorRolePostgresTests(unittest.TestCase):

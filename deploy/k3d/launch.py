@@ -51,7 +51,7 @@ STAGING_IAM_ISSUER = "https://sharewise-staging.hoeft.foo"
 IMAGE_REGISTRY = "dev.sharewise.local"
 DEVELOPER_IMAGE_TAG = "dev"
 REGISTRY_NAME = "sharewise-local-registry"
-COMMANDS = ("up", "down", "destroy", "status", "logs")
+COMMANDS = ("up", "down", "destroy", "status", "logs", "grafana")
 DESTRUCTIVE_COMMANDS = frozenset({"destroy"})
 COMMANDS_REQUIRING_IMAGES = frozenset({"up"})
 IMAGE_NAME_PATTERN = re.compile(r"^[a-z0-9]+(?:[._-][a-z0-9]+)*$")
@@ -330,7 +330,7 @@ def plan(
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Resolve ShareWise local k3d launch decisions")
-    parser.add_argument("command", help="up, down, destroy, status or logs")
+    parser.add_argument("command", help="up, down, destroy, status, logs or grafana")
     parser.add_argument(
         "--yes",
         action="store_true",

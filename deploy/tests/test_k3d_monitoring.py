@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import tempfile
 import unittest
 from unittest.mock import patch
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 import sys
@@ -21,6 +22,10 @@ from k3d.disposable import (  # noqa: E402
 from k3d.monitoring import (  # noqa: E402
     _recover_interrupted_release,
     load_chart_pin,
+)
+from k3d.monitoring import (  # noqa: E402
+    MONITORING_OPERATIONAL_ERRORS,
+    print_grafana_login,
 )
 from k3d.traefik import (  # noqa: E402
     helmchartconfig_yaml,
@@ -62,6 +67,25 @@ class TraefikMergeTests(unittest.TestCase):
         self.assertIn("namespace: kube-system", document)
         self.assertEqual(document.count("kind: HelmChartConfig"), 1)
 
+    def test_flow_style_metrics_ports_merge_with_developer_ports(self) -> None:
+        merged = merge_traefik_values(
+            "metrics: {prometheus: {enabled: true}}\n"
+            "ports: {metrics: {port: 9100}}\n",
+            "ports:\n  smokeweb:\n    port: 9101\n",
+        )
+        loaded = yaml.safe_load(merged)
+        self.assertEqual(loaded["ports"]["metrics"]["port"], 9100)
+        self.assertEqual(loaded["ports"]["smokeweb"]["port"], 9101)
+        self.assertIn("prometheus", loaded["metrics"])
+
+    def test_conflicting_port_names_fail_closed(self) -> None:
+        with self.assertRaisesRegex(Exception, "conflict"):
+            merge_traefik_values(
+                "metrics:\n  prometheus:\n    enabled: true\n"
+                "ports:\n  metrics:\n    port: 9100\n",
+                "ports:\n  metrics:\n    port: 1\n",
+            )
+
     def test_staging_values_omit_disposable_ports(self) -> None:
         require_infra_metrics()
         metrics = INFRA_METRICS.read_text(encoding="utf-8")
@@ -94,7 +118,12 @@ class TraefikMergeTests(unittest.TestCase):
         ).read_text(encoding="utf-8")
         merged = merge_traefik_values(metrics, None)
         document = helmchartconfig_yaml(merged)
-        self.assertEqual(document, config if config.endswith("\n") else config + "\n")
+
+        def values_mapping(text: str) -> object:
+            loaded = yaml.safe_load(text)
+            return yaml.safe_load(loaded["spec"]["valuesContent"])
+
+        self.assertEqual(values_mapping(document), values_mapping(config))
 
 
 class MonitoringInstallTests(unittest.TestCase):
@@ -138,6 +167,68 @@ class MonitoringInstallTests(unittest.TestCase):
             _up(plan, {"docker": "docker", "k3d": "k3d", "kubectl": "kubectl"}, lambda argv: None, Path("/var/run/docker.sock"), {})
         self.assertTrue(any("application is ready" in item for item in recorded))
         self.assertTrue(any("Cluster ready" in item for item in recorded))
+
+    def test_up_reports_missing_helm_binary_and_still_finishes(self) -> None:
+        recorded: list[str] = []
+
+        def fake_progress(message: str) -> None:
+            recorded.append(message)
+
+        plan = {
+            "checkout": str(ROOT),
+            "state_dir": tempfile.mkdtemp(),
+            "cluster": "sharewise-local-k3d",
+            "developer_iam_issuer": "https://localhost:28443",
+            "kubeconfig": "/tmp/missing-kubeconfig",
+            "probe_namespace": "sharewise-probes",
+            "images": [],
+        }
+        with (
+            patch("k3d.cluster.cluster_dir"),
+            patch("k3d.cluster.k3d_config_text", return_value="apiVersion: k3d.io/v1alpha5\n"),
+            patch("k3d.cluster._bring_up_cluster"),
+            patch("k3d.cluster._write_kubeconfig"),
+            patch("k3d.cluster.ensure_cert_manager"),
+            patch("k3d.cluster._build_images", return_value="abc"),
+            patch("k3d.cluster._apply_probes"),
+            patch("k3d.cluster._kubectl", return_value=""),
+            patch("k3d.cluster._require_running_build"),
+            patch("k3d.cluster._ensure_ingress_ports"),
+            patch("k3d.cluster.apply_traefik_config"),
+            patch("k3d.cluster._ensure_local_secrets"),
+            patch("k3d.cluster._apply_modulith"),
+            patch("k3d.cluster._read_last_build_id", return_value=""),
+            patch("k3d.cluster._write_last_build_id"),
+            patch(
+                "k3d.cluster.ensure_monitoring",
+                side_effect=FileNotFoundError("No such file or directory: '/missing/helm'"),
+            ),
+            patch("k3d.cluster.progress", fake_progress),
+        ):
+            _up(plan, {"docker": "docker", "k3d": "k3d", "kubectl": "kubectl"}, lambda argv: None, Path("/var/run/docker.sock"), {})
+        self.assertTrue(any("application is ready" in item for item in recorded))
+        self.assertTrue(any("/missing/helm" in item for item in recorded))
+        self.assertTrue(issubclass(FileNotFoundError, MONITORING_OPERATIONAL_ERRORS))
+
+    def test_grafana_login_prints_origin_and_decoded_secret(self) -> None:
+        stdout = __import__("io").StringIO()
+        with patch(
+            "k3d.monitoring._kubectl",
+            return_value='{"data":{"admin-user":"YWRtaW4=","admin-password":"c2VjcmV0"}}',
+        ):
+            with patch("sys.stdout", stdout):
+                print_grafana_login(
+                    {
+                        "kubeconfig": "/tmp/kubeconfig",
+                        "grafana_origin": "http://127.0.0.1:18183",
+                    },
+                    {"kubectl": "kubectl"},
+                    lambda argv: None,
+                )
+        text = stdout.getvalue()
+        self.assertIn("http://127.0.0.1:18183", text)
+        self.assertIn("admin-user     admin", text)
+        self.assertIn("admin-password secret", text)
 
 
 class ChartPinTests(unittest.TestCase):

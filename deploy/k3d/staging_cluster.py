@@ -34,7 +34,6 @@ from pki import (  # noqa: E402
     ensure_namespace_cas,
 )
 from monitoring import describe_monitoring  # noqa: E402
-from traefik import apply_traefik_config  # noqa: E402
 from launch import LaunchError  # noqa: E402
 from runtime import (  # noqa: E402
     ClusterError,
@@ -256,9 +255,6 @@ def _up(
         ),
     )
     ensure_cert_manager(plan, tools, run)
-    apply_traefik_config(
-        plan, tools, run, disposable_ports=False, environ=environ
-    )
     ensure_flux(plan, tools, run)
     connect_host = str(plan["application_connect_host"])
     progress(

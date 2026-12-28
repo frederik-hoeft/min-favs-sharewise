@@ -642,6 +642,8 @@ class StagingRunnerGuardTests(unittest.TestCase):
             joined = [" ".join(call) for call in calls]
             self.assertFalse(any("cluster/namespace" in item for item in joined))
             self.assertFalse(any("postgres-data.yaml" in item for item in joined))
+            self.assertFalse(any("HelmChartConfig" in item for item in joined))
+            self.assertFalse(any("traefik-metrics" in item for item in joined))
 
     def test_up_then_bootstrap_from_empty_state_applies_the_claim_and_cas(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

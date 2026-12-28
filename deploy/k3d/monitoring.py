@@ -8,6 +8,7 @@ application workloads.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import re
@@ -15,6 +16,7 @@ import shutil
 import sys
 from collections.abc import Mapping
 from pathlib import Path
+from subprocess import TimeoutExpired
 
 _K3D = Path(__file__).resolve().parent
 if str(_K3D) not in sys.path:
@@ -40,15 +42,21 @@ _CHART_PIN_KEYS = (
 
 MONITORING_NAMESPACE = "monitoring"
 RELEASE_NAME = "kube-prometheus-stack"
+GRAFANA_SECRET = "kube-prometheus-stack-grafana"
 CHART_ENV = Path("monitoring") / "chart.env"
 VALUES_FILE = Path("monitoring") / "stack" / "values.yaml"
+POLICIES_KUSTOMIZATION = Path("monitoring") / "policies"
 CONFIG_KUSTOMIZATION = Path("monitoring") / "config"
 PODMONITOR_CRD = "podmonitors.monitoring.coreos.com"
+MONITORING_OPERATIONAL_ERRORS = (ClusterError, OSError, TimeoutExpired)
 
 
 def helm_bin(environ: Mapping[str, str]) -> str:
     override = environ.get("HELM_BIN")
     if override:
+        path = Path(override)
+        if not path.is_file():
+            raise ClusterError(f"HELM_BIN is not an executable file: {override}")
         return override
     found = shutil.which("helm")
     if not found:
@@ -234,6 +242,10 @@ def ensure_monitoring(
         raise ClusterError(f"Monitoring values not found: {values}")
     helm = helm_bin(environ)
     tarball = _cached_chart(plan, pin, helm, run)
+    policies = cluster / POLICIES_KUSTOMIZATION
+    if not (policies / "kustomization.yaml").is_file():
+        raise ClusterError(f"Missing monitoring policies Kustomization at {policies}")
+    _kubectl(plan, tools, run, ["apply", "-k", str(policies)])
     _recover_interrupted_release(plan, helm, run)
     progress(f"Installing {RELEASE_NAME} {pin['KUBE_PROMETHEUS_STACK_VERSION']}")
     argv = [
@@ -264,6 +276,55 @@ def ensure_monitoring(
     if not (config / "kustomization.yaml").is_file():
         raise ClusterError(f"Missing monitoring config Kustomization at {config}")
     _kubectl(plan, tools, run, ["apply", "-k", str(config)])
+
+
+def print_grafana_login(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+) -> None:
+    """Write the local Grafana origin and generated admin login to stdout."""
+    raw = _kubectl(
+        plan,
+        tools,
+        run,
+        [
+            "-n",
+            MONITORING_NAMESPACE,
+            "get",
+            "secret",
+            GRAFANA_SECRET,
+            "-o",
+            "json",
+        ],
+    )
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError as error:
+        raise ClusterError("Grafana admin Secret is not valid JSON") from error
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        raise ClusterError("Grafana admin Secret is missing data")
+    user = _secret_string(data, "admin-user")
+    password = _secret_string(data, "admin-password")
+    origin = str(plan.get("grafana_origin") or "")
+    sys.stdout.write(f"Grafana        {origin}\n")
+    sys.stdout.write(f"admin-user     {user}\n")
+    sys.stdout.write(f"admin-password {password}\n")
+
+
+def _secret_string(data: Mapping[str, object], key: str) -> str:
+    value = data.get(key)
+    if not isinstance(value, str) or not value:
+        raise ClusterError(f"Grafana admin Secret is missing {key}")
+    try:
+        decoded = base64.b64decode(value, validate=True)
+    except (ValueError, TypeError) as error:
+        raise ClusterError(f"Grafana admin Secret {key} is not base64") from error
+    try:
+        return decoded.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ClusterError(f"Grafana admin Secret {key} is not UTF-8") from error
 
 
 def monitoring_installed(
