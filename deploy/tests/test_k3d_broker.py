@@ -46,6 +46,9 @@ class FakeCluster:
         if args[:2] == ["rollout", "restart"]:
             self.restarted.append(args[2])
             return SimpleNamespace(returncode=0, stdout="", stderr="")
+        if args[:2] == ["rollout", "status"]:
+            self.restarted.append("waited:" + args[2])
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
         if args[:1] == ["get"]:
             key = (args[1], args[2])
             if key not in self.objects:
@@ -102,7 +105,7 @@ class EnsureBrokerSecretsTests(unittest.TestCase):
         self.ensure(cluster)
 
         self.assertEqual(["sharewise-broker-admin"], cluster.created)
-        self.assertEqual(["statefulset/rabbitmq"], cluster.restarted)
+        self.assertEqual(["statefulset/rabbitmq", "waited:statefulset/rabbitmq"], cluster.restarted)
 
     def test_existing_admin_password_is_never_replaced(self) -> None:
         cluster = FakeCluster({("secret", "sharewise-broker-admin"): {"password": "kept"}})
@@ -129,7 +132,8 @@ class EnsureBrokerSecretsTests(unittest.TestCase):
                                ("statefulset", "rabbitmq"): {}, ("deployment", "backend"): {}})
         self.ensure(cluster)
 
-        self.assertEqual(["statefulset/rabbitmq", "deployment/backend"], cluster.restarted)
+        self.assertEqual(["statefulset/rabbitmq", "waited:statefulset/rabbitmq", "deployment/backend"],
+                         cluster.restarted)
 
     def test_empty_identity_value_counts_as_missing(self) -> None:
         identities = {identity: identity + "-pw" for identity in brokerstate.IDENTITIES}

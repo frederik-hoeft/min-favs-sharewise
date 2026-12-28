@@ -87,12 +87,12 @@ Deployments with RabbitMQ (`sharewise.messaging.broker.enabled=true`) additional
 
 | Task | How |
 | --- | --- |
-| Verify the topology | `deploy/rabbitmq/broker.py check --url http://rabbitmq:15672 --user topology-check --password-file <file>`; exit code 0 means every expected exchange, queue and binding exists. |
+| Verify the topology | `kubectl -n sharewise port-forward statefulset/rabbitmq 15672`, then `deploy/rabbitmq/broker.py check --url http://localhost:15672 --user topology-check --password-file <file>` (the NetworkPolicy opens only 5672 inside the cluster); exit code 0 means every expected exchange, queue and binding exists. |
 | See outstanding broker publications | `select count(*), min(publication_date) from messaging.event_publication where listener_id = 'sharewise.broker-fact-publication.v1';` |
-| Replay dead letters | `deploy/rabbitmq/broker.py replay --queue <subscription> --url … --user sharewise-admin --password-file <file> --secrets-dir <identity secrets>` starts a one-off shovel with `ack-mode=on-confirm`. |
+| Replay dead letters | Through the same port-forward: `deploy/rabbitmq/broker.py replay --queue <subscription> --url http://localhost:15672 --user sharewise-admin --password-file <file> --secrets-dir <identity secrets>` starts a one-off shovel with `ack-mode=on-confirm`. |
 | Retire the local IAM listener | Disable it with `sharewise.groups.iam-user-projection.local-listener.enabled=false` on all but one instance, wait until `select count(*) from messaging.event_publication where listener_id = 'groups.iam-user-projection.v1'` is 0, then disable it everywhere and delete the class. An instance with the listener disabled cannot complete these rows itself. |
 
-The deployment component lives in the [infrastructure repository](https://gitlab.gwdg.de/min-favs/infrastructure) (`cluster/components/broker`): an init container of the RabbitMQ pod renders the definitions, RabbitMQ imports them on boot, and the backend only connects as an AMQP client. A changed identity password takes effect after `kubectl rollout restart statefulset/rabbitmq` and then `deployment/backend`; the import adds and updates but never deletes, so a removed queue or binding must be deleted by an operator.
+The deployment component lives in the [infrastructure repository](https://gitlab.gwdg.de/min-favs/infrastructure) (`cluster/components/broker`): an init container of the RabbitMQ pod renders the definitions, RabbitMQ imports them on boot, and the backend only connects as an AMQP client. A changed password takes effect after `kubectl rollout restart statefulset/rabbitmq` and then `deployment/backend`; rotate only together with both restarts, because an unplanned broker restart would otherwise switch the broker to the new passwords while the running backend still uses the old ones. The import creates missing objects and updates users, permissions and vhosts, but it leaves existing exchanges and queues unchanged and never deletes anything: a changed queue argument or a removed queue or binding needs an operator (delete and recreate the queue after draining it, or use a policy).
 
 ## Verification
 

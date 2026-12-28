@@ -70,12 +70,29 @@ def ensure_broker_secrets(
     if not regenerated:
         return
     # The broker imports passwords only on boot, the backend reads its own only on start.
-    for kind, workload in (("statefulset", "rabbitmq"), ("deployment", "backend")):
-        if inspect_namespaced(plan, tools, run, kind, workload, namespace):
-            _require_ok(
-                _kubectl_process(plan, tools, run, ["rollout", "restart", f"{kind}/{workload}", "-n", namespace]),
-                f"restart {workload} after regenerating broker Secrets",
-            )
+    # Broker first and until it is Ready, so the backend reconnects with the new passwords.
+    if inspect_namespaced(plan, tools, run, "statefulset", "rabbitmq", namespace):
+        _restart(plan, tools, run, namespace, "statefulset/rabbitmq")
+        _require_ok(
+            _kubectl_process(plan, tools, run, ["rollout", "status", "statefulset/rabbitmq", "-n", namespace,
+                                                "--timeout=300s"]),
+            "wait for the broker after regenerating broker Secrets",
+        )
+    if inspect_namespaced(plan, tools, run, "deployment", "backend", namespace):
+        _restart(plan, tools, run, namespace, "deployment/backend")
+
+
+def _restart(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+    namespace: str,
+    workload: str,
+) -> None:
+    _require_ok(
+        _kubectl_process(plan, tools, run, ["rollout", "restart", workload, "-n", namespace]),
+        f"restart {workload} after regenerating broker Secrets",
+    )
 
 
 def _password() -> str:
