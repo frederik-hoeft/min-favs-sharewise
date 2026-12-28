@@ -24,6 +24,7 @@ from runtime import (  # noqa: E402
     _kubectl,
     _kubectl_apply_text,
     _require_ok,
+    execute,
     inspect_namespaced,
     progress,
     reset_command,
@@ -67,6 +68,19 @@ def _pipe_stdin(argv: list[str], body: str) -> subprocess.CompletedProcess[str]:
         check=False,
         timeout=MONITOR_ROLE_TIMEOUT_SECONDS,
     )
+
+
+def _bounded_run(run: Execute, argv: list[str]) -> subprocess.CompletedProcess[str]:
+    """Bound optional monitoring kubectl so a hung API cannot stall up/smoke."""
+    if run is execute:
+        return subprocess.run(
+            list(argv),
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=MONITOR_ROLE_TIMEOUT_SECONDS,
+        )
+    return run(argv)
 
 
 def ensure_monitor_secret(
@@ -169,16 +183,20 @@ def apply_monitor_role(
         )
         return
     try:
-        restarted = run([
-            tools["kubectl"],
-            "--kubeconfig",
-            str(plan["kubeconfig"]),
-            "rollout",
-            "restart",
-            "deployment/postgres-exporter",
-            "-n",
-            namespace,
-        ])
+        restarted = _bounded_run(
+            run,
+            [
+                tools["kubectl"],
+                "--kubeconfig",
+                str(plan["kubeconfig"]),
+                f"--request-timeout={MONITOR_ROLE_TIMEOUT_SECONDS}s",
+                "rollout",
+                "restart",
+                "deployment/postgres-exporter",
+                "-n",
+                namespace,
+            ],
+        )
     except (OSError, subprocess.TimeoutExpired) as error:
         progress(
             f"postgres-exporter restart after monitor role apply failed ({error}); "

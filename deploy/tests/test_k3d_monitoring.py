@@ -28,6 +28,7 @@ from k3d.monitoring import (  # noqa: E402
     MONITORING_OPERATIONAL_ERRORS,
     print_grafana_login,
 )
+from k3d.infra import LaunchError, resolve_infra_checkout  # noqa: E402
 from k3d.traefik import (  # noqa: E402
     apply_traefik_config,
     helmchartconfig_yaml,
@@ -35,19 +36,29 @@ from k3d.traefik import (  # noqa: E402
 )
 
 K3D = ROOT / "deploy" / "k3d"
-INFRA = ROOT / "deploy" / ".infra" / "infrastructure"
-INFRA_METRICS = INFRA / "cluster" / "components" / "traefik-metrics" / "values.yaml"
 
 
-def require_infra_metrics() -> None:
-    if not INFRA_METRICS.is_file():
+def infra_checkout() -> Path:
+    try:
+        return resolve_infra_checkout(ROOT)
+    except LaunchError:
+        raise unittest.SkipTest("SHAREWISE_INFRA_CHECKOUT is unset or invalid") from None
+
+
+def require_infra_metrics() -> Path:
+    checkout = infra_checkout()
+    metrics = checkout / "cluster" / "components" / "traefik-metrics" / "values.yaml"
+    if not metrics.is_file():
         raise unittest.SkipTest("infrastructure checkout is not present")
+    return checkout
 
 
 class TraefikMergeTests(unittest.TestCase):
     def test_developer_values_include_metrics_and_disposable_ports(self) -> None:
-        require_infra_metrics()
-        metrics = INFRA_METRICS.read_text(encoding="utf-8")
+        checkout = require_infra_metrics()
+        metrics = (
+            checkout / "cluster" / "components" / "traefik-metrics" / "values.yaml"
+        ).read_text(encoding="utf-8")
         disposable = (K3D / "traefik-disposable-ports.yaml").read_text(encoding="utf-8")
         marker = "valuesContent: |-\n"
         extra = "\n".join(
@@ -89,8 +100,10 @@ class TraefikMergeTests(unittest.TestCase):
             )
 
     def test_staging_values_omit_disposable_ports(self) -> None:
-        require_infra_metrics()
-        metrics = INFRA_METRICS.read_text(encoding="utf-8")
+        checkout = require_infra_metrics()
+        metrics = (
+            checkout / "cluster" / "components" / "traefik-metrics" / "values.yaml"
+        ).read_text(encoding="utf-8")
         merged = merge_traefik_values(metrics, None)
         self.assertIn("port: 9100", merged)
         self.assertIn("allowExternalNameServices: true", merged)
@@ -113,10 +126,12 @@ class TraefikMergeTests(unittest.TestCase):
             )
 
     def test_staging_merge_matches_infra_helmchartconfig(self) -> None:
-        require_infra_metrics()
-        metrics = INFRA_METRICS.read_text(encoding="utf-8")
+        checkout = require_infra_metrics()
+        metrics = (
+            checkout / "cluster" / "components" / "traefik-metrics" / "values.yaml"
+        ).read_text(encoding="utf-8")
         config = (
-            INFRA / "cluster" / "components" / "traefik-metrics" / "helmchartconfig.yaml"
+            checkout / "cluster" / "components" / "traefik-metrics" / "helmchartconfig.yaml"
         ).read_text(encoding="utf-8")
         merged = merge_traefik_values(metrics, None)
         document = helmchartconfig_yaml(merged)
@@ -128,19 +143,20 @@ class TraefikMergeTests(unittest.TestCase):
         self.assertEqual(values_mapping(document), values_mapping(config))
 
     def test_developer_apply_installs_metrics_networkpolicy_before_helmchartconfig(self) -> None:
-        require_infra_metrics()
+        checkout = require_infra_metrics()
         recorded: list[str] = []
-        applied: list[str] = []
 
         def fake_kubectl(plan, tools, run, args):
             recorded.append(" ".join(str(part) for part in args))
             return ""
 
         def fake_apply_text(plan, tools, run, document, label):
-            applied.append(label)
+            recorded.append(label)
             self.assertIn("kind: HelmChartConfig", document)
             self.assertNotIn("traefik-metrics-from-prometheus", document)
 
+        environ = dict(os.environ)
+        environ["SHAREWISE_INFRA_CHECKOUT"] = str(checkout)
         with (
             patch("k3d.traefik._kubectl", fake_kubectl),
             patch("k3d.traefik._kubectl_apply_text", fake_apply_text),
@@ -151,16 +167,18 @@ class TraefikMergeTests(unittest.TestCase):
                 {"kubectl": "kubectl"},
                 lambda argv: None,
                 disposable_ports=True,
-                environ=os.environ,
+                environ=environ,
             )
         self.assertTrue(any("networkpolicy.yaml" in item for item in recorded))
         self.assertTrue(any("apply -f" in item for item in recorded))
         self.assertFalse(any("helmchartconfig.yaml" in item for item in recorded))
-        self.assertEqual(applied, ["traefik HelmChartConfig"])
+        self.assertIn("traefik HelmChartConfig", recorded)
         self.assertTrue(any("rollout" in item and "traefik" in item for item in recorded))
         policy_index = next(i for i, item in enumerate(recorded) if "networkpolicy.yaml" in item)
+        helm_index = next(i for i, item in enumerate(recorded) if item == "traefik HelmChartConfig")
         rollout_index = next(i for i, item in enumerate(recorded) if "rollout" in item)
-        self.assertLess(policy_index, rollout_index)
+        self.assertLess(policy_index, helm_index)
+        self.assertLess(helm_index, rollout_index)
 
 
 class MonitoringInstallTests(unittest.TestCase):
@@ -270,10 +288,11 @@ class MonitoringInstallTests(unittest.TestCase):
 
 class ChartPinTests(unittest.TestCase):
     def test_load_chart_pin_reads_infra_file(self) -> None:
-        pin_file = INFRA / "cluster" / "monitoring" / "chart.env"
+        checkout = infra_checkout()
+        pin_file = checkout / "cluster" / "monitoring" / "chart.env"
         if not pin_file.is_file():
             raise unittest.SkipTest("infrastructure checkout is not present")
-        pin = load_chart_pin(INFRA / "cluster")
+        pin = load_chart_pin(checkout / "cluster")
         self.assertEqual(pin["KUBE_PROMETHEUS_STACK_CHART"], "kube-prometheus-stack")
         self.assertEqual(pin["KUBE_PROMETHEUS_STACK_VERSION"], "96.11.0")
         self.assertEqual(

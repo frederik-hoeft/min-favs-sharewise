@@ -12,6 +12,7 @@ import tempfile
 import time
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 APPSTATE_MODULE = ROOT / "deploy" / "k3d" / "appstate.py"
@@ -206,12 +207,24 @@ class MonitorSecretTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as dirname:
             assets = Path(dirname)
-            secrets = assets / "secrets"
-            secrets.mkdir()
-            (secrets / appstate.MONITOR_PASSWORD_NAME).mkdir()
-            appstate.apply_monitor_role(
-                document, {"kubectl": "kubectl"}, lambda argv: None, "sharewise", assets, pipe=pipe,
-            )
+            password_file = _write_password(assets, "d" * 64)
+            self.assertTrue(password_file.is_file())
+            original = appstate.Path.read_bytes
+
+            def read_bytes(self: Path) -> bytes:
+                if self.resolve() == password_file.resolve():
+                    raise PermissionError("Permission denied")
+                return original(self)
+
+            with patch.object(appstate.Path, "read_bytes", read_bytes):
+                appstate.apply_monitor_role(
+                    document,
+                    {"kubectl": "kubectl"},
+                    lambda argv: None,
+                    "sharewise",
+                    assets,
+                    pipe=pipe,
+                )
 
     def test_exporter_restart_oserror_does_not_raise(self) -> None:
         try:
@@ -234,6 +247,66 @@ class MonitorSecretTests(unittest.TestCase):
             appstate.apply_monitor_role(
                 document, {"kubectl": "kubectl"}, run, "sharewise", assets, pipe=pipe,
             )
+
+    def test_exporter_restart_timeout_does_not_raise(self) -> None:
+        try:
+            infra.resolve_infra_checkout(ROOT)
+        except infra.LaunchError:
+            self.skipTest("SHAREWISE_INFRA_CHECKOUT is unset or invalid")
+        document = launch.plan("up", checkout=ROOT)
+
+        def pipe(argv: list[str], body: str):
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        def run(argv):
+            if "rollout" in argv:
+                raise subprocess.TimeoutExpired(cmd=argv, timeout=1)
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        with tempfile.TemporaryDirectory() as dirname:
+            assets = Path(dirname)
+            _write_password(assets, "d" * 64)
+            appstate.apply_monitor_role(
+                document, {"kubectl": "kubectl"}, run, "sharewise", assets, pipe=pipe,
+            )
+
+    def test_exporter_restart_bounds_the_default_execute(self) -> None:
+        try:
+            infra.resolve_infra_checkout(ROOT)
+        except infra.LaunchError:
+            self.skipTest("SHAREWISE_INFRA_CHECKOUT is unset or invalid")
+        document = launch.plan("up", checkout=ROOT)
+        recorded: dict[str, object] = {}
+
+        def pipe(argv: list[str], body: str):
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        def fake_run(*args: object, **kwargs: object):
+            recorded["timeout"] = kwargs.get("timeout")
+            recorded["argv"] = list(args[0]) if args else kwargs.get("args")
+            command = args[0] if args else ["kubectl"]
+            raise subprocess.TimeoutExpired(cmd=command, timeout=kwargs.get("timeout") or 0)
+
+        with tempfile.TemporaryDirectory() as dirname:
+            assets = Path(dirname)
+            _write_password(assets, "d" * 64)
+            with patch.object(appstate.subprocess, "run", fake_run):
+                appstate.apply_monitor_role(
+                    document,
+                    {"kubectl": "kubectl"},
+                    appstate.execute,
+                    "sharewise",
+                    assets,
+                    pipe=pipe,
+                )
+        self.assertEqual(recorded["timeout"], appstate.MONITOR_ROLE_TIMEOUT_SECONDS)
+        argv = recorded["argv"]
+        self.assertIsInstance(argv, list)
+        self.assertIn("rollout", argv)
+        self.assertIn("restart", argv)
+        self.assertTrue(
+            any(str(part).startswith("--request-timeout=") for part in argv)
+        )
 
     def test_apply_timeout_does_not_raise(self) -> None:
         try:
