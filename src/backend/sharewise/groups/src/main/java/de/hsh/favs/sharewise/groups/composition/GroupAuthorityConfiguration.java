@@ -8,7 +8,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.FilterType;
 import org.springframework.context.annotation.Import;
 
-/** Selects Groups authority services, local membership adapter, persistence and HTTP entry points. */
+/** Selects Groups authority services, persistence and HTTP entry points. */
 @Configuration(proxyBeanMethods = false)
 @Import({GroupClientConfiguration.class, GroupAuthorityAuthorizationConfiguration.class})
 @ComponentScan(basePackages = {

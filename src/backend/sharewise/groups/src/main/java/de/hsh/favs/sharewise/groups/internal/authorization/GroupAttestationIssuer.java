@@ -1,6 +1,5 @@
 package de.hsh.favs.sharewise.groups.internal.authorization;
 
-import de.hsh.favs.sharewise.groups.GroupAuthorizationPort;
 import de.hsh.favs.sharewise.groups.GroupAuthorizationVerificationFailure;
 import de.hsh.favs.sharewise.groups.VerifiedGroupMembership;
 import de.hsh.favs.sharewise.identity.IdentityContext;
@@ -31,12 +30,12 @@ public final class GroupAttestationIssuer {
     private static final Logger LOG = LoggerFactory.getLogger(GroupAttestationIssuer.class);
     private final IdentityContext identity;
     private final AuthorizationContext authorization;
-    private final GroupAuthorizationPort memberships;
+    private final GroupCurrentMembershipVerification memberships;
     private final ObjectProvider<GroupAttestationSigning> signing;
     private final Clock clock;
 
     GroupAttestationIssuer(IdentityContext identity, AuthorizationContext authorization,
-            GroupAuthorizationPort memberships, ObjectProvider<GroupAttestationSigning> signing,
+            GroupCurrentMembershipVerification memberships, ObjectProvider<GroupAttestationSigning> signing,
             @Qualifier("groupAuthorizationClock") Clock clock) {
         this.identity = Objects.requireNonNull(identity);
         this.authorization = Objects.requireNonNull(authorization);
@@ -58,7 +57,8 @@ public final class GroupAttestationIssuer {
             // Incorrect authority trust configuration must not mint a credential claiming another primary issuer.
             return unavailable();
         }
-        return memberships.verifyCurrent(groupId).flatMap(current -> sign(codec, primary, userId, sessionId, groupId, current));
+        return memberships.verifyAdmittedCaller(groupId)
+            .flatMap(current -> sign(codec, primary, userId, sessionId, groupId, current));
     }
 
     private Result<IssuedGroupAttestation, GroupAuthorizationVerificationFailure> sign(JwtCredentialCodec codec,

@@ -17,12 +17,19 @@ public @interface ApiAccess {
     /**
      * Additional caller modes admitted together with {@link #value()}.
      * {@link Mode#AUTHENTICATED_IAM} remains direct-user-only. {@link Mode#SERVICE}
-     * and {@link Mode#DELEGATED} require {@link #principals()}.
+     * and {@link Mode#DELEGATED} require {@link #principals()} and {@link #audience()}.
      */
     Mode[] also() default {};
 
     /** Logical Service Principals permitted for {@link Mode#SERVICE} and {@link Mode#DELEGATED}. */
     String[] principals() default {};
+
+    /**
+     * Logical recipient audience required for {@link Mode#SERVICE} and
+     * {@link Mode#DELEGATED}. Empty refuses those callers. Matched against the
+     * verified Service JWT profile, not re-parsed token claims.
+     */
+    String audience() default "";
 
     enum Mode { AUTHENTICATED_IAM, ANONYMOUS, CUSTOM, SERVICE, DELEGATED }
 }

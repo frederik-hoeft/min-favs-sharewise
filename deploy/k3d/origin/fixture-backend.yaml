@@ -48,6 +48,8 @@ spec:
           image: dev.sharewise.local/backend:dev
           imagePullPolicy: Always
           env:
+            - name: JAVA_TOOL_OPTIONS
+              value: "-Djdk.httpclient.disableRetryConnect=true -Djdk.httpclient.enableAllMethodRetry=false"
             - name: SPRING_PROFILES_ACTIVE
               value: production
             - name: SPRING_DATASOURCE_URL

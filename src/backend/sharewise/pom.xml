@@ -67,6 +67,7 @@
                     <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-failsafe-plugin</artifactId>
                     <configuration>
+                        <argLine>--add-opens java.net.http/jdk.internal.net.http=ALL-UNNAMED</argLine>
                         <classesDirectory>${project.build.outputDirectory}</classesDirectory>
                         <skipITs>${skipDatabaseTests}</skipITs>
                         <!-- One JUnit launcher and one Integration fixture per Failsafe fork. -->
@@ -89,6 +90,8 @@
                             <junit.jupiter.execution.parallel.config.strategy>fixed</junit.jupiter.execution.parallel.config.strategy>
                             <junit.jupiter.execution.parallel.config.fixed.parallelism>${testParallelism}</junit.jupiter.execution.parallel.config.fixed.parallelism>
                             <junit.jupiter.execution.parallel.config.fixed.max-pool-size>${testParallelism}</junit.jupiter.execution.parallel.config.fixed.max-pool-size>
+                            <jdk.httpclient.disableRetryConnect>true</jdk.httpclient.disableRetryConnect>
+                            <jdk.httpclient.enableAllMethodRetry>false</jdk.httpclient.enableAllMethodRetry>
                         </systemPropertyVariables>
                     </configuration>
                     <executions>
@@ -104,6 +107,7 @@
                     <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-surefire-plugin</artifactId>
                     <configuration>
+                        <argLine>--add-opens java.net.http/jdk.internal.net.http=ALL-UNNAMED</argLine>
                         <skipTests>${skipUnitTests}</skipTests>
                         <failIfNoTests>${requireUnitTests}</failIfNoTests>
                         <!-- Spring Boot's logging initialization mutates a JVM-global Logback context.
@@ -119,6 +123,8 @@
                             <junit.jupiter.execution.parallel.config.strategy>fixed</junit.jupiter.execution.parallel.config.strategy>
                             <junit.jupiter.execution.parallel.config.fixed.parallelism>${testParallelism}</junit.jupiter.execution.parallel.config.fixed.parallelism>
                             <junit.jupiter.execution.parallel.config.fixed.max-pool-size>${testParallelism}</junit.jupiter.execution.parallel.config.fixed.max-pool-size>
+                            <jdk.httpclient.disableRetryConnect>true</jdk.httpclient.disableRetryConnect>
+                            <jdk.httpclient.enableAllMethodRetry>false</jdk.httpclient.enableAllMethodRetry>
                         </systemPropertyVariables>
                         <includes>
                             <include>**/*Tests.java</include>

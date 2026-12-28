@@ -3,7 +3,7 @@ package de.hsh.favs.sharewise.finance.internal.settlement;
 import de.hsh.favs.sharewise.finance.internal.accounting.ExpenseAmount;
 import de.hsh.favs.sharewise.finance.internal.accounting.Money;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
-import de.hsh.favs.sharewise.finance.internal.validation.CanonicalUuid;
+import de.hsh.favs.sharewise.shared.infra.identifiers.CanonicalUuid;
 import de.hsh.favs.sharewise.shared.result.Result;
 import de.hsh.favs.sharewise.shared.validation.ValidationError;
 import de.hsh.favs.sharewise.shared.validation.ValidationErrors;

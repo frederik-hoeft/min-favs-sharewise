@@ -8,6 +8,7 @@ import de.hsh.favs.sharewise.shared.infra.web.HttpProblemWriter;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.util.Optional;
+import java.util.Set;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -40,6 +41,15 @@ public class IamBearerSecurityConfiguration {
                 Object evidence = request.getAttribute(IamBearerIngressFilter.VERIFIED_INGRESS_ATTRIBUTE);
                 if (evidence instanceof VerifiedBearerIngress ingress) {
                     return ingress.service().flatMap(candidate -> candidate.serviceIdentity());
+                }
+                return Optional.empty();
+            }
+
+            @Override
+            public Optional<Set<String>> verifiedServiceAudiences(HttpServletRequest request) {
+                Object evidence = request.getAttribute(IamBearerIngressFilter.VERIFIED_INGRESS_ATTRIBUTE);
+                if (evidence instanceof VerifiedBearerIngress ingress) {
+                    return ingress.service().map(candidate -> candidate.profile().audiences());
                 }
                 return Optional.empty();
             }

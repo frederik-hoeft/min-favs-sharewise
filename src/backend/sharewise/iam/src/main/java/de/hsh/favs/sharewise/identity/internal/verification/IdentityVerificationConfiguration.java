@@ -1,7 +1,6 @@
 package de.hsh.favs.sharewise.identity.internal.verification;
 
 import de.hsh.favs.sharewise.identity.IdentityContext;
-import de.hsh.favs.sharewise.identity.IdentityPort;
 import de.hsh.favs.sharewise.shared.infra.transactions.Transactions;
 import java.time.Clock;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -9,7 +8,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Scope;
 
-/** IAM's local authority-port wiring. */
+/** IAM's authoritative current-identity operation. Consumer-port selection is host-owned. */
 @Configuration(proxyBeanMethods = false)
 class IdentityVerificationConfiguration {
 
@@ -22,7 +21,8 @@ class IdentityVerificationConfiguration {
 
     @Bean
     @Scope("operation")
-    IdentityPort identityPort(IdentityContext identity, IamIdentityVerificationService verifier) {
-        return new LocalIdentityPort(identity, verifier);
+    IamCurrentIdentityVerification iamCurrentIdentityVerification(IdentityContext identity,
+            IamIdentityVerificationService verifier) {
+        return new IamCurrentIdentityVerification(identity, verifier);
     }
 }

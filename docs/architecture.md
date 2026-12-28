@@ -38,7 +38,7 @@ The Maven reactor under `src/backend/sharewise` enforces physical dependency bou
 | Reactor directory | Responsibility |
 | --- | --- |
 | `shared` | Reusable technical contracts and infrastructure, independent of business contexts. |
-| `iam-client`, `groups-client` | Authority-owned public contracts, events, credential verification and operation-scoped semantic contexts. |
+| `iam-client`, `groups-client` | Authority-owned public contracts, events, credential verification, operation-scoped semantic contexts and remote authority-port adapters. |
 | `iam`, `groups` | Authoritative state, application operations, persistence and HTTP adapters, local authority-port implementations and credential issuance. |
 | `finance` | Financial operations, persistence and inbound adapters. |
 | `test-support` | Reusable test fixtures; test-scoped only. |
@@ -63,9 +63,15 @@ flowchart TD
     Host --> Shared
 ```
 
-Arrows denote permitted production artifact dependencies, including those available transitively, not runtime calls. Neither client library depends on its authority implementation, and Finance has no authority artifact on its own compile classpath. The host explicitly imports shared infrastructure and the three business configurations, each of which selects its implementation and, where applicable, its client verification configuration. The application root scans only the host's system package. Composition packages publish a host-facing `::composition` named interface, not a business integration API; business modules must not depend on it. This prevents a broad application-root scan from accidentally loading a signing authority, a repository or an unrelated listener into a consumer.
+Arrows denote permitted production artifact dependencies, including those available transitively, not runtime calls. Neither client library depends on its authority implementation, and Finance has no authority artifact on its own compile classpath. The host explicitly imports shared infrastructure, each business context's authority configuration, the local authority-port configurations and the API security chain. Authority configurations load issuance, persistence and HTTP; they do not bind `IdentityPort` or `GroupAuthorizationPort`. The host selects those ports separately so a later extracted host can import the remote adapters instead. The application root scans only the host's system package. Composition packages publish a host-facing `::composition` named interface, not a business integration API; business modules must not depend on it. This prevents a broad application-root scan from accidentally loading a signing authority, a repository or an unrelated listener into a consumer.
 
-The host binds the published authority ports to local implementations. An independently deployed consumer will need remote implementations of the same contracts; neither those adapters nor standalone production hosts are supplied here. Business operations use the same ports without branching on topology. The [transaction architecture](architecture/transactions.md#architectural-boundaries) defines the call boundary regardless of adapter selection.
+The production modulith binds the published authority ports to local implementations. The IAM and Group client libraries also contain remote adapters of the same contracts over [inter-service HTTP](architecture/inter-service-http.md). Test compositions and later extracted hosts select those adapters; business operations use the ports without branching on topology. Standalone production hosts remain extraction work. The [transaction architecture](architecture/transactions.md#architectural-boundaries) defines the call boundary regardless of adapter selection.
+
+### Inter-service HTTP
+
+The [inter-service HTTP architecture](architecture/inter-service-http.md) provides destination-scoped authenticated HTTPS through `shared::http`. Remote adapters retain their business-facing ports and own protocol interpretation; the shared client owns credential attachment, bounded transport, and per-destination resilience. Host composition selects destinations, policies and execution guards without coupling application services to a network topology.
+
+IAM and Group use this facility for [synchronous authority verification](architecture/verified-credentials.md#synchronous-authority-verification). Each network attempt has its own response timeout, and only explicitly replay-safe operations may be retried. The production modulith uses local ports; remote transport is exercised by the [backend acceptance tests](architecture/tests.md).
 
 ## Packaging and runtime boundary
 
