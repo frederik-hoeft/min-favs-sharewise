@@ -87,6 +87,7 @@ final class InterServiceHttpsFixture implements AutoCloseable {
     final AtomicInteger streamFinished = new AtomicInteger();
     final CountDownLatch streamWriting = new CountDownLatch(1);
     final AtomicInteger stalledFinished = new AtomicInteger();
+    final AtomicInteger bodyStallMillis = new AtomicInteger(1_500);
     final AtomicReference<byte[]> successBody = new AtomicReference<>(
         "{\"ok\":\"true\"}".getBytes(StandardCharsets.UTF_8));
     final AtomicReference<String> successContentType = new AtomicReference<>("application/json");
@@ -432,7 +433,7 @@ final class InterServiceHttpsFixture implements AutoCloseable {
             exchange.sendResponseHeaders(200, body.length);
             if (remaining > 0) {
                 try {
-                    Thread.sleep(1_500);
+                    Thread.sleep(bodyStallMillis.get());
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                 }

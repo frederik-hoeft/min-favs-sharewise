@@ -100,6 +100,32 @@ class InterServiceTimeoutTests {
     }
 
     @Test
+    void lateBodyAfterHeadersTimesOutAndReplaySafeRetryGetsAFreshAttempt() {
+        https.bodyStallMillis.set(625);
+        https.flakyRemaining.set(1);
+        HttpDestination endpoint = new HttpDestination(GROUPS, URI.create("https://localhost:" + https.port()),
+            "urn:sharewise:api:groups", false, DestinationResiliencePolicy.defaults()
+                .withRequestTimeout(Duration.ofMillis(500))
+                .withMaxRetries(1)
+                .withRetryBackoff(Duration.ZERO)
+                .withBreaker(2, 2, 50.0f));
+        InterServiceHttpClient client = https.register(InterServiceHttpClients.create(List.of(endpoint), FINANCE,
+            https.serviceLeaf.signing(https.credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
+            https.trustFile, provider(() -> Optional::empty), CLOCK));
+        https.hits.set(0);
+        Result<Probe, InterServiceHttpFailure> recovered = client.execute(GROUPS, InterServiceCall.get("/v1/slow-body"),
+            Probe.class);
+        assertEquals("true", recovered.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
+        assertEquals(2, https.hits.get());
+        Result<Probe, InterServiceHttpFailure> open = client.execute(GROUPS, InterServiceCall.get("/v1/verify"),
+            Probe.class);
+        assertEquals("circuit_open", ((InterServiceHttpFailure.Unavailable) open.fold(value -> {
+            throw new AssertionError(value);
+        }, failure -> failure)).reason());
+        assertEquals(2, https.hits.get());
+    }
+
+    @Test
     void stalledBodyTimesOutAndReplaySafeRetryGetsAFreshAttempt() {
         https.flakyRemaining.set(1);
         HttpDestination endpoint = new HttpDestination(GROUPS, URI.create("https://localhost:" + https.port()),

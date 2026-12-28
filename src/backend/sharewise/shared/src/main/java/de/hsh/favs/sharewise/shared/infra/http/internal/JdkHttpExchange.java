@@ -24,12 +24,14 @@ import javax.net.ssl.SSLException;
 /**
  * One cancellable JDK HTTPS exchange with a bounded body.
  *
- * <p>The request timeout covers connect remainder, headers and complete body
- * consumption. The subscriber requests one Flow item at a time and cancels
- * on overflow instead of draining. The request carries the attempt timeout so
- * the JDK exchange is cancelled even before a body subscriber exists. Timeout
- * and interrupt also cancel the body subscription, not only the
- * {@code sendAsync} wrapper future.
+ * <p>The configured attempt timeout covers connect remainder, headers and
+ * complete body consumption. The request carries that timeout so JDK 25
+ * cancels {@code MultiExchange} for connection and header progress even when
+ * {@code HttpClient} uses a custom executor. After headers arrive the JDK
+ * request timer is cancelled; the caller waits on {@code sendAsync} for the
+ * same configured duration so a late body cannot be accepted as success.
+ * Timeout and interrupt cancel the body subscription, not only the wrapper
+ * future.
  */
 class JdkHttpExchange {
     static final int MAX_BODY_BYTES = 8_192;
@@ -60,9 +62,8 @@ class JdkHttpExchange {
             .timeout(requestTimeout)
             .build();
         CompletableFuture<HttpResponse<Body>> future = http.sendAsync(timed, handler);
-        long waitMillis = timeoutMillis > Long.MAX_VALUE - 250L ? timeoutMillis : timeoutMillis + 250L;
         try {
-            HttpResponse<Body> response = future.get(waitMillis, TimeUnit.MILLISECONDS);
+            HttpResponse<Body> response = future.get(timeoutMillis, TimeUnit.MILLISECONDS);
             Body body = response.body();
             byte[] bytes = body == null ? null : body.bytes();
             List<String> contentTypes = response.headers().allValues("Content-Type");
