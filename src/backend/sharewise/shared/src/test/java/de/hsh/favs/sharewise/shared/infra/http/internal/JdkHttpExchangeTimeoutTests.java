@@ -64,12 +64,12 @@ class JdkHttpExchangeTimeoutTests {
             try (OutputStream output = exchange.getResponseBody()) {
                 output.write("{\"ok\":".getBytes(StandardCharsets.UTF_8));
                 output.flush();
-                try {
-                    Thread.sleep(625);
-                } catch (InterruptedException interrupted) {
-                    Thread.currentThread().interrupt();
-                }
+                // Peer delay under test: body completes between the 500 ms timeout and the
+                // former +250 ms success slack. This is not test-thread rendezvous.
+                Thread.sleep(625);
                 output.write("\"true\"}".getBytes(StandardCharsets.UTF_8));
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
             }
         });
         server.start();

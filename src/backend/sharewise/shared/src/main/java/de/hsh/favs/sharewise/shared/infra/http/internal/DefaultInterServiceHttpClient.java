@@ -67,6 +67,14 @@ public final class DefaultInterServiceHttpClient implements InterServiceHttpClie
         }
     }
 
+    void enterHalfOpen(DestinationId id) {
+        DestinationRuntime runtime = destinations.get(id);
+        if (runtime == null) {
+            throw new IllegalArgumentException("Unknown destination: " + id.name());
+        }
+        runtime.enterHalfOpen();
+    }
+
     @Override
     public <T> Result<T, InterServiceHttpFailure> execute(
             DestinationId destination, InterServiceCall call, Class<T> type) {

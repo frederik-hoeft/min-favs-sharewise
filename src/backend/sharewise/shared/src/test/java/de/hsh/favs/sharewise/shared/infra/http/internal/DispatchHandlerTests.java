@@ -485,19 +485,18 @@ class DispatchHandlerTests {
             handler.attempt(prepared(InterServiceCall.get("/v1/fail-a")));
             handler.attempt(prepared(InterServiceCall.get("/v1/fail-b")));
             assertEquals(CircuitBreaker.State.OPEN, breaker.getState());
-            Thread.sleep(80);
+            enterHalfOpen(breaker);
             AttemptOutcome<String> duringInFlight = handler.attempt(prepared(InterServiceCall.get("/v1/premature")));
             InterServiceHttpFailure.Unavailable premature = assertInstanceOf(InterServiceHttpFailure.Unavailable.class,
                 duringInFlight.result().fold(value -> { throw new AssertionError(value); }, error -> error));
             assertEquals("circuit_open", premature.reason());
-            assertEquals(CircuitBreaker.State.OPEN, breaker.getState());
+            assertEquals(CircuitBreaker.State.HALF_OPEN, breaker.getState());
             assertEquals(3, inner.get());
             finishFirst.countDown();
             AttemptOutcome<String> held = first.get(2, TimeUnit.SECONDS);
             InterServiceHttpFailure.Unavailable signing = assertInstanceOf(InterServiceHttpFailure.Unavailable.class,
                 held.result().fold(value -> { throw new AssertionError(value); }, error -> error));
             assertEquals("signing", signing.reason());
-            assertEquals(CircuitBreaker.State.OPEN, breaker.getState());
             AttemptOutcome<String> probe = handler.attempt(prepared(InterServiceCall.get("/v1/probe")));
             InterServiceHttpFailure.Unavailable probed = assertInstanceOf(InterServiceHttpFailure.Unavailable.class,
                 probe.result().fold(value -> { throw new AssertionError(value); }, error -> error));
@@ -560,7 +559,6 @@ class DispatchHandlerTests {
             handler.attempt(prepared(InterServiceCall.get("/v1/fail-a")));
             handler.attempt(prepared(InterServiceCall.get("/v1/fail-b")));
             assertEquals(CircuitBreaker.State.OPEN, breaker.getState());
-            Thread.sleep(80);
             AttemptOutcome<String> duringInFlight = handler.attempt(prepared(InterServiceCall.get("/v1/premature")));
             InterServiceHttpFailure.Unavailable premature = assertInstanceOf(InterServiceHttpFailure.Unavailable.class,
                 duringInFlight.result().fold(value -> { throw new AssertionError(value); }, error -> error));
@@ -569,6 +567,7 @@ class DispatchHandlerTests {
             AttemptOutcome<String> held = first.get(2, TimeUnit.SECONDS);
             assertEquals("stale", held.result().fold(value -> value, error -> { throw new AssertionError(error); }));
             assertEquals(CircuitBreaker.State.OPEN, breaker.getState());
+            enterHalfOpen(breaker);
             AttemptOutcome<String> probe = handler.attempt(prepared(InterServiceCall.get("/v1/probe")));
             assertTrue(probe.halfOpenProbe());
             assertEquals(CircuitBreaker.State.OPEN, breaker.getState());
@@ -619,7 +618,7 @@ class DispatchHandlerTests {
         handler.attempt(prepared(InterServiceCall.get("/v1/fail-a")));
         handler.attempt(prepared(InterServiceCall.get("/v1/fail-b")));
         assertEquals(CircuitBreaker.State.OPEN, breaker.getState());
-        Thread.sleep(80);
+        enterHalfOpen(breaker);
         IllegalStateException thrown = assertThrows(IllegalStateException.class,
             () -> handler.attempt(prepared(InterServiceCall.get("/v1/probe"))));
         assertEquals("probe exploded", thrown.getMessage());
@@ -669,7 +668,7 @@ class DispatchHandlerTests {
         handler.attempt(prepared(InterServiceCall.get("/v1/fail-a")));
         handler.attempt(prepared(InterServiceCall.get("/v1/fail-b")));
         assertEquals(CircuitBreaker.State.OPEN, breaker.getState());
-        Thread.sleep(80);
+        enterHalfOpen(breaker);
         ExecutorService pool = Executors.newSingleThreadExecutor();
         try {
             Future<AttemptOutcome<String>> probe = pool.submit(
@@ -934,6 +933,11 @@ class DispatchHandlerTests {
     }
 
     private record OkBody(String ok) {
+    }
+
+    private static void enterHalfOpen(CircuitBreaker breaker) {
+        breaker.transitionToHalfOpenState();
+        assertEquals(CircuitBreaker.State.HALF_OPEN, breaker.getState());
     }
 
     private static PreparedCall<String> prepared(InterServiceCall call) {

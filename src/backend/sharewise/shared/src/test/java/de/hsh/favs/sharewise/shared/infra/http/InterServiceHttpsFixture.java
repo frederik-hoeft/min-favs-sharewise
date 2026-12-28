@@ -86,6 +86,8 @@ final class InterServiceHttpsFixture implements AutoCloseable {
     final AtomicReference<String> posted = new AtomicReference<>();
     final StallGate bodyStall = new StallGate();
     final StallGate chunkStall = new StallGate();
+    final StallGate slowStall = new StallGate();
+    final CountDownLatch verifyStarted = new CountDownLatch(1);
     final AtomicReference<byte[]> successBody = new AtomicReference<>(
         "{\"ok\":\"true\"}".getBytes(StandardCharsets.UTF_8));
     final AtomicReference<String> successContentType = new AtomicReference<>("application/json");
@@ -282,6 +284,7 @@ final class InterServiceHttpsFixture implements AutoCloseable {
     public void close() {
         bodyStall.release();
         chunkStall.release();
+        slowStall.release();
         RuntimeException failure = null;
         for (InterServiceHttpClient client : clients) {
             try {
@@ -351,6 +354,7 @@ final class InterServiceHttpsFixture implements AutoCloseable {
             }
             exchange.getResponseHeaders().set("Content-Type", contentType);
             exchange.sendResponseHeaders(code, body.length);
+            verifyStarted.countDown();
             try (OutputStream output = exchange.getResponseBody()) {
                 output.write(body);
             }
@@ -460,21 +464,22 @@ final class InterServiceHttpsFixture implements AutoCloseable {
         });
         server.createContext("/v1/slow", exchange -> {
             hits.incrementAndGet();
-            try {
-                Thread.sleep(1_500);
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-            }
             byte[] body = "{\"ok\":\"true\"}".getBytes(StandardCharsets.UTF_8);
-            exchange.getResponseHeaders().set("Content-Type", "application/json");
             try {
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
                 exchange.sendResponseHeaders(200, body.length);
+                slowStall.markHeadersSent();
+                slowStall.awaitRelease();
                 try (OutputStream output = exchange.getResponseBody()) {
                     output.write(body);
                 }
             } catch (IOException aborted) {
                 slowWriteAborted.set(true);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                slowWriteAborted.set(true);
             } finally {
+                slowStall.markFinished();
                 slowFinished.countDown();
             }
         });

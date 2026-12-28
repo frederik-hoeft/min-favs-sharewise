@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpsFixture.Probe;
+import de.hsh.favs.sharewise.shared.infra.http.internal.HttpClientBreakers;
 import de.hsh.favs.sharewise.shared.infra.security.JwtSignerPolicy;
 import de.hsh.favs.sharewise.shared.result.Result;
 import java.net.URI;
@@ -117,7 +118,7 @@ class InterServiceRetryBreakerTests {
         }, failure -> failure)).reason());
         assertEquals(openedHits, https.hits.get());
         https.status.set(200);
-        Thread.sleep(80);
+        HttpClientBreakers.enterHalfOpen(client, GROUPS);
         Result<Probe, InterServiceHttpFailure> recovered = client.execute(GROUPS, InterServiceCall.get("/v1/verify"),
             Probe.class);
         assertEquals("true", recovered.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
@@ -140,7 +141,7 @@ class InterServiceRetryBreakerTests {
                 throw new AssertionError(value);
             }, failure -> failure)).reason());
         assertEquals(openHits, https.hits.get());
-        Thread.sleep(80);
+        HttpClientBreakers.enterHalfOpen(client, GROUPS);
         Result<Probe, InterServiceHttpFailure> probe = client.execute(GROUPS, InterServiceCall.get("/v1/verify"),
             Probe.class);
         InterServiceHttpFailure.Unavailable unavailable = assertInstanceOf(InterServiceHttpFailure.Unavailable.class,

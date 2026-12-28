@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpsFixture.Probe;
+import de.hsh.favs.sharewise.shared.infra.http.internal.HttpClientBreakers;
 import de.hsh.favs.sharewise.shared.infra.security.JwtSignerPolicy;
 import de.hsh.favs.sharewise.shared.infra.security.JwtSignatureService;
 import de.hsh.favs.sharewise.shared.result.Result;
@@ -62,13 +63,9 @@ class InterServiceConcurrencyTests {
             https.trustFile, provider(() -> Optional::empty), CLOCK));
         ExecutorService pool = Executors.newSingleThreadExecutor();
         try {
-            CountDownLatch started = new CountDownLatch(1);
-            Future<Result<Probe, InterServiceHttpFailure>> slow = pool.submit(() -> {
-                started.countDown();
-                return client.execute(GROUPS, InterServiceCall.get("/v1/slow"), Probe.class);
-            });
-            assertTrue(started.await(1, TimeUnit.SECONDS));
-            Thread.sleep(80);
+            Future<Result<Probe, InterServiceHttpFailure>> slow = pool.submit(
+                () -> client.execute(GROUPS, InterServiceCall.get("/v1/slow"), Probe.class));
+            assertTrue(https.slowStall.awaitHeaders(Duration.ofSeconds(2)), "slow call never held the bulkhead");
             Result<Probe, InterServiceHttpFailure> shed = client.execute(GROUPS, InterServiceCall.get("/v1/verify"),
                 Probe.class);
             assertEquals("bulkhead", ((InterServiceHttpFailure.Unavailable) shed.fold(value -> {
@@ -76,8 +73,11 @@ class InterServiceConcurrencyTests {
             }, failure -> failure)).reason());
             Result<Probe, InterServiceHttpFailure> other = client.execute(iam, InterServiceCall.get("/v1/echo"), Probe.class);
             assertEquals("true", other.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
-            assertEquals("true", slow.get().fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
+            https.slowStall.release();
+            assertEquals("true", slow.get(2, TimeUnit.SECONDS)
+                .fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
         } finally {
+            https.slowStall.release();
             pool.shutdownNow();
         }
     }
@@ -111,10 +111,7 @@ class InterServiceConcurrencyTests {
         try {
             Future<Result<Probe, InterServiceHttpFailure>> retrying = pool.submit(
                 () -> client.execute(GROUPS, InterServiceCall.get("/v1/verify"), Probe.class));
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
-            while (https.hits.get() < 1 && System.nanoTime() < deadline) {
-                Thread.sleep(10);
-            }
+            assertTrue(https.verifyStarted.await(2, TimeUnit.SECONDS), "first attempt never reached the peer");
             assertEquals(1, https.hits.get());
             assertFalse(retrying.isDone());
             assertEquals(1, signedAttempts.get());
@@ -144,7 +141,7 @@ class InterServiceConcurrencyTests {
             client.execute(GROUPS, InterServiceCall.get("/v1/verify"), Probe.class);
         }
         int openHits = https.hits.get();
-        Thread.sleep(80);
+        HttpClientBreakers.enterHalfOpen(client, GROUPS);
         https.status.set(200);
         ExecutorService pool = Executors.newFixedThreadPool(2);
         CountDownLatch ready = new CountDownLatch(2);
@@ -162,8 +159,11 @@ class InterServiceConcurrencyTests {
             });
             assertTrue(ready.await(2, TimeUnit.SECONDS));
             go.countDown();
-            Result<Probe, InterServiceHttpFailure> a = first.get(3, TimeUnit.SECONDS);
-            Result<Probe, InterServiceHttpFailure> b = second.get(3, TimeUnit.SECONDS);
+            assertTrue(https.slowStall.awaitHeaders(Duration.ofSeconds(2)), "half-open probe never reached the peer");
+            assertEquals(openHits + 1, https.hits.get());
+            https.slowStall.release();
+            Result<Probe, InterServiceHttpFailure> a = first.get(2, TimeUnit.SECONDS);
+            Result<Probe, InterServiceHttpFailure> b = second.get(2, TimeUnit.SECONDS);
             long open = Stream.of(a, b)
                 .filter(Result::isFailure)
                 .map(result -> result.fold(value -> "", failure ->
@@ -173,6 +173,7 @@ class InterServiceConcurrencyTests {
             assertEquals(1, open, "exactly one concurrent call should see circuit_open");
             assertEquals(openHits + 1, https.hits.get());
         } finally {
+            https.slowStall.release();
             pool.shutdownNow();
         }
     }
