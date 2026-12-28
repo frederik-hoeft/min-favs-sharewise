@@ -23,6 +23,9 @@ def commit_for(version: str) -> str:
     return hashlib.sha1(version.encode()).hexdigest()
 
 
+IMAGE_TARGETS = {"backend": "production", "frontend": "static"}
+
+
 def descriptor(version: str, pipeline_id: int) -> dict:
     iid = version.split(".")[2].split("-")[0]
     return {
@@ -30,8 +33,13 @@ def descriptor(version: str, pipeline_id: int) -> dict:
         "commit": commit_for(version),
         "pipeline_id": str(pipeline_id),
         "pipeline_iid": iid,
-        "images": {role: {"ref": f"{REGISTRY}/min-favs/sharewise/{role}@sha256:{digest(version + role)}"}
-                   for role in ("backend", "frontend")},
+        "images": {
+            role: {
+                "ref": f"{REGISTRY}/min-favs/sharewise/{role}@sha256:{digest(version + role)}",
+                "target": IMAGE_TARGETS[role],
+            }
+            for role in ("backend", "frontend")
+        },
     }
 
 

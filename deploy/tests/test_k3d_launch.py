@@ -58,6 +58,7 @@ class ClusterNameTests(unittest.TestCase):
             "sharewise-local",
             "sharewise-local-k3d-other",
             "sharewise-local-k3d;rm",
+            "sharewise-staging-k3d",
         ):
             with self.subTest(name=name):
                 with self.assertRaises(launch.LaunchError):
@@ -97,13 +98,12 @@ class ImageListTests(unittest.TestCase):
         listed = launch.parse_images(ROOT / "deploy/k3d/images.txt")
         self.assertEqual(
             [image.name for image in listed],
-            ["probe-server", "probe-client", "postgres", "backend", "frontend"],
+            ["probe-server", "probe-client", "backend", "frontend"],
         )
         backend = [image for image in listed if image.name == "backend"][0]
         self.assertEqual(backend.target, "production")
         self.assertEqual(backend.context, "src/backend/sharewise")
-        postgres = [image for image in listed if image.name == "postgres"][0]
-        self.assertEqual(postgres.context, ".")
+        self.assertFalse(any(image.name == "postgres" for image in listed))
         self.assertEqual(
             [image.name for image in images],
             ["probe-server", "probe-client"],
@@ -150,7 +150,10 @@ class HostPortTests(unittest.TestCase):
         launch.validate_host_ports(bindings)
         self.assertEqual(
             launch.RESERVED_HOST_PORTS,
-            frozenset({3000, 8080, 15432, 18080, 8443, 18443, 18444, 28080, 28081}),
+            frozenset({
+                3000, 8080, 15432, 18080, 8443, 18443, 18444, 28080, 28081,
+                16444, 18182, 28447,
+            }),
         )
         self.assertEqual(
             {label: binding.as_host_port() for label, binding in bindings.items()},
@@ -224,7 +227,7 @@ class PlanTests(unittest.TestCase):
         names = [image["name"] for image in document["images"]]
         self.assertEqual(
             names,
-            ["probe-server", "probe-client", "postgres", "backend", "frontend"],
+            ["probe-server", "probe-client", "backend", "frontend"],
         )
         self.assertEqual(
             document["images"][0]["reference"],

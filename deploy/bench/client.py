@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Benchmark client entrypoint: curl over the Compose edge network.
+"""Benchmark client entrypoint: curl over the cluster HTTPS edge.
 
 Secrets travel in a curl config on stdin, never as process arguments. This
-process runs inside the dedicated client container and does not call Compose.
+process runs inside the dedicated client Job and does not call Docker Compose.
 """
 
 from __future__ import annotations
@@ -26,8 +26,8 @@ class CurlTransport:
         host: str,
         port: str,
         cookie_dir: Path,
-        connect_host: str = "frontend",
-        connect_port: str = "443",
+        connect_host: str,
+        connect_port: str,
     ):
         self.host = host
         self.port = port
@@ -68,16 +68,12 @@ class CurlTransport:
             "--request", method,
             "--config", "-",
         ]
-        launcher = os.environ.get("SHAREWISE_BENCH_LAUNCHER", "")
         ca = os.environ.get("SHAREWISE_BENCH_CA", "")
-        if ca:
-            if not Path(ca).is_file():
-                raise RuntimeError("SHAREWISE_BENCH_CA does not exist")
-            argv.extend(["--cacert", ca])
-        elif launcher == "k3d":
-            raise RuntimeError("k3d benchmark client requires SHAREWISE_BENCH_CA")
-        else:
-            argv.append("--insecure")
+        if not ca:
+            raise RuntimeError("benchmark client requires SHAREWISE_BENCH_CA")
+        if not Path(ca).is_file():
+            raise RuntimeError("SHAREWISE_BENCH_CA does not exist")
+        argv.extend(["--cacert", ca])
         if cookie is not None:
             jar_path = self.cookie_dir / f"{cookie}.jar"
             jar_path.touch(exist_ok=True)
@@ -127,9 +123,15 @@ def main() -> int:
     dirty = os.environ.get("SHAREWISE_BENCH_DIRTY", "false").lower() == "true"
     parameters = accounting.parse_parameters()
     report_path.parent.mkdir(parents=True, exist_ok=True)
-    launcher = os.environ.get("SHAREWISE_BENCH_LAUNCHER", "compose")
-    connect_host = os.environ.get("SHAREWISE_BENCH_CONNECT_HOST", "frontend")
-    connect_port = os.environ.get("SHAREWISE_BENCH_CONNECT_PORT", "443")
+    launcher = os.environ.get("SHAREWISE_BENCH_LAUNCHER", "k3d")
+    infra_revision = os.environ.get("SHAREWISE_INFRA_REVISION")
+    infra_dirty = os.environ.get("SHAREWISE_INFRA_DIRTY", "false").lower() == "true"
+    if launcher == "k3d" and not infra_revision:
+        raise RuntimeError("k3d benchmark client requires SHAREWISE_INFRA_REVISION")
+    connect_host = os.environ.get("SHAREWISE_BENCH_CONNECT_HOST")
+    connect_port = os.environ.get("SHAREWISE_BENCH_CONNECT_PORT")
+    if not connect_host or not connect_port:
+        raise RuntimeError("benchmark client requires SHAREWISE_BENCH_CONNECT_HOST and SHAREWISE_BENCH_CONNECT_PORT")
     with tempfile.TemporaryDirectory(prefix="sharewise-bench-cookies-") as cookie_home:
         try:
             report = workload.run(
@@ -144,6 +146,8 @@ def main() -> int:
                 launcher=launcher,
                 revision=revision,
                 dirty=dirty,
+                infra_revision=infra_revision,
+                infra_dirty=infra_dirty,
             )
         except workload.WorkloadError as error:
             if error.report is not None:

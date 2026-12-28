@@ -19,6 +19,6 @@ The [technical stack overview](overview.md) maps the technologies to their respo
 
 - [Messaging design](messaging.md): Target event-delivery architecture and its relationship to the implemented publication registry.
 - [Messaging alternatives](messaging-alternatives.md): Rationale for the selected integration mechanism.
-- [Phase 9 foundation](../internal/integration/phase-9-foundation.md): Proposed distributed deployment and integration contracts, subject to P9.0 approval.
+- [Phase 9 foundation](../internal/integration/phase-9-foundation.md): Proposed distributed deployment and integration contracts, subject to P9.0 approval. Implemented local Kubernetes/GitOps behavior lives in the [deployment topology](../architecture/deployment.md).
 
 Back to [documentation index](../README.md).

@@ -110,6 +110,8 @@ def run(
     revision: str,
     dirty: bool,
     setup_timeout_seconds: float | None = None,
+    infra_revision: str | None = None,
+    infra_dirty: bool = False,
 ) -> dict[str, Any]:
     """Execute setup, discarded warmup, the measured mix and the post-window revision check."""
     samples: list[dict[str, Any]] = []
@@ -119,7 +121,13 @@ def run(
 
     def finish(ok_required: bool) -> dict[str, Any]:
         report = accounting.summarize(
-            samples, launcher=launcher, revision=revision, dirty=dirty, parameters=parameters,
+            samples,
+            launcher=launcher,
+            revision=revision,
+            dirty=dirty,
+            parameters=parameters,
+            infra_revision=infra_revision,
+            infra_dirty=infra_dirty,
         )
         if not report["ok"] or not ok_required:
             accounting.invalidate_report(report)
