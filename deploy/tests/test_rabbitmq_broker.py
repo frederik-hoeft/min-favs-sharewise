@@ -1,0 +1,151 @@
+"""Broker topology tool contract (P9.3a, D3 to D5; P93A-T09), without a running broker."""
+
+import importlib.util
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+import urllib.parse
+
+ROOT = Path(__file__).resolve().parents[2]
+SPEC = importlib.util.spec_from_file_location("broker", ROOT / "deploy/rabbitmq/broker.py")
+broker = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(broker)
+TOPOLOGY = broker.load_topology()
+
+
+class FakeResponse(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+class FakeBroker:
+    """Records requests and serves GETs from an in-memory topology."""
+
+    def __init__(self, exchanges=(), queues=(), bindings=()):
+        self.requests = []
+        self.state = {"exchanges": list(exchanges), "queues": list(queues), "bindings": list(bindings)}
+
+    def __call__(self, request, timeout):
+        path = urllib.parse.unquote(urllib.parse.urlparse(request.full_url).path)
+        body = json.loads(request.data) if request.data else None
+        self.requests.append((request.get_method(), path, body, request.get_header("Authorization")))
+        if request.get_method() == "GET":
+            kind = path.split("/")[2]
+            return FakeResponse(json.dumps(self.state[kind]).encode())
+        return FakeResponse(b"")
+
+
+def complete_state():
+    return dict(
+        exchanges=[{"name": e["name"], "type": e["type"], "durable": True} for e in TOPOLOGY["exchanges"]],
+        queues=[{"name": q["name"], "durable": True, "arguments": q["arguments"]} for q in TOPOLOGY["queues"]],
+        bindings=[{**b, "destination_type": "queue"} for b in TOPOLOGY["bindings"]])
+
+
+def api(fake):
+    return broker.ManagementApi("http://broker:15672", "user", "secret", opener=fake)
+
+
+class TopologyFileTests(unittest.TestCase):
+    def test_every_subscription_has_retry_redeliver_and_dead_letter_paths(self):
+        bindings = {(b["source"], b["destination"], b["routing_key"]) for b in TOPOLOGY["bindings"]}
+        for queue in ("groups.iam-user-projection", "finance.group-projection"):
+            self.assertIn(("sharewise.redeliver", queue, queue), bindings)
+            self.assertIn(("sharewise.retry", queue + ".retry", queue), bindings)
+            self.assertIn(("sharewise.dead-letter", queue + ".dead-letter", queue), bindings)
+            arguments = {q["name"]: q["arguments"] for q in TOPOLOGY["queues"]}
+            for name in (queue, queue + ".retry", queue + ".dead-letter"):
+                self.assertEqual(-1, arguments[name]["x-delivery-limit"], name)
+            self.assertEqual("at-least-once", arguments[queue]["x-dead-letter-strategy"])
+            self.assertEqual("reject-publish", arguments[queue + ".retry"]["x-overflow"])
+            self.assertNotIn("x-message-ttl", arguments[queue])
+            self.assertNotIn("x-message-ttl", arguments[queue + ".dead-letter"])
+
+    def test_no_runtime_identity_may_configure_or_use_the_default_exchange(self):
+        for identity in TOPOLOGY["identities"]:
+            self.assertEqual("^$", identity["configure"], identity["name"])
+            # RabbitMQ authorizes the default exchange under the name amq.default.
+            self.assertNotRegex("amq.default", identity["write"], identity["name"])
+
+
+class ApplyTests(unittest.TestCase):
+    def test_applies_every_resource_with_passwords_from_files(self):
+        fake = FakeBroker()
+        with tempfile.TemporaryDirectory() as secrets:
+            for identity in TOPOLOGY["identities"]:
+                Path(secrets, identity["name"]).write_text(identity["name"] + "-pw\n")
+            broker.apply(api(fake), TOPOLOGY, Path(secrets))
+
+        paths = [(method, path) for method, path, _, _ in fake.requests]
+        self.assertIn(("PUT", "/api/vhosts/sharewise"), paths)
+        self.assertEqual(len(TOPOLOGY["queues"]), sum(1 for _, p in paths if p.startswith("/api/queues/")))
+        self.assertEqual(len(TOPOLOGY["bindings"]), sum(1 for _, p in paths if p.startswith("/api/bindings/")))
+        users = {path: body for method, path, body, _ in fake.requests if path.startswith("/api/users/")}
+        self.assertEqual("iam-publisher-pw", users["/api/users/iam-publisher"]["password"])
+        self.assertEqual("monitoring", users["/api/users/topology-check"]["tags"])
+
+    def test_refuses_empty_secrets(self):
+        with tempfile.TemporaryDirectory() as secrets:
+            for identity in TOPOLOGY["identities"]:
+                Path(secrets, identity["name"]).write_text("\n")
+            with self.assertRaises(broker.BrokerError):
+                broker.apply(api(FakeBroker()), TOPOLOGY, Path(secrets))
+
+
+class CheckTests(unittest.TestCase):
+    def test_complete_topology_is_ready(self):
+        self.assertEqual([], broker.check(api(FakeBroker(**complete_state())), TOPOLOGY))
+
+    def test_missing_binding_fails_even_if_a_catch_all_queue_matches(self):
+        state = complete_state()
+        state["bindings"] = [b for b in state["bindings"]
+                             if b["destination"] != "finance.group-projection"
+                             or b["source"] != "sharewise.groups.events"
+                             or b["routing_key"] != "groups.member-added.v1"]
+        state["queues"].append({"name": "diagnostics", "durable": True, "arguments": {}})
+        state["bindings"].append({"source": "sharewise.groups.events", "destination": "diagnostics",
+                                  "routing_key": "#", "destination_type": "queue"})
+
+        problems = broker.check(api(FakeBroker(**state)), TOPOLOGY)
+
+        self.assertEqual(["binding sharewise.groups.events -> finance.group-projection "
+                          "(groups.member-added.v1) missing"], problems)
+
+    def test_changed_queue_arguments_are_reported(self):
+        state = complete_state()
+        state["queues"][0] = {**state["queues"][0], "arguments": {"x-queue-type": "classic"}}
+
+        self.assertEqual(1, len(broker.check(api(FakeBroker(**state)), TOPOLOGY)))
+
+
+class ReplayTests(unittest.TestCase):
+    def test_moves_dead_letters_with_confirmed_one_off_shovel(self):
+        fake = FakeBroker()
+
+        name = broker.replay(api(fake), TOPOLOGY, "groups.iam-user-projection", "p@ss/word",
+                             "rabbitmq", 5672, now=lambda: 1700000000)
+
+        method, path, body, _ = fake.requests[0]
+        self.assertEqual("replay-groups.iam-user-projection-1700000000", name)
+        self.assertEqual(("PUT", f"/api/parameters/shovel/sharewise/{name}"), (method, path))
+        value = body["value"]
+        self.assertEqual("groups.iam-user-projection.dead-letter", value["src-queue"])
+        self.assertEqual(("sharewise.redeliver", "groups.iam-user-projection"),
+                         (value["dest-exchange"], value["dest-exchange-key"]))
+        self.assertEqual("on-confirm", value["ack-mode"])
+        self.assertEqual("queue-length", value["src-delete-after"])
+        self.assertTrue(value["src-predeclared"])
+        self.assertIn("sharewise-operator:p%40ss%2Fword@rabbitmq:5672/sharewise", value["src-uri"])
+
+    def test_rejects_unknown_queues(self):
+        with self.assertRaises(broker.BrokerError):
+            broker.replay(api(FakeBroker()), TOPOLOGY, "sharewise.retry", "pw", "rabbitmq", 5672)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,216 @@
+{
+  "description": "ShareWise broker topology and identities (P9.3a, D3/D4). Applied and verified by deploy/rabbitmq/broker.py; the test broker fixture applies the same file.",
+  "vhost": "sharewise",
+  "exchanges": [
+    {
+      "name": "sharewise.iam.events",
+      "type": "topic"
+    },
+    {
+      "name": "sharewise.groups.events",
+      "type": "topic"
+    },
+    {
+      "name": "sharewise.retry",
+      "type": "topic"
+    },
+    {
+      "name": "sharewise.redeliver",
+      "type": "topic"
+    },
+    {
+      "name": "sharewise.dead-letter",
+      "type": "topic"
+    }
+  ],
+  "queues": [
+    {
+      "name": "groups.iam-user-projection",
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-dead-letter-exchange": "sharewise.retry",
+        "x-dead-letter-routing-key": "groups.iam-user-projection",
+        "x-dead-letter-strategy": "at-least-once",
+        "x-overflow": "reject-publish",
+        "x-delivery-limit": -1
+      }
+    },
+    {
+      "name": "groups.iam-user-projection.retry",
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-message-ttl": 30000,
+        "x-dead-letter-exchange": "sharewise.redeliver",
+        "x-dead-letter-routing-key": "groups.iam-user-projection",
+        "x-dead-letter-strategy": "at-least-once",
+        "x-overflow": "reject-publish",
+        "x-delivery-limit": -1
+      }
+    },
+    {
+      "name": "groups.iam-user-projection.dead-letter",
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-delivery-limit": -1
+      }
+    },
+    {
+      "name": "finance.group-projection",
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-dead-letter-exchange": "sharewise.retry",
+        "x-dead-letter-routing-key": "finance.group-projection",
+        "x-dead-letter-strategy": "at-least-once",
+        "x-overflow": "reject-publish",
+        "x-delivery-limit": -1
+      }
+    },
+    {
+      "name": "finance.group-projection.retry",
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-message-ttl": 30000,
+        "x-dead-letter-exchange": "sharewise.redeliver",
+        "x-dead-letter-routing-key": "finance.group-projection",
+        "x-dead-letter-strategy": "at-least-once",
+        "x-overflow": "reject-publish",
+        "x-delivery-limit": -1
+      }
+    },
+    {
+      "name": "finance.group-projection.dead-letter",
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-delivery-limit": -1
+      }
+    }
+  ],
+  "bindings": [
+    {
+      "source": "sharewise.iam.events",
+      "destination": "groups.iam-user-projection",
+      "routing_key": "iam.user-registered.v1"
+    },
+    {
+      "source": "sharewise.redeliver",
+      "destination": "groups.iam-user-projection",
+      "routing_key": "groups.iam-user-projection"
+    },
+    {
+      "source": "sharewise.retry",
+      "destination": "groups.iam-user-projection.retry",
+      "routing_key": "groups.iam-user-projection"
+    },
+    {
+      "source": "sharewise.dead-letter",
+      "destination": "groups.iam-user-projection.dead-letter",
+      "routing_key": "groups.iam-user-projection"
+    },
+    {
+      "source": "sharewise.groups.events",
+      "destination": "finance.group-projection",
+      "routing_key": "groups.group-created.v1"
+    },
+    {
+      "source": "sharewise.groups.events",
+      "destination": "finance.group-projection",
+      "routing_key": "groups.member-added.v1"
+    },
+    {
+      "source": "sharewise.groups.events",
+      "destination": "finance.group-projection",
+      "routing_key": "groups.member-removed.v1"
+    },
+    {
+      "source": "sharewise.redeliver",
+      "destination": "finance.group-projection",
+      "routing_key": "finance.group-projection"
+    },
+    {
+      "source": "sharewise.retry",
+      "destination": "finance.group-projection.retry",
+      "routing_key": "finance.group-projection"
+    },
+    {
+      "source": "sharewise.dead-letter",
+      "destination": "finance.group-projection.dead-letter",
+      "routing_key": "finance.group-projection"
+    }
+  ],
+  "identities": [
+    {
+      "name": "iam-publisher",
+      "tags": [],
+      "configure": "^$",
+      "write": "^sharewise\\.iam\\.events$",
+      "read": "^$",
+      "topic": [
+        {
+          "exchange": "sharewise.iam.events",
+          "write": "^iam\\.",
+          "read": "^$"
+        }
+      ]
+    },
+    {
+      "name": "groups-publisher",
+      "tags": [],
+      "configure": "^$",
+      "write": "^sharewise\\.groups\\.events$",
+      "read": "^$",
+      "topic": [
+        {
+          "exchange": "sharewise.groups.events",
+          "write": "^groups\\.",
+          "read": "^$"
+        }
+      ]
+    },
+    {
+      "name": "groups-iam-consumer",
+      "tags": [],
+      "configure": "^$",
+      "write": "^sharewise\\.dead-letter$",
+      "read": "^groups\\.iam-user-projection$",
+      "topic": [
+        {
+          "exchange": "sharewise.dead-letter",
+          "write": "^groups\\.iam-user-projection$",
+          "read": "^$"
+        }
+      ]
+    },
+    {
+      "name": "finance-messaging-gateway",
+      "tags": [],
+      "configure": "^$",
+      "write": "^sharewise\\.dead-letter$",
+      "read": "^finance\\.group-projection$",
+      "topic": [
+        {
+          "exchange": "sharewise.dead-letter",
+          "write": "^finance\\.group-projection$",
+          "read": "^$"
+        }
+      ]
+    },
+    {
+      "name": "sharewise-operator",
+      "tags": [],
+      "configure": "^$",
+      "write": "^sharewise\\.redeliver$",
+      "read": "\\.dead-letter$",
+      "topic": []
+    },
+    {
+      "name": "topology-check",
+      "tags": [
+        "monitoring"
+      ],
+      "configure": "^$",
+      "write": "^$",
+      "read": "^$",
+      "topic": []
+    }
+  ]
+}

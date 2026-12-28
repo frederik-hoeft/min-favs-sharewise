@@ -1,0 +1,84 @@
+# P9.3a/b - Implementation plan
+
+**Status:** Proposed for human review (H0). **Contract:** [Specification](specification.md). **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md), human-gated.
+
+Implement on `task/p9.3ab-broker-integration`, branched from `main` after the specification merge. Each phase produces one focused commit, reviewed by the maintainer before the next phase starts. Autonomous execution is not authorized.
+
+## How to execute a phase
+
+Before editing, read [AGENTS.md](../../../../AGENTS.md), the [engineering quality](../../../../.agents/skills/engineering-quality/SKILL.md) and [autonomous review](../../../../.agents/skills/autonomous-review/SKILL.md) skills, and the [documentation](../../../../.agents/skills/documentation/SKILL.md) skill for any documentation change. The specification is the authoritative contract; a change to a decision returns to the specification before dependent work continues.
+
+Select tests by the boundary a change can break, following the [backend test guide](../../../development/tests.md). Unit tests run in their owning artifact; E2E suites with PostgreSQL and RabbitMQ run from the reactor root with `-Dit.test`. Each phase report lists the covered decisions and test cases, the exact commands and outcomes, a self-review record and any unavailable checks.
+
+## H0 - Specification and plan approval
+
+- [x] Specification proposed and approved by the maintainer (MR !82).
+- [ ] Maintainer approves this plan.
+- [ ] Share the D2 wire contract and D3 queue names with P9.6b (Daniel) and P9.3c (Dennis); both may build against them before Phase C lands.
+
+## Phase A - Wire contract and codecs
+
+**Covers:** D2; P93A-T14. **Prerequisites:** H0. No broker needed.
+
+- [x] Add one explicit codec per logical type next to the records in `iam-client` and `groups-client`: encode to the D2 body and properties, decode strictly (closed field set, canonical UUIDs, lossless 64-bit `membershipRevision` in `[1, 2^63-1]`, ISO-8601 `occurredAt`, 4 KiB limit, `message_id` equals `eventId`, no `__TypeId__`). Reuse the existing strict JSON support rather than a second mechanism.
+- [x] Add the shared golden test vectors (valid and invalid messages as JSON files) under a test resource location that P9.6b can reuse.
+- [x] Unit tests: round trip for all four types, every invalid vector rejected, `2^63-1` preserved.
+
+**Gate:** Focused Unit tests in `iam-client` and `groups-client`; `ApplicationModuleStructureTests`. Maintainer review.
+
+Suggested commit: `P9.3a-A: Add versioned wire codecs and golden vectors for integration facts`
+
+## Phase B - Broker topology, identities and readiness check
+
+**Covers:** D3, D4, D5; P93A-T07, T09, T11, T12, T13. **Prerequisites:** Phase A.
+
+- [x] Add `deploy/rabbitmq/topology.json` with vhost, exchanges, quorum queues, bindings (including `sharewise.redeliver` → `S`), identities, permissions and topic permissions exactly as in D3/D4.
+- [x] Add `deploy/rabbitmq/broker.py` with `apply` (passwords from secret files), `check` (fails on any missing binding, even if another queue matches) and `replay` (one-off operator shovel with `ack-mode=on-confirm`), and its source-level tests.
+- [x] Add RabbitMQ 4 with the shovel plugins to the dev container and as a CI service of the PostgreSQL test jobs.
+- [x] Add the `RabbitTestBroker` fixture to `test-support`: one disposable vhost per test with the production topology file.
+- [x] E2E tests for T07, T11, T12, T13 (`BrokerTopologyE2E`); T09 as `broker.py check` tests.
+- Moved to Phase C, where the backend first connects to the broker: RabbitMQ in the k3d base and Compose rehearsal stack with the check as a deployment step (D5, D7), and the broker restart check T06 as part of the k3d smoke.
+
+**Gate (passed):** `BrokerTopologyE2E`; `python3 -m unittest tests.test_rabbitmq_broker`; `ApplicationModuleStructureTests`; `git diff --check`. Maintainer review.
+
+Suggested commit: `P9.3a-B: Provision RabbitMQ topology, broker identities and readiness check`
+
+## Phase C - Confirm-aware externalization and publication gate
+
+**Covers:** D1; P93A-T01 to T05, T10; resolves OQ-1 and OQ-4. **Prerequisites:** Phase B.
+
+- [x] Verify in the Spring Modulith 2.2 sources that a failed future leaves the publication failed and resubmittable, and on which thread the externalizer runs (OQ-1, OQ-4).
+- [x] Add the host module `brokerpublication`: the registry-backed `BrokerFactExternalizer` with the non-blocking `ConfirmingFactTransport` (per-producer `CachingConnectionFactory`, correlated confirms, returns, mandatory routing, D2 properties via the Phase A codecs), selection and routing of the four facts, and the `PublicationGate`. Active only with `sharewise.messaging.broker.enabled=true`; composed through `BrokerPublicationCompositionConfiguration`.
+- [x] Give externalized publications their own resubmission budget in the shared recovery configuration; the local resubmitter skips them.
+- [x] Unit tests for the transport and the budgets; E2E tests for T01 to T05 and T10 (`BrokerPublicationE2E`, `UserRegisteredBrokerPublicationE2E`). T03 revokes the publisher's write permission instead of stopping the shared broker.
+- [ ] Phase C2: RabbitMQ in the k3d base and the Compose rehearsal stack, with `broker.py apply` and `check` before the backend starts (D5, D7), the backend's broker properties from secrets, and the broker restart check (T06) in the k3d smoke.
+- [ ] T08 (two concurrent relays) with two application contexts on one database.
+
+**Gate:** `BrokerPublicationE2E`, `UserRegisteredBrokerPublicationE2E`, `BrokerTopologyE2E`; `ConfirmingFactTransportTests`, `ExternalizedPublicationResubmitterTests`, `FailedPublicationResubmitterTests`, `ApplicationModuleStructureTests`; existing delivery suites unchanged. Maintainer review. **After this phase, P9.6b and P9.3c can verify against real broker publication.**
+
+Suggested commit: `P9.3a-C: Externalize integration facts with confirmed routing and a publication gate`
+
+## Phase D - Groups broker consumer (overlap)
+
+**Covers:** D6 steps 1 and 2; P93B-T01 to T07. **Prerequisites:** Phase C.
+
+- [ ] Add `IamUserAmqpListener` in `groups.internal.events` with its own `ConnectionFactory`, manual ack, bounded prefetch and concurrency, and a configuration switch for the local listener (`IamUserEventListener` stays enabled by default).
+- [ ] Map outcomes as in D6: ack after `project` returns, confirmed dead-letter transfer on a separate channel (dropping `user_id`, adding `x-original-user-id`), `nack(requeue=false)` otherwise.
+- [ ] E2E tests for T01 to T07, including the lost-ack and database-outage cases.
+
+**Gate:** New consumer E2E suite; `IamUserProjectionE2E`, `GroupReconciliationE2E`; deployed smoke on k3d with the local listener disabled. Maintainer review.
+
+Suggested commit: `P9.3b-D: Consume IAM registration facts from RabbitMQ in Group Management`
+
+## Phase E - Local listener retirement and documentation
+
+**Covers:** D6 steps 3 to 5; P93B-T08; INV-8. **Prerequisites:** Phase D verified on k3d.
+
+- [ ] Release with `IamUserEventListener` disabled by configuration; run the drain check from the runbook until no incomplete `groups.iam-user-projection.v1` row remains.
+- [ ] Delete `IamUserEventListener` and the tests that are now obsolete; keep the broker path.
+- [ ] Reconcile documentation: messaging architecture (implemented broker path), stack messaging status, development guide (broker setup, drain check, replay), and the P9 foundation table only where it names now-final wire identifiers.
+- [ ] Mark P9.3a and P9.3b complete in the backlog.
+
+**Gate:** Full backend suite; Compose rehearsal and k3d smoke; `git grep` for the retired listener ID; maintainer acceptance.
+
+Suggested commit: `P9.3b-E: Retire the local IAM user listener and document the broker path`

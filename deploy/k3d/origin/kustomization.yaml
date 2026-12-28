@@ -7,6 +7,9 @@ resources:
   - base
   - ingress.yaml
   - fixture-networkpolicy.yaml
+# P9.3a: RabbitMQ and the backend's broker wiring, copied from the infrastructure checkout.
+components:
+  - components/broker
 configMapGenerator:
   - name: sharewise-origin
     literals:

@@ -22,6 +22,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
 
   # Local development database. Dev-only credentials; never used outside the dev container.
   postgres:
@@ -43,10 +45,28 @@ services:
       timeout: 5s
       retries: 10
 
+  # Local development broker (P9.3a). Dev-only credentials; broker suites create one disposable
+  # vhost per test from deploy/rabbitmq/topology.json and delete it afterwards.
+  rabbitmq:
+    image: rabbitmq:4.2-management
+    hostname: rabbitmq
+    entrypoint: ["sh", "-c", "rabbitmq-plugins enable --offline rabbitmq_shovel rabbitmq_shovel_management && exec docker-entrypoint.sh rabbitmq-server"]
+    environment:
+      RABBITMQ_DEFAULT_USER: sharewise-admin
+      RABBITMQ_DEFAULT_PASS: rabbitmq_dev
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 5s
+      timeout: 10s
+      retries: 24
+
 volumes:
   maven-cache:
   npm-cache:
   postgres-data:
+  rabbitmq-data:
   zsh-history:
   grok-home:
   gh-config:

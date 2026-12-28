@@ -96,6 +96,21 @@ public final class IntegrationTestContext implements AutoCloseable {
             migrationLocations, applicationSources);
     }
 
+    /**
+     * Starts an independent context with additional application properties, for example the
+     * coordinates of a disposable broker. Database and migration properties cannot be overridden.
+     */
+    public static IntegrationTestContext start(
+        PostgresTestDatabase.ConnectionSettings connections,
+        DatabasePreparation preparation,
+        Map<String, Object> properties,
+        Class<?>... applicationSources
+    ) {
+        Objects.requireNonNull(properties, "properties");
+        return startConfigured(connections, preparation, WebApplicationType.NONE, properties, true,
+            List.of("classpath:db/migration"), applicationSources);
+    }
+
     /** Starts the Integration suite's shared context with capacity for concurrent rollback operations. */
     public static IntegrationTestContext startShared(
         PostgresTestDatabase.ConnectionSettings connections,
