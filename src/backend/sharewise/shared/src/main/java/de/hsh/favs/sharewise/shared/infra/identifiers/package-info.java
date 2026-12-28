@@ -1,4 +1,4 @@
-/** Application-side logical identity generation and canonical UUID representation ordering; no transaction semantics. */
+/** Application-side logical identity generation, canonical UUID spelling and representation ordering; no transaction semantics. */
 @NamedInterface("identifiers")
 package de.hsh.favs.sharewise.shared.infra.identifiers;
 

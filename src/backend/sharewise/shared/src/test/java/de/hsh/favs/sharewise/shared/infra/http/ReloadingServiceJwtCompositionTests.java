@@ -33,9 +33,12 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.Base64;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import javax.net.ssl.KeyManagerFactory;
@@ -63,6 +66,8 @@ class ReloadingServiceJwtCompositionTests {
 
     @TempDir Path directory;
     private HttpsServer server;
+    private ExecutorService serverWorkers;
+    private final List<InterServiceHttpClient> clients = new ArrayList<>();
     private Path trustFile;
     private PkixTestCertificates.Authority credentialCa;
     private final AtomicReference<ServiceCredentialVerifier> inboundServices = new AtomicReference<>();
@@ -79,6 +84,8 @@ class ReloadingServiceJwtCompositionTests {
         inboundServices.set(verifier(credentialCa));
         SSLContext serverTls = serverContext(tls);
         server = HttpsServer.create(new InetSocketAddress("localhost", 0), 0);
+        serverWorkers = Executors.newCachedThreadPool();
+        server.setExecutor(serverWorkers);
         server.setHttpsConfigurator(new HttpsConfigurator(serverTls));
         server.createContext("/v1/verify", exchange -> {
             authorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
@@ -108,8 +115,30 @@ class ReloadingServiceJwtCompositionTests {
 
     @AfterEach
     void stopServer() {
-        if (server != null) {
-            server.stop(0);
+        RuntimeException failure = null;
+        for (InterServiceHttpClient client : clients) {
+            try {
+                client.close();
+            } catch (RuntimeException exception) {
+                if (failure == null) {
+                    failure = exception;
+                } else {
+                    failure.addSuppressed(exception);
+                }
+            }
+        }
+        clients.clear();
+        try {
+            if (server != null) {
+                server.stop(0);
+            }
+        } finally {
+            if (serverWorkers != null) {
+                serverWorkers.shutdownNow();
+            }
+        }
+        if (failure != null) {
+            throw failure;
         }
     }
 
@@ -125,9 +154,9 @@ class ReloadingServiceJwtCompositionTests {
         ReloadingJwtSigner signer = new ReloadingJwtSigner(
             credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())),
             certificate, key, Duration.ofMinutes(1), clock);
-        DestinationHttpClient client = client(signer, clock);
+        InterServiceHttpClient client = client(signer, clock);
         clock.now = NOW.plusSeconds(59);
-        Result<Probe, DestinationHttpFailure> original = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
+        Result<Probe, InterServiceHttpFailure> original = client.execute(GROUPS, InterServiceCall.get("/v1/verify"),
             Probe.class);
         assertEquals("true", original.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
         assertEquals("finance", admittedPrincipal.get());
@@ -140,7 +169,7 @@ class ReloadingServiceJwtCompositionTests {
         write(certificate, rotated.certificatePem());
         write(key, rotated.privateKeyPem());
         clock.now = NOW.plus(Duration.ofMinutes(1));
-        Result<Probe, DestinationHttpFailure> renewed = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
+        Result<Probe, InterServiceHttpFailure> renewed = client.execute(GROUPS, InterServiceCall.get("/v1/verify"),
             Probe.class);
         assertEquals("true", renewed.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
         assertEquals("finance", admittedPrincipal.get());
@@ -165,8 +194,8 @@ class ReloadingServiceJwtCompositionTests {
         ReloadingJwtSigner signer = new ReloadingJwtSigner(
             credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())),
             certificate, key, Duration.ofMinutes(1), clock);
-        DestinationHttpClient client = client(signer, clock);
-        Result<Probe, DestinationHttpFailure> original = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
+        InterServiceHttpClient client = client(signer, clock);
+        Result<Probe, InterServiceHttpFailure> original = client.execute(GROUPS, InterServiceCall.get("/v1/verify"),
             Probe.class);
         assertEquals("true", original.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
         String previousCompact = compact(authorization.get());
@@ -175,9 +204,9 @@ class ReloadingServiceJwtCompositionTests {
         PkixTestCertificates.Authority replacementCa = PkixTestCertificates.ca(CERT_NBF, CERT_EXP);
         ServiceCredentialVerifier previousTrust = inboundServices.get();
         inboundServices.set(verifier(replacementCa));
-        Result<Probe, DestinationHttpFailure> withdrawn = client.execute(GROUPS, DestinationCall.get("/v1/verify"),
+        Result<Probe, InterServiceHttpFailure> withdrawn = client.execute(GROUPS, InterServiceCall.get("/v1/verify"),
             Probe.class);
-        DestinationHttpFailure.Unavailable unauthorized = assertInstanceOf(DestinationHttpFailure.Unavailable.class,
+        InterServiceHttpFailure.Unavailable unauthorized = assertInstanceOf(InterServiceHttpFailure.Unavailable.class,
             withdrawn.fold(value -> { throw new AssertionError(value); }, failure -> failure));
         assertEquals("unauthorized", unauthorized.reason());
         assertEquals(Optional.of(401), unauthorized.status());
@@ -195,20 +224,21 @@ class ReloadingServiceJwtCompositionTests {
         ReloadingJwtSigner replacementSigner = new ReloadingJwtSigner(
             replacementCa.trust(JwtSignerPolicy.service(FINANCE.principal())),
             certificate, key, Duration.ofMinutes(1), clock);
-        Result<Probe, DestinationHttpFailure> recovered = client(replacementSigner, clock)
-            .execute(GROUPS, DestinationCall.get("/v1/verify"), Probe.class);
+        Result<Probe, InterServiceHttpFailure> recovered = client(replacementSigner, clock)
+            .execute(GROUPS, InterServiceCall.get("/v1/verify"), Probe.class);
         assertEquals("true", recovered.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
         assertEquals("finance", admittedPrincipal.get());
         assertEquals(encoded(replacement), x5c(compact(authorization.get())));
         inboundServices.get().verify(compact(authorization.get()));
     }
 
-    private DestinationHttpClient client(ReloadingJwtSigner signer, Clock clock) {
-        DestinationEndpoint endpoint = new DestinationEndpoint(GROUPS, URI.create("https://localhost:" + port()),
-            "urn:sharewise:api:groups", Duration.ofSeconds(2), Duration.ofSeconds(2), Duration.ofSeconds(5),
-            false, Duration.ofMillis(50));
-        return DestinationHttpClients.create(List.of(endpoint), FINANCE, signer, trustFile,
+    private InterServiceHttpClient client(ReloadingJwtSigner signer, Clock clock) {
+        HttpDestination endpoint = new HttpDestination(GROUPS, URI.create("https://localhost:" + port()),
+            "urn:sharewise:api:groups", false, InterServiceHttpsFixture.testResilience());
+        InterServiceHttpClient client = InterServiceHttpClients.create(List.of(endpoint), FINANCE, signer, trustFile,
             provider(() -> Optional::empty), clock);
+        clients.add(client);
+        return client;
     }
 
     private ServiceCredentialVerifier verifier(PkixTestCertificates.Authority ca) {

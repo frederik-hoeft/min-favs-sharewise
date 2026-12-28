@@ -3,6 +3,7 @@ package de.hsh.favs.sharewise.identity.transport;
 import de.hsh.favs.sharewise.shared.infra.security.ServiceIdentity;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Optional;
+import java.util.Set;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 
 /**
@@ -32,6 +33,12 @@ public interface IamApiSecurityContribution {
 
     /** Independently authenticated Service Principal, if ingress admitted one. */
     Optional<ServiceIdentity> verifiedService(HttpServletRequest request);
+
+    /**
+     * Trusted Service JWT profile audiences from ingress verification.
+     * Empty when no service credential was admitted.
+     */
+    Optional<Set<String>> verifiedServiceAudiences(HttpServletRequest request);
 
     /** Verified caller mode for this request; anonymous when ingress stored no snapshot. */
     CallerMode callerMode(HttpServletRequest request);

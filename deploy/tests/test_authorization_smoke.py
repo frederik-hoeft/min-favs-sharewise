@@ -91,7 +91,7 @@ class AuthorizationSmokeContractTests(unittest.TestCase):
         )
         self.assertEqual(
             [line for line in runtime if line.startswith('ENTRYPOINT ')],
-            ['ENTRYPOINT ["java", "-jar", "/app/app.jar"]'],
+            ['ENTRYPOINT ["java", "-Djdk.httpclient.disableRetryConnect=true", "-Djdk.httpclient.enableAllMethodRetry=false", "-jar", "/app/app.jar"]'],
         )
         self.assertTrue(not any('authorization-smoke' in line or '/app/bc' in line for line in runtime))
 
@@ -122,7 +122,7 @@ class AuthorizationSmokeContractTests(unittest.TestCase):
             [
                 'COPY --from=authorization-smoke-fixture --chown=10001:10001 /build/authorization-smoke.jar /app/authorization-smoke.jar',
                 'COPY --from=authorization-smoke-fixture --chown=10001:10001 /build/bc/ /app/bc/',
-                'ENTRYPOINT ["java", "-Dloader.path=/app/authorization-smoke.jar,/app/bc", "-Dloader.main=sharewise.deploymentfixture.AuthorizationSmokeApplication", "-cp", "/app/app.jar", "org.springframework.boot.loader.launch.PropertiesLauncher"]',
+                'ENTRYPOINT ["java", "-Djdk.httpclient.disableRetryConnect=true", "-Djdk.httpclient.enableAllMethodRetry=false", "-Dloader.path=/app/authorization-smoke.jar,/app/bc", "-Dloader.main=sharewise.deploymentfixture.AuthorizationSmokeApplication", "-cp", "/app/app.jar", "org.springframework.boot.loader.launch.PropertiesLauncher"]',
             ],
         )
 

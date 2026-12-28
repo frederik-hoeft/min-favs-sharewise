@@ -6,7 +6,7 @@ Start with the [architecture overview](architecture-overview.md) to understand t
 
 - [Domain model and financial history](data-model-design.md): Business ownership, group membership, expenses, settlements, accounting and revision semantics.
 - [Application architecture](architecture.md): Module boundaries, hexagonal architecture and operation-oriented service composition.
-- [Architecture topics](architecture/README.md): Detailed explanations of credentials, authorization, transactions, persistence, messaging, frontend, tests and deployment topology.
+- [Architecture topics](architecture/README.md): Detailed explanations of credentials, authorization, transactions, persistence, messaging, inter-service HTTP, frontend, tests and deployment topology.
 - [Technical stack and design decisions](stack/README.md): Technology selection, target contracts and supporting alternatives.
 - [Visual design](design/README.md): The selected visual direction and its presentation conventions.
 - [Diagrams and editable sources](assets/README.md): System topology, domain and relational models, and authorization flows.

@@ -38,7 +38,7 @@ EXPOSE 8080 9091
 # The readiness endpoint returns 503 when its datasource check fails.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
     CMD curl --fail --silent --show-error --max-time 5 http://127.0.0.1:8080/api/system/v1/health > /dev/null || exit 1
-ENTRYPOINT ["java", "-jar", "/app/app.jar"]
+ENTRYPOINT ["java", "-Djdk.httpclient.disableRetryConnect=true", "-Djdk.httpclient.enableAllMethodRetry=false", "-jar", "/app/app.jar"]
 
 # Only the explicit disposable smoke target contains the test fixture. It uses
 # the same production app.jar and dependencies; no test framework is shipped.
@@ -59,7 +59,7 @@ RUN mkdir -p /build/smoke-classes /build/bc \
 FROM runtime AS authorization-smoke
 COPY --from=authorization-smoke-fixture --chown=10001:10001 /build/authorization-smoke.jar /app/authorization-smoke.jar
 COPY --from=authorization-smoke-fixture --chown=10001:10001 /build/bc/ /app/bc/
-ENTRYPOINT ["java", "-Dloader.path=/app/authorization-smoke.jar,/app/bc", "-Dloader.main=sharewise.deploymentfixture.AuthorizationSmokeApplication", "-cp", "/app/app.jar", "org.springframework.boot.loader.launch.PropertiesLauncher"]
+ENTRYPOINT ["java", "-Djdk.httpclient.disableRetryConnect=true", "-Djdk.httpclient.enableAllMethodRetry=false", "-Dloader.path=/app/authorization-smoke.jar,/app/bc", "-Dloader.main=sharewise.deploymentfixture.AuthorizationSmokeApplication", "-cp", "/app/app.jar", "org.springframework.boot.loader.launch.PropertiesLauncher"]
 
 # The normal/default image never copies the fixture jar or overrides its entrypoint.
 FROM runtime AS production

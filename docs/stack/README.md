@@ -4,7 +4,7 @@ The [technical stack overview](overview.md) maps the technologies to their respo
 
 ## Identity and security
 
-- [Identity and authorization design](security.md): IAM sessions, credentials, domain attestations, authority verification and planned extensions.
+- [Identity and authorization design](security.md): IAM sessions, credentials, domain attestations, authority verification and remaining extraction work.
 - [Security alternatives](security-alternatives.md): Rationale behind the selected authentication and authorization model.
 - [Claims-context design reference](claims-context-proposal.md): Superseded design reference; use the implemented credential and authorization architecture for current contracts.
 

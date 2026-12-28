@@ -94,41 +94,93 @@ final class ApiRouteAuthorizationManager implements AuthorizationManager<Request
         }
         EnumSet<ApiAccess.Mode> modes = EnumSet.of(access.value());
         Collections.addAll(modes, access.also());
-        IamApiSecurityContribution.CallerMode caller = iam.callerMode(request);
+        if (!declarationValid(access, modes)) {
+            return false;
+        }
+        return switch (iam.callerMode(request)) {
+            case ANONYMOUS -> modes.contains(ApiAccess.Mode.ANONYMOUS);
+            case DIRECT_USER -> admitsDirectUser(access, modes, request);
+            case SERVICE_ONLY -> admitsServiceEvidence(access, modes, request, ApiAccess.Mode.SERVICE);
+            case DELEGATED -> admitsServiceEvidence(access, modes, request, ApiAccess.Mode.DELEGATED);
+        };
+    }
+
+    /**
+     * Anonymous is exclusive and also admits a later direct user on the same
+     * route. Custom policies are exclusive and only run for direct users.
+     * Service or delegated modes require both principals and the capability
+     * audience; a blank audience is an invalid declaration, not a wildcard.
+     */
+    private boolean declarationValid(ApiAccess access, EnumSet<ApiAccess.Mode> modes) {
         if (modes.contains(ApiAccess.Mode.ANONYMOUS)) {
-            return modes.size() == 1 && access.policy().isBlank() && access.principals().length == 0
-                && (caller == IamApiSecurityContribution.CallerMode.ANONYMOUS
-                    || caller == IamApiSecurityContribution.CallerMode.DIRECT_USER);
+            return exclusiveMode(modes) && access.policy().isBlank()
+                && !declaresPrincipals(access) && !declaresAudience(access);
         }
         if (modes.contains(ApiAccess.Mode.CUSTOM)) {
-            if (modes.size() != 1 || access.policy().isBlank() || access.principals().length != 0
-                    || caller != IamApiSecurityContribution.CallerMode.DIRECT_USER) {
-                return false;
-            }
-            ApiCustomAccessPolicy custom = customPolicies.get(access.policy());
-            return custom != null && custom.allows(request);
+            return exclusiveMode(modes) && !access.policy().isBlank()
+                && !declaresPrincipals(access) && !declaresAudience(access);
         }
         if (!access.policy().isBlank()) {
             return false;
         }
-        Set<String> principals = new LinkedHashSet<>();
-        Collections.addAll(principals, access.principals());
-        boolean needsPrincipals = modes.contains(ApiAccess.Mode.SERVICE) || modes.contains(ApiAccess.Mode.DELEGATED);
-        if (needsPrincipals == principals.isEmpty()) {
+        if (requiresServiceEvidence(modes) != declaresPrincipals(access)) {
             return false;
         }
-        if (caller == IamApiSecurityContribution.CallerMode.DIRECT_USER
-                && modes.contains(ApiAccess.Mode.AUTHENTICATED_IAM)) {
-            return true;
+        if (requiresServiceEvidence(modes) != declaresAudience(access)) {
+            return false;
         }
-        if (caller == IamApiSecurityContribution.CallerMode.SERVICE_ONLY
-                && modes.contains(ApiAccess.Mode.SERVICE)) {
-            return iam.verifiedService(request).map(service -> principals.contains(service.principal())).orElse(false);
+        return true;
+    }
+
+    private boolean admitsDirectUser(ApiAccess access, EnumSet<ApiAccess.Mode> modes, HttpServletRequest request) {
+        if (modes.contains(ApiAccess.Mode.CUSTOM)) {
+            ApiCustomAccessPolicy custom = customPolicies.get(access.policy());
+            return custom != null && custom.allows(request);
         }
-        if (caller == IamApiSecurityContribution.CallerMode.DELEGATED
-                && modes.contains(ApiAccess.Mode.DELEGATED)) {
-            return iam.verifiedService(request).map(service -> principals.contains(service.principal())).orElse(false);
+        return modes.contains(ApiAccess.Mode.ANONYMOUS)
+            || modes.contains(ApiAccess.Mode.AUTHENTICATED_IAM);
+    }
+
+    private boolean admitsServiceEvidence(
+            ApiAccess access, EnumSet<ApiAccess.Mode> modes, HttpServletRequest request, ApiAccess.Mode required) {
+        return modes.contains(required)
+            && principalAllowed(request, principals(access))
+            && audienceAllowed(access, request);
+    }
+
+    private static boolean exclusiveMode(EnumSet<ApiAccess.Mode> modes) {
+        return modes.size() == 1;
+    }
+
+    private static boolean requiresServiceEvidence(EnumSet<ApiAccess.Mode> modes) {
+        return modes.contains(ApiAccess.Mode.SERVICE) || modes.contains(ApiAccess.Mode.DELEGATED);
+    }
+
+    private static boolean declaresPrincipals(ApiAccess access) {
+        return access.principals().length > 0;
+    }
+
+    private static boolean declaresAudience(ApiAccess access) {
+        return !access.audience().isBlank();
+    }
+
+    private static Set<String> principals(ApiAccess access) {
+        Set<String> principals = new LinkedHashSet<>();
+        Collections.addAll(principals, access.principals());
+        return principals;
+    }
+
+    private boolean principalAllowed(HttpServletRequest request, Set<String> principals) {
+        return iam.verifiedService(request).map(service -> principals.contains(service.principal())).orElse(false);
+    }
+
+    private boolean audienceAllowed(ApiAccess access, HttpServletRequest request) {
+        String audience = access.audience();
+        if (audience.isBlank()) {
+            return false;
         }
-        return false;
+        return iam.verifiedServiceAudiences(request)
+            .filter(audiences -> audiences.equals(Set.of(audience)))
+            .isPresent();
     }
 }
