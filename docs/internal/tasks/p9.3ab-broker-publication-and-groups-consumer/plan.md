@@ -52,7 +52,7 @@ Suggested commit: `P9.3a-B: Provision RabbitMQ topology, broker identities and r
 - [x] Give externalized publications their own resubmission budget in the shared recovery configuration; the local resubmitter skips them.
 - [x] Unit tests for the transport and the budgets; E2E tests for T01 to T05 and T10 (`BrokerPublicationE2E`, `UserRegisteredBrokerPublicationE2E`). T03 revokes the publisher's write permission instead of stopping the shared broker.
 - [ ] Phase C2: RabbitMQ for staging and production as the infrastructure repository component `cluster/components/broker` (proposed; the backend init container runs `broker.py apply` and `check`, D5/D7). Needs the encrypted broker Secrets before merge. Local k3d support, digest pins and the broker restart check (T06) follow.
-- [ ] T08 (two concurrent relays) with two application contexts on one database.
+- [x] T08 (two concurrent relays) with two application contexts on one database: `BrokerPublicationE2E.concurrentRelaysDeliverEveryOutstandingFactWithoutLosingAny` (`IntegrationTestContext.startPeer`); both instances relay confirmed facts, nothing is lost or left outstanding.
 
 **Gate:** `BrokerPublicationE2E`, `UserRegisteredBrokerPublicationE2E`, `BrokerTopologyE2E`; `ConfirmingFactTransportTests`, `ExternalizedPublicationResubmitterTests`, `FailedPublicationResubmitterTests`, `ApplicationModuleStructureTests`; existing delivery suites unchanged. Maintainer review. **After this phase, P9.6b and P9.3c can verify against real broker publication.**
 
