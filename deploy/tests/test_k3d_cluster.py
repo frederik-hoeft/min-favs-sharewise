@@ -105,15 +105,18 @@ class StatusPortLabelTests(unittest.TestCase):
             "80/tcp -> 127.0.0.1:18180\n"
             "443/tcp -> 127.0.0.1:28443\n"
             "6443/tcp -> 127.0.0.1:16443\n"
+            "18183/tcp -> 127.0.0.1:18183\n"
             "9101/tcp -> 127.0.0.1:18181\n"
             "9443/tcp -> 127.0.0.1:28445\n",
         )
         text = "\n".join(lines)
         self.assertIn("developer HTTP", text)
         self.assertIn("developer HTTPS", text)
+        self.assertIn("Grafana", text)
         self.assertIn("Kubernetes API", text)
         self.assertIn("disposable HTTPS", text)
         self.assertIn("127.0.0.1:28443", text)
+        self.assertIn("127.0.0.1:18183", text)
         self.assertIn("127.0.0.1:28445", text)
 
 
@@ -139,6 +142,7 @@ class RegistryConfigTests(unittest.TestCase):
         self.assertIn('hostPort: "16443"', text)
         self.assertIn("127.0.0.1:18181:9101", text)
         self.assertIn("127.0.0.1:28445:9443", text)
+        self.assertIn("127.0.0.1:18183:18183", text)
         self.assertNotIn("remoteURL: \"*\"", text)
 
 

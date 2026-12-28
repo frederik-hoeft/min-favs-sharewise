@@ -20,13 +20,14 @@ From the repository root:
 ./deploy/scripts/k3d.sh destroy --yes
 ```
 
-`up` creates or starts `sharewise-local-k3d` and the loopback image registry, builds working-tree images, and waits until the probes and modulith are Ready. It also applies packaged Traefik metrics configuration and installs the pinned kube-prometheus-stack chart into namespace `monitoring`. A monitoring install failure is printed and does not fail application readiness. After a successful rollout it removes the previous unique image tags (not `:dev`). `down` stops the cluster and the registry and keeps their volumes. `destroy --yes` deletes the cluster, the registry, recorded unique developer and disposable tags, and local database credential files under `deploy/.k3d/assets/secrets`; it keeps ingress TLS. The dedicated kubeconfig is `deploy/.k3d/kubeconfig`; the launcher does not change `~/.kube/config`. Grafana is reached only with a loopback port-forward; there is no Grafana Host on `https://localhost:28443`.
+`up` creates or starts `sharewise-local-k3d` and the loopback image registry, builds working-tree images, and waits until the probes and modulith are Ready. It also applies packaged Traefik metrics configuration and installs the pinned kube-prometheus-stack chart into namespace `monitoring`. A monitoring install failure is printed and does not fail application readiness. After a successful rollout it removes the previous unique image tags (not `:dev`). `down` stops the cluster and the registry and keeps their volumes. `destroy --yes` deletes the cluster, the registry, recorded unique developer and disposable tags, and local database credential files under `deploy/.k3d/assets/secrets`; it keeps ingress TLS. The dedicated kubeconfig is `deploy/.k3d/kubeconfig`; the launcher does not change `~/.kube/config`. Grafana is a separate origin on the Docker-host loopback at `http://127.0.0.1:18183` (Traefik entrypoint `grafanaweb`, Host `127.0.0.1`). There is no Grafana Host on `https://localhost:28443`. From the Dev Container, keep Host `127.0.0.1` and connect through the Docker host:
 
 ```sh
-kubectl --kubeconfig deploy/.k3d/kubeconfig -n monitoring port-forward --address 127.0.0.1 svc/kube-prometheus-stack-grafana 13000:80
+curl -sS --connect-to 127.0.0.1:18183:host.docker.internal:18183 \
+  http://127.0.0.1:18183/api/health
 ```
 
-Open `http://127.0.0.1:13000`. Anonymous access is disabled. The generated admin login is in Secret `kube-prometheus-stack-grafana` keys `admin-user` and `admin-password`. Folder **ShareWise** has Cluster and workload, GitOps and rollout, Application and ingress, and Database dashboards. Empty panels are missing scrape, not a successful zero. Developer k3d has no Flux, so GitOps panels stay empty (not applicable). Staging Grafana is `https://sharewise-staging-grafana.hoeft.foo` with a separate Transport-CA leaf and Grafana authentication; Cloudflare Access is an extra control configured in the Cloudflare dashboard at H1.
+Open `http://127.0.0.1:18183` in a browser on the Docker daemon host. Anonymous access is disabled. The generated admin login is in Secret `kube-prometheus-stack-grafana` keys `admin-user` and `admin-password`. Folder **ShareWise** has Cluster and workload, GitOps and rollout, Application and ingress, and Database dashboards. Empty panels are missing scrape, not a successful zero. Developer k3d has no Flux, so GitOps panels stay empty (not applicable). Staging Grafana is `https://sharewise-staging-grafana.hoeft.foo` with a separate Transport-CA leaf and Grafana authentication; Cloudflare Access is an extra control configured in the Cloudflare dashboard at H1.
 
 The cluster is one K3s node. A loopback registry proxy (`127.0.0.1:15000`) makes `dev.sharewise.local` images built on the host visible to the node. Packaged Traefik is the only HTTP edge: it terminates TLS, routes `/api` to the modulith and other `Host(localhost)` paths to the frontend Service. Frontend Nginx serves the static export on port 80. PostgreSQL and the backend have no host ports. Bootstrap writes a Credential Signing CA and a Transport CA per namespace; cert-manager issues leaves. The application mounts PEM files and does not call the Kubernetes API.
 
@@ -42,7 +43,7 @@ flowchart TB
   subgraph cluster["k3d sharewise-local-k3d"]
     lb["serverlb"]
     kapi["K3s API :6443"]
-    traefik["Traefik<br/>web 80 / websecure 443<br/>smokeweb 9101 / smokewebsecure 9443<br/>fixturewebsecure 9444 in-cluster"]
+    traefik["Traefik<br/>web 80 / websecure 443<br/>grafanaweb 18183<br/>smokeweb 9101 / smokewebsecure 9443<br/>fixturewebsecure 9444 in-cluster"]
     cm["cert-manager"]
 
     subgraph probes["namespace sharewise-probes"]
@@ -73,7 +74,7 @@ flowchart TB
   browser --> lb
   curlClient --> lb
   registry -->|reads host images| daemon
-  lb -->|18180 to 80, 28443 to 443<br/>18181 to 9101, 28445 to 9443| traefik
+  lb -->|18180 to 80, 28443 to 443<br/>18183 to 18183<br/>18181 to 9101, 28445 to 9443| traefik
   lb -->|16443 to 6443| kapi
   traefik -->|Host localhost and /api| be
   traefik -->|Host localhost| fe

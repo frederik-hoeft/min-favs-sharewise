@@ -2,8 +2,8 @@
 
 K3s HelmChartConfig values replace the packaged chart values for keys that
 are set. Each cluster therefore has one object named traefik. Metrics values
-come from the infrastructure checkout; developer k3d merges disposable
-smoke/fixture entrypoints onto that source.
+come from the infrastructure checkout; developer k3d merges Grafana loopback
+and disposable smoke/fixture entrypoints onto that source.
 """
 
 from __future__ import annotations

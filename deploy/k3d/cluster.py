@@ -31,6 +31,7 @@ from pki import ensure_cert_manager  # noqa: E402
 from traefik import apply_traefik_config  # noqa: E402
 from launch import (  # noqa: E402
     LaunchError,
+    GRAFANA_ENTRYPOINT_HTTP,
     SMOKE_ENTRYPOINT_HTTP,
     SMOKE_ENTRYPOINT_HTTPS,
     build_parser,
@@ -81,6 +82,9 @@ def k3d_config_text(plan: Mapping[str, object]) -> str:
         "    nodeFilters:\n"
         "      - loadbalancer\n"
         f"  - port: {bindings['developer_https']}:443\n"
+        "    nodeFilters:\n"
+        "      - loadbalancer\n"
+        f"  - port: {bindings['grafana_http']}:{GRAFANA_ENTRYPOINT_HTTP}\n"
         "    nodeFilters:\n"
         "      - loadbalancer\n"
         f"  - port: {bindings['disposable_http']}:{SMOKE_ENTRYPOINT_HTTP}\n"
@@ -174,6 +178,7 @@ def describe_published_ports(
         "80": f"developer HTTP redirect to {plan['developer_iam_issuer']}",
         "443": f"developer HTTPS {plan['developer_iam_issuer']}",
         "6443": f"Kubernetes API {plan['api_url']}",
+        str(plan["grafana_entrypoint_http"]): f"Grafana {plan['grafana_origin']}",
         str(plan["smoke_entrypoint_http"]): (
             f"disposable HTTP redirect to {plan['disposable_iam_issuer']} "
             "(smoke/bench; empty unless a run is retained)"
@@ -217,6 +222,7 @@ def _status(plan: Mapping[str, object], tools: Mapping[str, str], run: Execute) 
     sys.stdout.write(f"Cluster {plan['cluster']}\n")
     sys.stdout.write(_kubectl(plan, tools, run, ["get", "nodes", "-o", "wide"]))
     sys.stdout.write(f"\nApp origin   {plan['developer_iam_issuer']}\n")
+    sys.stdout.write(f"Grafana      {plan['grafana_origin']}\n")
     sys.stdout.write(f"Kubeconfig   {plan['kubeconfig']}\n")
     lb = f"k3d-{plan['cluster']}-serverlb"
     published = run([tools["docker"], "port", lb])
@@ -735,6 +741,7 @@ def _ensure_ingress_ports(
     wanted = (
         (str(bindings["developer_http"]), "80"),
         (str(bindings["developer_https"]), "443"),
+        (str(bindings["grafana_http"]), str(GRAFANA_ENTRYPOINT_HTTP)),
         (str(bindings["disposable_http"]), str(SMOKE_ENTRYPOINT_HTTP)),
         (str(bindings["disposable_https"]), str(SMOKE_ENTRYPOINT_HTTPS)),
     )

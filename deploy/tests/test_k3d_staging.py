@@ -233,6 +233,7 @@ class StagingConfigTests(unittest.TestCase):
             self.assertNotIn("28443", text)
             self.assertNotIn("16443", text)
             self.assertNotIn("18180", text)
+            self.assertNotIn("18183", text)
             self.assertNotIn("registries:", text)
             self.assertNotIn("dev.sharewise.local", text)
             self.assertIn("updateDefaultKubeconfig: false", text)

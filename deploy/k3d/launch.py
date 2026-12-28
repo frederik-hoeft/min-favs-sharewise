@@ -29,6 +29,7 @@ PROBE_SERVICE = "probe-server"
 DEVELOPER_NAMESPACE = "sharewise"
 DEVELOPER_HTTP_PORT = 18180
 DEVELOPER_HTTPS_PORT = 28443
+GRAFANA_HTTP_PORT = 18183
 DISPOSABLE_NAMESPACE = "sharewise-smoke"
 DISPOSABLE_CLIENT_NAMESPACE = "sharewise-smoke-client"
 DISPOSABLE_HTTP_PORT = 18181
@@ -40,10 +41,12 @@ STAGING_HTTPS_PORT = 28447
 SMOKE_ENTRYPOINT_HTTP = 9101
 SMOKE_ENTRYPOINT_HTTPS = 9443
 FIXTURE_ENTRYPOINT_HTTPS = 9444
+GRAFANA_ENTRYPOINT_HTTP = 18183
 REGISTRY_PORT = 15000
 API_URL = f"https://{TLS_SAN}:{API_PORT}"
 DEVELOPER_IAM_ISSUER = f"https://{APPLICATION_HOST}:{DEVELOPER_HTTPS_PORT}"
 DISPOSABLE_IAM_ISSUER = f"https://{APPLICATION_HOST}:{DISPOSABLE_HTTPS_PORT}"
+GRAFANA_ORIGIN = f"http://127.0.0.1:{GRAFANA_HTTP_PORT}"
 STAGING_IAM_ISSUER = "https://sharewise-staging.hoeft.foo"
 IMAGE_REGISTRY = "dev.sharewise.local"
 DEVELOPER_IMAGE_TAG = "dev"
@@ -71,6 +74,7 @@ DEVELOPER_OWN_HOST_PORTS = frozenset({
     API_PORT,
     DEVELOPER_HTTP_PORT,
     DEVELOPER_HTTPS_PORT,
+    GRAFANA_HTTP_PORT,
     DISPOSABLE_HTTP_PORT,
     DISPOSABLE_HTTPS_PORT,
     REGISTRY_PORT,
@@ -222,6 +226,7 @@ def host_bindings() -> dict[str, HostBinding]:
         "api": HostBinding(API_BIND, API_PORT),
         "developer_http": HostBinding(API_BIND, DEVELOPER_HTTP_PORT),
         "developer_https": HostBinding(API_BIND, DEVELOPER_HTTPS_PORT),
+        "grafana_http": HostBinding(API_BIND, GRAFANA_HTTP_PORT),
         "disposable_http": HostBinding(API_BIND, DISPOSABLE_HTTP_PORT),
         "disposable_https": HostBinding(API_BIND, DISPOSABLE_HTTPS_PORT),
         "registry": HostBinding(API_BIND, REGISTRY_PORT),
@@ -282,6 +287,8 @@ def plan(
         "application_host": APPLICATION_HOST,
         "application_connect_host": APPLICATION_CONNECT_HOST,
         "developer_iam_issuer": DEVELOPER_IAM_ISSUER,
+        "grafana_origin": GRAFANA_ORIGIN,
+        "grafana_entrypoint_http": GRAFANA_ENTRYPOINT_HTTP,
         "probe_namespace": PROBE_NAMESPACE,
         "probe_service": PROBE_SERVICE,
         "developer_namespace": DEVELOPER_NAMESPACE,

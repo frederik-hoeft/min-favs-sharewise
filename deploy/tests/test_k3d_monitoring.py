@@ -53,6 +53,8 @@ class TraefikMergeTests(unittest.TestCase):
         self.assertIn("allowExternalNameServices: true", merged)
         self.assertIn("allowCrossNamespace: false", merged)
         self.assertIn("smokeweb:", merged)
+        self.assertIn("grafanaweb:", merged)
+        self.assertIn("port: 18183", merged)
         self.assertIn("fixturewebsecure:", merged)
         self.assertIn("port: 9444", merged)
         document = helmchartconfig_yaml(merged)
@@ -68,6 +70,7 @@ class TraefikMergeTests(unittest.TestCase):
         self.assertIn("allowExternalNameServices: true", merged)
         self.assertIn("allowCrossNamespace: false", merged)
         self.assertNotIn("smokeweb", merged)
+        self.assertNotIn("grafanaweb", merged)
         self.assertNotIn("fixturewebsecure", merged)
 
     def test_metrics_values_without_ports_fail_closed(self) -> None:

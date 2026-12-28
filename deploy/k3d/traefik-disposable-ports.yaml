@@ -6,6 +6,12 @@ metadata:
 spec:
   valuesContent: |-
     ports:
+      grafanaweb:
+        port: 18183
+        expose:
+          default: true
+        exposedPort: 18183
+        protocol: TCP
       smokeweb:
         port: 9101
         expose:

@@ -44,7 +44,7 @@ class ProductionPackagingTests(unittest.TestCase):
             devcontainer["customizations"]["vscode"]["settings"]["remote.autoForwardPorts"],
             False,
         )
-        self.assertTrue(forwarded.isdisjoint({18180, 28443, 18181, 28445, 18182, 28447}))
+        self.assertTrue(forwarded.isdisjoint({18180, 28443, 18181, 28445, 18182, 28447, 18183}))
 
 
 if __name__ == "__main__":

@@ -90,6 +90,8 @@ class OriginOverlayTests(unittest.TestCase):
         self.assertIn("/out/result.json", bench)
         self.assertIn("# extra-env", bench)
         traefik = (K3D / "traefik-disposable-ports.yaml").read_text(encoding="utf-8")
+        self.assertIn("grafanaweb", traefik)
+        self.assertIn("port: 18183", traefik)
         self.assertIn("fixturewebsecure", traefik)
         self.assertIn("port: 9444", traefik)
 

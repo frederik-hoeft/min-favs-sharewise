@@ -161,6 +161,7 @@ class HostPortTests(unittest.TestCase):
                 "api": "127.0.0.1:16443",
                 "developer_http": "127.0.0.1:18180",
                 "developer_https": "127.0.0.1:28443",
+                "grafana_http": "127.0.0.1:18183",
                 "disposable_http": "127.0.0.1:18181",
                 "disposable_https": "127.0.0.1:28445",
                 "registry": "127.0.0.1:15000",
@@ -197,9 +198,15 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(document["agents"], 0)
         self.assertEqual(document["api_url"], "https://host.docker.internal:16443")
         self.assertEqual(document["developer_iam_issuer"], "https://localhost:28443")
+        self.assertEqual(document["grafana_origin"], "http://127.0.0.1:18183")
+        self.assertEqual(document["grafana_entrypoint_http"], 18183)
         self.assertEqual(document["application_host"], "localhost")
         self.assertEqual(document["application_connect_host"], "host.docker.internal")
         self.assertEqual(launch.connect_to(28443), "localhost:28443:host.docker.internal:28443")
+        self.assertEqual(
+            launch.connect_to(18183, host="127.0.0.1"),
+            "127.0.0.1:18183:host.docker.internal:18183",
+        )
         self.assertEqual(document["probe_namespace"], "sharewise-probes")
         self.assertEqual(document["developer_namespace"], "sharewise")
         self.assertEqual(document["disposable_namespace"], "sharewise-smoke")
@@ -219,6 +226,7 @@ class PlanTests(unittest.TestCase):
                 "api": "127.0.0.1:16443",
                 "developer_http": "127.0.0.1:18180",
                 "developer_https": "127.0.0.1:28443",
+                "grafana_http": "127.0.0.1:18183",
                 "disposable_http": "127.0.0.1:18181",
                 "disposable_https": "127.0.0.1:28445",
                 "registry": "127.0.0.1:15000",

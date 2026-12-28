@@ -194,6 +194,12 @@ Independent reviews of `71f53b3f` / `bc2aa238` (same prompt, frozen candidates):
 
 Phase E agent checkpoint is closed on this pair. Stop at H1.
 
+## Local Grafana loopback (during H1 review)
+
+**Intent:** Publish developer Grafana on the Docker-host loopback through Traefik, matching the staging/prod IngressRoute plane, so a host browser can open the dashboard without a kubectl port-forward inside the Dev Container.
+
+Human-requested during H1 review. Developer Grafana is `http://127.0.0.1:18183` (Traefik entrypoint `grafanaweb`, Host `127.0.0.1`), in the same loopback HTTP family as 18180/18181/18182. Staging and production remain Host-matched HTTPS on 443. The `127.0.0.1` Host keeps Grafana cookies out of the application `localhost` jar. Staging k3d does not publish 18183.
+
 ## H1 - Paired release and staging prerequisites
 
 **Gate:** Present the compatible app/infra candidate revisions, phase reviews and applicable full-suite evidence to the human. Obtain authorization to publish/rehearse the pair on a trusted remote staging branch and consume a real CI-validated released-image digest set. The human supplies/authorizes the release descriptor, readonly Flux source, staging namespace/CA/SOPS inputs, DB role provisioning and separate Grafana Access/tunnel hostname/app/audience and verified origin configuration. State exactly what actions the human must perform. The executor does not push, change authoritative desired state, touch native production or inject faults on protected main.
