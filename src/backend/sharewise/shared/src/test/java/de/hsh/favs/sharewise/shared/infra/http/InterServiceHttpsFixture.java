@@ -37,6 +37,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -83,11 +84,8 @@ final class InterServiceHttpsFixture implements AutoCloseable {
     final AtomicReference<String> problemContentType = new AtomicReference<>("application/problem+json");
     final AtomicReference<String> extraContentType = new AtomicReference<>();
     final AtomicReference<String> posted = new AtomicReference<>();
-    final AtomicBoolean streamAborted = new AtomicBoolean();
-    final AtomicInteger streamFinished = new AtomicInteger();
-    final CountDownLatch streamWriting = new CountDownLatch(1);
-    final AtomicInteger stalledFinished = new AtomicInteger();
-    final AtomicInteger bodyStallMillis = new AtomicInteger(1_500);
+    final StallGate bodyStall = new StallGate();
+    final StallGate chunkStall = new StallGate();
     final AtomicReference<byte[]> successBody = new AtomicReference<>(
         "{\"ok\":\"true\"}".getBytes(StandardCharsets.UTF_8));
     final AtomicReference<String> successContentType = new AtomicReference<>("application/json");
@@ -139,6 +137,18 @@ final class InterServiceHttpsFixture implements AutoCloseable {
             .withRequestTimeout(Duration.ofSeconds(2))
             .withRetryBackoff(Duration.ZERO)
             .withBreakerWait(Duration.ofMillis(50));
+    }
+
+    static DestinationResiliencePolicy transportTimeoutPolicy() {
+        return DestinationResiliencePolicy.defaults()
+            .withConnectTimeout(Duration.ofSeconds(2))
+            .withRequestTimeout(Duration.ofSeconds(2))
+            .withMaxRetries(0)
+            .withRetryBackoff(Duration.ZERO);
+    }
+
+    static DestinationResiliencePolicy transportRetryPolicy() {
+        return transportTimeoutPolicy().withMaxRetries(1);
     }
 
     static ResponseContract<Probe> groupNotFoundContract() {
@@ -270,6 +280,8 @@ final class InterServiceHttpsFixture implements AutoCloseable {
 
     @Override
     public void close() {
+        bodyStall.release();
+        chunkStall.release();
         RuntimeException failure = null;
         for (InterServiceHttpClient client : clients) {
             try {
@@ -399,7 +411,7 @@ final class InterServiceHttpsFixture implements AutoCloseable {
                 // Client may cancel after the 8 KiB bound.
             }
         });
-        server.createContext("/v1/slow-stream", exchange -> {
+        server.createContext("/v1/stalled-chunk", exchange -> {
             hits.incrementAndGet();
             byte[] chunk = "x".repeat(256).getBytes(StandardCharsets.UTF_8);
             try {
@@ -408,42 +420,42 @@ final class InterServiceHttpsFixture implements AutoCloseable {
                 try (OutputStream output = exchange.getResponseBody()) {
                     output.write(chunk);
                     output.flush();
-                    streamWriting.countDown();
-                    for (int i = 0; i < 1_023; i++) {
+                    chunkStall.markBodyStarted();
+                    while (!chunkStall.awaitReleased(Duration.ofMillis(100))) {
                         output.write(chunk);
                         output.flush();
-                        Thread.sleep(50);
                     }
                 }
             } catch (IOException aborted) {
-                streamAborted.set(true);
+                chunkStall.markAborted();
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
-                streamAborted.set(true);
+                chunkStall.markAborted();
             } finally {
-                streamWriting.countDown();
-                streamFinished.incrementAndGet();
+                chunkStall.markFinished();
             }
         });
-        server.createContext("/v1/slow-body", exchange -> {
+        server.createContext("/v1/stalled-body", exchange -> {
             hits.incrementAndGet();
             int remaining = flakyRemaining.getAndUpdate(value -> value > 0 ? value - 1 : 0);
             byte[] body = "{\"ok\":\"true\"}".getBytes(StandardCharsets.UTF_8);
-            exchange.getResponseHeaders().set("Content-Type", "application/json");
-            exchange.sendResponseHeaders(200, body.length);
-            if (remaining > 0) {
-                try {
-                    Thread.sleep(bodyStallMillis.get());
-                } catch (InterruptedException interrupted) {
-                    Thread.currentThread().interrupt();
+            try {
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, body.length);
+                bodyStall.markHeadersSent();
+                if (remaining > 0) {
+                    bodyStall.awaitRelease();
                 }
-            }
-            try (OutputStream output = exchange.getResponseBody()) {
-                output.write(body);
-            } catch (IOException ignored) {
-                // Content-Length stall may finish the write after the client times out.
+                try (OutputStream output = exchange.getResponseBody()) {
+                    output.write(body);
+                }
+            } catch (IOException aborted) {
+                bodyStall.markAborted();
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                bodyStall.markAborted();
             } finally {
-                stalledFinished.incrementAndGet();
+                bodyStall.markFinished();
             }
         });
         server.createContext("/v1/slow", exchange -> {
@@ -531,6 +543,64 @@ final class InterServiceHttpsFixture implements AutoCloseable {
             @Override public T getIfAvailable() { return supplier.get(); }
             @Override public T getIfUnique() { return supplier.get(); }
         };
+    }
+
+    static final class StallGate {
+        private final CountDownLatch headersSent = new CountDownLatch(1);
+        private final CountDownLatch bodyStarted = new CountDownLatch(1);
+        private final CountDownLatch release = new CountDownLatch(1);
+        private final CountDownLatch finished = new CountDownLatch(1);
+        private final CountDownLatch aborted = new CountDownLatch(1);
+
+        void markHeadersSent() {
+            headersSent.countDown();
+        }
+
+        void markBodyStarted() {
+            bodyStarted.countDown();
+        }
+
+        void release() {
+            release.countDown();
+        }
+
+        void awaitRelease() throws InterruptedException {
+            if (!awaitReleased(Duration.ofSeconds(30))) {
+                throw new IllegalStateException("stall was not released");
+            }
+        }
+
+        boolean awaitReleased(Duration timeout) throws InterruptedException {
+            return release.await(timeout.toMillis(), TimeUnit.MILLISECONDS);
+        }
+
+        void markAborted() {
+            aborted.countDown();
+        }
+
+        void markFinished() {
+            finished.countDown();
+        }
+
+        boolean awaitHeaders(Duration timeout) throws InterruptedException {
+            return headersSent.await(timeout.toMillis(), TimeUnit.MILLISECONDS);
+        }
+
+        boolean awaitBodyStarted(Duration timeout) throws InterruptedException {
+            return bodyStarted.await(timeout.toMillis(), TimeUnit.MILLISECONDS);
+        }
+
+        boolean awaitFinished(Duration timeout) throws InterruptedException {
+            return finished.await(timeout.toMillis(), TimeUnit.MILLISECONDS);
+        }
+
+        boolean awaitAborted(Duration timeout) throws InterruptedException {
+            return aborted.await(timeout.toMillis(), TimeUnit.MILLISECONDS);
+        }
+
+        boolean aborted() {
+            return aborted.getCount() == 0;
+        }
     }
 
     public record Probe(String ok) { }

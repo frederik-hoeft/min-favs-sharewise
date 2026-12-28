@@ -45,6 +45,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
 
@@ -112,6 +113,123 @@ class DispatchHandlerTests {
             finishBackoff.countDown();
             pool.shutdownNow();
         }
+    }
+
+    @Test
+    void uncertainTimeoutDoesNotRetry() {
+        AtomicInteger attempts = new AtomicInteger();
+        RetryHandler retry = new RetryHandler(ENDPOINT, new AttemptDispatch() {
+            @Override
+            public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
+                attempts.incrementAndGet();
+                return timeoutOutcome();
+            }
+        }, duration -> { throw new AssertionError("backoff"); });
+        Result<String, InterServiceHttpFailure> timedOut =
+            retry.dispatch(prepared(InterServiceCall.uncertain(HttpMethod.POST, "/v1/write")));
+        InterServiceHttpFailure.Unavailable unavailable = assertInstanceOf(InterServiceHttpFailure.Unavailable.class,
+            timedOut.fold(value -> { throw new AssertionError(value); }, error -> error));
+        assertEquals("timeout", unavailable.reason());
+        assertEquals(1, attempts.get());
+    }
+
+    @Test
+    void replaySafeTimeoutRetriesAFreshAttempt() {
+        AtomicInteger attempts = new AtomicInteger();
+        RetryHandler retry = new RetryHandler(ENDPOINT, new AttemptDispatch() {
+            @Override
+            public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
+                if (attempts.incrementAndGet() == 1) {
+                    return timeoutOutcome();
+                }
+                return recovered();
+            }
+        }, duration -> { });
+        Result<String, InterServiceHttpFailure> recovered =
+            retry.dispatch(prepared(InterServiceCall.get("/v1/verify")));
+        assertEquals("ok", recovered.fold(value -> value, error -> { throw new AssertionError(error); }));
+        assertEquals(2, attempts.get());
+    }
+
+    @Test
+    void timeoutFailuresOpenTheBreakerWithoutFurtherDispatch() {
+        CircuitBreakerConfig config = CircuitBreakerConfig.custom()
+            .failureRateThreshold(50.0f)
+            .slidingWindowSize(2)
+            .minimumNumberOfCalls(2)
+            .waitDurationInOpenState(Duration.ofSeconds(5))
+            .permittedNumberOfCallsInHalfOpenState(1)
+            .build();
+        CircuitBreaker breaker = CircuitBreaker.of("timeout-open", config);
+        AtomicInteger inner = new AtomicInteger();
+        CircuitBreakerHandler handler = new CircuitBreakerHandler(GROUPS, breaker, new AttemptDispatch() {
+            @Override
+            public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
+                inner.incrementAndGet();
+                return timeoutOutcome();
+            }
+        });
+        handler.attempt(prepared(InterServiceCall.get("/v1/a")));
+        handler.attempt(prepared(InterServiceCall.get("/v1/b")));
+        AttemptOutcome<String> open = handler.attempt(prepared(InterServiceCall.get("/v1/c")));
+        InterServiceHttpFailure.Unavailable unavailable = assertInstanceOf(InterServiceHttpFailure.Unavailable.class,
+            open.result().fold(value -> { throw new AssertionError(value); }, error -> error));
+        assertEquals("circuit_open", unavailable.reason());
+        assertEquals(2, inner.get());
+        assertEquals(AttemptOutcome.BreakerClass.NEUTRAL, open.breaker());
+    }
+
+    @Test
+    void signingCompletesBeforeTransportSend() throws Exception {
+        AtomicInteger order = new AtomicInteger();
+        AtomicInteger signedAt = new AtomicInteger();
+        AtomicInteger sentAt = new AtomicInteger();
+        RequestPreparation preparation = new RequestPreparation(unusedSigner(), ENDPOINT) {
+            @Override
+            String serviceToken() {
+                signedAt.set(order.incrementAndGet());
+                return "token";
+            }
+
+            @Override
+            HttpRequest httpRequest(PreparedCall<?> call, String serviceToken) {
+                return HttpRequest.newBuilder(call.target()).GET().build();
+            }
+        };
+        JdkHttpExchange transport = new JdkHttpExchange(STUB_HTTP, Duration.ofMillis(1)) {
+            @Override
+            WireResponse send(HttpRequest request) {
+                sentAt.set(order.incrementAndGet());
+                return new WireResponse(200, "ok".getBytes(StandardCharsets.UTF_8), false,
+                    Optional.of("application/json"));
+            }
+        };
+        Result<String, InterServiceHttpFailure> ok =
+            new RetryHandler(ENDPOINT, preparedAttempt(preparation, transport), duration -> { })
+                .dispatch(prepared(InterServiceCall.get("/v1/verify")));
+        assertEquals("ok", ok.fold(value -> value, error -> { throw new AssertionError(error); }));
+        assertEquals(1, signedAt.get());
+        assertEquals(2, sentAt.get());
+    }
+
+    @Test
+    void timeoutReleasesTheBulkhead() {
+        HttpDestination once = new HttpDestination(
+            GROUPS, URI.create("https://groups.test"), "urn:sharewise:api:groups", false,
+            DestinationResiliencePolicy.defaults().withMaxRetries(0).withRetryBackoff(Duration.ZERO));
+        Semaphore bulkhead = new Semaphore(1);
+        RetryHandler retry = new RetryHandler(once, new AttemptDispatch() {
+            @Override
+            public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
+                return timeoutOutcome();
+            }
+        }, duration -> { throw new AssertionError("backoff"); });
+        BulkheadHandler pipeline = new BulkheadHandler(GROUPS, bulkhead, retry);
+        InterServiceHttpFailure.Unavailable unavailable = assertInstanceOf(InterServiceHttpFailure.Unavailable.class,
+            pipeline.dispatch(prepared(InterServiceCall.get("/v1/verify")))
+                .fold(value -> { throw new AssertionError(value); }, error -> error));
+        assertEquals("timeout", unavailable.reason());
+        assertEquals(1, bulkhead.availablePermits());
     }
 
     @Test
@@ -826,6 +944,14 @@ class DispatchHandlerTests {
     private static <T> AttemptOutcome<T> retryable() {
         return new AttemptOutcome<>(
             Result.err(InterServiceHttpFailure.unavailable(GROUPS, "http_error", 503)),
+            AttemptOutcome.BreakerClass.FAILURE,
+            AttemptOutcome.RetryClass.RETRYABLE,
+            false);
+    }
+
+    private static <T> AttemptOutcome<T> timeoutOutcome() {
+        return new AttemptOutcome<>(
+            Result.err(InterServiceHttpFailure.unavailable(GROUPS, "timeout")),
             AttemptOutcome.BreakerClass.FAILURE,
             AttemptOutcome.RetryClass.RETRYABLE,
             false);

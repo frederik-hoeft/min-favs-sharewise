@@ -4,14 +4,14 @@ import static de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpsFixture.C
 import static de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpsFixture.FINANCE;
 import static de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpsFixture.GROUPS;
 import static de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpsFixture.provider;
-import static de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpsFixture.testResilience;
+import static de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpsFixture.transportRetryPolicy;
+import static de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpsFixture.transportTimeoutPolicy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpsFixture.Probe;
 import de.hsh.favs.sharewise.shared.infra.security.JwtSignerPolicy;
-import de.hsh.favs.sharewise.shared.infra.security.JwtSignatureService;
 import de.hsh.favs.sharewise.shared.result.Result;
 import java.net.URI;
 import java.nio.file.Path;
@@ -21,16 +21,22 @@ import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.springframework.http.HttpMethod;
-import org.springframework.security.oauth2.jwt.Jwt;
-import org.springframework.security.oauth2.jwt.JwtClaimsSet;
 
-/** Request timeout, stall cancel, interrupt and oversized chunked classification. */
+/**
+ * Real HTTPS timeout, cancellation and overflow at the transport boundary.
+ *
+ * <p>Retry eligibility, breaker accounting and uncertain-call policy live in
+ * {@code DispatchHandlerTests}. These tests warm a keep-alive connection, then
+ * stall until the test releases the peer.
+ */
 class InterServiceTimeoutTests {
+    private static final Duration STAGE = Duration.ofSeconds(5);
+
     @TempDir Path directory;
     private InterServiceHttpsFixture https;
 
@@ -47,8 +53,8 @@ class InterServiceTimeoutTests {
     }
 
     @Test
-    void chunkedOversizedErrorIsHttpErrorWithPreservedStatusAndNoRetry() throws Exception {
-        InterServiceHttpClient client = https.client(false, Optional::empty);
+    void chunkedOversizedErrorIsHttpErrorWithPreservedStatusAndNoRetry() {
+        InterServiceHttpClient client = warmed(transportRetryPolicy());
         Result<Probe, InterServiceHttpFailure> oversize = client.execute(GROUPS, InterServiceCall.get("/v1/chunked-error"),
             Probe.class);
         InterServiceHttpFailure.Unavailable failure = assertInstanceOf(InterServiceHttpFailure.Unavailable.class,
@@ -59,220 +65,71 @@ class InterServiceTimeoutTests {
     }
 
     @Test
-    void uncertainTimeoutDoesNotRetry() {
-        HttpDestination endpoint = new HttpDestination(GROUPS, URI.create("https://localhost:" + https.port()),
-            "urn:sharewise:api:groups", false, testResilience().withRequestTimeout(Duration.ofMillis(200)));
-        InterServiceHttpClient client = https.register(InterServiceHttpClients.create(List.of(endpoint), FINANCE,
-            https.serviceLeaf.signing(https.credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
-            https.trustFile, provider(() -> Optional::empty), CLOCK));
-        https.hits.set(0);
-        Result<Probe, InterServiceHttpFailure> timedOut = client.execute(GROUPS,
-            InterServiceCall.uncertain(HttpMethod.POST, "/v1/slow"), Probe.class);
-        InterServiceHttpFailure.Unavailable unavailable = assertInstanceOf(InterServiceHttpFailure.Unavailable.class,
-            timedOut.fold(value -> { throw new AssertionError(value); }, err -> err));
-        assertEquals("timeout", unavailable.reason());
+    void heldBodyAfterHeadersTimesOut() throws Exception {
+        https.flakyRemaining.set(1);
+        InterServiceHttpClient client = warmed(transportTimeoutPolicy());
+        Result<Probe, InterServiceHttpFailure> timedOut = executeUntilDone(
+            () -> client.execute(GROUPS, InterServiceCall.get("/v1/stalled-body"), Probe.class),
+            () -> https.bodyStall.awaitHeaders(STAGE));
+        assertEquals("timeout", reason(timedOut));
         assertEquals(1, https.hits.get());
+        https.bodyStall.release();
+        assertTrue(https.bodyStall.awaitFinished(STAGE));
     }
 
     @Test
-    void timeoutThenSuccessfulRetryOpensTheBreaker() {
+    void replaySafeTimeoutRetriesOnAWarmedConnection() throws Exception {
         https.flakyRemaining.set(1);
-        HttpDestination endpoint = new HttpDestination(GROUPS, URI.create("https://localhost:" + https.port()),
-            "urn:sharewise:api:groups", false, DestinationResiliencePolicy.defaults()
-                .withRequestTimeout(Duration.ofMillis(200))
-                .withMaxRetries(1)
-                .withRetryBackoff(Duration.ZERO)
-                .withBreaker(2, 2, 50.0f));
-        InterServiceHttpClient client = https.register(InterServiceHttpClients.create(List.of(endpoint), FINANCE,
-            https.serviceLeaf.signing(https.credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
-            https.trustFile, provider(() -> Optional::empty), CLOCK));
-        https.hits.set(0);
-        Result<Probe, InterServiceHttpFailure> recovered = client.execute(GROUPS, InterServiceCall.get("/v1/slow-body"),
-            Probe.class);
+        InterServiceHttpClient client = warmed(transportRetryPolicy());
+        Result<Probe, InterServiceHttpFailure> recovered = executeUntilDone(
+            () -> client.execute(GROUPS, InterServiceCall.get("/v1/stalled-body"), Probe.class),
+            () -> https.bodyStall.awaitHeaders(STAGE));
         assertEquals("true", recovered.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
         assertEquals(2, https.hits.get());
-        Result<Probe, InterServiceHttpFailure> open = client.execute(GROUPS, InterServiceCall.get("/v1/verify"),
-            Probe.class);
-        assertEquals("circuit_open", ((InterServiceHttpFailure.Unavailable) open.fold(value -> {
-            throw new AssertionError(value);
-        }, failure -> failure)).reason());
-        assertEquals(2, https.hits.get());
+        https.bodyStall.release();
+        assertTrue(https.bodyStall.awaitFinished(STAGE));
     }
 
     @Test
-    void lateBodyAfterHeadersTimesOutAndReplaySafeRetryGetsAFreshAttempt() {
-        https.bodyStallMillis.set(625);
-        https.flakyRemaining.set(1);
-        HttpDestination endpoint = new HttpDestination(GROUPS, URI.create("https://localhost:" + https.port()),
-            "urn:sharewise:api:groups", false, DestinationResiliencePolicy.defaults()
-                .withRequestTimeout(Duration.ofMillis(500))
-                .withMaxRetries(1)
-                .withRetryBackoff(Duration.ZERO)
-                .withBreaker(2, 2, 50.0f));
-        InterServiceHttpClient client = https.register(InterServiceHttpClients.create(List.of(endpoint), FINANCE,
-            https.serviceLeaf.signing(https.credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
-            https.trustFile, provider(() -> Optional::empty), CLOCK));
-        https.hits.set(0);
-        Result<Probe, InterServiceHttpFailure> recovered = client.execute(GROUPS, InterServiceCall.get("/v1/slow-body"),
-            Probe.class);
-        assertEquals("true", recovered.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
-        assertEquals(2, https.hits.get());
-        Result<Probe, InterServiceHttpFailure> open = client.execute(GROUPS, InterServiceCall.get("/v1/verify"),
-            Probe.class);
-        assertEquals("circuit_open", ((InterServiceHttpFailure.Unavailable) open.fold(value -> {
-            throw new AssertionError(value);
-        }, failure -> failure)).reason());
-        assertEquals(2, https.hits.get());
+    void timeoutAbortsAStalledChunkedBody() throws Exception {
+        InterServiceHttpClient client = warmed(transportTimeoutPolicy());
+        Result<Probe, InterServiceHttpFailure> timedOut = executeUntilDone(
+            () -> client.execute(GROUPS, InterServiceCall.get("/v1/stalled-chunk"), Probe.class),
+            () -> https.chunkStall.awaitBodyStarted(STAGE));
+        assertEquals("timeout", reason(timedOut));
+        assertEquals(1, https.hits.get());
+        assertTrue(https.chunkStall.awaitAborted(STAGE), "timeout did not abort the peer write");
+        https.chunkStall.release();
+        assertTrue(https.chunkStall.awaitFinished(STAGE));
     }
 
     @Test
-    void stalledBodyTimesOutAndReplaySafeRetryGetsAFreshAttempt() {
-        https.flakyRemaining.set(1);
-        HttpDestination endpoint = new HttpDestination(GROUPS, URI.create("https://localhost:" + https.port()),
-            "urn:sharewise:api:groups", false, testResilience().withRequestTimeout(Duration.ofMillis(200)));
-        InterServiceHttpClient client = https.register(InterServiceHttpClients.create(List.of(endpoint), FINANCE,
-            https.serviceLeaf.signing(https.credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
-            https.trustFile, provider(() -> Optional::empty), CLOCK));
-        https.hits.set(0);
-        Result<Probe, InterServiceHttpFailure> recovered = client.execute(GROUPS, InterServiceCall.get("/v1/slow-body"),
-            Probe.class);
-        assertEquals("true", recovered.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
-        assertEquals(2, https.hits.get());
-    }
-
-    @Test
-    void stalledBodyTimeoutIsRecordedAsBreakerFailure() throws Exception {
-        HttpDestination endpoint = new HttpDestination(GROUPS, URI.create("https://localhost:" + https.port()),
-            "urn:sharewise:api:groups", false, testResilience().withRequestTimeout(Duration.ofMillis(200))
-                .withMaxRetries(0));
-        InterServiceHttpClient client = https.register(InterServiceHttpClients.create(List.of(endpoint), FINANCE,
-            https.serviceLeaf.signing(https.credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
-            https.trustFile, provider(() -> Optional::empty), CLOCK));
-        https.hits.set(0);
-        https.flakyRemaining.set(100);
-        for (int i = 0; i < 4; i++) {
-            Result<Probe, InterServiceHttpFailure> timedOut = client.execute(GROUPS,
-                InterServiceCall.get("/v1/slow-body"), Probe.class);
-            assertEquals("timeout", ((InterServiceHttpFailure.Unavailable) timedOut.fold(value -> {
-                throw new AssertionError(value);
-            }, failure -> failure)).reason());
-        }
-        int openedHits = https.hits.get();
-        Result<Probe, InterServiceHttpFailure> open = client.execute(GROUPS, InterServiceCall.get("/v1/verify"),
-            Probe.class);
-        assertEquals("circuit_open", ((InterServiceHttpFailure.Unavailable) open.fold(value -> {
-            throw new AssertionError(value);
-        }, failure -> failure)).reason());
-        assertEquals(openedHits, https.hits.get());
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
-        while (https.stalledFinished.get() < 4 && System.nanoTime() < deadline) {
-            Thread.sleep(10);
-        }
-        assertEquals(4, https.stalledFinished.get());
-    }
-
-    @Test
-    void timeoutCancelsAStalledChunkedBody() throws Exception {
-        HttpDestination endpoint = new HttpDestination(GROUPS, URI.create("https://localhost:" + https.port()),
-            "urn:sharewise:api:groups", false, testResilience().withRequestTimeout(Duration.ofSeconds(1))
-                .withMaxRetries(0));
-        InterServiceHttpClient client = https.register(InterServiceHttpClients.create(List.of(endpoint), FINANCE,
-            https.serviceLeaf.signing(https.credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
-            https.trustFile, provider(() -> Optional::empty), CLOCK));
+    void interruptAbortsAStalledChunkedBody() throws Exception {
+        InterServiceHttpClient client = warmed(transportTimeoutPolicy()
+            .withRequestTimeout(Duration.ofSeconds(5)));
         AtomicReference<Result<Probe, InterServiceHttpFailure>> outcome = new AtomicReference<>();
         CountDownLatch done = new CountDownLatch(1);
         Thread worker = new Thread(() -> {
             try {
-                outcome.set(client.execute(GROUPS, InterServiceCall.get("/v1/slow-stream"), Probe.class));
+                outcome.set(client.execute(GROUPS, InterServiceCall.get("/v1/stalled-chunk"), Probe.class));
             } finally {
                 done.countDown();
             }
         });
         try {
             worker.start();
-            assertTrue(https.streamWriting.await(2, TimeUnit.SECONDS), "stream never started writing");
-            assertTrue(done.await(3, TimeUnit.SECONDS), "timed-out call did not complete");
-            Result<Probe, InterServiceHttpFailure> timedOut = outcome.get();
-            assertEquals("timeout", ((InterServiceHttpFailure.Unavailable) timedOut.fold(value -> {
-                throw new AssertionError(value);
-            }, failure -> failure)).reason());
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
-            while (https.streamFinished.get() < 1 && System.nanoTime() < deadline) {
-                Thread.sleep(10);
-            }
-            assertEquals(1, https.streamFinished.get());
-            assertTrue(https.streamAborted.get(), "timeout did not abort the peer write");
-        } finally {
-            worker.interrupt();
-            worker.join(2_000);
-        }
-    }
-
-    @Test
-    void slowSigningIsExcludedFromRequestTimeout() {
-        JwtSignatureService signatures = https.serviceLeaf.signing(
-            https.credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK);
-        JwtSignatureService delayed = new JwtSignatureService() {
-            @Override
-            public String sign(String tokenType, JwtClaimsSet claims) {
-                try {
-                    Thread.sleep(400);
-                } catch (InterruptedException interrupted) {
-                    Thread.currentThread().interrupt();
-                    throw new IllegalStateException(interrupted);
-                }
-                return signatures.sign(tokenType, claims);
-            }
-
-            @Override
-            public Jwt verify(String token, String expectedType) {
-                return signatures.verify(token, expectedType);
-            }
-        };
-        HttpDestination endpoint = new HttpDestination(GROUPS, URI.create("https://localhost:" + https.port()),
-            "urn:sharewise:api:groups", false, testResilience().withRequestTimeout(Duration.ofMillis(200)));
-        InterServiceHttpClient client = https.register(InterServiceHttpClients.create(List.of(endpoint), FINANCE,
-            delayed, https.trustFile, provider(() -> Optional::empty), CLOCK));
-        Result<Probe, InterServiceHttpFailure> ok = client.execute(GROUPS, InterServiceCall.get("/v1/verify"),
-            Probe.class);
-        assertEquals("true", ok.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
-    }
-
-    @Test
-    void interruptCancelsTheExchangeWithoutRetry() throws Exception {
-        HttpDestination endpoint = new HttpDestination(GROUPS, URI.create("https://localhost:" + https.port()),
-            "urn:sharewise:api:groups", false, testResilience().withRequestTimeout(Duration.ofSeconds(5)));
-        InterServiceHttpClient client = https.register(InterServiceHttpClients.create(List.of(endpoint), FINANCE,
-            https.serviceLeaf.signing(https.credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
-            https.trustFile, provider(() -> Optional::empty), CLOCK));
-        https.hits.set(0);
-        AtomicReference<Result<Probe, InterServiceHttpFailure>> outcome = new AtomicReference<>();
-        CountDownLatch done = new CountDownLatch(1);
-        Thread worker = new Thread(() -> {
-            try {
-                outcome.set(client.execute(GROUPS, InterServiceCall.get("/v1/slow-stream"), Probe.class));
-            } finally {
-                done.countDown();
-            }
-        });
-        try {
-            worker.start();
-            assertTrue(https.streamWriting.await(2, TimeUnit.SECONDS), "stream never started writing");
+            assertTrue(https.chunkStall.awaitBodyStarted(STAGE), "chunk body never started");
             assertEquals(1, https.hits.get());
             worker.interrupt();
-            assertTrue(done.await(2, TimeUnit.SECONDS));
-            InterServiceHttpFailure.Unavailable unavailable = assertInstanceOf(InterServiceHttpFailure.Unavailable.class,
-                outcome.get().fold(value -> { throw new AssertionError(value); }, failure -> failure));
-            assertEquals("interrupted", unavailable.reason());
+            assertTrue(done.await(STAGE.toMillis(), TimeUnit.MILLISECONDS));
+            assertEquals("interrupted", reason(outcome.get()));
             assertEquals(1, https.hits.get());
             assertTrue(worker.isInterrupted());
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
-            while (https.streamFinished.get() < 1 && System.nanoTime() < deadline) {
-                Thread.sleep(10);
-            }
-            assertEquals(1, https.streamFinished.get());
-            assertTrue(https.streamAborted.get(), "interrupt did not abort the peer write");
+            assertTrue(https.chunkStall.awaitAborted(STAGE), "interrupt did not abort the peer write");
+            https.chunkStall.release();
+            assertTrue(https.chunkStall.awaitFinished(STAGE));
         } finally {
+            https.chunkStall.release();
             worker.interrupt();
             worker.join(2_000);
         }
@@ -280,20 +137,67 @@ class InterServiceTimeoutTests {
 
     @Test
     void preInterruptedCallDoesNotHitTheWire() {
-        InterServiceHttpClient client = https.client(false, Optional::empty);
-        https.hits.set(0);
+        InterServiceHttpClient client = warmed(transportTimeoutPolicy());
         Thread.currentThread().interrupt();
         try {
             Result<Probe, InterServiceHttpFailure> interrupted =
                 client.execute(GROUPS, InterServiceCall.get("/v1/verify"), Probe.class);
-            InterServiceHttpFailure.Unavailable unavailable = assertInstanceOf(
-                InterServiceHttpFailure.Unavailable.class,
-                interrupted.fold(value -> { throw new AssertionError(value); }, failure -> failure));
-            assertEquals("interrupted", unavailable.reason());
+            assertEquals("interrupted", reason(interrupted));
             assertEquals(0, https.hits.get());
             assertTrue(Thread.currentThread().isInterrupted());
         } finally {
             Thread.interrupted();
         }
+    }
+
+    private InterServiceHttpClient warmed(DestinationResiliencePolicy policy) {
+        InterServiceHttpClient client = https.register(InterServiceHttpClients.create(
+            List.of(destination(policy)), FINANCE,
+            https.serviceLeaf.signing(https.credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
+            https.trustFile, provider(() -> Optional::empty), CLOCK));
+        Result<Probe, InterServiceHttpFailure> warm = client.execute(GROUPS, InterServiceCall.get("/v1/verify"),
+            Probe.class);
+        assertEquals("true", warm.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
+        https.hits.set(0);
+        return client;
+    }
+
+    private HttpDestination destination(DestinationResiliencePolicy policy) {
+        return new HttpDestination(GROUPS, URI.create("https://localhost:" + https.port()),
+            "urn:sharewise:api:groups", false, policy);
+    }
+
+    private static Result<Probe, InterServiceHttpFailure> executeUntilDone(
+            Supplier<Result<Probe, InterServiceHttpFailure>> call, Await stage) throws Exception {
+        AtomicReference<Result<Probe, InterServiceHttpFailure>> outcome = new AtomicReference<>();
+        CountDownLatch done = new CountDownLatch(1);
+        Thread worker = new Thread(() -> {
+            try {
+                outcome.set(call.get());
+            } finally {
+                done.countDown();
+            }
+        });
+        worker.start();
+        try {
+            assertTrue(stage.await(), "peer never reached the stalled stage");
+            assertTrue(done.await(STAGE.toMillis(), TimeUnit.MILLISECONDS), "timed-out call did not complete");
+            return outcome.get();
+        } finally {
+            worker.interrupt();
+            worker.join(2_000);
+        }
+    }
+
+    private static String reason(Result<Probe, InterServiceHttpFailure> result) {
+        InterServiceHttpFailure.Unavailable unavailable = assertInstanceOf(
+            InterServiceHttpFailure.Unavailable.class,
+            result.fold(value -> { throw new AssertionError(value); }, failure -> failure));
+        return unavailable.reason();
+    }
+
+    @FunctionalInterface
+    private interface Await {
+        boolean await() throws InterruptedException;
     }
 }
