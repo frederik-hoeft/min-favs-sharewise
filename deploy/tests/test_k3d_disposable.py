@@ -89,6 +89,8 @@ class OriginOverlayTests(unittest.TestCase):
         self.assertIn("sharewise-e2e-ca", e2e)
         self.assertIn("/out/result.json", bench)
         self.assertIn("# extra-env", bench)
+        origin = (K3D / "origin" / "kustomization.yaml").read_text(encoding="utf-8")
+        self.assertIn("base/pki/issuers.yaml", origin)
         traefik = (K3D / "traefik-disposable-ports.yaml").read_text(encoding="utf-8")
         self.assertIn("grafanaweb", traefik)
         self.assertIn("port: 18183", traefik)
