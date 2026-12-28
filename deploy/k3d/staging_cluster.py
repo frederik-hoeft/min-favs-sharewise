@@ -479,6 +479,7 @@ def _status(plan: Mapping[str, object], tools: Mapping[str, str], run: Execute) 
         "sharewise-monitoring-stack",
         "sharewise-monitoring-config",
         "sharewise-traefik-metrics",
+        "sharewise-grafana-annotations",
     ):
         monitor = run([
             tools["kubectl"],

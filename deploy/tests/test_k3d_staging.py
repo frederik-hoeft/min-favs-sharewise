@@ -325,6 +325,7 @@ class StagingRunnerGuardTests(unittest.TestCase):
             self.assertIn("sharewise-monitoring-stack", text)
             self.assertIn("sharewise-monitoring-config", text)
             self.assertIn("sharewise-traefik-metrics", text)
+            self.assertIn("sharewise-grafana-annotations", text)
             self.assertIn("Monitoring    not installed", text)
             self.assertIn("sharewise: none", text)
 
