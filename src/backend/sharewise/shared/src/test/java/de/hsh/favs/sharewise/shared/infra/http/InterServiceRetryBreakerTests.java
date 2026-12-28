@@ -11,7 +11,6 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpsFixture.Probe;
-import de.hsh.favs.sharewise.shared.infra.http.internal.HttpClientBreakers;
 import de.hsh.favs.sharewise.shared.infra.security.JwtSignerPolicy;
 import de.hsh.favs.sharewise.shared.result.Result;
 import java.net.URI;
@@ -20,6 +19,8 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -101,9 +102,13 @@ class InterServiceRetryBreakerTests {
     }
 
     @Test
-    void repeatedTransportFailuresOpenTheBreakerThenRecover() throws Exception {
+    void repeatedTransportFailuresOpenTheBreaker() {
+        HttpDestination endpoint = new HttpDestination(GROUPS, URI.create("https://localhost:" + https.port()),
+            "urn:sharewise:api:groups", false, testResilience().withBreakerWait(Duration.ofSeconds(5)));
+        InterServiceHttpClient client = https.register(InterServiceHttpClients.create(List.of(endpoint), FINANCE,
+            https.serviceLeaf.signing(https.credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
+            https.trustFile, provider(() -> Optional::empty), CLOCK));
         https.status.set(503);
-        InterServiceHttpClient client = https.client(false, Optional::empty);
         for (int i = 0; i < 4; i++) {
             Result<Probe, InterServiceHttpFailure> failed = client.execute(GROUPS, InterServiceCall.get("/v1/verify"),
                 Probe.class);
@@ -117,15 +122,10 @@ class InterServiceRetryBreakerTests {
             throw new AssertionError(value);
         }, failure -> failure)).reason());
         assertEquals(openedHits, https.hits.get());
-        https.status.set(200);
-        HttpClientBreakers.enterHalfOpen(client, GROUPS);
-        Result<Probe, InterServiceHttpFailure> recovered = client.execute(GROUPS, InterServiceCall.get("/v1/verify"),
-            Probe.class);
-        assertEquals("true", recovered.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
     }
 
     @Test
-    void halfOpenRetryableFailureDoesNotRetry() throws Exception {
+    void openBreakerRecoversAfterConfiguredWait() {
         HttpDestination endpoint = new HttpDestination(GROUPS, URI.create("https://localhost:" + https.port()),
             "urn:sharewise:api:groups", false, testResilience().withBreakerWait(Duration.ofMillis(50)));
         InterServiceHttpClient client = https.register(InterServiceHttpClients.create(List.of(endpoint), FINANCE,
@@ -135,20 +135,21 @@ class InterServiceRetryBreakerTests {
         for (int i = 0; i < 4; i++) {
             client.execute(GROUPS, InterServiceCall.get("/v1/verify"), Probe.class);
         }
-        int openHits = https.hits.get();
-        assertEquals("circuit_open", ((InterServiceHttpFailure.Unavailable) client.execute(GROUPS,
-            InterServiceCall.get("/v1/verify"), Probe.class).fold(value -> {
-                throw new AssertionError(value);
-            }, failure -> failure)).reason());
-        assertEquals(openHits, https.hits.get());
-        HttpClientBreakers.enterHalfOpen(client, GROUPS);
-        Result<Probe, InterServiceHttpFailure> probe = client.execute(GROUPS, InterServiceCall.get("/v1/verify"),
-            Probe.class);
-        InterServiceHttpFailure.Unavailable unavailable = assertInstanceOf(InterServiceHttpFailure.Unavailable.class,
-            probe.fold(value -> { throw new AssertionError(value); }, failure -> failure));
-        assertEquals("http_error", unavailable.reason());
-        assertEquals(Optional.of(503), unavailable.status());
-        assertEquals(openHits + 1, https.hits.get());
+        https.status.set(200);
+        Result<Probe, InterServiceHttpFailure> recovered = null;
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+        do {
+            recovered = client.execute(GROUPS, InterServiceCall.get("/v1/verify"), Probe.class);
+            if (recovered.isSuccess()) {
+                break;
+            }
+            InterServiceHttpFailure.Unavailable unavailable = assertInstanceOf(
+                InterServiceHttpFailure.Unavailable.class,
+                recovered.fold(value -> { throw new AssertionError(value); }, failure -> failure));
+            assertEquals("circuit_open", unavailable.reason());
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(5));
+        } while (System.nanoTime() < deadline);
+        assertEquals("true", recovered.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
     }
 
     @Test

@@ -106,10 +106,6 @@ final class DestinationRuntime {
         return endpoint;
     }
 
-    void enterHalfOpen() {
-        breaker.transitionToHalfOpenState();
-    }
-
     <T> Result<T, InterServiceHttpFailure> dispatch(PreparedCall<T> call) {
         if (closed.get()) {
             return Result.err(InterServiceHttpFailure.unavailable(endpoint.id(), "local"));

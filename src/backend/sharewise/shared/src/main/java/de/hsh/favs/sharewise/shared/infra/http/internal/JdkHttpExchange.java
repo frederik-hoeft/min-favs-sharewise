@@ -61,9 +61,9 @@ class JdkHttpExchange {
         HttpRequest timed = HttpRequest.newBuilder(request, (name, value) -> true)
             .timeout(requestTimeout)
             .build();
-        CompletableFuture<HttpResponse<Body>> future = http.sendAsync(timed, handler);
+        CompletableFuture<HttpResponse<Body>> future = exchangeAsync(timed, handler);
         try {
-            HttpResponse<Body> response = future.get(timeoutMillis, TimeUnit.MILLISECONDS);
+            HttpResponse<Body> response = awaitResponse(future, timeoutMillis);
             Body body = response.body();
             byte[] bytes = body == null ? null : body.bytes();
             List<String> contentTypes = response.headers().allValues("Content-Type");
@@ -90,6 +90,16 @@ class JdkHttpExchange {
             handler.abort();
             throw cancelled;
         }
+    }
+
+    CompletableFuture<HttpResponse<Body>> exchangeAsync(
+            HttpRequest timed, HttpResponse.BodyHandler<Body> handler) {
+        return http.sendAsync(timed, handler);
+    }
+
+    HttpResponse<Body> awaitResponse(CompletableFuture<HttpResponse<Body>> future, long timeoutMillis)
+            throws InterruptedException, ExecutionException, TimeoutException {
+        return future.get(timeoutMillis, TimeUnit.MILLISECONDS);
     }
 
     static Exception unwrap(Exception failure) {

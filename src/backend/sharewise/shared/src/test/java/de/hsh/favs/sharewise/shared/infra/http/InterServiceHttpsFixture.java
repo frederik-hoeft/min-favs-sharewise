@@ -87,7 +87,6 @@ final class InterServiceHttpsFixture implements AutoCloseable {
     final StallGate bodyStall = new StallGate();
     final StallGate chunkStall = new StallGate();
     final StallGate slowStall = new StallGate();
-    final CountDownLatch verifyStarted = new CountDownLatch(1);
     final AtomicReference<byte[]> successBody = new AtomicReference<>(
         "{\"ok\":\"true\"}".getBytes(StandardCharsets.UTF_8));
     final AtomicReference<String> successContentType = new AtomicReference<>("application/json");
@@ -354,7 +353,6 @@ final class InterServiceHttpsFixture implements AutoCloseable {
             }
             exchange.getResponseHeaders().set("Content-Type", contentType);
             exchange.sendResponseHeaders(code, body.length);
-            verifyStarted.countDown();
             try (OutputStream output = exchange.getResponseBody()) {
                 output.write(body);
             }
@@ -417,16 +415,23 @@ final class InterServiceHttpsFixture implements AutoCloseable {
         });
         server.createContext("/v1/stalled-chunk", exchange -> {
             hits.incrementAndGet();
-            byte[] chunk = "x".repeat(256).getBytes(StandardCharsets.UTF_8);
+            byte[] chunk = "x".repeat(32).getBytes(StandardCharsets.UTF_8);
+            int written = 0;
             try {
                 exchange.getResponseHeaders().set("Content-Type", "application/json");
                 exchange.sendResponseHeaders(200, 0);
                 try (OutputStream output = exchange.getResponseBody()) {
                     output.write(chunk);
                     output.flush();
+                    written += chunk.length;
                     chunkStall.markBodyStarted();
-                    while (!chunkStall.awaitReleased(Duration.ofMillis(100))) {
-                        output.write(chunk);
+                    while (!chunkStall.awaitReleased(Duration.ofMillis(50))) {
+                        if (written >= StallGate.WRITE_CAP) {
+                            chunkStall.awaitRelease();
+                            break;
+                        }
+                        output.write(0);
+                        written++;
                         output.flush();
                     }
                 }
@@ -434,7 +439,6 @@ final class InterServiceHttpsFixture implements AutoCloseable {
                 chunkStall.markAborted();
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
-                chunkStall.markAborted();
             } finally {
                 chunkStall.markFinished();
             }
@@ -457,7 +461,6 @@ final class InterServiceHttpsFixture implements AutoCloseable {
                 bodyStall.markAborted();
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
-                bodyStall.markAborted();
             } finally {
                 bodyStall.markFinished();
             }
@@ -551,6 +554,8 @@ final class InterServiceHttpsFixture implements AutoCloseable {
     }
 
     static final class StallGate {
+        static final int WRITE_CAP = 512;
+
         private final CountDownLatch headersSent = new CountDownLatch(1);
         private final CountDownLatch bodyStarted = new CountDownLatch(1);
         private final CountDownLatch release = new CountDownLatch(1);
