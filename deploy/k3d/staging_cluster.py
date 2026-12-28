@@ -472,6 +472,9 @@ def _status(plan: Mapping[str, object], tools: Mapping[str, str], run: Execute) 
     else:
         sys.stdout.write("  Kustomization  sharewise-staging (none)\n")
     for name in (
+        "sharewise-prereqs",
+        "sharewise-grafana-edge",
+        "sharewise-monitoring-policies",
         "sharewise-monitoring-stack",
         "sharewise-monitoring-config",
         "sharewise-traefik-metrics",
