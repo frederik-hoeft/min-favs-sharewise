@@ -37,14 +37,16 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 
 /**
  * Group facts reach RabbitMQ through the registry-backed, confirm-aware externalizer
- * (P9.3a D1; P93A-T01 to T05, T10) against PostgreSQL and a real broker.
+ * (P9.3a D1; P93A-T01 to T05, T08, T10) against PostgreSQL and a real broker.
  */
 @Tag("e2e")
 class BrokerPublicationE2E {
@@ -53,6 +55,8 @@ class BrokerPublicationE2E {
     private static final String CONSUMER = "finance-messaging-gateway";
     private static final String EXCHANGE = "sharewise.groups.events";
     private static final Duration QUIET = Duration.ofSeconds(3);
+    private static final Class<?>[] SOURCES = {ShareWiseApplication.class,
+        ProductionEntityScanConfiguration.class, IdentityTestConfiguration.class};
 
     private RabbitTestBroker broker;
 
@@ -186,7 +190,78 @@ class BrokerPublicationE2E {
         }
     }
 
+    /**
+     * P93A-T08: two application instances on one database resubmit the same outstanding
+     * publications concurrently. Every fact arrives at least once, duplicates carry the same
+     * message ID and type, no obligation remains, and both instances published confirmed facts.
+     *
+     * <p>Both gates stay closed until both instances run, and the peer does not republish on
+     * startup, so the backlog is drained by the two scheduled resubmitters competing for it; a
+     * small per-tick budget makes them interleave.
+     */
+    @Test
+    void concurrentRelaysDeliverEveryOutstandingFactWithoutLosingAny() throws Exception {
+        int groups = 20;
+        try (IntegrationTestContext first = IntegrationTestContext.start(
+                PostgresTestDatabase.ConnectionSettings.fromEnvironment(), database -> { },
+                relayProperties(false), SOURCES)) {
+            GroupTestFixture.provision(first, ALICE);
+            for (int i = 0; i < groups; i++) {
+                ok(create(first, ALICE, "Trip " + i));
+            }
+            await("every obligation failed at the closed gate",
+                () -> outstanding(first) >= groups && failedAttempts(first) == outstanding(first));
+            long expected = outstanding(first);
+            assertEquals(0, drain().size());
+
+            Map<String, Object> peerProperties = relayProperties(false);
+            try (IntegrationTestContext second = first.startPeer(peerProperties, SOURCES)) {
+                AtomicLong firstConfirms = countConfirms(first);
+                AtomicLong secondConfirms = countConfirms(second);
+                first.context().getBean(PublicationGate.class).open();
+                second.context().getBean(PublicationGate.class).open();
+
+                await("both relays drained the backlog", () -> outstanding(first) == 0);
+
+                Map<String, String> typeById = new HashMap<>();
+                for (GetResponse message : drain()) {
+                    String previous = typeById.put(message.getProps().getMessageId(),
+                        message.getProps().getType());
+                    assertTrue(previous == null || previous.equals(message.getProps().getType()),
+                        "a duplicate carries the same message ID and type");
+                }
+                assertEquals(expected, typeById.size(), "every outstanding fact arrived at least once");
+                assertEquals(groups, typeById.values().stream()
+                    .filter(GroupFactWire.GROUP_CREATED::equals).count());
+                assertTrue(firstConfirms.get() > 0, "the first instance relayed facts");
+                assertTrue(secondConfirms.get() > 0, "the second instance relayed facts");
+            }
+        }
+    }
+
+    /** T08: no startup republication and a small per-tick budget, so both relays compete. */
+    private Map<String, Object> relayProperties(boolean gateOpen) {
+        Map<String, Object> properties = properties(gateOpen);
+        properties.put("spring.modulith.events.republish-outstanding-events-on-restart", "false");
+        properties.put("sharewise.events.externalized-resubmission.max-in-flight", "5");
+        return properties;
+    }
+
+    /** Counts broker confirms on every channel the instance's Groups publisher opens from now on. */
+    private static AtomicLong countConfirms(IntegrationTestContext instance) {
+        AtomicLong confirms = new AtomicLong();
+        instance.context().getBean("groupsPublisherConnectionFactory", CachingConnectionFactory.class)
+            .addChannelListener((channel, transactional) -> channel.addConfirmListener(
+                (deliveryTag, multiple) -> confirms.incrementAndGet(), (deliveryTag, multiple) -> { }));
+        return confirms;
+    }
+
     private IntegrationTestContext start(boolean gateOpen) {
+        return IntegrationTestContext.start(PostgresTestDatabase.ConnectionSettings.fromEnvironment(),
+            database -> { }, properties(gateOpen), SOURCES);
+    }
+
+    private Map<String, Object> properties(boolean gateOpen) {
         Map<String, Object> properties = new HashMap<>();
         properties.put("sharewise.messaging.broker.enabled", "true");
         properties.put("sharewise.messaging.broker.host", broker.host());
@@ -202,9 +277,7 @@ class BrokerPublicationE2E {
         properties.put("sharewise.events.externalized-resubmission.interval", "PT1S");
         properties.put("sharewise.events.externalized-resubmission.initial-backoff", "PT1S");
         properties.put("sharewise.events.externalized-resubmission.max-backoff", "PT2S");
-        return IntegrationTestContext.start(PostgresTestDatabase.ConnectionSettings.fromEnvironment(),
-            database -> { }, properties, ShareWiseApplication.class, ProductionEntityScanConfiguration.class,
-            IdentityTestConfiguration.class);
+        return properties;
     }
 
     private static WireFact wireFact(GetResponse message) {

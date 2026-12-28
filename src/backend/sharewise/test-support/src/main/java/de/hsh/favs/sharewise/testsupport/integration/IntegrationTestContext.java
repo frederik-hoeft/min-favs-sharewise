@@ -54,13 +54,18 @@ public final class IntegrationTestContext implements AutoCloseable {
         }
     }
 
-    private final TestDatabase database;
+    private final PostgresTestDatabase database;
+    private final PostgresTestDatabase.ConnectionSettings connections;
     private final ConfigurableApplicationContext context;
+    private final boolean ownsDatabase;
     private boolean closed;
 
-    private IntegrationTestContext(TestDatabase database, ConfigurableApplicationContext context) {
+    private IntegrationTestContext(PostgresTestDatabase database, PostgresTestDatabase.ConnectionSettings connections,
+            ConfigurableApplicationContext context, boolean ownsDatabase) {
         this.database = database;
+        this.connections = connections;
         this.context = context;
+        this.ownsDatabase = ownsDatabase;
     }
 
     /** Starts an independent context with the supplied production application and test configurations. */
@@ -153,37 +158,9 @@ public final class IntegrationTestContext implements AutoCloseable {
 
         try {
             preparation.prepare(database);
-            Map<String, Object> properties = new LinkedHashMap<>();
-            if (isolatedPool) {
-                IsolatedPostgresPool.configure(properties);
-            }
-            properties.put("spring.datasource.url", database.jdbcUrl());
-            properties.put("spring.datasource.username", PostgresTestDatabase.APPLICATION_USER);
-            properties.put("spring.datasource.password", connections.applicationPassword());
-            // Flyway has already migrated this fixture with the migrator, before context startup.
-            properties.put("spring.flyway.enabled", "false");
-            properties.put("spring.jpa.hibernate.ddl-auto", "validate");
-            properties.put("spring.jpa.open-in-view", "false");
-            if (webType == WebApplicationType.SERVLET) {
-                properties.put("server.port", "0");
-            }
-            // Test-specific overrides must never replace the fixture's database or role ownership.
-            for (Map.Entry<String, Object> entry : overrides.entrySet()) {
-                if (entry.getKey().startsWith("spring.datasource.")
-                        || entry.getKey().startsWith("spring.flyway.")) {
-                    throw new IllegalArgumentException("Cannot override fixture database or migration properties");
-                }
-                properties.put(entry.getKey(), entry.getValue());
-            }
-
-            ConfigurableApplicationContext context = new SpringApplicationBuilder(applicationSources)
-                .bannerMode(Banner.Mode.OFF)
-                .logStartupInfo(false)
-                .web(webType)
-                .initializers(application -> application.getEnvironment().getPropertySources()
-                    .addFirst(new MapPropertySource("isolated-postgres-fixture", properties)))
-                .run();
-            return new IntegrationTestContext(database, context);
+            ConfigurableApplicationContext context = run(database, connections, webType, overrides, isolatedPool,
+                applicationSources);
+            return new IntegrationTestContext(database, connections, context, true);
         } catch (Throwable failure) {
             try {
                 database.close();
@@ -198,6 +175,63 @@ public final class IntegrationTestContext implements AutoCloseable {
             }
             throw new IllegalStateException("Failed to prepare application test context", failure);
         }
+    }
+
+    /**
+     * Starts a second, independent application context on this fixture's database, as a second
+     * application instance would run against a shared database (for example concurrent event
+     * publication relays). The peer never drops the database; close it before this fixture.
+     */
+    public IntegrationTestContext startPeer(Map<String, Object> properties, Class<?>... applicationSources) {
+        requireOpen();
+        Objects.requireNonNull(properties, "properties");
+        Objects.requireNonNull(applicationSources, "applicationSources");
+        if (applicationSources.length == 0) {
+            throw new IllegalArgumentException("At least one application source is required");
+        }
+        ConfigurableApplicationContext peer = run(database, connections, WebApplicationType.NONE, properties, true,
+            applicationSources);
+        return new IntegrationTestContext(database, connections, peer, false);
+    }
+
+    private static ConfigurableApplicationContext run(
+        PostgresTestDatabase database,
+        PostgresTestDatabase.ConnectionSettings connections,
+        WebApplicationType webType,
+        Map<String, Object> overrides,
+        boolean isolatedPool,
+        Class<?>... applicationSources
+    ) {
+        Map<String, Object> properties = new LinkedHashMap<>();
+        if (isolatedPool) {
+            IsolatedPostgresPool.configure(properties);
+        }
+        properties.put("spring.datasource.url", database.jdbcUrl());
+        properties.put("spring.datasource.username", PostgresTestDatabase.APPLICATION_USER);
+        properties.put("spring.datasource.password", connections.applicationPassword());
+        // Flyway has already migrated this fixture with the migrator, before context startup.
+        properties.put("spring.flyway.enabled", "false");
+        properties.put("spring.jpa.hibernate.ddl-auto", "validate");
+        properties.put("spring.jpa.open-in-view", "false");
+        if (webType == WebApplicationType.SERVLET) {
+            properties.put("server.port", "0");
+        }
+        // Test-specific overrides must never replace the fixture's database or role ownership.
+        for (Map.Entry<String, Object> entry : overrides.entrySet()) {
+            if (entry.getKey().startsWith("spring.datasource.")
+                    || entry.getKey().startsWith("spring.flyway.")) {
+                throw new IllegalArgumentException("Cannot override fixture database or migration properties");
+            }
+            properties.put(entry.getKey(), entry.getValue());
+        }
+
+        return new SpringApplicationBuilder(applicationSources)
+            .bannerMode(Banner.Mode.OFF)
+            .logStartupInfo(false)
+            .web(webType)
+            .initializers(application -> application.getEnvironment().getPropertySources()
+                .addFirst(new MapPropertySource("isolated-postgres-fixture", properties)))
+            .run();
     }
 
     public TestDatabase database() {
@@ -239,7 +273,9 @@ public final class IntegrationTestContext implements AutoCloseable {
             failure = closeFailure;
         }
         try {
-            database.close();
+            if (ownsDatabase) {
+                database.close();
+            }
         } catch (RuntimeException | Error dropFailure) {
             if (failure == null) {
                 failure = dropFailure;
