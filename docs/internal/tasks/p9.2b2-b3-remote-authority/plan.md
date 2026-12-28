@@ -416,8 +416,8 @@ Dispositions: inbound admission prose does not restate capability audiences; Int
 
 ## H2 - Final independent merge-request review and human merge authorization (mandatory)
 
-- [ ] Follow the workflow's separate final merge-request review of the complete current revision. Obtain two independent adversarial reviews against the spec and integrated system per the prompt above, including the final documentation. Address confirmed findings with the same increment gates, reopen H1 for behavior changes, and rerun applicable verification including the full-suite gate before final handoff.
-- [ ] Reconcile review items and evidence to the exact final revision; no unresolved substantive defect or required test gap. Mark the b2/b3 backlog items complete only as part of verified completion, subject to human approval. Obtain human final acceptance and merge authorization; do not merge on agent approval or CI alone.
+- [x] Follow the workflow's separate final merge-request review of the complete current revision. Obtain two independent adversarial reviews against the spec and integrated system per the prompt above, including the final documentation. Address confirmed findings with the same increment gates, reopen H1 for behavior changes, and rerun applicable verification including the full-suite gate before final handoff.
+- [x] Reconcile review items and evidence to the exact final revision; no unresolved substantive defect or required test gap. Mark the b2/b3 backlog items complete only as part of verified completion, subject to human approval. Obtain human final acceptance and merge authorization; do not merge on agent approval or CI alone.
 
 ## Checkpoint record
 
