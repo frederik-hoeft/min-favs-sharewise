@@ -26,7 +26,7 @@ From the repository root:
 kubectl --kubeconfig deploy/.k3d/kubeconfig -n monitoring port-forward --address 127.0.0.1 svc/kube-prometheus-stack-grafana 13000:80
 ```
 
-Open `http://127.0.0.1:13000`. Anonymous access is disabled. The generated admin login is in Secret `kube-prometheus-stack-grafana` keys `admin-user` and `admin-password`. Staging Grafana is `https://sharewise-staging-grafana.hoeft.foo` with a separate Transport-CA leaf and Grafana authentication; Cloudflare Access is an extra control configured in the Cloudflare dashboard at H1.
+Open `http://127.0.0.1:13000`. Anonymous access is disabled. The generated admin login is in Secret `kube-prometheus-stack-grafana` keys `admin-user` and `admin-password`. Folder **ShareWise** has Cluster and workload, GitOps and rollout, Application and ingress, and Database dashboards. Empty panels are missing scrape, not a successful zero. Developer k3d has no Flux, so GitOps panels stay empty (not applicable). Staging Grafana is `https://sharewise-staging-grafana.hoeft.foo` with a separate Transport-CA leaf and Grafana authentication; Cloudflare Access is an extra control configured in the Cloudflare dashboard at H1.
 
 The cluster is one K3s node. A loopback registry proxy (`127.0.0.1:15000`) makes `dev.sharewise.local` images built on the host visible to the node. Packaged Traefik is the only HTTP edge: it terminates TLS, routes `/api` to the modulith and other `Host(localhost)` paths to the frontend Service. Frontend Nginx serves the static export on port 80. PostgreSQL and the backend have no host ports. Bootstrap writes a Credential Signing CA and a Transport CA per namespace; cert-manager issues leaves. The application mounts PEM files and does not call the Kubernetes API.
 
