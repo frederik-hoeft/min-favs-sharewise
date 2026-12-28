@@ -148,22 +148,38 @@ class InterServiceTimeoutTests {
     @Test
     void timeoutCancelsAStalledChunkedBody() throws Exception {
         HttpDestination endpoint = new HttpDestination(GROUPS, URI.create("https://localhost:" + https.port()),
-            "urn:sharewise:api:groups", false, testResilience().withRequestTimeout(Duration.ofMillis(200))
+            "urn:sharewise:api:groups", false, testResilience().withRequestTimeout(Duration.ofSeconds(1))
                 .withMaxRetries(0));
         InterServiceHttpClient client = https.register(InterServiceHttpClients.create(List.of(endpoint), FINANCE,
             https.serviceLeaf.signing(https.credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
             https.trustFile, provider(() -> Optional::empty), CLOCK));
-        Result<Probe, InterServiceHttpFailure> timedOut = client.execute(GROUPS,
-            InterServiceCall.get("/v1/slow-stream"), Probe.class);
-        assertEquals("timeout", ((InterServiceHttpFailure.Unavailable) timedOut.fold(value -> {
-            throw new AssertionError(value);
-        }, failure -> failure)).reason());
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
-        while (https.streamFinished.get() < 1 && System.nanoTime() < deadline) {
-            Thread.sleep(10);
+        AtomicReference<Result<Probe, InterServiceHttpFailure>> outcome = new AtomicReference<>();
+        CountDownLatch done = new CountDownLatch(1);
+        Thread worker = new Thread(() -> {
+            try {
+                outcome.set(client.execute(GROUPS, InterServiceCall.get("/v1/slow-stream"), Probe.class));
+            } finally {
+                done.countDown();
+            }
+        });
+        try {
+            worker.start();
+            assertTrue(https.streamWriting.await(2, TimeUnit.SECONDS), "stream never started writing");
+            assertTrue(done.await(3, TimeUnit.SECONDS), "timed-out call did not complete");
+            Result<Probe, InterServiceHttpFailure> timedOut = outcome.get();
+            assertEquals("timeout", ((InterServiceHttpFailure.Unavailable) timedOut.fold(value -> {
+                throw new AssertionError(value);
+            }, failure -> failure)).reason());
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (https.streamFinished.get() < 1 && System.nanoTime() < deadline) {
+                Thread.sleep(10);
+            }
+            assertEquals(1, https.streamFinished.get());
+            assertTrue(https.streamAborted.get(), "timeout did not abort the peer write");
+        } finally {
+            worker.interrupt();
+            worker.join(2_000);
         }
-        assertEquals(1, https.streamFinished.get());
-        assertTrue(https.streamAborted.get(), "timeout did not abort the peer write");
     }
 
     @Test

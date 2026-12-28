@@ -26,8 +26,10 @@ import javax.net.ssl.SSLException;
  *
  * <p>The request timeout covers connect remainder, headers and complete body
  * consumption. The subscriber requests one Flow item at a time and cancels
- * on overflow instead of draining. Timeout and interrupt cancel the body
- * subscription, not only the {@code sendAsync} wrapper future.
+ * on overflow instead of draining. The request carries the attempt timeout so
+ * the JDK exchange is cancelled even before a body subscriber exists. Timeout
+ * and interrupt also cancel the body subscription, not only the
+ * {@code sendAsync} wrapper future.
  */
 class JdkHttpExchange {
     static final int MAX_BODY_BYTES = 8_192;
@@ -54,9 +56,13 @@ class JdkHttpExchange {
             throw new InterruptedException();
         }
         BoundedBodyHandler handler = new BoundedBodyHandler();
-        CompletableFuture<HttpResponse<Body>> future = http.sendAsync(request, handler);
+        HttpRequest timed = HttpRequest.newBuilder(request, (name, value) -> true)
+            .timeout(requestTimeout)
+            .build();
+        CompletableFuture<HttpResponse<Body>> future = http.sendAsync(timed, handler);
+        long waitMillis = timeoutMillis > Long.MAX_VALUE - 250L ? timeoutMillis : timeoutMillis + 250L;
         try {
-            HttpResponse<Body> response = future.get(timeoutMillis, TimeUnit.MILLISECONDS);
+            HttpResponse<Body> response = future.get(waitMillis, TimeUnit.MILLISECONDS);
             Body body = response.body();
             byte[] bytes = body == null ? null : body.bytes();
             List<String> contentTypes = response.headers().allValues("Content-Type");
@@ -74,8 +80,13 @@ class JdkHttpExchange {
             handler.abort();
             throw interrupted;
         } catch (CompletionException | ExecutionException failure) {
-            throw unwrap(failure);
+            Exception unwrapped = unwrap(failure);
+            if (unwrapped instanceof HttpTimeoutException || unwrapped instanceof TimeoutException) {
+                handler.abort();
+            }
+            throw unwrapped;
         } catch (CancellationException cancelled) {
+            handler.abort();
             throw cancelled;
         }
     }
