@@ -1,10 +1,14 @@
 """Broker topology tool contract (P9.3a, D3 to D5; P93A-T09), without a running broker."""
 
+import base64
 import contextlib
+import hashlib
 import http.client
 import importlib.util
 import io
 import json
+import os
+import stat
 from pathlib import Path
 import tempfile
 import unittest
@@ -51,6 +55,114 @@ def complete_state():
 
 def api(fake):
     return broker.ManagementApi("http://broker:15672", "user", "secret", opener=fake)
+
+
+class RenderTests(unittest.TestCase):
+    """Deployments import the rendered definitions on broker boot (D5, declarative)."""
+
+    def setUp(self):
+        self._dir = tempfile.TemporaryDirectory()
+        self.root = Path(self._dir.name)
+        self.secrets = self.root / "identities"
+        self.secrets.mkdir()
+        for identity in TOPOLOGY["identities"]:
+            (self.secrets / identity["name"]).write_text(identity["name"] + "-secret\n")
+        self.admin = self.root / "admin"
+        self.admin.mkdir()
+        (self.admin / "password").write_text("admin-secret\n")
+
+    def tearDown(self):
+        self._dir.cleanup()
+
+    @staticmethod
+    def matches(stored_hash, password):
+        raw = base64.b64decode(stored_hash)
+        salt, digest = raw[:4], raw[4:]
+        return digest == hashlib.sha256(salt + password.encode()).digest()
+
+    def rendered(self):
+        return broker.render(TOPOLOGY, "admin-secret", self.secrets)
+
+    def test_password_hash_uses_rabbitmq_sha256_format(self):
+        stored = broker.password_hash("secret", salt=b"\x01\x02\x03\x04")
+        raw = base64.b64decode(stored)
+        self.assertEqual(36, len(raw))
+        self.assertEqual(b"\x01\x02\x03\x04", raw[:4])
+        self.assertTrue(self.matches(stored, "secret"))
+        self.assertFalse(self.matches(stored, "other"))
+
+    def test_every_identity_and_the_administrator_get_hashed_passwords_only(self):
+        definitions = self.rendered()
+        users = {user["name"]: user for user in definitions["users"]}
+        expected = {identity["name"] for identity in TOPOLOGY["identities"]} | {"sharewise-admin"}
+        self.assertEqual(expected, set(users))
+        self.assertEqual(["administrator"], users["sharewise-admin"]["tags"])
+        self.assertEqual(["monitoring"], users["topology-check"]["tags"])
+        for name, user in users.items():
+            password = "admin-secret" if name == "sharewise-admin" else name + "-secret"
+            self.assertEqual("rabbit_password_hashing_sha256", user["hashing_algorithm"])
+            self.assertTrue(self.matches(user["password_hash"], password), name)
+            self.assertNotIn("password", user)
+        self.assertNotIn("-secret", json.dumps(definitions), "no plaintext password is written")
+
+    def test_salts_differ_between_users(self):
+        hashes = [base64.b64decode(user["password_hash"])[:4] for user in self.rendered()["users"]]
+        self.assertEqual(len(hashes), len(set(hashes)))
+
+    def test_topology_and_permissions_match_the_topology_file(self):
+        definitions = self.rendered()
+        vhost = TOPOLOGY["vhost"]
+        self.assertEqual([vhost], [v["name"] for v in definitions["vhosts"]])
+        self.assertEqual({(e["name"], e["type"]) for e in TOPOLOGY["exchanges"]},
+                         {(e["name"], e["type"]) for e in definitions["exchanges"]})
+        self.assertTrue(all(e["durable"] and not e["auto_delete"] and e["vhost"] == vhost
+                            for e in definitions["exchanges"]))
+        self.assertEqual({q["name"]: q["arguments"] for q in TOPOLOGY["queues"]},
+                         {q["name"]: q["arguments"] for q in definitions["queues"]})
+        self.assertTrue(all(q["durable"] and not q["auto_delete"] for q in definitions["queues"]))
+        self.assertEqual({(b["source"], b["destination"], b["routing_key"]) for b in TOPOLOGY["bindings"]},
+                         {(b["source"], b["destination"], b["routing_key"])
+                          for b in definitions["bindings"] if b["destination_type"] == "queue"})
+        permissions = {p["user"]: p for p in definitions["permissions"]}
+        for identity in TOPOLOGY["identities"]:
+            granted = permissions[identity["name"]]
+            self.assertEqual((identity["configure"], identity["write"], identity["read"]),
+                             (granted["configure"], granted["write"], granted["read"]))
+        self.assertEqual(".*", permissions["sharewise-admin"]["configure"])
+        topic = {(t["user"], t["exchange"], t["write"], t["read"]) for t in definitions["topic_permissions"]}
+        expected = {(i["name"], t["exchange"], t["write"], t["read"])
+                    for i in TOPOLOGY["identities"] for t in i["topic"]}
+        self.assertEqual(expected, topic)
+
+    def test_missing_or_empty_identity_secret_fails(self):
+        (self.secrets / "topology-check").write_text("  \n")
+        with self.assertRaises(broker.BrokerError):
+            self.rendered()
+        (self.secrets / "topology-check").unlink()
+        with self.assertRaises(OSError):
+            self.rendered()
+
+    def test_cli_writes_a_private_file_and_never_prints_secrets(self):
+        output = self.root / "out" / "definitions.json"
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            status = broker.main(["render", "--password-file", str(self.admin / "password"),
+                                  "--secrets-dir", str(self.secrets), "--output", str(output)])
+        self.assertEqual(0, status)
+        self.assertEqual(0o600, stat.S_IMODE(os.stat(output).st_mode))
+        self.assertNotIn("secret", stdout.getvalue() + stderr.getvalue())
+        definitions = json.loads(output.read_text())
+        self.assertEqual(len(TOPOLOGY["identities"]) + 1, len(definitions["users"]))
+        self.assertEqual([], [p.name for p in output.parent.iterdir() if p.name.startswith(".")])
+
+    def test_cli_render_failure_exits_2_without_writing(self):
+        (self.secrets / "iam-publisher").unlink()
+        output = self.root / "definitions.json"
+        with contextlib.redirect_stderr(io.StringIO()):
+            status = broker.main(["render", "--password-file", str(self.admin / "password"),
+                                  "--secrets-dir", str(self.secrets), "--output", str(output)])
+        self.assertEqual(2, status)
+        self.assertFalse(output.exists())
 
 
 class ExitCodeTests(unittest.TestCase):

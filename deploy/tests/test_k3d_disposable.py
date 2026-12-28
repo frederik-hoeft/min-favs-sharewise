@@ -276,7 +276,10 @@ class CompatibilityTests(unittest.TestCase):
         self.assertIn("kind: Certificate", rendered.stdout)
         self.assertIn("iam-signing", rendered.stdout)
         self.assertIn("name: rabbitmq", rendered.stdout)
-        self.assertIn("name: broker-topology", rendered.stdout)
+        # The broker imports its rendered definitions; the backend has no broker init container.
+        self.assertIn("definitions.import_backend = local_filesystem", rendered.stdout)
+        self.assertIn("- render\n", rendered.stdout)
+        self.assertNotIn("name: broker-topology", rendered.stdout)
 
 
 class BenchModuleTests(unittest.TestCase):

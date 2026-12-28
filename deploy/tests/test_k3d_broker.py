@@ -82,28 +82,30 @@ class EnsureBrokerSecretsTests(unittest.TestCase):
         self.assertTrue(all(len(value) == 64 for value in values))
         self.assertEqual([], list(Path(self._state.name).iterdir()), "no password file is left behind")
 
-    def test_complete_secrets_are_kept(self) -> None:
+    def test_complete_secrets_are_kept_and_nothing_restarts(self) -> None:
         identities = {identity: identity + "-pw" for identity in brokerstate.IDENTITIES}
         cluster = FakeCluster({("secret", "sharewise-broker-admin"): {"password": "a"},
                                ("secret", "sharewise-broker-identities"): identities,
-                               ("pvc", "data-rabbitmq-0"): {}})
+                               ("statefulset", "rabbitmq"): {}, ("deployment", "backend"): {}})
         self.ensure(cluster)
 
         self.assertEqual([], cluster.created)
         self.assertEqual([], cluster.deleted)
+        self.assertEqual([], cluster.restarted)
 
-    def test_broker_data_without_admin_secret_is_refused(self) -> None:
-        cluster = FakeCluster({("pvc", "data-rabbitmq-0"): {}})
+    def test_lost_admin_secret_is_regenerated_even_with_broker_data(self) -> None:
+        # The broker imports the administrator from its definitions on every boot, so an
+        # existing data volume no longer pins the old password.
+        identities = {identity: identity + "-pw" for identity in brokerstate.IDENTITIES}
+        cluster = FakeCluster({("secret", "sharewise-broker-identities"): identities,
+                               ("pvc", "data-rabbitmq-0"): {}, ("statefulset", "rabbitmq"): {}})
+        self.ensure(cluster)
 
-        with self.assertRaises(ClusterError) as raised:
-            self.ensure(cluster)
-
-        self.assertIn("data-rabbitmq-0", str(raised.exception))
-        self.assertEqual([], cluster.created)
+        self.assertEqual(["sharewise-broker-admin"], cluster.created)
+        self.assertEqual(["statefulset/rabbitmq"], cluster.restarted)
 
     def test_existing_admin_password_is_never_replaced(self) -> None:
-        cluster = FakeCluster({("secret", "sharewise-broker-admin"): {"password": "kept"},
-                               ("pvc", "data-rabbitmq-0"): {}})
+        cluster = FakeCluster({("secret", "sharewise-broker-admin"): {"password": "kept"}})
         self.ensure(cluster)
 
         self.assertEqual(["sharewise-broker-identities"], cluster.created)
@@ -111,8 +113,7 @@ class EnsureBrokerSecretsTests(unittest.TestCase):
 
     def test_incomplete_identities_are_regenerated(self) -> None:
         cluster = FakeCluster({("secret", "sharewise-broker-admin"): {"password": "a"},
-                               ("secret", "sharewise-broker-identities"): {"topology-check": "x"},
-                               ("pvc", "data-rabbitmq-0"): {}})
+                               ("secret", "sharewise-broker-identities"): {"topology-check": "x"}})
         self.ensure(cluster)
 
         self.assertEqual(["sharewise-broker-identities"], cluster.deleted)
@@ -120,21 +121,15 @@ class EnsureBrokerSecretsTests(unittest.TestCase):
         identities = cluster.objects[("secret", "sharewise-broker-identities")]
         self.assertEqual(set(brokerstate.IDENTITIES), set(identities))
         self.assertNotEqual("x", identities["topology-check"])
-        self.assertEqual([], cluster.restarted, "no backend yet, nothing to restart")
+        self.assertEqual([], cluster.restarted, "nothing runs yet, nothing to restart")
 
-    def test_regenerated_identities_restart_a_running_backend(self) -> None:
+    def test_regenerated_secrets_restart_the_broker_and_then_the_backend(self) -> None:
         cluster = FakeCluster({("secret", "sharewise-broker-admin"): {"password": "a"},
                                ("secret", "sharewise-broker-identities"): {"topology-check": "x"},
-                               ("deployment", "backend"): {}})
+                               ("statefulset", "rabbitmq"): {}, ("deployment", "backend"): {}})
         self.ensure(cluster)
 
-        self.assertEqual(["deployment/backend"], cluster.restarted)
-
-    def test_fresh_identities_do_not_restart_anything(self) -> None:
-        cluster = FakeCluster({("deployment", "backend"): {}})
-        self.ensure(cluster)
-
-        self.assertEqual([], cluster.restarted)
+        self.assertEqual(["statefulset/rabbitmq", "deployment/backend"], cluster.restarted)
 
     def test_empty_identity_value_counts_as_missing(self) -> None:
         identities = {identity: identity + "-pw" for identity in brokerstate.IDENTITIES}
@@ -181,10 +176,10 @@ if __name__ == "__main__":
 
 
 class BackendExecTests(unittest.TestCase):
-    """The backend pod has an init container (broker-topology) since P9.3a-C2.
+    """Every exec into the backend names its container.
 
-    Without an explicit container, kubectl prints "Defaulted container ..." on stderr, which the
-    launchers append to the command output, so every exec into the backend names its container.
+    Without an explicit container, kubectl prints "Defaulted container ..." on stderr as soon as
+    the pod has more than one container, and the launchers append stderr to the command output.
     """
 
     def test_every_backend_exec_names_the_backend_container(self) -> None:

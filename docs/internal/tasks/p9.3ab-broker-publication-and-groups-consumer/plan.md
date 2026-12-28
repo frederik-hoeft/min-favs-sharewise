@@ -51,7 +51,15 @@ Suggested commit: `P9.3a-B: Provision RabbitMQ topology, broker identities and r
 - [x] Add the host module `brokerpublication`: the registry-backed `BrokerFactExternalizer` with the non-blocking `ConfirmingFactTransport` (per-producer `CachingConnectionFactory`, correlated confirms, returns, mandatory routing, D2 properties via the Phase A codecs), selection and routing of the four facts, and the `PublicationGate`. Active only with `sharewise.messaging.broker.enabled=true`; composed through `BrokerPublicationCompositionConfiguration`.
 - [x] Give externalized publications their own resubmission budget in the shared recovery configuration; the local resubmitter skips them.
 - [x] Unit tests for the transport and the budgets; E2E tests for T01 to T05 and T10 (`BrokerPublicationE2E`, `UserRegisteredBrokerPublicationE2E`). T03 revokes the publisher's write permission instead of stopping the shared broker.
-- [ ] Phase C2: RabbitMQ for staging and production as the infrastructure repository component `cluster/components/broker` (proposed; the backend init container runs `broker.py apply` and `check`, D5/D7). Needs the encrypted broker Secrets before merge. Local k3d support, digest pins and the broker restart check (T06) follow.
+- [ ] Phase C2: RabbitMQ for every environment as the infrastructure component `cluster/components/broker`. Done: component, local and disposable k3d support (`deploy/k3d/brokerstate.py`), digest pins, deployed smoke green (28.12.). Declarative rework (D5/D7): the RabbitMQ pod renders the definitions (`broker.py render`) and imports them on boot; the backend has no init container.
+  - Runtime checks in k3d (not executable in the authoring environment, so open until run):
+    - [ ] Fresh namespace: `rabbitmq-0` Ready, `rabbitmqctl list_users` shows exactly the administrator and the six identities (no `guest`), `list_queues -p sharewise` the six queues, `list_bindings -p sharewise` the ten bindings.
+    - [ ] A broken definitions file stops the broker's boot (the pod never becomes Ready).
+    - [ ] Registration and group creation: `groups.iam-user-projection` drains to 0, `finance.group-projection` grows by 2 per new group.
+    - [ ] T06: restarting `rabbitmq-0` keeps the messages and the backend publishes again afterwards.
+    - [ ] Identity regeneration: deleting `sharewise-broker-identities` and running `k3d.sh up` restarts broker and backend, and publication continues.
+    - [ ] `test-k3d.sh` green.
+  - [ ] The encrypted broker Secrets in staging (infrastructure MR, before merge).
 - [x] T08 (two concurrent relays) with two application contexts on one database: `BrokerPublicationE2E.concurrentRelaysDeliverEveryOutstandingFactWithoutLosingAny` (`IntegrationTestContext.startPeer`); both instances relay confirmed facts, nothing is lost or left outstanding.
 
 **Gate:** `BrokerPublicationE2E`, `UserRegisteredBrokerPublicationE2E`, `BrokerTopologyE2E`; `ConfirmingFactTransportTests`, `ExternalizedPublicationResubmitterTests`, `FailedPublicationResubmitterTests`, `ApplicationModuleStructureTests`; existing delivery suites unchanged. Maintainer review. **After this phase, P9.6b and P9.3c can verify against real broker publication.**

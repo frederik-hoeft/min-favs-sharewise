@@ -8,8 +8,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  *
  * @param enabled whether this deployment publishes to a broker at all; when false no externalizer
  *     is registered and facts are delivered in-process only
- * @param publicationEnabled the initial state of the publication gate; deployments open it only
- *     after {@code broker.py check} succeeded (D5)
+ * @param publicationEnabled the initial state of the publication gate; deployments open it once
+ *     the broker owns the complete topology (D5: imported definitions or {@code broker.py check})
  * @param iamPublisher credentials of the {@code iam-publisher} identity
  * @param groupsPublisher credentials of the {@code groups-publisher} identity
  */

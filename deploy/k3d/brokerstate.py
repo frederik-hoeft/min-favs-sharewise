@@ -2,13 +2,14 @@
 
 The infrastructure component ``cluster/components/broker`` expects two Secrets:
 
-* ``sharewise-broker-admin``: the RabbitMQ administrator password. RabbitMQ applies it
-  only when its data volume is created, so it is never regenerated while the volume
-  ``data-rabbitmq-0`` exists.
+* ``sharewise-broker-admin``: the RabbitMQ administrator password.
 * ``sharewise-broker-identities``: one password per broker identity, named as in
-  ``deploy/rabbitmq/topology.json``. The backend init container re-applies them on
-  every start (``broker.py apply``) and the backend projects its own three from this
-  Secret, so they can be regenerated safely.
+  ``deploy/rabbitmq/topology.json``; the backend projects its own three from this Secret.
+
+The RabbitMQ pod renders both into the definitions file it imports on every boot
+(``broker.py render``), so a missing or incomplete Secret can be regenerated safely. Only a
+new RabbitMQ pod imports new passwords, and only a new backend pod reads its new ones, so a
+regeneration restarts the running broker and backend.
 
 Staging and production receive these Secrets encrypted from the infrastructure repository.
 """
@@ -30,12 +31,10 @@ from runtime import (
     _kubectl_process,
     _require_ok,
     inspect_namespaced,
-    reset_command,
 )
 
 ADMIN_SECRET = "sharewise-broker-admin"
 IDENTITIES_SECRET = "sharewise-broker-identities"
-BROKER_VOLUME = "data-rabbitmq-0"
 IDENTITIES = (
     "iam-publisher",
     "groups-publisher",
@@ -52,31 +51,31 @@ def ensure_broker_secrets(
     run: Execute,
     namespace: str,
 ) -> None:
-    """Create missing broker Secrets; refuse to replace an administrator password in use."""
+    """Create missing or incomplete broker Secrets and restart what must read them again."""
     admin = inspect_namespaced(plan, tools, run, "secret", ADMIN_SECRET, namespace)
     identities = inspect_namespaced(plan, tools, run, "secret", IDENTITIES_SECRET, namespace)
-    volume = inspect_namespaced(plan, tools, run, "pvc", BROKER_VOLUME, namespace)
-    if volume and not admin:
-        raise ClusterError(
-            f"RabbitMQ data ({BROKER_VOLUME}) exists without {ADMIN_SECRET}; refusing to generate a "
-            f"replacement the broker would not accept. Restore the secret or run {reset_command(plan)}."
-        )
+    regenerated = False
+    missing: list[str] = []
     if not admin:
         _create_secret(plan, tools, run, namespace, ADMIN_SECRET, {"password": _password()})
+        regenerated = True
     if identities:
         missing = [name for name in IDENTITIES if name not in _secret_keys(plan, tools, run, namespace)]
-        if not missing:
-            return
-        # The backend init container re-applies identity passwords, so replacing them is safe.
-        _kubectl(plan, tools, run, ["delete", "secret", IDENTITIES_SECRET, "-n", namespace])
-    _create_secret(plan, tools, run, namespace, IDENTITIES_SECRET, {name: _password() for name in IDENTITIES})
-    if identities and inspect_namespaced(plan, tools, run, "deployment", "backend", namespace):
-        # Only a new pod runs the init container that applies the new passwords; a
-        # restarted container alone would read them while the broker keeps the old ones.
-        _require_ok(
-            _kubectl_process(plan, tools, run, ["rollout", "restart", "deployment/backend", "-n", namespace]),
-            "restart backend after regenerating broker identities",
-        )
+        if missing:
+            _kubectl(plan, tools, run, ["delete", "secret", IDENTITIES_SECRET, "-n", namespace])
+    if not identities or missing:
+        _create_secret(plan, tools, run, namespace, IDENTITIES_SECRET,
+                       {name: _password() for name in IDENTITIES})
+        regenerated = True
+    if not regenerated:
+        return
+    # The broker imports passwords only on boot, the backend reads its own only on start.
+    for kind, workload in (("statefulset", "rabbitmq"), ("deployment", "backend")):
+        if inspect_namespaced(plan, tools, run, kind, workload, namespace):
+            _require_ok(
+                _kubectl_process(plan, tools, run, ["rollout", "restart", f"{kind}/{workload}", "-n", namespace]),
+                f"restart {workload} after regenerating broker Secrets",
+            )
 
 
 def _password() -> str:

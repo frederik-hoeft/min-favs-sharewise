@@ -5,6 +5,11 @@ The topology, broker identities and permissions live in ``topology.json`` next t
 Only privileged deployment steps run this tool; no application declares topology itself.
 
 Commands:
+  render  write a RabbitMQ definitions file (vhost, exchanges, queues, bindings, the
+          administrator and every identity with permissions) for import on broker boot
+          (``definitions.local.path``). Passwords are read from files and written only as
+          salted SHA-256 hashes; the file is created with mode 0600. Deployments use this: the
+          broker owns its topology, and no management round-trip is needed.
   apply   create or update the vhost, exchanges, queues, bindings, identities and permissions
           (administrator credentials; identity passwords from ``--secrets-dir/<identity>``)
   check   verify that every expected exchange, queue and binding exists (``topology-check``
@@ -23,8 +28,10 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import http.client
 import json
+import os
 import sys
 import time
 import urllib.error
@@ -36,6 +43,8 @@ from typing import Any, Callable
 TOPOLOGY = Path(__file__).with_name("topology.json")
 REDELIVER = "sharewise.redeliver"
 OPERATOR = "sharewise-operator"
+ADMINISTRATOR = "sharewise-admin"
+HASHING_ALGORITHM = "rabbit_password_hashing_sha256"
 
 
 class BrokerError(RuntimeError):
@@ -92,6 +101,68 @@ def read_secret(directory: Path, name: str) -> str:
     if not secret:
         raise BrokerError(f"secret for {name} is empty")
     return secret
+
+
+def password_hash(password: str, salt: bytes | None = None) -> str:
+    """RabbitMQ's ``rabbit_password_hashing_sha256``: base64(salt + sha256(salt + password))."""
+    salt = os.urandom(4) if salt is None else salt
+    if len(salt) != 4:
+        raise BrokerError("password salt must be 4 bytes")
+    return base64.b64encode(salt + hashlib.sha256(salt + password.encode("utf-8")).digest()).decode()
+
+
+def render(topology: dict[str, Any], admin_password: str, secrets: Path,
+           admin_user: str = ADMINISTRATOR) -> dict[str, Any]:
+    """Returns the definitions document RabbitMQ imports on boot."""
+    vhost = topology["vhost"]
+
+    def user(name: str, password: str, tags: list[str]) -> dict[str, Any]:
+        return {"name": name, "password_hash": password_hash(password),
+                "hashing_algorithm": HASHING_ALGORITHM, "tags": tags}
+
+    users = [user(admin_user, admin_password, ["administrator"])]
+    permissions = [{"user": admin_user, "vhost": vhost,
+                    "configure": ".*", "write": ".*", "read": ".*"}]
+    topic_permissions = []
+    for identity in topology["identities"]:
+        name = identity["name"]
+        users.append(user(name, read_secret(secrets, name), list(identity["tags"])))
+        permissions.append({"user": name, "vhost": vhost, "configure": identity["configure"],
+                            "write": identity["write"], "read": identity["read"]})
+        for topic in identity["topic"]:
+            topic_permissions.append({"user": name, "vhost": vhost, "exchange": topic["exchange"],
+                                      "write": topic["write"], "read": topic["read"]})
+    return {
+        "users": users,
+        "vhosts": [{"name": vhost, "description": "ShareWise integration facts"}],
+        "permissions": permissions,
+        "topic_permissions": topic_permissions,
+        "parameters": [],
+        "global_parameters": [],
+        "policies": [],
+        "exchanges": [{"name": exchange["name"], "vhost": vhost, "type": exchange["type"],
+                       "durable": True, "auto_delete": False, "internal": False, "arguments": {}}
+                      for exchange in topology["exchanges"]],
+        "queues": [{"name": queue["name"], "vhost": vhost, "durable": True, "auto_delete": False,
+                    "arguments": queue["arguments"]}
+                   for queue in topology["queues"]],
+        "bindings": [{"source": binding["source"], "vhost": vhost,
+                      "destination": binding["destination"], "destination_type": "queue",
+                      "routing_key": binding["routing_key"], "arguments": {}}
+                     for binding in topology["bindings"]],
+    }
+
+
+def write_private_json(path: Path, document: dict[str, Any]) -> None:
+    """Writes ``document`` atomically with mode 0600: it contains password hashes."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.tmp")
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        json.dump(document, handle, indent=2, sort_keys=True)
+        handle.write("\n")
+    os.chmod(temporary, 0o600)
+    os.replace(temporary, path)
 
 
 def apply(api: ManagementApi, topology: dict[str, Any], secrets: Path) -> None:
@@ -166,17 +237,35 @@ def replay(api: ManagementApi, topology: dict[str, Any], queue: str, operator_pa
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("command", choices=["apply", "check", "replay"])
-    parser.add_argument("--url", required=True, help="management API base URL")
-    parser.add_argument("--user", required=True)
-    parser.add_argument("--password-file", required=True, type=Path)
+    parser.add_argument("command", choices=["render", "apply", "check", "replay"])
+    parser.add_argument("--url", help="management API base URL (apply, check, replay)")
+    parser.add_argument("--user", help="management user (apply, check, replay)")
+    parser.add_argument("--password-file", type=Path,
+                        help="password of --user; render: administrator password")
     parser.add_argument("--topology", type=Path, default=TOPOLOGY)
-    parser.add_argument("--secrets-dir", type=Path, help="apply: one password file per identity")
+    parser.add_argument("--secrets-dir", type=Path,
+                        help="render, apply, replay: one password file per identity")
+    parser.add_argument("--output", type=Path, help="render: definitions file to write")
     parser.add_argument("--queue", help="replay: subscription queue to refill")
     parser.add_argument("--amqp-host", default="localhost", help="replay: broker host seen by the broker")
     parser.add_argument("--amqp-port", type=int, default=5672)
     args = parser.parse_args(argv)
+    if args.password_file is None:
+        parser.error(f"{args.command} requires --password-file")
     topology = load_topology(args.topology)
+    if args.command == "render":
+        if args.secrets_dir is None or args.output is None:
+            parser.error("render requires --secrets-dir and --output")
+        try:
+            admin_password = read_secret(args.password_file.parent, args.password_file.name)
+            write_private_json(args.output, render(topology, admin_password, args.secrets_dir))
+        except (BrokerError, OSError) as error:
+            print(error, file=sys.stderr)
+            return 2
+        print(f"definitions written to {args.output}")
+        return 0
+    if args.url is None or args.user is None:
+        parser.error(f"{args.command} requires --url and --user")
     api = ManagementApi(args.url, args.user, args.password_file.read_text(encoding="utf-8").strip())
     try:
         if args.command == "apply":
