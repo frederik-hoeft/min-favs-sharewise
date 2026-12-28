@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 from pathlib import Path
 import sys
 import tempfile
@@ -177,3 +178,21 @@ class WiringTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BackendExecTests(unittest.TestCase):
+    """The backend pod has an init container (broker-topology) since P9.3a-C2.
+
+    Without an explicit container, kubectl prints "Defaulted container ..." on stderr, which the
+    launchers append to the command output, so every exec into the backend names its container.
+    """
+
+    def test_every_backend_exec_names_the_backend_container(self) -> None:
+        k3d = ROOT / "deploy" / "k3d"
+        for path in sorted(k3d.glob("*.py")):
+            text = path.read_text(encoding="utf-8")
+            compact = " ".join(text.replace('"', " ").replace(",", " ").split())
+            for match in re.finditer(r"exec deploy/backend", compact):
+                index = match.start()
+                window = compact[index:index + 60]
+                self.assertIn("deploy/backend -c backend", window, f"{path.name}: {window}")

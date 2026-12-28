@@ -55,7 +55,7 @@ def pki_checks(plan: dict[str, object], tools: dict[str, str], ca: Path) -> dict
         raise ClusterError("The workload ServiceAccount can create Certificate objects")
     mounts = _kubectl(
         plan, tools, execute,
-        ["exec", "deploy/backend", "-n", DISPOSABLE_NAMESPACE, "--", "sh", "-c",
+        ["exec", "deploy/backend", "-c", "backend", "-n", DISPOSABLE_NAMESPACE, "--", "sh", "-c",
          "test -s /run/iam/private/leaf.pem && test -s /run/iam/private/active.pem "
          "&& test -s /run/iam/public/ca.pem && test ! -e /run/iam/private/ca.key "
          "&& test ! -e /run/groups/private/ca.key && echo ok"],
@@ -169,7 +169,7 @@ def _leaf_serial(plan: dict[str, object], tools: dict[str, str], secret: str) ->
 def _mounted_leaf_serial(plan: dict[str, object], tools: dict[str, str], path: str) -> str:
     pem = _kubectl(
         plan, tools, execute,
-        ["exec", "deploy/backend", "-n", DISPOSABLE_NAMESPACE, "--", "cat", path],
+        ["exec", "deploy/backend", "-c", "backend", "-n", DISPOSABLE_NAMESPACE, "--", "cat", path],
     )
     decoded = subprocess.run(
         ["openssl", "x509", "-noout", "-serial"],

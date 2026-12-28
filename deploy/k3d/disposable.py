@@ -540,6 +540,8 @@ def export_iam_public_key(
         [
             "exec",
             "deploy/backend",
+            "-c",
+            "backend",
             "-n",
             DISPOSABLE_NAMESPACE,
             "--",
