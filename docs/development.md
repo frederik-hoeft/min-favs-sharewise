@@ -172,7 +172,7 @@ A backend restart is not needed. Inspect the [Finance projection](#inspect-the-f
 
 ## Build, test and run
 
-Backend, from the repository root (`clean verify` without a profile runs all three when PostgreSQL is available). See [Backend testing](development/tests.md) for prerequisites, focused execution and troubleshooting. The host `require()`s `jdk.httpclient.disableRetryConnect=true` and `jdk.httpclient.enableAllMethodRetry=false` at JVM start because JDK 25 captures those properties when `MultiExchange` first loads. The backend image `ENTRYPOINT`, `spring-boot.run.jvmArguments` on the modulith plugin, and Surefire/Failsafe already pin them. A residual GET/HEAD retry on a stale keep-alive connection remains; uncertain GET/HEAD calls are rejected so that residual cannot replay a non-replay-safe operation.
+Backend, from the repository root (`clean verify` without a profile runs all three when PostgreSQL is available). See [Backend testing](development/tests.md) for prerequisites, focused execution and troubleshooting. The [inter-service HTTP startup contract](architecture/inter-service-http.md#transport-replay) requires `jdk.httpclient.disableRetryConnect=true` and `jdk.httpclient.enableAllMethodRetry=false` at JVM start. The backend image `ENTRYPOINT`, `spring-boot.run.jvmArguments` on the modulith plugin, and Surefire/Failsafe already pin them. Pass both flags for a direct JAR launch.
 
 ```sh
 cd src/backend/sharewise
