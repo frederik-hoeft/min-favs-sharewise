@@ -214,17 +214,14 @@ class DispatchHandlerTests {
 
     @Test
     void timeoutReleasesTheBulkhead() {
-        HttpDestination once = new HttpDestination(
-            GROUPS, URI.create("https://groups.test"), "urn:sharewise:api:groups", false,
-            DestinationResiliencePolicy.defaults().withMaxRetries(0).withRetryBackoff(Duration.ZERO));
         Semaphore bulkhead = new Semaphore(1);
-        RetryHandler retry = new RetryHandler(once, new AttemptDispatch() {
+        OnceHandler once = new OnceHandler(new AttemptDispatch() {
             @Override
             public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
                 return timeoutOutcome();
             }
-        }, duration -> { throw new AssertionError("backoff"); });
-        BulkheadHandler pipeline = new BulkheadHandler(GROUPS, bulkhead, retry);
+        });
+        BulkheadHandler pipeline = new BulkheadHandler(GROUPS, bulkhead, once);
         InterServiceHttpFailure.Unavailable unavailable = assertInstanceOf(InterServiceHttpFailure.Unavailable.class,
             pipeline.dispatch(prepared(InterServiceCall.get("/v1/verify")))
                 .fold(value -> { throw new AssertionError(value); }, error -> error));
@@ -259,13 +256,14 @@ class DispatchHandlerTests {
             }
             return Optional.empty();
         };
-        RetryHandler retry = new RetryHandler(ENDPOINT, new AttemptDispatch() {
-            @Override
-            public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
-                attempts.incrementAndGet();
-                return retryable();
-            }
-        }, duration -> { }, List.of(secondCall));
+        RetryHandler retry = new RetryHandler(ENDPOINT, new AttemptGateHandler(GROUPS, List.of(secondCall),
+            new AttemptDispatch() {
+                @Override
+                public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
+                    attempts.incrementAndGet();
+                    return retryable();
+                }
+            }), duration -> { });
         IllegalStateException blocked = assertThrows(IllegalStateException.class,
             () -> retry.dispatch(prepared(InterServiceCall.get("/v1/flaky"))));
         assertEquals("blocked", blocked.getMessage());
@@ -283,12 +281,13 @@ class DispatchHandlerTests {
             }
             return Optional.empty();
         };
-        RetryHandler retry = new RetryHandler(ENDPOINT, new AttemptDispatch() {
-            @Override
-            public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
-                return retryable();
-            }
-        }, duration -> { }, List.of(secondCall));
+        RetryHandler retry = new RetryHandler(ENDPOINT, new AttemptGateHandler(GROUPS, List.of(secondCall),
+            new AttemptDispatch() {
+                @Override
+                public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
+                    return retryable();
+                }
+            }), duration -> { });
         BulkheadHandler pipeline = new BulkheadHandler(GROUPS, bulkhead, retry);
         assertThrows(IllegalStateException.class,
             () -> pipeline.dispatch(prepared(InterServiceCall.get("/v1/flaky"))));
@@ -305,7 +304,7 @@ class DispatchHandlerTests {
                 return new AttemptOutcome<>(
                     Result.err(InterServiceHttpFailure.unavailable(GROUPS, "http_error", 503)),
                     AttemptOutcome.BreakerClass.FAILURE,
-                    AttemptOutcome.RetryClass.RETRYABLE,
+                    AttemptOutcome.RetryClass.NOT_RETRYABLE,
                     true);
             }
         }, duration -> { throw new AssertionError("backoff"); });

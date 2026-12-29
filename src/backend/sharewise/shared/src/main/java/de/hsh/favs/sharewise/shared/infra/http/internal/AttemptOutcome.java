@@ -23,6 +23,10 @@ record AttemptOutcome<T>(
         return new AttemptOutcome<>(result, breaker, retry, halfOpenProbe, cause);
     }
 
+    AttemptOutcome<T> withoutRetry() {
+        return new AttemptOutcome<>(result, breaker, RetryClass.NOT_RETRYABLE, halfOpenProbe, cause);
+    }
+
     enum BreakerClass { SUCCESS, FAILURE, NEUTRAL }
 
     enum RetryClass { RETRYABLE, NOT_RETRYABLE }

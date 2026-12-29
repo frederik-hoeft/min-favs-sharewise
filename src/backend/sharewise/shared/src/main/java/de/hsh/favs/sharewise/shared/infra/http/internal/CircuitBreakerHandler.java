@@ -44,6 +44,9 @@ final class CircuitBreakerHandler implements AttemptDispatch {
         AttemptOutcome<T> outcome;
         try {
             outcome = next.attempt(call).withHalfOpenProbe(admission.halfOpenProbe());
+            if (admission.halfOpenProbe()) {
+                outcome = outcome.withoutRetry();
+            }
         } catch (RuntimeException unexpected) {
             complete(AttemptOutcome.BreakerClass.NEUTRAL, started, unexpected);
             throw unexpected;

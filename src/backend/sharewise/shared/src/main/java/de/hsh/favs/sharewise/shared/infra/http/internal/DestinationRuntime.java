@@ -10,6 +10,7 @@ import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Semaphore;
@@ -25,13 +26,10 @@ import org.slf4j.LoggerFactory;
 /**
  * Per-destination resources and the composed dispatch pipeline.
  *
- * <p>Bulkhead, retry, attempt-breaker, request preparation, transport and
- * response processing are fixed at construction. Retry invokes a fresh inner
- * attempt. One logical-call permit is held across retries and backoff.
- * Dispatch logs {@code attempts} as the number of application attempts
- * recorded for that logical call, including classified retries and
- * short-circuits that never reach the wire; it does not count JDK-internal
- * retries.
+ * <p>The authority factory set is composed at construction. Dispatch logs
+ * {@code attempts} as the number of application attempts recorded for that
+ * logical call, including classified retries and short-circuits that never
+ * reach the wire; it does not count JDK-internal retries.
  */
 final class DestinationRuntime {
     private static final Logger LOG = LoggerFactory.getLogger(DestinationRuntime.class);
@@ -53,13 +51,13 @@ final class DestinationRuntime {
             thread.setDaemon(true);
             return thread;
         };
-        int permits = resilience.bulkhead().permits();
+        int poolSize = resilience.workers();
         ThreadPoolExecutor workers = new ThreadPoolExecutor(
-            permits,
-            permits,
+            poolSize,
+            poolSize,
             0L,
             TimeUnit.MILLISECONDS,
-            new ArrayBlockingQueue<>(permits),
+            new ArrayBlockingQueue<>(poolSize),
             threads,
             new ThreadPoolExecutor.AbortPolicy());
         HttpClient http = null;
@@ -75,15 +73,17 @@ final class DestinationRuntime {
                 .version(HttpClient.Version.HTTP_1_1)
                 .build();
             breaker = CircuitBreaker.of(endpoint.id().name(), circuitBreakerConfig(resilience));
-            Semaphore bulkhead = new Semaphore(resilience.bulkhead().permits(), true);
             RequestPreparation preparation = new RequestPreparation(signer, endpoint);
             JdkHttpExchange transport = new JdkHttpExchange(http, resilience.timeouts().request());
             ResponseProcessor responses = new ResponseProcessor();
-            AttemptDispatch preparedAttempt =
-                new PreparedAttemptHandler(endpoint, preparation, transport, responses, closed);
-            AttemptDispatch attempts = new CircuitBreakerHandler(endpoint.id(), breaker, preparedAttempt);
-            LogicalDispatch retry = new RetryHandler(endpoint, attempts, guards);
-            pipeline = new BulkheadHandler(endpoint.id(), bulkhead, retry);
+            pipeline = PipelineComposer.compose(
+                endpoint,
+                List.of(new BulkheadHandlerFactory()),
+                adapterFactory(endpoint),
+                List.of(
+                    new AttemptGateHandlerFactory(guards),
+                    new CircuitBreakerHandlerFactory(breaker),
+                    new PreparedAttemptHandlerFactory(preparation, transport, responses, closed)));
         } catch (RuntimeException | Error failure) {
             if (http != null) {
                 try {
@@ -152,6 +152,139 @@ final class DestinationRuntime {
             http.close();
         } finally {
             workers.shutdownNow();
+        }
+    }
+
+    private static LogicalAttemptAdapterFactory adapterFactory(HttpDestination destination) {
+        if (destination.resilience().retry().maxRetries() >= 1) {
+            return new RetryAdapterFactory();
+        }
+        return new OnceAdapterFactory();
+    }
+
+    private static final class BulkheadHandlerFactory implements LogicalHandlerFactory {
+        @Override
+        public String id() {
+            return "bulkhead";
+        }
+
+        @Override
+        public int priority() {
+            return 0;
+        }
+
+        @Override
+        public LogicalDispatch create(HttpDestination destination, LogicalDispatch next) {
+            Semaphore bulkhead = new Semaphore(destination.resilience().bulkhead().permits(), true);
+            return new BulkheadHandler(destination.id(), bulkhead, next);
+        }
+    }
+
+    private static final class RetryAdapterFactory implements LogicalAttemptAdapterFactory {
+        @Override
+        public String id() {
+            return "retry";
+        }
+
+        @Override
+        public LogicalDispatch create(HttpDestination destination, AttemptDispatch attempts) {
+            return new RetryHandler(destination, attempts);
+        }
+    }
+
+    private static final class OnceAdapterFactory implements LogicalAttemptAdapterFactory {
+        @Override
+        public String id() {
+            return "once";
+        }
+
+        @Override
+        public LogicalDispatch create(HttpDestination destination, AttemptDispatch attempts) {
+            return new OnceHandler(attempts);
+        }
+    }
+
+    private static final class AttemptGateHandlerFactory implements AttemptHandlerFactory {
+        private final List<PreExecutionGuard> guards;
+
+        private AttemptGateHandlerFactory(List<PreExecutionGuard> guards) {
+            this.guards = List.copyOf(guards);
+        }
+
+        @Override
+        public String id() {
+            return "gate";
+        }
+
+        @Override
+        public int priority() {
+            return 0;
+        }
+
+        @Override
+        public AttemptDispatch create(HttpDestination destination, Optional<AttemptDispatch> next) {
+            return new AttemptGateHandler(destination.id(), guards,
+                next.orElseThrow(() -> new IllegalStateException("Attempt gate requires next")));
+        }
+    }
+
+    private static final class CircuitBreakerHandlerFactory implements AttemptHandlerFactory {
+        private final CircuitBreaker breaker;
+
+        private CircuitBreakerHandlerFactory(CircuitBreaker breaker) {
+            this.breaker = breaker;
+        }
+
+        @Override
+        public String id() {
+            return "breaker";
+        }
+
+        @Override
+        public int priority() {
+            return 100;
+        }
+
+        @Override
+        public AttemptDispatch create(HttpDestination destination, Optional<AttemptDispatch> next) {
+            return new CircuitBreakerHandler(destination.id(), breaker,
+                next.orElseThrow(() -> new IllegalStateException("Circuit breaker requires next")));
+        }
+    }
+
+    private static final class PreparedAttemptHandlerFactory implements AttemptHandlerFactory {
+        private final RequestPreparation preparation;
+        private final JdkHttpExchange transport;
+        private final ResponseProcessor responses;
+        private final AtomicBoolean closed;
+
+        private PreparedAttemptHandlerFactory(
+                RequestPreparation preparation,
+                JdkHttpExchange transport,
+                ResponseProcessor responses,
+                AtomicBoolean closed) {
+            this.preparation = preparation;
+            this.transport = transport;
+            this.responses = responses;
+            this.closed = closed;
+        }
+
+        @Override
+        public String id() {
+            return "prepared";
+        }
+
+        @Override
+        public int priority() {
+            return 200;
+        }
+
+        @Override
+        public AttemptDispatch create(HttpDestination destination, Optional<AttemptDispatch> next) {
+            if (next.isPresent()) {
+                throw new IllegalStateException("Prepared attempt is terminal");
+            }
+            return new PreparedAttemptHandler(destination, preparation, transport, responses, closed);
         }
     }
 }
