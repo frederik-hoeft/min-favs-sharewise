@@ -1,6 +1,7 @@
 package de.hsh.favs.sharewise.finance.internal.projection;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import de.hsh.favs.sharewise.finance.internal.actor.FinancialActor;
@@ -45,36 +46,22 @@ class MembershipTransitionPolicyTests {
     }
 
     @Test
-    void equalRevisionAndStateIsADuplicate() {
-        for (long revision : new long[] {1, Long.MAX_VALUE}) {
-            for (MembershipState state : STATES) {
-                FinancialActor current = actor(revision, state);
-                assertEquals(new MembershipTransition.Duplicate(current),
-                        decide(Optional.of(current), change(revision, state)));
-            }
-        }
-    }
-
-    @Test
-    void equalRevisionWithAnotherStateIsAContradiction() {
+    void equalRevisionIsUnchangedAndAMismatchOnlyWithAnotherState() {
         for (long revision : new long[] {1, Long.MAX_VALUE}) {
             for (MembershipState stored : STATES) {
-                MembershipState received = other(stored);
-                FinancialActor current = actor(revision, stored);
-                assertEquals(new MembershipTransition.Contradiction(current, actor(revision, received)),
-                        decide(Optional.of(current), change(revision, received)));
+                for (MembershipState received : STATES) {
+                    assertUnchanged(actor(revision, stored), change(revision, received), stored != received);
+                }
             }
         }
     }
 
     @Test
-    void lowerRevisionIsStaleRegardlessOfEitherState() {
+    void lowerRevisionIsUnchangedAndNeverAMismatch() {
         for (long[] pair : ORDERED) {
             for (MembershipState stored : STATES) {
                 for (MembershipState received : STATES) {
-                    FinancialActor current = actor(pair[1], stored);
-                    assertEquals(new MembershipTransition.Stale(current),
-                            decide(Optional.of(current), change(pair[0], received)));
+                    assertUnchanged(actor(pair[1], stored), change(pair[0], received), false);
                 }
             }
         }
@@ -115,7 +102,10 @@ class MembershipTransitionPolicyTests {
         return new FinancialActor(GROUP, USER, state, revision);
     }
 
-    private static MembershipState other(MembershipState state) {
-        return state == MembershipState.ACTIVE ? MembershipState.REMOVED : MembershipState.ACTIVE;
+    private static void assertUnchanged(FinancialActor current, ApplyMembershipChange change, boolean mismatch) {
+        MembershipTransition.Unchanged unchanged = assertInstanceOf(MembershipTransition.Unchanged.class,
+                decide(Optional.of(current), change));
+        assertEquals(new MembershipTransition.Unchanged(current, change.resultingActor()), unchanged);
+        assertEquals(mismatch, unchanged.isStateMismatch(), unchanged::toString);
     }
 }

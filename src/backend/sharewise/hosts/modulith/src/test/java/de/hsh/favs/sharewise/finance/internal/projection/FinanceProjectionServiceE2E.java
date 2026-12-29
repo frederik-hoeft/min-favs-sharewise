@@ -21,6 +21,7 @@ import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.recor
 import de.hsh.favs.sharewise.testsupport.e2e.E2ETestBase;
 import de.hsh.favs.sharewise.testsupport.execution.TestCallbacks;
 import de.hsh.favs.sharewise.testsupport.integration.IntegrationTestContext;
+import de.hsh.favs.sharewise.testsupport.logging.WarningCapture;
 import de.hsh.favs.sharewise.testsupport.postgres.ProductionEntityScanConfiguration;
 import java.sql.SQLException;
 import java.util.ArrayList;
@@ -42,7 +43,7 @@ import org.springframework.context.annotation.Scope;
 
 /**
  * Projection operations dispatched as production operations with real commits, observed from an
- * independent application-role connection: activation, membership ordering, contradiction,
+ * independent application-role connection: activation, membership ordering, state mismatches,
  * failure atomicity, isolation of the financial revision and membership synchronization in every
  * lifecycle state (PRJ-T04 to PRJ-T10, PRJ-T14, PRJ-T15, PRJ-T18).
  */
@@ -128,55 +129,45 @@ class FinanceProjectionServiceE2E extends E2ETestBase {
             assertEquals(root, FinanceTestFixture.rootRow(fixture, group));
 
             // No-change outcomes do not depend on the lifecycle either.
-            assertEquals(MembershipOutcome.DUPLICATE, apply(fixture, group, user, 2, MembershipState.REMOVED));
-            assertEquals(MembershipOutcome.STALE, apply(fixture, group, user, 1, MembershipState.ACTIVE));
+            assertEquals(MembershipOutcome.UNCHANGED, apply(fixture, group, user, 2, MembershipState.REMOVED));
+            assertEquals(MembershipOutcome.UNCHANGED, apply(fixture, group, user, 1, MembershipState.ACTIVE));
             assertEquals(superseded, FinanceTestFixture.actorRow(fixture, group, user));
             assertEquals(root, FinanceTestFixture.rootRow(fixture, group));
         });
     }
 
+    /** P93C-T01: no fact at or below the retained revision writes, whatever its state. */
     @Test
-    void duplicateAndStaleFactsLeaveTheActorRowUntouchedAndANewerFactSupersedesIt() {
-        runFinanceTest(fixture -> {
-            UUID group = UUID.randomUUID();
-            UUID user = UUID.randomUUID();
-            FinanceTestFixture.seedRoot(fixture, group, FinancialGroupState.OPEN, SEEDED_REVISION);
-            FinanceTestFixture.seedActor(fixture, new FinancialActor(group, user, MembershipState.ACTIVE, 3));
-            ActorsRecord seeded = FinanceTestFixture.actorRow(fixture, group, user);
-
-            assertEquals(MembershipOutcome.DUPLICATE, apply(fixture, group, user, 3, MembershipState.ACTIVE));
-            assertEquals(seeded, FinanceTestFixture.actorRow(fixture, group, user));
-
-            assertEquals(MembershipOutcome.STALE, apply(fixture, group, user, 2, MembershipState.REMOVED));
-            assertEquals(seeded, FinanceTestFixture.actorRow(fixture, group, user));
-
-            assertEquals(MembershipOutcome.SUPERSEDED, apply(fixture, group, user, 4, MembershipState.REMOVED));
-            ActorsRecord superseded = FinanceTestFixture.actorRow(fixture, group, user);
-            assertEquals(true, superseded.getDeleted());
-            assertEquals(4L, superseded.getUpstreamRevision());
-            assertEquals(seeded.getCreatedAt(), superseded.getCreatedAt());
-            assertTrue(superseded.getUpdatedAt().isAfter(seeded.getUpdatedAt()), superseded::toString);
-        });
-    }
-
-    @Test
-    void contradictionFailsWithItsDiagnosticsAndCommitsNothing() {
+    void factsThatAreNotNewerLeaveTheActorRowUntouchedAndANewerFactSupersedesIt() {
         runFinanceTest(fixture -> {
             UUID group = UUID.randomUUID();
             UUID user = UUID.randomUUID();
             FinanceTestFixture.seedRoot(fixture, group, FinancialGroupState.OPEN, SEEDED_REVISION);
             FinanceTestFixture.seedActor(fixture, new FinancialActor(group, user, MembershipState.ACTIVE, 5));
+            ActorsRecord seeded = FinanceTestFixture.actorRow(fixture, group, user);
             CommittedState before = FinanceTestFixture.committedState(fixture);
 
-            ConflictingMembershipFactException failure = assertThrows(ConflictingMembershipFactException.class,
-                    () -> apply(fixture, group, user, 5, MembershipState.REMOVED));
+            try (WarningCapture warnings = WarningCapture.of(FinanceProjectionService.class, group.toString())) {
+                for (MembershipState state : MembershipState.values()) {
+                    assertEquals(MembershipOutcome.UNCHANGED, apply(fixture, group, user, 4, state));
+                    assertEquals(before, FinanceTestFixture.committedState(fixture), state.name());
+                }
+                assertEquals(MembershipOutcome.UNCHANGED, apply(fixture, group, user, 5, MembershipState.ACTIVE));
+                assertEquals(before, FinanceTestFixture.committedState(fixture));
+                assertEquals(List.of(), warnings.messages());
 
-            assertEquals(group, failure.groupId());
-            assertEquals(user, failure.userId());
-            assertEquals(5, failure.revision());
-            assertEquals(MembershipState.ACTIVE, failure.storedState());
-            assertEquals(MembershipState.REMOVED, failure.receivedState());
-            assertEquals(before, FinanceTestFixture.committedState(fixture));
+                assertEquals(MembershipOutcome.UNCHANGED, apply(fixture, group, user, 5, MembershipState.REMOVED));
+                assertEquals(before, FinanceTestFixture.committedState(fixture));
+                assertEquals(List.of("Membership state mismatch for group " + group + ", user " + user
+                        + " at revision 5: retained ACTIVE, received REMOVED"), warnings.messages());
+            }
+
+            assertEquals(MembershipOutcome.SUPERSEDED, apply(fixture, group, user, 6, MembershipState.REMOVED));
+            ActorsRecord superseded = FinanceTestFixture.actorRow(fixture, group, user);
+            assertEquals(true, superseded.getDeleted());
+            assertEquals(6L, superseded.getUpstreamRevision());
+            assertEquals(seeded.getCreatedAt(), superseded.getCreatedAt());
+            assertTrue(superseded.getUpdatedAt().isAfter(seeded.getUpdatedAt()), superseded::toString);
         });
     }
 
@@ -192,7 +183,7 @@ class FinanceProjectionServiceE2E extends E2ETestBase {
                 for (long revision : order) {
                     MembershipState state = stateByRevision.get((int) revision - 1);
                     MembershipOutcome expected = highest == 0 ? MembershipOutcome.INSERTED
-                            : revision > highest ? MembershipOutcome.SUPERSEDED : MembershipOutcome.STALE;
+                            : revision > highest ? MembershipOutcome.SUPERSEDED : MembershipOutcome.UNCHANGED;
                     assertEquals(expected, apply(fixture, group, user, revision, state), order::toString);
                     highest = Math.max(highest, revision);
                     // Each intermediate state reflects the highest revision delivered so far, so
@@ -214,7 +205,7 @@ class FinanceProjectionServiceE2E extends E2ETestBase {
             UUID second = new UUID(0, 2);
             assertEquals(MembershipOutcome.INSERTED, apply(fixture, group, second, 3, MembershipState.ACTIVE));
             assertEquals(MembershipOutcome.INSERTED, apply(fixture, group, first, 2, MembershipState.ACTIVE));
-            assertEquals(MembershipOutcome.STALE, apply(fixture, group, first, 1, MembershipState.REMOVED));
+            assertEquals(MembershipOutcome.UNCHANGED, apply(fixture, group, first, 1, MembershipState.REMOVED));
             assertEquals(List.of(new FinancialActor(group, first, MembershipState.ACTIVE, 2),
                     new FinancialActor(group, second, MembershipState.ACTIVE, 3)),
                     FinanceTestFixture.actors(fixture, group));
@@ -273,7 +264,7 @@ class FinanceProjectionServiceE2E extends E2ETestBase {
             assertEquals(CommittedState.empty(), FinanceTestFixture.committedState(fixture));
 
             assertEquals(MembershipOutcome.INSERTED, apply(fixture, group, user, 1, MembershipState.ACTIVE));
-            assertEquals(MembershipOutcome.DUPLICATE, apply(fixture, group, user, 1, MembershipState.ACTIVE));
+            assertEquals(MembershipOutcome.UNCHANGED, apply(fixture, group, user, 1, MembershipState.ACTIVE));
             assertRoot(fixture, group, FinancialGroupState.PROVISIONING);
             assertEquals(List.of(new FinancialActor(group, user, MembershipState.ACTIVE, 1)),
                     FinanceTestFixture.actors(fixture, group));
@@ -302,16 +293,15 @@ class FinanceProjectionServiceE2E extends E2ETestBase {
             assertRevisionAndBystanderUnchanged(fixture, group, bystander, bystanderRoots, initial);
             outcomes.add(apply(fixture, group, user, 1, MembershipState.ACTIVE));
             assertRevisionAndBystanderUnchanged(fixture, group, bystander, bystanderRoots, initial);
-            assertThrows(ConflictingMembershipFactException.class,
-                    () -> apply(fixture, group, user, 2, MembershipState.ACTIVE));
+            outcomes.add(apply(fixture, group, user, 2, MembershipState.ACTIVE));
             assertRevisionAndBystanderUnchanged(fixture, group, bystander, bystanderRoots, initial);
             outcomes.add(activate(fixture, group));
             assertRevisionAndBystanderUnchanged(fixture, group, bystander, bystanderRoots, initial);
             outcomes.add(activate(fixture, group));
             assertRevisionAndBystanderUnchanged(fixture, group, bystander, bystanderRoots, initial);
 
-            assertEquals(List.of(MembershipOutcome.INSERTED, MembershipOutcome.SUPERSEDED, MembershipOutcome.DUPLICATE,
-                    MembershipOutcome.STALE, ActivationOutcome.ACTIVATED, ActivationOutcome.UNCHANGED), outcomes);
+            assertEquals(List.of(MembershipOutcome.INSERTED, MembershipOutcome.SUPERSEDED, MembershipOutcome.UNCHANGED,
+                    MembershipOutcome.UNCHANGED, MembershipOutcome.UNCHANGED, ActivationOutcome.ACTIVATED, ActivationOutcome.UNCHANGED), outcomes);
             assertEquals(Optional.of(new FinancialGroup(group, FinancialGroupState.OPEN, new FinancialRevision(SEEDED_REVISION))),
                     FinanceTestFixture.root(fixture, group));
         });

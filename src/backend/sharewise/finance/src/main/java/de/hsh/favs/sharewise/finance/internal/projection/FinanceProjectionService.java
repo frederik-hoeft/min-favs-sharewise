@@ -7,6 +7,8 @@ import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupStore;
 import de.hsh.favs.sharewise.shared.infra.transactions.TransactionOutcome;
 import de.hsh.favs.sharewise.shared.infra.transactions.Transactions;
 import java.util.Objects;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Scope;
 import org.springframework.stereotype.Component;
 
@@ -28,6 +30,8 @@ import org.springframework.stereotype.Component;
 @Component
 @Scope("operation")
 public class FinanceProjectionService {
+
+    private static final Logger LOG = LoggerFactory.getLogger(FinanceProjectionService.class);
 
     private final Transactions transactions;
     private final FinancialGroupStore groups;
@@ -60,10 +64,10 @@ public class FinanceProjectionService {
 
     /**
      * Applies a full-state membership fact in any root lifecycle state, provisioning an absent
-     * root. The retained actor changes only if it is unknown or the fact's revision is newer.
-     *
-     * @throws ConflictingMembershipFactException if the retained actor has the fact's revision but
-     *     another state; nothing is written
+     * root. The retained actor changes only if it is unknown or the fact's revision is newer; any
+     * other fact abstains successfully. Group Management assigns one state per revision, so an
+     * equal revision with another state is a producer defect: it is logged and otherwise treated
+     * like every unchanged fact.
      */
     public MembershipOutcome applyMembershipChange(ApplyMembershipChange change) {
         Objects.requireNonNull(change, "change");
@@ -81,12 +85,18 @@ public class FinanceProjectionService {
                     actors.supersede(current, next);
                     yield TransactionOutcome.commit(MembershipOutcome.SUPERSEDED);
                 }
-                case MembershipTransition.Duplicate _ -> TransactionOutcome.abstain(MembershipOutcome.DUPLICATE);
-                case MembershipTransition.Stale _ -> TransactionOutcome.abstain(MembershipOutcome.STALE);
-                // Thrown inside the callback so the segment rolls back and the fact stays unacknowledged.
-                case MembershipTransition.Contradiction(FinancialActor current, FinancialActor received) ->
-                    throw new ConflictingMembershipFactException(current, received);
+                case MembershipTransition.Unchanged unchanged -> {
+                    if (unchanged.isStateMismatch()) {
+                        logStateMismatch(unchanged.current(), unchanged.received());
+                    }
+                    yield TransactionOutcome.abstain(MembershipOutcome.UNCHANGED);
+                }
             };
         });
+    }
+
+    private static void logStateMismatch(FinancialActor retained, FinancialActor received) {
+        LOG.warn("Membership state mismatch for group {}, user {} at revision {}: retained {}, received {}",
+                retained.groupId(), retained.userId(), retained.upstreamRevision(), retained.state(), received.state());
     }
 }

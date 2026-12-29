@@ -35,8 +35,7 @@ import org.springframework.transaction.event.TransactionalEventListener;
 
 /**
  * DLV-T03: each Group event maps to exactly one Finance projection operation, every outcome
- * returns normally so the publication completes, and every exception propagates unchanged. The
- * real contradiction path through the registry is covered by the delivery E2Es.
+ * returns normally so the publication completes, and every exception propagates unchanged.
  */
 class GroupEventListenerTests {
 
@@ -83,7 +82,7 @@ class GroupEventListenerTests {
     @Test
     void projectionFailuresPropagateUnchanged() {
         IllegalStateException activation = new IllegalStateException("database unavailable");
-        IllegalArgumentException added = new IllegalArgumentException("contradicting fact");
+        IllegalArgumentException added = new IllegalArgumentException("rejected fact");
         IllegalStateException removed = new IllegalStateException("lock timeout");
         when(projection.activate(new ActivateFinancialGroup(GROUP))).thenThrow(activation);
         when(projection.applyMembershipChange(new ApplyMembershipChange(GROUP, USER, 2, MembershipState.ACTIVE)))

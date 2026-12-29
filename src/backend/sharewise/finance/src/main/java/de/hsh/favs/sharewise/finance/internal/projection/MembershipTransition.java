@@ -24,25 +24,16 @@ sealed interface MembershipTransition {
         }
     }
 
-    /** The retained actor already equals the received one. */
-    record Duplicate(FinancialActor current) implements MembershipTransition {
-        public Duplicate {
-            Objects.requireNonNull(current, "current");
-        }
-    }
-
-    /** The retained actor already reflects a newer revision. */
-    record Stale(FinancialActor current) implements MembershipTransition {
-        public Stale {
-            Objects.requireNonNull(current, "current");
-        }
-    }
-
-    /** Same revision, different state: a producer contract violation. */
-    record Contradiction(FinancialActor current, FinancialActor received) implements MembershipTransition {
-        public Contradiction {
+    /** The received revision is not newer than the retained one, whose state stands. */
+    record Unchanged(FinancialActor current, FinancialActor received) implements MembershipTransition {
+        public Unchanged {
             Objects.requireNonNull(current, "current");
             Objects.requireNonNull(received, "received");
+        }
+
+        /** Whether both facts claim the same revision with different states: a producer defect. */
+        boolean isStateMismatch() {
+            return current.upstreamRevision() == received.upstreamRevision() && current.state() != received.state();
         }
     }
 }

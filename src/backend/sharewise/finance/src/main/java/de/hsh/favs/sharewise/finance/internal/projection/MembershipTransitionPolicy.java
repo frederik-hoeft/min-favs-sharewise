@@ -14,9 +14,7 @@ import java.util.Optional;
  *   <tr><th>Retained actor</th><th>Received revision</th><th>Received state</th><th>Decision</th></tr>
  *   <tr><td>absent</td><td>any</td><td>any</td><td>{@code Insert}</td></tr>
  *   <tr><td>present</td><td>greater</td><td>any</td><td>{@code Supersede}</td></tr>
- *   <tr><td>present</td><td>equal</td><td>equal</td><td>{@code Duplicate}</td></tr>
- *   <tr><td>present</td><td>equal</td><td>different</td><td>{@code Contradiction}</td></tr>
- *   <tr><td>present</td><td>less</td><td>any</td><td>{@code Stale}</td></tr>
+ *   <tr><td>present</td><td>equal or less</td><td>any</td><td>{@code Unchanged}</td></tr>
  * </table>
  */
 final class MembershipTransitionPolicy {
@@ -40,15 +38,8 @@ final class MembershipTransitionPolicy {
         if (!current.sameIdentity(received)) {
             throw new IllegalArgumentException("Retained actor does not belong to the membership change");
         }
-        int order = Long.compare(received.upstreamRevision(), current.upstreamRevision());
-        if (order > 0) {
-            return new MembershipTransition.Supersede(current, received);
-        }
-        if (order < 0) {
-            return new MembershipTransition.Stale(current);
-        }
-        return current.state() == received.state()
-                ? new MembershipTransition.Duplicate(current)
-                : new MembershipTransition.Contradiction(current, received);
+        return received.upstreamRevision() > current.upstreamRevision()
+                ? new MembershipTransition.Supersede(current, received)
+                : new MembershipTransition.Unchanged(current, received);
     }
 }

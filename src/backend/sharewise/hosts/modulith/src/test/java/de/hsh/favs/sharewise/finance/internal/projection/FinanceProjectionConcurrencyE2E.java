@@ -7,8 +7,6 @@ import static de.hsh.favs.sharewise.testsupport.postgres.PostgresLockWaits.await
 import static de.hsh.favs.sharewise.testsupport.postgres.PostgresLockWaits.awaitLockWaiters;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import de.hsh.favs.sharewise.finance.internal.actor.FinancialActor;
@@ -28,6 +26,7 @@ import de.hsh.favs.sharewise.shared.infra.transactions.Transactions;
 import de.hsh.favs.sharewise.testsupport.e2e.E2ETestBase;
 import de.hsh.favs.sharewise.testsupport.execution.TestCallbacks;
 import de.hsh.favs.sharewise.testsupport.integration.IntegrationTestContext;
+import de.hsh.favs.sharewise.testsupport.logging.WarningCapture;
 import de.hsh.favs.sharewise.testsupport.operation.OperationTestHarness;
 import de.hsh.favs.sharewise.testsupport.postgres.BoundedStatementsConfiguration;
 import de.hsh.favs.sharewise.testsupport.postgres.PostgresLockWaits;
@@ -39,7 +38,6 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -107,7 +105,7 @@ class FinanceProjectionConcurrencyE2E extends E2ETestBase {
             assertEquals(List.of(MembershipOutcome.INSERTED, MembershipOutcome.SUPERSEDED), outcomes(
                     queueOnLockedRoot(fixture, ascending, 1, MembershipState.ACTIVE, 2, MembershipState.REMOVED)));
             UUID descending = UUID.randomUUID();
-            assertEquals(List.of(MembershipOutcome.INSERTED, MembershipOutcome.STALE), outcomes(
+            assertEquals(List.of(MembershipOutcome.INSERTED, MembershipOutcome.UNCHANGED), outcomes(
                     queueOnLockedRoot(fixture, descending, 2, MembershipState.REMOVED, 1, MembershipState.ACTIVE)));
 
             for (UUID group : List.of(ascending, descending)) {
@@ -118,28 +116,27 @@ class FinanceProjectionConcurrencyE2E extends E2ETestBase {
     }
 
     /**
-     * Two facts with the same actor and revision queued on the root lock (PRJ-T20): the waiter
-     * reads the winner's committed actor, so an identical fact is a duplicate and an opposing one
-     * fails as a contradiction. Neither writes, so the winner's row keeps its insert timestamps.
+     * Two facts with the same actor and revision queued on the root lock (PRJ-T20, P93C-T02): the waiter
+     * reads the winner's committed actor and abstains, whether its fact is identical or opposing.
+     * Only the opposing one is logged. Neither writes, so the winner's row keeps its insert timestamps.
      */
     @Test
     void sameRevisionFactsQueuedOnTheRootLockLeaveTheFirstCommittedFactAuthoritative() {
         runConcurrencyTest(fixture -> {
             UUID identical = UUID.randomUUID();
-            assertEquals(List.of(MembershipOutcome.INSERTED, MembershipOutcome.DUPLICATE), outcomes(
+            assertEquals(List.of(MembershipOutcome.INSERTED, MembershipOutcome.UNCHANGED), outcomes(
                     queueOnLockedRoot(fixture, identical, 3, MembershipState.ACTIVE, 3, MembershipState.ACTIVE)));
 
-            UUID contradictory = UUID.randomUUID();
-            List<Future<MembershipOutcome>> results =
-                    queueOnLockedRoot(fixture, contradictory, 3, MembershipState.ACTIVE, 3, MembershipState.REMOVED);
-            assertEquals(MembershipOutcome.INSERTED, await(results.get(0)));
-            ExecutionException failure = assertThrows(ExecutionException.class, results.get(1)::get);
-            ConflictingMembershipFactException conflict =
-                    assertInstanceOf(ConflictingMembershipFactException.class, failure.getCause());
-            assertEquals(MembershipState.ACTIVE, conflict.storedState());
-            assertEquals(MembershipState.REMOVED, conflict.receivedState());
+            UUID mismatching = UUID.randomUUID();
+            try (WarningCapture warnings =
+                    WarningCapture.of(FinanceProjectionService.class, mismatching.toString())) {
+                assertEquals(List.of(MembershipOutcome.INSERTED, MembershipOutcome.UNCHANGED), outcomes(
+                        queueOnLockedRoot(fixture, mismatching, 3, MembershipState.ACTIVE, 3, MembershipState.REMOVED)));
+                assertEquals(List.of("Membership state mismatch for group " + mismatching + ", user " + FIRST
+                        + " at revision 3: retained ACTIVE, received REMOVED"), warnings.messages());
+            }
 
-            for (UUID group : List.of(identical, contradictory)) {
+            for (UUID group : List.of(identical, mismatching)) {
                 assertEquals(List.of(new FinancialActor(group, FIRST, MembershipState.ACTIVE, 3)),
                         FinanceTestFixture.actors(fixture, group));
                 // The waiter's transaction started after the winner's, so any write would have moved updated_at.

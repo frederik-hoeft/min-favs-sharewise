@@ -1,7 +1,6 @@
 package de.hsh.favs.sharewise.finance.internal.events;
 
 import static de.hsh.favs.sharewise.finance.internal.events.GroupDeliveryFixture.MEMBERSHIP_ADDED;
-import static de.hsh.favs.sharewise.finance.internal.events.GroupDeliveryFixture.MEMBERSHIP_REMOVED;
 import static de.hsh.favs.sharewise.finance.internal.events.GroupDeliveryFixture.awaitActor;
 import static de.hsh.favs.sharewise.finance.internal.events.GroupDeliveryFixture.awaitDelivered;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -14,14 +13,15 @@ import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
 import de.hsh.favs.sharewise.finance.internal.persistence.FinanceTestFixture;
 import de.hsh.favs.sharewise.finance.internal.persistence.FinanceTestFixture.CommittedState;
 import de.hsh.favs.sharewise.finance.internal.persistence.generated.tables.records.ActorsRecord;
+import de.hsh.favs.sharewise.finance.internal.projection.FinanceProjectionService;
 import de.hsh.favs.sharewise.groups.events.GroupCreatedV1;
 import de.hsh.favs.sharewise.groups.events.GroupMemberAddedV1;
 import de.hsh.favs.sharewise.groups.events.GroupMemberRemovedV1;
 import de.hsh.favs.sharewise.testsupport.e2e.E2ETestBase;
 import de.hsh.favs.sharewise.testsupport.integration.IntegrationTestContext;
+import de.hsh.favs.sharewise.testsupport.logging.WarningCapture;
 import de.hsh.favs.sharewise.testsupport.messaging.AsyncDeliveries;
 import de.hsh.favs.sharewise.testsupport.messaging.EventPublications;
-import de.hsh.favs.sharewise.testsupport.messaging.EventPublications.StoredPublication;
 import de.hsh.favs.sharewise.testsupport.messaging.TestEventPublisher;
 import de.hsh.favs.sharewise.testsupport.postgres.ProductionEntityScanConfiguration;
 import java.sql.Connection;
@@ -107,7 +107,7 @@ class GroupEventListenerE2E extends E2ETestBase {
 
     /**
      * DLV-T12: an identical redelivery (same event ID), a stale revision and a repeated creation
-     * abstain ({@code DUPLICATE}, {@code STALE}, {@code UNCHANGED}): every committed Finance row,
+     * abstain as {@code UNCHANGED}: every committed Finance row,
      * including {@code updated_at}, is unchanged, and each publication is completed.
      */
     @Test
@@ -143,38 +143,26 @@ class GroupEventListenerE2E extends E2ETestBase {
     }
 
     /**
-     * DLV-T15: a same-revision contradiction is not acknowledged while the actor retains that
-     * revision. Its publication stays failed across resubmissions and the actor keeps the first
-     * fact. Once a newer fact supersedes the actor, redelivery is stale and completes.
+     * DLV-T15 and P93C-T03: two facts that disagree at one revision both complete. The actor keeps
+     * the first one, the mismatch is logged once, and a newer fact applies normally.
      */
     @Test
-    void contradictionAtTheSameRevisionStaysIncompleteUntilANewerFactSupersedesIt() {
+    void mismatchingFactsAtTheSameRevisionBothCompleteAndKeepTheFirstState() {
         runTest(fixture -> {
             UUID group = UUID.randomUUID();
             deliver(fixture, added(group, MEMBER, 5));
             CommittedState applied = FinanceTestFixture.committedState(fixture);
 
-            TestEventPublisher.publishCommitted(fixture, removed(group, MEMBER, 5));
-            int attempts = awaitFailedRemoval(fixture, 0).completionAttempts();
-            FailedEventPublications failed = fixture.context().getBean(FailedEventPublications.class);
-            for (int resubmission = 1; resubmission <= 2; resubmission++) {
-                failed.resubmit(ResubmissionOptions.defaults());
-                awaitFailedRemoval(fixture, attempts + resubmission);
+            try (WarningCapture warnings = WarningCapture.of(FinanceProjectionService.class, group.toString())) {
+                deliver(fixture, removed(group, MEMBER, 5));
+                assertEquals(List.of("Membership state mismatch for group " + group + ", user " + MEMBER
+                    + " at revision 5: retained ACTIVE, received REMOVED"), warnings.messages());
             }
+            assertEquals(applied, FinanceTestFixture.committedState(fixture), "the mismatching fact wrote nothing");
 
-            assertEquals(applied, FinanceTestFixture.committedState(fixture), "the contradicting fact wrote nothing");
-            assertEquals(List.of(active(group, MEMBER, 5)), FinanceTestFixture.actors(fixture, group));
-            assertEquals(0, EventPublications.count(fixture, MEMBERSHIP_ADDED), "the first fact completed");
-
-            TestEventPublisher.publishCommitted(fixture, added(group, MEMBER, 6));
-            EventPublications.awaitCompleted(fixture, List.of(MEMBERSHIP_ADDED));
-            CommittedState superseded = FinanceTestFixture.committedState(fixture);
-            assertEquals(1, EventPublications.count(fixture, MEMBERSHIP_REMOVED, FAILED), "not yet redelivered");
-
-            failed.resubmit(ResubmissionOptions.defaults());
-            awaitDelivered(fixture);
-            assertEquals(superseded, FinanceTestFixture.committedState(fixture), "the stale redelivery abstained");
-            assertEquals(List.of(active(group, MEMBER, 6)), FinanceTestFixture.actors(fixture, group));
+            deliver(fixture, removed(group, MEMBER, 6));
+            assertEquals(List.of(new FinancialActor(group, MEMBER, MembershipState.REMOVED, 6)),
+                FinanceTestFixture.actors(fixture, group));
         }, ProductionEntityScanConfiguration.class, TestEventPublisher.Configuration.class);
     }
 
@@ -226,14 +214,6 @@ class GroupEventListenerE2E extends E2ETestBase {
         assertEquals(Optional.of(root(group, FinancialGroupState.OPEN)), FinanceTestFixture.root(fixture, group));
         assertEquals(List.of(actors), FinanceTestFixture.actors(fixture, group));
         assertEquals(List.of(), EventPublications.forListeners(fixture, GroupDeliveryFixture.LISTENERS));
-    }
-
-    private static StoredPublication awaitFailedRemoval(IntegrationTestContext fixture, int minimumAttempts) {
-        StoredPublication publication = EventPublications.awaitSingle(fixture, MEMBERSHIP_REMOVED,
-            "failed removal after at least " + minimumAttempts + " attempt(s)",
-            candidate -> FAILED.equals(candidate.status()) && candidate.completionAttempts() >= minimumAttempts);
-        assertEquals(GroupMemberRemovedV1.class.getName(), publication.eventType());
-        return publication;
     }
 
     private static FinancialGroup root(UUID group, FinancialGroupState state) {

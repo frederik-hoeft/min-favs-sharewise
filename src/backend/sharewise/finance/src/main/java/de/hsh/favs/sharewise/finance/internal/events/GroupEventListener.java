@@ -27,11 +27,10 @@ import org.springframework.transaction.event.TransactionalEventListener;
  * delivery (P3.2b). This is the only place where Group event types meet Finance commands.
  *
  * <p>The listener owns no transaction; the dispatched operation commits or abstains through
- * {@code Transactions}. Every returned outcome, committing or abstaining, means committed Finance
- * state reflects the fact, so the handler returns normally and Spring Modulith completes the
- * publication. Every exception, including {@code ConflictingMembershipFactException}, propagates
- * unchanged and leaves the publication incomplete for resubmission; the listener never catches,
- * maps or retries. Handlers must stay {@code @Async}: recovery re-invokes them from framework
+ * {@code Transactions}. Every returned outcome, committing or abstaining, settles the fact, so the
+ * handler returns normally and Spring Modulith completes the publication. Every exception
+ * propagates unchanged and leaves the publication incomplete for resubmission; the listener never
+ * catches, maps or retries. Handlers must stay {@code @Async}: recovery re-invokes them from framework
  * code, where a synchronous call could run inside an unrelated transaction. Events of one group
  * may be delivered concurrently and in any order; the projection's root lock and per-actor
  * revision guard make that safe.

@@ -10,6 +10,7 @@ import de.hsh.favs.sharewise.finance.internal.group.FinancialGroup;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialGroupState;
 import de.hsh.favs.sharewise.finance.internal.group.FinancialRevision;
 import de.hsh.favs.sharewise.finance.internal.testing.RecordingFinanceStores;
+import de.hsh.favs.sharewise.testsupport.logging.WarningCapture;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
@@ -93,36 +94,47 @@ class FinanceProjectionServiceTests {
     }
 
     @Test
-    void duplicateAndStaleFactsWriteNothingAndAbstain() {
-        seedRoot(FinancialGroupState.PROVISIONING);
-        FinancialActor retained = new FinancialActor(GROUP, USER, MembershipState.ACTIVE, 3);
+    void factsThatAreNotNewerWriteNothingAndAbstainWithoutADiagnostic() {
+        UUID group = UUID.randomUUID();
+        FinancialActor retained = new FinancialActor(group, USER, MembershipState.ACTIVE, 3);
+        stores.seedRoot(new FinancialGroup(group, FinancialGroupState.PROVISIONING, new FinancialRevision(6)));
         stores.seedActor(retained);
 
-        assertEquals(MembershipOutcome.DUPLICATE, apply(USER, 3, MembershipState.ACTIVE));
-        assertEquals(concat(ACTOR_READ, "ABSTAIN"), stores.journal());
-
-        stores.resetJournal();
-        assertEquals(MembershipOutcome.STALE, apply(USER, 2, MembershipState.REMOVED));
-        assertEquals(concat(ACTOR_READ, "ABSTAIN"), stores.journal());
-
-        assertEquals(Optional.of(retained), stores.actor(GROUP, USER));
+        try (WarningCapture warnings = WarningCapture.of(FinanceProjectionService.class, group.toString())) {
+            for (ApplyMembershipChange change : List.of(
+                    new ApplyMembershipChange(group, USER, 3, MembershipState.ACTIVE),
+                    new ApplyMembershipChange(group, USER, 2, MembershipState.ACTIVE),
+                    new ApplyMembershipChange(group, USER, 2, MembershipState.REMOVED))) {
+                stores.resetJournal();
+                assertEquals(MembershipOutcome.UNCHANGED, service.applyMembershipChange(change), change::toString);
+                assertEquals(concat(ACTOR_READ, "ABSTAIN"), stores.journal(), change::toString);
+            }
+            assertEquals(List.of(), warnings.messages());
+        }
+        assertEquals(Optional.of(retained), stores.actor(group, USER));
     }
 
     @Test
-    void contradictionThrowsFromInsideTheSegmentWithoutAWrite() {
-        FinancialGroup root = seedRoot(FinancialGroupState.OPEN);
-        FinancialActor retained = new FinancialActor(GROUP, USER, MembershipState.ACTIVE, 5);
+    void aStateMismatchAtTheRetainedRevisionAbstainsAndIsLoggedOncePerObservation() {
+        UUID group = UUID.randomUUID();
+        FinancialGroup root = new FinancialGroup(group, FinancialGroupState.OPEN, new FinancialRevision(6));
+        FinancialActor retained = new FinancialActor(group, USER, MembershipState.ACTIVE, 5);
+        stores.seedRoot(root);
         stores.seedActor(retained);
+        String diagnostic = "Membership state mismatch for group " + group + ", user " + USER
+                + " at revision 5: retained ACTIVE, received REMOVED";
 
-        ConflictingMembershipFactException failure = assertThrows(ConflictingMembershipFactException.class,
-                () -> apply(USER, 5, MembershipState.REMOVED));
-
-        assertEquals(5, failure.revision());
-        assertEquals(MembershipState.ACTIVE, failure.storedState());
-        assertEquals(MembershipState.REMOVED, failure.receivedState());
-        assertEquals(concat(ACTOR_READ, "failed"), stores.journal());
-        assertEquals(Optional.of(retained), stores.actor(GROUP, USER));
-        assertEquals(Optional.of(root), stores.root(GROUP));
+        try (WarningCapture warnings = WarningCapture.of(FinanceProjectionService.class, group.toString())) {
+            for (List<String> observed : List.of(List.of(diagnostic), List.of(diagnostic, diagnostic))) {
+                stores.resetJournal();
+                assertEquals(MembershipOutcome.UNCHANGED, service.applyMembershipChange(
+                        new ApplyMembershipChange(group, USER, 5, MembershipState.REMOVED)));
+                assertEquals(concat(ACTOR_READ, "ABSTAIN"), stores.journal());
+                assertEquals(observed, warnings.messages());
+            }
+        }
+        assertEquals(Optional.of(retained), stores.actor(group, USER));
+        assertEquals(Optional.of(root), stores.root(group));
     }
 
     @Test
