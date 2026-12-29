@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Optional;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
@@ -154,6 +155,43 @@ class PipelineComposerTests {
                 new RecordingAdapter("adapter"),
                 List.of(recordingAttempt("prepared", 200, new ArrayList<>()))));
         assertTrue(duplicate.getMessage().contains("priority"));
+    }
+
+    @Test
+    void retryAdapterWithoutBreakerRetriesClassifiedFailure() {
+        AtomicInteger attempts = new AtomicInteger();
+        AttemptHandlerFactory inner = new AttemptHandlerFactory() {
+            @Override
+            public String id() {
+                return "prepared";
+            }
+
+            @Override
+            public int priority() {
+                return PreparedAttemptHandlerFactory.PRIORITY;
+            }
+
+            @Override
+            public AttemptDispatch create(HttpDestination destination, Optional<AttemptDispatch> next) {
+                return new AttemptDispatch() {
+                    @Override
+                    public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
+                        if (attempts.incrementAndGet() == 1) {
+                            return new AttemptOutcome<>(
+                                Result.err(InterServiceHttpFailure.unavailable(GROUPS, "http_error", 503)),
+                                AttemptOutcome.BreakerClass.FAILURE,
+                                AttemptOutcome.RetryClass.RETRYABLE,
+                                false);
+                        }
+                        return success();
+                    }
+                };
+            }
+        };
+        LogicalDispatch pipeline = PipelineComposer.compose(ENDPOINT, List.of(), new RetryAdapterFactory(),
+            List.of(new AttemptGateHandlerFactory(List.of()), inner));
+        assertEquals("ok", dispatch(pipeline));
+        assertEquals(2, attempts.get());
     }
 
     @Test

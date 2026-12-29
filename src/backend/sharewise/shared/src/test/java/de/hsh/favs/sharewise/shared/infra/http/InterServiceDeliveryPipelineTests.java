@@ -3,6 +3,8 @@ package de.hsh.favs.sharewise.shared.infra.http;
 import static de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpsFixture.GROUPS;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -36,39 +38,68 @@ class InterServiceDeliveryPipelineTests {
     }
 
     @Test
-    void serviceDeliverySendsOnceAndRunsAttemptGuards() {
-        AtomicInteger checks = new AtomicInteger();
-        PreExecutionGuard counting = (destination, call) -> {
-            checks.incrementAndGet();
-            return Optional.empty();
-        };
-        try (InterServiceHttpClient client = https.deliveryClient(List.of(counting))) {
-            Result<Probe, InterServiceHttpFailure> ok = client.execute(GROUPS, InterServiceCall.get("/v1/echo"),
+    void serviceDeliveryVerifiesServiceJwtWithoutDelegation() {
+        try (InterServiceHttpClient client = https.deliveryClient(List.of())) {
+            Result<Probe, InterServiceHttpFailure> first = client.execute(GROUPS, InterServiceCall.get("/v1/verify"),
                 Probe.class);
-            assertEquals("true", ok.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
-            assertEquals(1, https.hits.get());
-            assertEquals(2, checks.get());
-            assertTrue(https.delegated.get() == null || https.delegated.get().isBlank());
+            assertEquals("true", first.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
+            assertEquals("finance", https.admittedPrincipal.get());
+            assertNull(https.delegated.get());
+            String firstJti = https.verifiedServiceJwtId(https.authorization.get());
+            Result<Probe, InterServiceHttpFailure> second = client.execute(GROUPS, InterServiceCall.get("/v1/verify"),
+                Probe.class);
+            assertEquals("true", second.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
+            assertNotEquals(firstJti, https.verifiedServiceJwtId(https.authorization.get()));
+            assertEquals(2, https.hits.get());
         }
     }
 
     @Test
-    void serviceDeliveryGuardRejectionDoesNotHitTheWire() {
-        PreExecutionGuard blocked = (destination, call) -> Optional.of(new GuardRejection() {
-            @Override
-            public String code() {
-                return "blocked";
-            }
+    void serviceDeliverySendsOnceOnRetryableFailure() {
+        https.flakyRemaining.set(1);
+        try (InterServiceHttpClient client = https.deliveryClient(List.of())) {
+            Result<Probe, InterServiceHttpFailure> failed = client.execute(GROUPS, InterServiceCall.get("/v1/flaky"),
+                Probe.class);
+            InterServiceHttpFailure.Unavailable unavailable = assertInstanceOf(
+                InterServiceHttpFailure.Unavailable.class,
+                failed.fold(value -> { throw new AssertionError(value); }, error -> error));
+            assertEquals("http_error", unavailable.reason());
+            assertEquals(1, https.hits.get());
+        }
+    }
 
-            @Override
-            public RuntimeException toException() {
-                return new IllegalStateException("blocked");
+    @Test
+    void attemptGuardCanRejectAfterInitialCapture() {
+        AtomicInteger checks = new AtomicInteger();
+        PreExecutionGuard secondCall = (destination, call) -> {
+            if (checks.incrementAndGet() > 1) {
+                return Optional.of(rejection("blocked"));
             }
-        });
-        try (InterServiceHttpClient client = https.deliveryClient(List.of(blocked))) {
-            assertThrows(IllegalStateException.class,
+            return Optional.empty();
+        };
+        try (InterServiceHttpClient client = https.deliveryClient(List.of(secondCall))) {
+            IllegalStateException blocked = assertThrows(IllegalStateException.class,
                 () -> client.execute(GROUPS, InterServiceCall.get("/v1/echo"), Probe.class));
+            assertEquals("blocked", blocked.getMessage());
             assertEquals(0, https.hits.get());
+            assertEquals(2, checks.get());
+        }
+    }
+
+    @Test
+    void preInterruptedCallerDoesNotHitTheWire() {
+        Thread.currentThread().interrupt();
+        try (InterServiceHttpClient client = https.deliveryClient(List.of())) {
+            Result<Probe, InterServiceHttpFailure> interrupted =
+                client.execute(GROUPS, InterServiceCall.get("/v1/echo"), Probe.class);
+            InterServiceHttpFailure.Unavailable unavailable = assertInstanceOf(
+                InterServiceHttpFailure.Unavailable.class,
+                interrupted.fold(value -> { throw new AssertionError(value); }, error -> error));
+            assertEquals("interrupted", unavailable.reason());
+            assertEquals(0, https.hits.get());
+            assertTrue(Thread.currentThread().isInterrupted());
+        } finally {
+            Thread.interrupted();
         }
     }
 
@@ -86,9 +117,25 @@ class InterServiceDeliveryPipelineTests {
                 assertEquals("http_error", unavailable.reason());
                 assertEquals(Optional.of(503), unavailable.status());
             }
+            assertEquals(8, https.hits.get());
             Result<Probe, InterServiceHttpFailure> healthy = client.execute(GROUPS, InterServiceCall.get("/v1/echo"),
                 Probe.class);
             assertEquals("true", healthy.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
+            assertEquals(9, https.hits.get());
         }
+    }
+
+    private static GuardRejection rejection(String code) {
+        return new GuardRejection() {
+            @Override
+            public String code() {
+                return code;
+            }
+
+            @Override
+            public RuntimeException toException() {
+                return new IllegalStateException(code);
+            }
+        };
     }
 }
