@@ -11,6 +11,7 @@ import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ThreadFactory;
@@ -74,16 +75,16 @@ final class DestinationRuntime {
             RequestPreparation preparation = new RequestPreparation(signer, endpoint);
             JdkHttpExchange transport = new JdkHttpExchange(http, resilience.timeouts().request());
             ResponseProcessor responses = new ResponseProcessor();
-            CircuitBreakerHandlerFactory breakerFactory = new CircuitBreakerHandlerFactory();
+            AtomicReference<CircuitBreaker> createdBreaker = new AtomicReference<>();
             pipeline = PipelineComposer.compose(
                 endpoint,
                 List.of(new BulkheadHandlerFactory()),
                 adapterFactory(endpoint),
                 List.of(
                     new AttemptGateHandlerFactory(guards),
-                    breakerFactory,
+                    new CircuitBreakerHandlerFactory(createdBreaker::set),
                     new PreparedAttemptHandlerFactory(preparation, transport, responses, closed)));
-            breaker = breakerFactory.breaker();
+            breaker = Optional.ofNullable(createdBreaker.get());
         } catch (RuntimeException | Error failure) {
             if (http != null) {
                 try {

@@ -131,6 +131,17 @@ class PipelineComposerTests {
         assertTrue(duplicate.getMessage().contains("priority"));
     }
 
+    @Test
+    void duplicateLogicalIdIsRejected() {
+        IllegalStateException duplicate = assertThrows(IllegalStateException.class,
+            () -> PipelineComposer.compose(ENDPOINT,
+                List.of(recordingLogical("bulkhead", 0, new ArrayList<>()),
+                    recordingLogical("bulkhead", 50, new ArrayList<>())),
+                new RecordingAdapter("adapter"),
+                List.of(recordingAttempt("prepared", 200, new ArrayList<>()))));
+        assertTrue(duplicate.getMessage().contains("id"));
+    }
+
     private static String dispatch(LogicalDispatch pipeline) {
         PreparedCall<String> call = new PreparedCall<>(ENDPOINT, InterServiceCall.get("/v1/echo"),
             URI.create("https://groups.test/v1/echo"), Optional.empty(), Optional.empty(),
