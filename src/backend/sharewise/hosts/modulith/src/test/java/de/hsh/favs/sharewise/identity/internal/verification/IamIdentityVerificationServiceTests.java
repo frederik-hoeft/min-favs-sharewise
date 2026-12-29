@@ -187,8 +187,8 @@ class IamIdentityVerificationServiceTests {
 
     private static LocalIdentityPort port(IdentityContext identity, Transactions transactions,
             IdentityEligibilityQuery query) {
-        return new LocalIdentityPort(identity, new IamIdentityVerificationService(transactions, query,
-                Clock.fixed(NOW, ZoneOffset.UTC)));
+        return new LocalIdentityPort(new IamCurrentIdentityVerification(identity,
+                new IamIdentityVerificationService(transactions, query, Clock.fixed(NOW, ZoneOffset.UTC))));
     }
 
     private static IdentityContext identity(Optional<UUID> user, Optional<UUID> session) {

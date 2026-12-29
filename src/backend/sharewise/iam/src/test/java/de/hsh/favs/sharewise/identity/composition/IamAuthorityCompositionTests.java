@@ -25,6 +25,22 @@ class IamAuthorityCompositionTests {
     @TempDir Path directory;
 
     @Test
+    void iamHostSelectsTheLocalIdentityPortOnlyWhenTheHostImportsIt() throws Exception {
+        new WebApplicationContextRunner().withInitializer(RestrictedCompositionFixture::excludeTestComponents)
+            .withUserConfiguration(SharedInfrastructureConfiguration.class,
+                IamAuthorityConfiguration.class, IamLocalIdentityPortConfiguration.class,
+                RestrictedCompositionFixture.class)
+            .withPropertyValues(RestrictedCompositionFixture.trust(directory, "sharewise.iam.auth",
+                "https://iam.example.test", true).toArray(String[]::new))
+            .run(context -> {
+                assertNull(context.getStartupFailure());
+                assertEquals(1, context.getBeanNamesForType(IdentityPort.class).length);
+                assertTrue(context.getBean(OperationDispatcher.class).dispatch(IdentityPort.class,
+                    port -> port.getClass().getSimpleName()).equals("LocalIdentityPort"));
+            });
+    }
+
+    @Test
     void iamHostSelectsOnlyItsOwnAuthorityAndPersistence() throws Exception {
         new WebApplicationContextRunner().withInitializer(RestrictedCompositionFixture::excludeTestComponents)
             .withUserConfiguration(SharedInfrastructureConfiguration.class,
@@ -40,14 +56,13 @@ class IamAuthorityCompositionTests {
                 assertEquals(Set.of("GET /api/iam/v1/account", "PATCH /api/iam/v1/account",
                     "GET /api/iam/v1/auth/csrf", "POST /api/iam/v1/auth/register", "POST /api/iam/v1/auth/login",
                     "POST /api/iam/v1/auth/refresh", "POST /api/iam/v1/auth/logout",
-                    "POST /api/iam/v1/auth/password", "POST /api/iam/v1/profiles/lookup"),
+                    "POST /api/iam/v1/auth/password", "POST /api/iam/v1/profiles/lookup",
+                    "POST /api/iam/v1/domain-principal/verify"),
                     RestrictedCompositionFixture.routes(context));
                 assertEquals(Set.of("JooqAccountStore", "JooqIdentityEligibilityQuery", "JooqSessionLifecycleStore",
                     "JooqAccountProfileStore", "JooqSessionStore", "JooqRefreshTokenStore"),
                     RestrictedCompositionFixture.repositories(context));
-                assertEquals(1, context.getBeanNamesForType(IdentityPort.class).length);
-                assertTrue(context.getBean(OperationDispatcher.class).dispatch(IdentityPort.class,
-                    port -> port.getClass().getSimpleName()).equals("LocalIdentityPort"));
+                assertEquals(0, context.getBeanNamesForType(IdentityPort.class).length);
                 assertEquals(1, context.getBeanNamesForType(IamCredentialEntrySecurityContribution.class).length);
                 UUID user = UUID.randomUUID();
                 Instant now = Instant.now();

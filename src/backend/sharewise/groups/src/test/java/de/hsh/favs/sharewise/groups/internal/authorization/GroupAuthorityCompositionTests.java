@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import de.hsh.favs.sharewise.groups.GroupAuthorizationPort;
 import de.hsh.favs.sharewise.groups.composition.GroupAuthorityConfiguration;
+import de.hsh.favs.sharewise.groups.composition.GroupLocalAuthorizationPortConfiguration;
 import de.hsh.favs.sharewise.groups.internal.application.group.GroupCreationService;
 import de.hsh.favs.sharewise.identity.IdentityPort;
 import de.hsh.favs.sharewise.identity.IdentityVerificationFailure;
@@ -38,7 +39,8 @@ class GroupAuthorityCompositionTests {
         properties.add("sharewise.groups.attestation.trusted-primary-issuer=https://iam.example.test");
         new WebApplicationContextRunner().withInitializer(RestrictedCompositionFixture::excludeTestComponents)
             .withUserConfiguration(SharedInfrastructureConfiguration.class,
-                IamClientConfiguration.class, GroupAuthorityConfiguration.class, RestrictedCompositionFixture.class,
+                IamClientConfiguration.class, GroupAuthorityConfiguration.class,
+                GroupLocalAuthorizationPortConfiguration.class, RestrictedCompositionFixture.class,
                 RemotePortFixture.class)
             .withPropertyValues(properties.toArray(String[]::new)).run(context -> {
                 assertNull(context.getStartupFailure());
@@ -55,7 +57,8 @@ class GroupAuthorityCompositionTests {
                     "POST /api/groups/v1/groups/{groupId}/invitations",
                     "DELETE /api/groups/v1/groups/{groupId}/invitations/{invitationId}",
                     "POST /api/groups/v1/invitations/preview", "POST /api/groups/v1/invitations/redeem",
-                    "POST /api/groups/v1/domain-principal/attestations"), RestrictedCompositionFixture.routes(context));
+                    "POST /api/groups/v1/domain-principal/attestations",
+                    "POST /api/groups/v1/domain-principal/verify"), RestrictedCompositionFixture.routes(context));
                 assertEquals(Set.of("JooqGroupUserRegistry", "JooqGroupReads", "JooqGroupMutations",
                     "JooqGroupInvitations", "JooqGroupMemberships", "JooqGroupCreation"),
                     RestrictedCompositionFixture.repositories(context));

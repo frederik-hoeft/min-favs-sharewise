@@ -30,6 +30,20 @@ REQUIRED_KEYS = (
     "CERT_MANAGER_VERSION",
     "CERT_MANAGER_MANIFEST_URL",
     "CERT_MANAGER_MANIFEST_SHA256",
+    "CMCTL_VERSION",
+    "CMCTL_SHA256_LINUX_AMD64",
+    "CMCTL_SHA256_LINUX_ARM64",
+    "SOPS_VERSION",
+    "SOPS_SHA256_LINUX_AMD64",
+    "SOPS_SHA256_LINUX_ARM64",
+    "AGE_VERSION",
+    "AGE_SHA256_LINUX_AMD64",
+    "AGE_SHA256_LINUX_ARM64",
+    "FLUX_VERSION",
+    "FLUX_INSTALL_URL",
+    "FLUX_INSTALL_SHA256",
+    "FLUX_SHA256_LINUX_AMD64",
+    "FLUX_SHA256_LINUX_ARM64",
 )
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
@@ -44,6 +58,15 @@ class K3dVersionFileTests(unittest.TestCase):
         self.assertRegex(values["K3D_VERSION"], r"^v\d+\.\d+\.\d+$")
         self.assertRegex(values["KUBECTL_VERSION"], r"^v\d+\.\d+\.\d+$")
         self.assertRegex(values["CERT_MANAGER_VERSION"], r"^v\d+\.\d+\.\d+$")
+        self.assertRegex(values["CMCTL_VERSION"], r"^v\d+\.\d+\.\d+$")
+        self.assertRegex(values["SOPS_VERSION"], r"^v\d+\.\d+\.\d+$")
+        self.assertRegex(values["AGE_VERSION"], r"^v\d+\.\d+\.\d+$")
+        self.assertRegex(values["FLUX_VERSION"], r"^v\d+\.\d+\.\d+$")
+        self.assertTrue(
+            values["FLUX_INSTALL_URL"].startswith(
+                "https://github.com/fluxcd/flux2/releases/download/"
+            )
+        )
         self.assertTrue(
             values["CERT_MANAGER_MANIFEST_URL"].startswith(
                 "https://github.com/cert-manager/cert-manager/releases/download/"
@@ -76,6 +99,11 @@ class K3dVersionFileTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("root", result.stderr.lower())
         self.assertNotIn("curl:", result.stderr.lower())
+
+    def test_installer_probes_cmctl_as_client_only(self) -> None:
+        source = INSTALLER.read_text(encoding="utf-8")
+        self.assertIn('cmctl" version --client', source)
+        self.assertNotRegex(source, r'cmctl" version 2>/dev/null')
 
     def test_installer_usage_documents_kubectl_only(self) -> None:
         result = subprocess.run(

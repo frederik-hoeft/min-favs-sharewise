@@ -8,6 +8,7 @@ The [architecture overview](../architecture-overview.md) describes the system as
 - [Application transaction management](transactions.md): Application-owned transaction segments, commit and rollback semantics.
 - [Persistence foundation](persistence.md): Database ownership, migration roles, persistence adapters and generated metadata.
 - [Cross-context event messaging](messaging.md): Transactional publication, asynchronous delivery, recovery and integration facts.
+- [Inter-service HTTP](inter-service-http.md): Destination composition, authenticated request dispatch, response contracts, timeout, retry and failure isolation.
 
 ## Identity and authorization
 
@@ -18,5 +19,9 @@ The [architecture overview](../architecture-overview.md) describes the system as
 
 - [Frontend architecture](frontend.md): Route composition, domain ownership, browser API transport and financial workspace.
 - [Backend test architecture](tests.md): Unit, Integration and E2E isolation boundaries and the evidence each provides.
+
+## Runtime packaging
+
+- [Deployment topology](deployment.md): Shared Kubernetes workload graph, developer/staging/production profiles, GitOps ownership and the pending native host gate.
 
 Back to [documentation index](../README.md).

@@ -14,6 +14,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import de.hsh.favs.sharewise.ShareWiseApplication;
 import de.hsh.favs.sharewise.identity.IdentityContext;
+import de.hsh.favs.sharewise.groups.protocol.GroupMembershipVerificationProtocol;
+import de.hsh.favs.sharewise.identity.protocol.IamIdentityVerificationProtocol;
 import de.hsh.favs.sharewise.shared.infra.web.ApiAccess;
 import de.hsh.favs.sharewise.shared.infra.web.ApiCustomAccessPolicy;
 import de.hsh.favs.sharewise.identity.internal.web.IamBearerIngressFilter;
@@ -34,6 +36,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -54,6 +57,7 @@ import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.method.HandlerMethod;
@@ -147,10 +151,34 @@ class FullApplicationIamIngressTests {
             } else {
                 assertTrue(declaration.policy().isBlank());
             }
+            if (isIamIdentityVerification(mapping.getKey())) {
+                assertEquals(ApiAccess.Mode.AUTHENTICATED_IAM, declaration.value(),
+                    () -> "IAM identity verification must remain a direct-user capability: " + handler);
+                assertEquals(List.of(ApiAccess.Mode.DELEGATED), List.of(declaration.also()),
+                    () -> "IAM identity verification admits only Groups delegation: " + handler);
+                assertEquals(List.of("groups"), List.of(declaration.principals()),
+                    () -> "IAM identity verification admits only the Groups principal: " + handler);
+                assertEquals(IamIdentityVerificationProtocol.AUDIENCE, declaration.audience(),
+                    () -> "IAM identity verification requires the IAM audience: " + handler);
+                continue;
+            }
+            if (isGroupMembershipVerification(mapping.getKey())) {
+                assertEquals(ApiAccess.Mode.AUTHENTICATED_IAM, declaration.value(),
+                    () -> "Group membership verification must remain a direct-user capability: " + handler);
+                assertEquals(List.of(ApiAccess.Mode.DELEGATED), List.of(declaration.also()),
+                    () -> "Group membership verification admits only Finance delegation: " + handler);
+                assertEquals(List.of("finance"), List.of(declaration.principals()),
+                    () -> "Group membership verification admits only the Finance principal: " + handler);
+                assertEquals(GroupMembershipVerificationProtocol.AUDIENCE, declaration.audience(),
+                    () -> "Group membership verification requires the Groups audience: " + handler);
+                continue;
+            }
             assertEquals(0, declaration.also().length,
                 () -> "Production handler must not enable extra caller modes: " + handler);
             assertEquals(0, declaration.principals().length,
                 () -> "Production handler must not declare service principals: " + handler);
+            assertTrue(declaration.audience().isBlank(),
+                () -> "Production handler must not declare a service audience: " + handler);
             assertTrue(
                 declaration.value() == ApiAccess.Mode.AUTHENTICATED_IAM
                     || declaration.value() == ApiAccess.Mode.ANONYMOUS
@@ -343,6 +371,16 @@ class FullApplicationIamIngressTests {
             return ingress.dispatch(IdentityContext.class,
                 identity -> Map.of("userId", identity.userId().map(UUID::toString).orElse("anonymous")));
         }
+    }
+
+    private static boolean isIamIdentityVerification(RequestMappingInfo mapping) {
+        return mapping.getPatternValues().equals(Set.of(IamIdentityVerificationProtocol.PATH))
+            && mapping.getMethodsCondition().getMethods().equals(Set.of(RequestMethod.POST));
+    }
+
+    private static boolean isGroupMembershipVerification(RequestMappingInfo mapping) {
+        return mapping.getPatternValues().equals(Set.of(GroupMembershipVerificationProtocol.PATH))
+            && mapping.getMethodsCondition().getMethods().equals(Set.of(RequestMethod.POST));
     }
 
     @TestComponent

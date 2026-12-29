@@ -107,12 +107,17 @@ class ParseParametersTests(unittest.TestCase):
 
 class SummarizeTests(unittest.TestCase):
     def report(self, samples, **parameter_overrides):
+        extra = {}
+        if "infra_revision" in parameter_overrides:
+            extra["infra_revision"] = parameter_overrides.pop("infra_revision")
+            extra["infra_dirty"] = parameter_overrides.pop("infra_dirty", False)
         return summary.summarize(
             samples,
             launcher="compose",
             revision="abc1234",
             dirty=False,
             parameters=parameters(**parameter_overrides),
+            **extra,
         )
 
     def test_only_measured_samples_contribute_and_series_stay_separate(self):
@@ -131,6 +136,8 @@ class SummarizeTests(unittest.TestCase):
         self.assertEqual(report["scenario"], "hot-spread")
         self.assertEqual(report["revision"], "abc1234")
         self.assertFalse(report["dirty"])
+        self.assertNotIn("infra_revision", report)
+        self.assertNotIn("infra_dirty", report)
         self.assertEqual(report["percentile_method"], "nearest-rank")
         self.assertEqual(report["parameters"]["groups"], 4)
         self.assertEqual(report["hot"]["requests"], 3)
@@ -148,6 +155,22 @@ class SummarizeTests(unittest.TestCase):
         self.assertEqual(report["spread"]["errors"], 1)
         self.assertEqual(report["spread"]["throughput"], 0.1)
         self.assertEqual(report["spread"]["timeout_rate"], 0.5)
+        self.assertTrue(report["ok"])
+
+    def test_k3d_report_records_infrastructure_revision(self) -> None:
+        samples = [
+            sample(summary.MEASURED, summary.HOT, 0.10),
+            sample(summary.MEASURED, summary.SPREAD, 0.20),
+        ]
+        report = self.report(
+            samples,
+            duration_seconds=10,
+            max_error_rate_percent=50,
+            infra_revision="abcdef1234",
+            infra_dirty=True,
+        )
+        self.assertEqual(report["infra_revision"], "abcdef1234")
+        self.assertTrue(report["infra_dirty"])
         self.assertTrue(report["ok"])
 
     def test_empty_measured_series_is_a_failed_run_without_zero_latency(self):

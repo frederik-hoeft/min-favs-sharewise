@@ -7,6 +7,7 @@ import org.springframework.context.annotation.Import;
 @Configuration(proxyBeanMethods = false)
 @Import({IamHttpSecurityConfiguration.class, IamAccountController.class,
     IamAuthenticationController.class, IamPasswordController.class, IamProfilesController.class,
+    IamDomainPrincipalController.class,
     AccountProfileUpdateFactory.class, LoginCommandFactory.class, PasswordChangeCommandFactory.class,
     RegistrationCommandFactory.class})
 public class IamAuthorityWebConfiguration { }

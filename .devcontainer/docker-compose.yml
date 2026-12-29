@@ -17,6 +17,7 @@ services:
       - "host.docker.internal:host-gateway"
     environment:
       JOOQ_CODEGEN_PASSWORD: sharewise_migrator_dev
+      SHAREWISE_INFRA_CHECKOUT: /workspace/deploy/.infra/infrastructure
     command: sleep infinity
     depends_on:
       postgres:

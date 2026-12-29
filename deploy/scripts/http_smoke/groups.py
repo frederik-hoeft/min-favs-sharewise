@@ -18,7 +18,7 @@ def provision_group_users(*user_ids: str) -> None:
     # Temporary fixture seam until IAM-to-Group provisioning is implemented.
     # Never seed groups, memberships or invitations directly; exercise their APIs.
     values = ", ".join(f"('{credentials.canonical_uuid(user_id, 'fixture user ID')}')" for user_id in user_ids)
-    runtime.compose_exec("sh", "-ec", '''
+    runtime.host_exec("sh", "-ec", '''
         PGPASSWORD="$(cat /run/secrets/sharewise.database.app-password)"; export PGPASSWORD
         exec psql -X -h 127.0.0.1 -U sharewise_app -d sharewise -v ON_ERROR_STOP=1 -q
     ''',
@@ -40,7 +40,7 @@ def group_lifecycle(host: str, port: str, owner: str, owner_id: str,
             raise RuntimeError(f"Group smoke {method} {path}: missing response body")
         return body
 
-    name = "Compose smoke group"
+    name = "k3d smoke group"
     created = expect(owner, "POST", "/groups", 201, payload={"name": name})
     group_id = credentials.canonical_uuid(created.get("id"), "group ID")
     credentials.require(created.get("name") == name and created.get("callerRole") == "admin"

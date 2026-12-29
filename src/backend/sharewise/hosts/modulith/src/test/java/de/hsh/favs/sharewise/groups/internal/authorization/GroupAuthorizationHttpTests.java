@@ -4,6 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -377,12 +380,24 @@ class GroupAuthorizationHttpTests {
     @TestConfiguration(proxyBeanMethods = false)
     static class MembershipFixture {
         @Bean @Primary @Scope("operation")
-        GroupAuthorizationPort testMembershipAuthority(IdentityContext identity) {
-            return group -> {
+        GroupCurrentMembershipVerification testMembershipAuthority(IdentityContext identity) {
+            GroupCurrentMembershipVerification verification = mock(GroupCurrentMembershipVerification.class);
+            when(verification.verifyAdmittedCaller(any())).thenAnswer(invocation -> {
+                UUID group = invocation.getArgument(0);
                 UUID user = identity.requireUserId();
-                if (!X.equals(group) && !Y.equals(group)) return Result.err(GroupAuthorizationVerificationFailure.INELIGIBLE);
-                return Result.ok(new VerifiedGroupMembership(user, group, X.equals(group) ? GroupRole.ADMIN : GroupRole.MEMBER,
-                    Instant.now()));
+                if (!X.equals(group) && !Y.equals(group)) {
+                    return Result.err(GroupAuthorizationVerificationFailure.INELIGIBLE);
+                }
+                return Result.ok(new VerifiedGroupMembership(user, group,
+                    X.equals(group) ? GroupRole.ADMIN : GroupRole.MEMBER, Instant.now()));
+            });
+            return verification;
+        }
+
+        @Bean @Primary @Scope("operation")
+        GroupAuthorizationPort unusedSelectablePort() {
+            return group -> {
+                throw new AssertionError("issuance must not use GroupAuthorizationPort");
             };
         }
     }

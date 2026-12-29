@@ -2,6 +2,7 @@ package de.hsh.favs.sharewise.groups.api.v1;
 
 import de.hsh.favs.sharewise.groups.internal.application.GroupFailure;
 import de.hsh.favs.sharewise.groups.internal.domain.MetadataViolation;
+import de.hsh.favs.sharewise.groups.protocol.GroupMembershipVerificationProtocol;
 import de.hsh.favs.sharewise.shared.infra.web.ApiProblems;
 import de.hsh.favs.sharewise.shared.infra.web.RequestValidationException;
 import java.util.List;
@@ -20,7 +21,7 @@ final class GroupProblems {
 
     static final String IDENTITY_INELIGIBLE = "group_identity_ineligible";
     static final String IDENTITY_UNAVAILABLE = "group_identity_unavailable";
-    static final String NOT_FOUND = "group_not_found";
+    static final String NOT_FOUND = GroupMembershipVerificationProtocol.INELIGIBLE_CODE;
     static final String ADMIN_REQUIRED = "group_admin_required";
     static final String VERSION_CONFLICT = "group_version_conflict";
 
