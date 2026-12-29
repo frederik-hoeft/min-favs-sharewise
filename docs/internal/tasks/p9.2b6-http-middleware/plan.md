@@ -20,8 +20,9 @@ Read the gitignored `.agents/local.toml` for the developer's `testParallelism` (
 
 ## H0 - Specification and plan approval
 
-- [ ] Maintainer approves the proposed factory composition, ordering/mandatory lifecycle constraints and disabled breaker policy, and confirms the preparation task's scope and sequencing with P9.6b.
+- [ ] Maintainer approves the composer model (0..n logical factories, exactly one adapter, at least one attempt factory, `Optional` next enforced by each factory), the authority and service-delivery factory sets, and sequencing with P9.6b.
 - [ ] Record approved revision, workflow authorization (default human-gated), commit/publish approved documents to the task branch, configure local testing and validate unchanged baseline (full applicable suites and relevant smoke).
+    Unchanged product baseline on this branch predecessor `fe16f133`, `testParallelism=24`: shared HTTP/JWT Unit 93, remote-adapter Unit 55, admission/verify HTTP Unit 22, remote-authority E2E 14; all passed. Those commands do not re-prove the spec rewrite. Full-suite gate remains for H1.
 - [ ] Identify actual host composition and call sites; coordinate shared-library dependency, gateway identity and protocol requirements with P9.6b without implementing that host here.
 
 ## Every implementation increment: mandatory independent adversarial review
@@ -65,42 +66,42 @@ Applies to A–C, all focused implementation follow-ups and any integration or d
 
 For patch-based execution, provide an incremental binary-capable Git patch (intended commit message, predecessor/resulting source tree, SHA-256), verify clean replay against the predecessor and the resulting tree, keep incremental checkpoints recoverable, and supply cumulative diff/ordered manifest at human gates. Do not include toolchains, secrets, generated build outputs or gitignored local settings in patches. Never assume a rebased or externally revised tree matches the last checkpoint.
 
-## Phase A - Composable destination pipelines, unchanged behavior
+## Phase A - Composer and authority factory set, unchanged behavior
 
 **Covers:** D1, D3; P92B6-T01, T02, T06, T08. **Prerequisite:** H0.
 
-- [ ] Extract the fixed chain construction from `DestinationRuntime` into a cohesive composer with injectable, typed logical-call and attempt middleware factories. Reuse existing continuations and implementation classes; give registrations stable IDs and numeric priorities and validate the resulting composition deterministically before client publication. Preserve one resource-owning runtime per destination, not per factory or request.
-- [ ] Separate mandatory single-attempt lifecycle concerns from retry: initial and per-attempt guards, interruption, attempt counting and terminal dispatch must not depend on retries being enabled. Preserve current guard exceptions and circuit permission/accounting order.
-- [ ] Compose existing authority defaults through the public host factory without changing observed behavior or requiring a Spring application context. Keep request capture and signing/transport/response security mandatory. Ensure invalid composition and partial construction cannot leak resources.
-- [ ] Add deterministic policy/composition tests with shuffled registration, invalid ordering and controlled continuations; retain existing retry/breaker, cancellation, credential, concurrency and lifecycle regression coverage. Verify both real authority consumers still use the same path.
+- [ ] Extract chain construction from `DestinationRuntime` into a composer that sorts priority-ordered factories and folds `Optional` next. Enforce only cardinality: zero or more logical handlers, exactly one adapter, at least one attempt handler. Duplicate IDs, two adapters, or zero attempt handlers fail at construction. Each factory enforces whether next must be present or empty. Preserve one resource-owning runtime per destination.
+- [ ] Split retry from the attempt gate and the once adapter so guards, interruption and attempt counting do not live on `RetryHandler`. Allocate a circuit breaker only from the breaker factory. Half-open probes that must not loop are non-retryable outcomes from the breaker handler.
+- [ ] Point `InterServiceHttpClients.create` at the authority factory set without changing observed behavior or requiring a Spring application context. Keep request capture on the client. Ensure invalid composition and partial construction cannot leak resources.
+- [ ] Add deterministic composition tests with shuffled registration, isolated factory `next` rules and controlled continuations; retain existing retry/breaker, cancellation, credential, concurrency and lifecycle coverage. Verify both real authority consumers still use the same path.
 
 **Gate:** Shared Unit and real-HTTPS tests including `DispatchHandlerTests`, `InterServiceRetryBreakerTests`, `InterServiceConcurrencyTests`, `InterServiceLifecycleTests`, `InterServiceCredentialTests`, `InterServiceTimeoutTests`, `InterServiceResponseContractTests` and `ReloadingServiceJwtCompositionTests`; IAM/Groups client Unit/composition and focused remote authority E2E; module architecture checks and diff check. **Mandatory two-agent adversarial gate**, then human review unless explicitly authorized otherwise.
 
 Suggested commit: `P9.2b6-A: Compose destination middleware with unchanged authority defaults`
 
-## Phase B - Explicit optional resilience and gateway-compatible composition
+## Phase B - Service-delivery factory set
 
 **Covers:** D2–D3; P92B6-T03 to T08. **Prerequisite:** Accepted/checkpointed A.
 
-- [ ] Extend the typed resilience policy with disabled breaker semantics (enabled by default) and preserve zero-additional-retry semantics. Omit optional middleware/resources when disabled, retain the bounded executor/bulkhead and mandatory terminal path; avoid dummy forced-state breakers. Ensure diagnostics describe disabled state rather than a fictitious closed circuit.
-- [ ] Expose the service-only host composition through the existing shared public APIs without requiring a relational context or a dummy admitted user. Reuse PKIX signer, destination trust and strict response contract infrastructure; retain process/JVM startup requirements and host cleanup.
-- [ ] Verify every supported retry/breaker combination and independent destination state with deterministic handlers and real HTTPS. Exercise repeated failures beyond the enabled threshold and interleaved successful requests to the same configured URL; prove the healthy calls actually reach the fixture. Verify signed gateway-shaped calls and typed response outcomes with no DB or user-context dependencies. Do not treat this fixture as real gateway/shard/broker acceptance.
-- [ ] Audit existing host composition, caller APIs, architecture checks, cancellation, guard and response regressions. Leave gateway adapter, broker decisions and certificate/transport provisioning to P9.6b and its deployment owners; document the concrete public composition contract for that owner.
+- [ ] Publish the service-delivery factory set (bulkhead, once adapter, attempt gate, prepared attempt) through `shared::http`. Do not add a disabled-breaker policy flag. A destination without retry or breaker simply omits those factories and their resources.
+- [ ] Expose service-only host composition through the existing shared public APIs without a relational context or dummy admitted user. Reuse PKIX signer, destination trust and strict response contracts; retain process/JVM startup requirements and host cleanup.
+- [ ] Verify T03–T07 with deterministic handlers and real HTTPS: one-attempt gate behavior, retry without a breaker factory, mixed healthy/failing groups on one URL with no circuit-open, independent destinations, and gateway-shaped signed calls. Do not treat this fixture as real gateway/shard/broker acceptance.
+- [ ] Audit existing host composition, caller APIs, architecture checks, cancellation, guard and response regressions. Leave gateway adapter, broker decisions and certificate/transport provisioning to P9.6b; document the public factory-set contract for that owner.
 
 **Gate:** All Phase A suites affected by the new composition; focused new T03–T07 cases including real HTTPS, full existing remote-authority acceptance paths, module structure and diff checks. **Mandatory two-agent adversarial gate**, then human review unless authorized otherwise.
 
-Suggested commit: `P9.2b6-B: Select destination retry and breaker middleware independently`
+Suggested commit: `P9.2b6-B: Publish service-delivery HTTP factory set`
 
 ## H1 - Aggregate implementation acceptance
 
 - [ ] Agent: complete cumulative self-review and two independent adversarial reviews of A–B against the approved contract and existing system, fix findings, run full applicable suites with the maintainer's `testParallelism` and publish exact evidence.
-- [ ] Maintainer: review implementation, run CI, relevant local k3d smoke and manual real-HTTPS/composition acceptance (including a disabled-breaker destination). The normal modulith smoke selects local authority ports, so supplement it with actual remote-provider evidence and do not claim smoke alone proves this change. Stop for mandatory human acceptance even under autonomous execution.
+- [ ] Maintainer: review implementation, run CI, relevant local k3d smoke and manual real-HTTPS/composition acceptance (including a destination that omits the breaker factory). The normal modulith smoke selects local authority ports, so supplement it with actual remote-provider evidence and do not claim smoke alone proves this change. Stop for mandatory human acceptance even under autonomous execution.
 
 ## Phase C - Documentation reconciliation
 
 **Prerequisite:** H1 accepted.
 
-- [ ] Reconcile the [inter-service HTTP architecture](../../../architecture/inter-service-http.md), affected DI/host composition and developer guidance with actual middleware configuration, priority and lifetime, optional resilience and security invariants. Update usage examples for the service-only gateway composition with pointers to canonical policy definitions. Preserve implemented versus planned distinctions and reconcile any affected neighboring task contracts.
+- [ ] Reconcile the [inter-service HTTP architecture](../../../architecture/inter-service-http.md), affected DI/host composition and developer guidance with factory sets, priority, lifetime and security invariants. Describe omitted handlers as absent factories, not disabled instances. Update usage examples for the service-delivery set with pointers to canonical policy definitions. Preserve implemented versus planned distinctions and reconcile any affected neighboring task contracts.
 - [ ] Check links, terminology, approved scope and test evidence; record the exact revision P9.6b should integrate. Do not introduce planned gateway behavior into steady-state docs as if implemented.
 
 **Gate:** Documentation skill, links, diff check; **mandatory two-agent adversarial gate** against accepted behavior and affected documents; maintainer review.
