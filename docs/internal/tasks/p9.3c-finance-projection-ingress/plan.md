@@ -1,6 +1,6 @@
 # P9.3c - Implementation plan
 
-**Status:** Proposed for human review (H0). **Contract:** [Specification](specification.md). **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md), human-gated.
+**Status:** Approved at H0 (2026-12-29), human-gated. **Contract:** [Specification](specification.md). **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md), human-gated.
 
 Implement on `task/p9.3c-finance-projection-ingress`. Alignment baseline: supplied branch at `86aed2cf`, containing the merged P9.2b2/b3 revision `abc86a82` and P9.1c platform. P9.3c remains one branch and one merge, potentially with dual ingress if the gateway is not yet ready. Real broker-only integration and retirement belong to whichever of P9.3c and P9.6b completes integration second (D6). Each coherent increment produces a focused reviewable commit. Default human gates remain in force. Autonomous execution is not authorized; if the maintainer opts in, record explicit authorization, exact approved baseline, delegated phases, mandatory human gates and any patch-only publication exception before continuing. Independent reviewer gates below apply in either mode.
 
@@ -24,9 +24,25 @@ At each checkpoint record the exact revision, covered decisions/test IDs, comman
 - [x] Initial specification, plan and backlog link are present on the task branch.
 - [x] Re-check the specification against dependent task specifications and plans. Alignment 2026-12-29: PR #69 is merged; P9.3a/b PR #71 at `dd18bde9` has both documents and implementation in review; P9.6a/b at `7a200caf1` has accepted H1 for A–C and pending integration. Re-check the actual final provider changes before D. The alignment patch is documentation only, not behavioral verification or human approval.
 - [ ] Communicate the agreed D6 and OQ-5 contracts to P9.3a/b and P9.6b owners; reconcile their plans (including earlier listener-preservation rules and dependency-minimal gateway assumption), choose the actual integration owner and paired schedule at H1. Fixture-backed A–C do not require P9.2b6 or real providers. No environment reset/rollout is authorized by this plan.
-- [ ] Maintainer approves this revised specification and plan (including the proposed 4 KiB projection request bound), chooses human-gated or explicitly authorized autonomous execution, and commits/publishes the approved artifacts. Record the approved revision and any amendments.
-- [ ] Prepare the baseline toolchain and dependencies, confirm local `testParallelism`, and verify unchanged baseline with applicable full suites and local smoke. Record exact commands, revision and any pre-existing failures or unsupported checks; do not alter product or dependencies just to make an incomplete environment pass.
+- [x] Maintainer approves this revised specification and plan (including the proposed 4 KiB projection request bound), chooses human-gated or explicitly authorized autonomous execution, and commits/publishes the approved artifacts. Record the approved revision and any amendments.
+- [ ] Prepare the baseline toolchain and dependencies, confirm local `testParallelism`, and verify unchanged baseline with applicable full suites and local smoke. Record exact commands, revision and any pre-existing failures or unsupported checks; do not alter product or dependencies just to make an incomplete environment pass. *Suites verified 2026-12-29; local smoke remains open, see the H0 record.*
 - [x] Record merged dependencies: P9.2b1/b4 `9016e586` and P9.2b2/b3 `abc86a82` are present in the supplied branch; P9.1c Kubernetes-only platform is present.
+
+**H0 record (2026-12-29):** dennis.block01 approved the specification and plan at `2331d3d3`, including the 4 KiB projection request bound, and chose human-gated execution. Autonomous execution is not authorized.
+
+Unchanged-baseline verification ran on `2331d3d3` with local `testParallelism=4`, OpenJDK 25.0.5.1, Maven 3.10.0, Node 24.24.0 and the devcontainer's PostgreSQL 18:
+
+| Check | Command | Outcome |
+| --- | --- | --- |
+| Unit | `./mvnw -B -ntp -Punit-tests -DtestParallelism=4 clean verify` | 1,131 passed |
+| Integration | `./mvnw -B -ntp -Pintegration-tests -DtestParallelism=4 clean verify` | 152 passed |
+| E2E | `./mvnw -B -ntp -Pe2e-tests -DtestParallelism=4 clean verify` | First run 340 of 341 passed; full rerun 341 passed |
+| Frontend | `npm run lint`, `typecheck`, `test:typecheck`, `test` | Passed, 742 tests; `typecheck` passed on rerun |
+| Deployment contracts | `python3 -m unittest discover -s deploy/tests` | 263 run, 6 skipped, no failures |
+| k3d smoke | `./deploy/scripts/test-k3d.sh` | **Not run:** no infrastructure checkout on this machine |
+
+- The first E2E run had one error: `ExpenseHttpE2E.evidenceThatDoesNotBelongToThisRequestNeverReachesFinanceState` could not start its embedded Tomcat (`Unable to create the directory [/tmp/tomcat.0...]`). The class passed alone and in the full rerun. The cause is not established; investigate if it recurs.
+- The first `typecheck` run failed on stale, gitignored `.next/dev/types` output for routes that no longer exist. It passed after that directory was set aside.
 
 ## Every implementation increment: mandatory independent adversarial review
 
