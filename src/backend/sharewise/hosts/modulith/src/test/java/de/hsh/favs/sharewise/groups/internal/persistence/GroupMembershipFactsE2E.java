@@ -106,20 +106,56 @@ class GroupMembershipFactsE2E extends E2ETestBase {
         }, ProductionEntityScanConfiguration.class, IdentityTestConfiguration.class, BoundedStatementsConfiguration.class);
     }
 
-    /** The first queued change fails at commit, so its revision is assigned to the next one. */
     @Test
-    void aFailedCommitAmongConcurrentChangesLeavesNeitherARevisionNorAFact() {
+    void concurrentChangesOfDifferentUsersCommitOneMatchingFactPerRevision() {
         runTest(fixture -> {
             UUID carol = UUID.randomUUID();
-            UUID dave = UUID.randomUUID();
-            GroupTestFixture.provision(fixture, ALICE, BOB, carol, dave);
+            GroupTestFixture.provision(fixture, ALICE, BOB, carol);
             UUID group = ok(create(fixture, ALICE, "Trip")).id();
             CreatedInvitation link = invitation(fixture, group, null, null);
             ok(redeem(fixture, BOB, link));
             UUID bobMembership = workspace(fixture, BOB, group).callerMembershipId();
             holdDelivery(fixture);
 
-            try (ExecutorService callers = Executors.newFixedThreadPool(3);
+            try (ExecutorService callers = Executors.newFixedThreadPool(2);
+                 Connection holder = lockGroup(fixture, group)) {
+                Future<Result<MembershipChangeStatus, GroupFailure>> leave = callers.submit(() ->
+                    change(fixture, BOB, group, bobMembership, new MembershipChange.Remove()));
+                awaitLockWaiters(fixture, holder, 1, LOCK_WAIT_TIMEOUT);
+                Future<Result<InvitationRedemption, GroupFailure>> join = callers.submit(() ->
+                    redeem(fixture, carol, link));
+                awaitLockWaiters(fixture, holder, 2, LOCK_WAIT_TIMEOUT);
+                holder.commit();
+                ok(await(leave));
+                assertEquals(InvitationRedemption.Outcome.JOINED, ok(await(join)).outcome());
+            }
+
+            assertEquals(4, membershipRevision(fixture, group));
+            assertEquals(Set.of(ALICE, carol), members(fixture));
+            assertEquals(List.of(new FinancialActor(group, BOB, MembershipState.REMOVED, 3),
+                new FinancialActor(group, carol, MembershipState.ACTIVE, 4)), committedFacts(fixture));
+
+            releaseDelivery(fixture);
+            assertEquals(Set.of(new FinancialActor(group, ALICE, MembershipState.ACTIVE, 1),
+                    new FinancialActor(group, BOB, MembershipState.REMOVED, 3),
+                    new FinancialActor(group, carol, MembershipState.ACTIVE, 4)),
+                Set.copyOf(FinanceTestFixture.actors(fixture, group)));
+        }, ProductionEntityScanConfiguration.class, IdentityTestConfiguration.class, BoundedStatementsConfiguration.class);
+    }
+
+    /** The first queued change fails at commit, so its revision is assigned to the next one. */
+    @Test
+    void aFailedCommitAmongConcurrentChangesLeavesNeitherARevisionNorAFact() {
+        runTest(fixture -> {
+            UUID carol = UUID.randomUUID();
+            GroupTestFixture.provision(fixture, ALICE, BOB, carol);
+            UUID group = ok(create(fixture, ALICE, "Trip")).id();
+            CreatedInvitation link = invitation(fixture, group, null, null);
+            ok(redeem(fixture, BOB, link));
+            UUID bobMembership = workspace(fixture, BOB, group).callerMembershipId();
+            holdDelivery(fixture);
+
+            try (ExecutorService callers = Executors.newFixedThreadPool(2);
                  Connection holder = lockGroup(fixture, group)) {
                 Future<Void> failing = callers.submit(() -> {
                     IllegalStateException injected = CommitFailures.failNextCommit(fixture);
@@ -131,30 +167,18 @@ class GroupMembershipFactsE2E extends E2ETestBase {
                 Future<Result<MembershipChangeStatus, GroupFailure>> leave = callers.submit(() ->
                     change(fixture, BOB, group, bobMembership, new MembershipChange.Remove()));
                 awaitLockWaiters(fixture, holder, 2, LOCK_WAIT_TIMEOUT);
-                Future<Result<InvitationRedemption, GroupFailure>> join = callers.submit(() ->
-                    redeem(fixture, dave, link));
-                awaitLockWaiters(fixture, holder, 3, LOCK_WAIT_TIMEOUT);
                 holder.commit();
                 await(failing);
                 ok(await(leave));
-                assertEquals(InvitationRedemption.Outcome.JOINED, ok(await(join)).outcome());
             }
 
-            assertEquals(4, membershipRevision(fixture, group));
-            assertEquals(Set.of(ALICE, dave), members(fixture));
-            List<FinancialActor> facts = committedFacts(fixture);
-            assertEquals(List.of(3L, 4L), facts.stream().map(FinancialActor::upstreamRevision).toList());
-            assertEquals(Set.of(BOB, dave), Set.copyOf(facts.stream().map(FinancialActor::userId).toList()));
-            for (FinancialActor fact : facts) {
-                assertEquals(group, fact.groupId());
-                assertEquals(fact.userId().equals(BOB) ? MembershipState.REMOVED : MembershipState.ACTIVE,
-                    fact.state(), fact::toString);
-            }
+            assertEquals(3, membershipRevision(fixture, group));
+            assertEquals(Set.of(ALICE), members(fixture));
+            assertEquals(List.of(new FinancialActor(group, BOB, MembershipState.REMOVED, 3)), committedFacts(fixture));
 
             releaseDelivery(fixture);
-            Set<FinancialActor> expected = Set.of(new FinancialActor(group, ALICE, MembershipState.ACTIVE, 1),
-                facts.getFirst(), facts.getLast());
-            assertEquals(expected, Set.copyOf(FinanceTestFixture.actors(fixture, group)));
+            assertEquals(List.of(new FinancialActor(group, ALICE, MembershipState.ACTIVE, 1),
+                new FinancialActor(group, BOB, MembershipState.REMOVED, 3)), FinanceTestFixture.actors(fixture, group));
         }, ProductionEntityScanConfiguration.class, IdentityTestConfiguration.class, BoundedStatementsConfiguration.class);
     }
 

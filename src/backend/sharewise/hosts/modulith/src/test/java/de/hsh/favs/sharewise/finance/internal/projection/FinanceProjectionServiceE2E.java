@@ -301,7 +301,8 @@ class FinanceProjectionServiceE2E extends E2ETestBase {
             assertRevisionAndBystanderUnchanged(fixture, group, bystander, bystanderRoots, initial);
 
             assertEquals(List.of(MembershipOutcome.INSERTED, MembershipOutcome.SUPERSEDED, MembershipOutcome.UNCHANGED,
-                    MembershipOutcome.UNCHANGED, MembershipOutcome.UNCHANGED, ActivationOutcome.ACTIVATED, ActivationOutcome.UNCHANGED), outcomes);
+                    MembershipOutcome.UNCHANGED, MembershipOutcome.UNCHANGED, ActivationOutcome.ACTIVATED,
+                    ActivationOutcome.UNCHANGED), outcomes);
             assertEquals(Optional.of(new FinancialGroup(group, FinancialGroupState.OPEN, new FinancialRevision(SEEDED_REVISION))),
                     FinanceTestFixture.root(fixture, group));
         });
