@@ -1,6 +1,6 @@
 # P9.2b6 - Composable inter-service HTTP middleware
 
-**Status:** Proposed for H0 review. **Scope:** [P9.2b6](../backlog.md#p92---database-ownership-and-incremental-service-extraction). **Plan:** [Implementation plan](plan.md).
+**Status:** H0 accepted. **Scope:** [P9.2b6](../backlog.md#p92---database-ownership-and-incremental-service-extraction). **Plan:** [Implementation plan](plan.md).
 
 The [inter-service HTTP client](../../../architecture/inter-service-http.md) already separates logical dispatch, attempts, signing, transport and response interpretation, but `DestinationRuntime` constructs a fixed chain and always allocates a circuit breaker. The Finance Messaging Gateway (P9.6b) is a second composition of that client: its HTTPS destination is the routing gateway, which fans out to Finance shards. A destination-wide breaker that opens because one shard is unavailable would suppress healthy shards. Broker recovery, rather than immediate HTTP retries, owns redelivery.
 
@@ -24,15 +24,15 @@ Three factory kinds fold into one pipeline. The composer sorts each list by nume
 
 1. folds attempt factories inside-out, passing `Optional.empty()` to the innermost and `Optional.of(inner)` to the rest
 2. gives that chain to the single logical-to-attempt adapter
-3. folds logical factories around the adapter the same way, if any are present
+3. folds logical factories around the adapter, each receiving the inner `LogicalDispatch` (always present: at minimum the adapter)
 
 | Factory kind | Composer cardinality | `next` |
 | --- | --- | --- |
-| Logical handler | zero or more | `Optional<LogicalDispatch>` |
+| Logical handler | zero or more | `LogicalDispatch` (always the adapter or an inner logical handler) |
 | Logical-to-attempt adapter | exactly one | the folded `AttemptDispatch` chain |
 | Attempt handler | at least one | `Optional<AttemptDispatch>` |
 
-The composer rejects duplicate factory identities, two adapters, zero adapters, or zero attempt handlers. It does not classify terminal versus wrapper, does not require bulkhead, retry, gate or breaker, and does not read `DestinationResiliencePolicy`. Each factory receives `Optional` next (the adapter receives the attempt chain) and enforces its own emptiness rule: a wrapper given empty next fails in that factory; a terminal given a present next fails in that factory. A missing terminal therefore surfaces as empty next at a wrapper, not as a special composer enum.
+The composer rejects duplicate factory identities, duplicate priorities within a scope, two adapters, zero adapters, or zero attempt handlers. Equal priorities do not fall back to registration order. It does not classify terminal versus wrapper, does not require bulkhead, retry, gate or breaker, and does not read `DestinationResiliencePolicy`. Attempt factories receive `Optional` next and enforce their own emptiness rule: a wrapper given empty next fails in that factory; a terminal given a present next fails in that factory. A missing terminal therefore surfaces as empty next at a wrapper. Logical factories always receive a non-null next.
 
 Factories are independently constructible and testable. Each may close over its own configuration and dependencies (policy slice, guards, signer, `HttpClient`). Per-destination state such as a semaphore or circuit breaker is created when that factory runs for that destination. Shared signing and TLS trust remain host-level collaborators. Construction failure still closes runtimes already acquired for earlier destinations.
 
@@ -42,7 +42,7 @@ The following handlers are the building blocks the published sets use. Exact typ
 
 | Role | Kind | Own `next` rule | Owns |
 | --- | --- | --- | --- |
-| Bulkhead | logical | require present | fail-fast permit for the whole logical call, including inner backoff |
+| Bulkhead | logical | inner logical dispatch | fail-fast permit for the whole logical call, including inner backoff |
 | Retry | adapter | attempt chain from the adapter slot | classified replay-safe extra attempts and backoff; `maxRetries >= 1` |
 | Once | adapter | same | a single invocation of the attempt chain |
 | Attempt gate | attempt | require present | interrupt, per-attempt guards, attempt counting |
@@ -54,7 +54,7 @@ Retry does not own guards or attempt counting, so omitting it does not drop thos
 ```mermaid
 flowchart TD
     F["Priority-ordered factories<br/>Spring beans or explicit list"] --> C[Composer]
-    C -->|"0..n logical"| L["Fold Optional next"]
+    C -->|"0..n logical"| L["Fold required next"]
     C -->|"exactly one adapter"| X["Logical to attempt"]
     C -->|">=1 attempt"| A["Fold Optional next<br/>innermost next is empty"]
     L --> R["Per-destination runtime"]
@@ -82,7 +82,7 @@ adapter:  once
 attempt:  gate → prepared attempt
 ```
 
-Bulkhead appears in both sets because those domain contracts want bounded logical-call concurrency. The composer would accept a pipeline without it. The worker executor remains a runtime resource of the JDK client; templates that include a bulkhead keep today's pairing of permits to pool size.
+Bulkhead appears in both sets because those domain contracts want bounded logical-call concurrency. The composer would accept a pipeline without it. The JDK worker pool size is a separate runtime setting from bulkhead permits; each factory set chooses values that make sense together (the authority and service-delivery sets use the same bound for both). Changing one does not rewrite the other.
 
 `DestinationResiliencePolicy` remains the settings bag on `HttpDestination`. Factories that are registered read the slice they own (`retry()`, `bulkhead()`, `breaker()`, timeouts for the exchange). Unused slices on a destination whose set omitted the matching factory are irrelevant. The authority set maps `maxRetries == 0` to the once adapter so existing `withMaxRetries(0)` callers stay valid; the retry adapter itself requires at least one extra attempt.
 
@@ -110,7 +110,7 @@ Use deterministic Unit tests for composition and handler behavior with controlle
 
 | ID | Scenario | Evidence |
 | --- | --- | --- |
-| P92B6-T01 | Register factories in different orders; duplicate IDs, two adapters, zero attempt handlers, or a wrapper given empty next. | Same valid chain and invocation trace for each order; invalid composition fails at construction rather than dispatch; emptiness violations fail inside the offending factory. |
+| P92B6-T01 | Register factories in different orders; duplicate IDs or priorities in a scope, two adapters, zero attempt handlers, or an attempt wrapper given empty next. | Same valid chain and invocation trace for each order; invalid composition fails at construction rather than dispatch; emptiness violations fail inside the offending factory. |
 | P92B6-T02 | Authority set: existing defaults, successful attempt, retryable failed then successful attempt, open/half-open breaker, interruption and guard rejection. | Preserve logical-call permit lifetime, guard ordering, attempt counts, fresh per-attempt signing and classified circuit accounting; existing tests remain green. |
 | P92B6-T03 | Service-delivery set (once adapter, no breaker factory): a guard that passes initial capture but rejects the attempt, an initially rejecting guard, a pre-interrupted caller, then a valid request. | No replay or dispatch on rejection/interruption; both guard boundaries run on the caller thread; valid call sends once and receives an ordinary typed result; no breaker object or circuit diagnostics. |
 | P92B6-T04 | Authority-style retry adapter without a breaker factory; classified transient followed by success; also uncertain, protocol and non-retryable outcomes. | Correct retry decisions and fresh credentials; no circuit admission or accounting; no retry when forbidden. |

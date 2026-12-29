@@ -1,8 +1,10 @@
 # P9.2b6 - Implementation plan
 
-**Status:** Proposed for human review (H0). **Contract:** [Specification](specification.md). **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md), human-gated.
+**Status:** H0 accepted. **Contract:** [Specification](specification.md). **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md) **autonomous implementation extension**.
 
-Implement on a dedicated branch from accepted main containing P9.2b2/b3 (PR #69, `abc86a82`); record the actual baseline. This is a standalone preparation for P9.6b, not part of Finance projection implementation. Keep the branch coherent and maintain existing authority behavior at every checkpoint. No autonomous execution is authorized by this document; record explicit authorization, approved baseline, delegated phases, mandatory human gates and any patch-only exception before proceeding autonomously.
+Implement on dedicated branch `task/p9.2b6-http-middleware` from accepted main containing P9.2b2/b3 (PR #69, `abc86a82`). Baseline product revision `fe16f133`. This is a standalone preparation for P9.6b, not part of Finance projection implementation. Keep the branch coherent and maintain existing authority behavior at every checkpoint.
+
+**Autonomous authorization** (2026-12-29): the maintainer approved autonomous execution of Phases A and B through the H1 aggregate implementation-acceptance gate. Delegated scope is the approved specification. Mandatory human gates: H1 (aggregate acceptance) and H2 (final review and merge). Phase C waits for H1. Two independent adversarial reviewers remain required after every implementation increment. Default human-gated review of intermediate A/B checkpoints is waived.
 
 ## Execution and verification
 
@@ -20,10 +22,10 @@ Read the gitignored `.agents/local.toml` for the developer's `testParallelism` (
 
 ## H0 - Specification and plan approval
 
-- [ ] Maintainer approves the composer model (0..n logical factories, exactly one adapter, at least one attempt factory, `Optional` next enforced by each factory), the authority and service-delivery factory sets, and sequencing with P9.6b.
-- [ ] Record approved revision, workflow authorization (default human-gated), commit/publish approved documents to the task branch, configure local testing and validate unchanged baseline (full applicable suites and relevant smoke).
-    Unchanged product baseline on this branch predecessor `fe16f133`, `testParallelism=24`: shared HTTP/JWT Unit 93, remote-adapter Unit 55, admission/verify HTTP Unit 22, remote-authority E2E 14; all passed. Those commands do not re-prove the spec rewrite. Full-suite gate remains for H1.
-- [ ] Identify actual host composition and call sites; coordinate shared-library dependency, gateway identity and protocol requirements with P9.6b without implementing that host here.
+- [x] Maintainer approves the composer model (0..n logical factories with required next, exactly one adapter, at least one attempt factory, `Optional` next only on attempt factories, duplicate priorities rejected in a scope), independent worker-pool vs bulkhead sizing, the authority and service-delivery factory sets, and sequencing with P9.6b.
+- [x] Record approved revision, workflow authorization (autonomous A–B through H1), commit/publish approved documents to the task branch, configure local testing and validate unchanged baseline.
+    Unchanged product baseline on predecessor `fe16f133`, `testParallelism=24`: shared HTTP/JWT Unit 93, remote-adapter Unit 55, admission/verify HTTP Unit 22, remote-authority E2E 14; all passed. Full-suite gate remains for H1.
+- [x] Identify actual host composition and call sites; coordinate shared-library dependency, gateway identity and protocol requirements with P9.6b without implementing that host here. Call sites are `InterServiceHttpClients.create` (tests and remote adapters); production `ShareWiseApplication` does not register the client.
 
 ## Every implementation increment: mandatory independent adversarial review
 
@@ -70,7 +72,7 @@ For patch-based execution, provide an incremental binary-capable Git patch (inte
 
 **Covers:** D1, D3; P92B6-T01, T02, T06, T08. **Prerequisite:** H0.
 
-- [ ] Extract chain construction from `DestinationRuntime` into a composer that sorts priority-ordered factories and folds `Optional` next. Enforce only cardinality: zero or more logical handlers, exactly one adapter, at least one attempt handler. Duplicate IDs, two adapters, or zero attempt handlers fail at construction. Each factory enforces whether next must be present or empty. Preserve one resource-owning runtime per destination.
+- [ ] Extract chain construction from `DestinationRuntime` into a composer that sorts priority-ordered factories. Enforce only cardinality: zero or more logical handlers (required next), exactly one adapter, at least one attempt handler (`Optional` next). Duplicate IDs or duplicate priorities in a scope, two adapters, or zero attempt handlers fail at construction. Attempt factories enforce whether next must be present or empty. Worker pool size is independent of bulkhead permits. Preserve one resource-owning runtime per destination.
 - [ ] Split retry from the attempt gate and the once adapter so guards, interruption and attempt counting do not live on `RetryHandler`. Allocate a circuit breaker only from the breaker factory. Half-open probes that must not loop are non-retryable outcomes from the breaker handler.
 - [ ] Point `InterServiceHttpClients.create` at the authority factory set without changing observed behavior or requiring a Spring application context. Keep request capture on the client. Ensure invalid composition and partial construction cannot leak resources.
 - [ ] Add deterministic composition tests with shuffled registration, isolated factory `next` rules and controlled continuations; retain existing retry/breaker, cancellation, credential, concurrency and lifecycle coverage. Verify both real authority consumers still use the same path.
