@@ -1,6 +1,8 @@
 package de.hsh.favs.sharewise.shared.infra.http.internal;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -21,6 +23,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -83,24 +86,46 @@ class PipelineComposerTests {
 
     @Test
     void circuitBreakerFactoryRequiresNext() {
+        AtomicBoolean created = new AtomicBoolean();
         IllegalStateException missing = assertThrows(IllegalStateException.class,
             () -> PipelineComposer.compose(ENDPOINT, List.of(), new OnceAdapterFactory(),
-                List.of(new CircuitBreakerHandlerFactory())));
+                List.of(new CircuitBreakerHandlerFactory(breaker -> created.set(true)))));
         assertTrue(missing.getMessage().contains("next"));
+        assertFalse(created.get());
+    }
+
+    @Test
+    void circuitBreakerFactoryAllocatesIndependentlyPerCreate() {
+        List<CircuitBreaker> created = new ArrayList<>();
+        CircuitBreakerHandlerFactory factory = new CircuitBreakerHandlerFactory(created::add);
+        AttemptDispatch inner = new AttemptDispatch() {
+            @Override
+            public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
+                return success();
+            }
+        };
+        HttpDestination other = HttpDestination.of(
+            new DestinationId("iam"), URI.create("https://iam.test"), "urn:sharewise:api:iam", false);
+        factory.create(ENDPOINT, Optional.of(inner));
+        factory.create(other, Optional.of(inner));
+        assertEquals(2, created.size());
+        assertNotSame(created.get(0), created.get(1));
     }
 
     @Test
     void preparedAttemptRejectsPresentNext() {
-        IllegalStateException terminal = assertThrows(IllegalStateException.class,
-            () -> PipelineComposer.compose(ENDPOINT, List.of(), new OnceAdapterFactory(),
-                List.of(
-                    new PreparedAttemptHandlerFactory(
-                        new RequestPreparation(unusedSigner(), ENDPOINT),
-                        new JdkHttpExchange(HttpClient.newHttpClient(), Duration.ofSeconds(1)),
-                        new ResponseProcessor(),
-                        new AtomicBoolean()),
-                    recordingAttempt("inner", 300, new ArrayList<>()))));
-        assertTrue(terminal.getMessage().contains("terminal"));
+        try (HttpClient client = HttpClient.newHttpClient()) {
+            IllegalStateException terminal = assertThrows(IllegalStateException.class,
+                () -> PipelineComposer.compose(ENDPOINT, List.of(), new OnceAdapterFactory(),
+                    List.of(
+                        new PreparedAttemptHandlerFactory(
+                            new RequestPreparation(unusedSigner(), ENDPOINT),
+                            new JdkHttpExchange(client, Duration.ofSeconds(1)),
+                            new ResponseProcessor(),
+                            new AtomicBoolean()),
+                        recordingAttempt("inner", 300, new ArrayList<>()))));
+            assertTrue(terminal.getMessage().contains("terminal"));
+        }
     }
 
     @Test
