@@ -296,23 +296,55 @@ class DispatchHandlerTests {
 
     @Test
     void halfOpenProbeDoesNotRetry() {
+        CircuitBreakerConfig config = CircuitBreakerConfig.custom()
+            .failureRateThreshold(50.0f)
+            .slidingWindowSize(2)
+            .minimumNumberOfCalls(2)
+            .waitDurationInOpenState(Duration.ofSeconds(5))
+            .permittedNumberOfCallsInHalfOpenState(1)
+            .build();
+        CircuitBreaker breaker = CircuitBreaker.of("half-open-no-retry", config);
         AtomicInteger attempts = new AtomicInteger();
-        RetryHandler retry = new RetryHandler(ENDPOINT, new AttemptDispatch() {
+        CircuitBreakerHandler handler = new CircuitBreakerHandler(GROUPS, breaker, new AttemptDispatch() {
             @Override
             public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
                 attempts.incrementAndGet();
-                return new AttemptOutcome<>(
-                    Result.err(InterServiceHttpFailure.unavailable(GROUPS, "http_error", 503)),
-                    AttemptOutcome.BreakerClass.FAILURE,
-                    AttemptOutcome.RetryClass.NOT_RETRYABLE,
-                    true);
+                return retryable();
             }
-        }, duration -> { throw new AssertionError("backoff"); });
+        });
+        handler.attempt(prepared(InterServiceCall.get("/v1/a")));
+        handler.attempt(prepared(InterServiceCall.get("/v1/b")));
+        enterHalfOpen(breaker);
+        RetryHandler retry = new RetryHandler(ENDPOINT, handler, duration -> {
+            throw new AssertionError("backoff");
+        });
         Result<String, InterServiceHttpFailure> probe = retry.dispatch(prepared(InterServiceCall.get("/v1/flaky")));
         InterServiceHttpFailure.Unavailable unavailable = assertInstanceOf(InterServiceHttpFailure.Unavailable.class,
             probe.fold(value -> { throw new AssertionError(value); }, error -> error));
         assertEquals(Optional.of(503), unavailable.status());
-        assertEquals(1, attempts.get());
+        assertEquals(3, attempts.get());
+    }
+
+    @Test
+    void retryHandlerRetriesHalfOpenFlagFromANonBreakerContinuation() {
+        AtomicInteger attempts = new AtomicInteger();
+        RetryHandler retry = new RetryHandler(ENDPOINT, new AttemptDispatch() {
+            @Override
+            public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
+                if (attempts.incrementAndGet() == 1) {
+                    return new AttemptOutcome<>(
+                        Result.err(InterServiceHttpFailure.unavailable(GROUPS, "http_error", 503)),
+                        AttemptOutcome.BreakerClass.FAILURE,
+                        AttemptOutcome.RetryClass.RETRYABLE,
+                        true);
+                }
+                return recovered();
+            }
+        }, duration -> { });
+        Result<String, InterServiceHttpFailure> recovered =
+            retry.dispatch(prepared(InterServiceCall.get("/v1/flaky")));
+        assertEquals("ok", recovered.fold(value -> value, error -> { throw new AssertionError(error); }));
+        assertEquals(2, attempts.get());
     }
 
     @Test
@@ -339,13 +371,14 @@ class DispatchHandlerTests {
     void preInterruptedThreadDoesNotDispatch() {
         Thread.currentThread().interrupt();
         AtomicInteger attempts = new AtomicInteger();
-        RetryHandler retry = new RetryHandler(ENDPOINT, new AttemptDispatch() {
-            @Override
-            public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
-                attempts.incrementAndGet();
-                return recovered();
-            }
-        }, duration -> { throw new AssertionError("backoff"); });
+        RetryHandler retry = new RetryHandler(ENDPOINT, new AttemptGateHandler(GROUPS, List.of(),
+            new AttemptDispatch() {
+                @Override
+                public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
+                    attempts.incrementAndGet();
+                    return recovered();
+                }
+            }), duration -> { throw new AssertionError("backoff"); });
         try {
             Result<String, InterServiceHttpFailure> interrupted =
                 retry.dispatch(prepared(InterServiceCall.get("/v1/verify")));
@@ -367,17 +400,18 @@ class DispatchHandlerTests {
         HttpDestination zeroBackoff = new HttpDestination(
             GROUPS, URI.create("https://groups.test"), "urn:sharewise:api:groups", false,
             DestinationResiliencePolicy.defaults().withRetryBackoff(Duration.ZERO));
-        RetryHandler retry = new RetryHandler(zeroBackoff, new AttemptDispatch() {
-            @Override
-            public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
-                int n = attempts.incrementAndGet();
-                if (n == 1) {
-                    Thread.currentThread().interrupt();
-                    return retryable();
+        RetryHandler retry = new RetryHandler(zeroBackoff, new AttemptGateHandler(GROUPS, List.of(),
+            new AttemptDispatch() {
+                @Override
+                public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
+                    int n = attempts.incrementAndGet();
+                    if (n == 1) {
+                        Thread.currentThread().interrupt();
+                        return retryable();
+                    }
+                    return recovered();
                 }
-                return recovered();
-            }
-        }, duration -> { throw new AssertionError("zero backoff must not wait"); });
+            }), duration -> { throw new AssertionError("zero backoff must not wait"); });
         try {
             Result<String, InterServiceHttpFailure> interrupted =
                 retry.dispatch(prepared(InterServiceCall.get("/v1/flaky")));
@@ -390,6 +424,19 @@ class DispatchHandlerTests {
         } finally {
             Thread.interrupted();
         }
+    }
+
+    @Test
+    void retryHandlerRejectsZeroExtraAttempts() {
+        HttpDestination once = new HttpDestination(
+            GROUPS, URI.create("https://groups.test"), "urn:sharewise:api:groups", false,
+            DestinationResiliencePolicy.defaults().withMaxRetries(0));
+        assertThrows(IllegalArgumentException.class, () -> new RetryHandler(once, new AttemptDispatch() {
+            @Override
+            public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
+                return recovered();
+            }
+        }));
     }
 
     @Test
@@ -501,6 +548,7 @@ class DispatchHandlerTests {
                 probe.result().fold(value -> { throw new AssertionError(value); }, error -> error));
             assertEquals("http_error", probed.reason());
             assertTrue(probe.halfOpenProbe());
+            assertEquals(AttemptOutcome.RetryClass.NOT_RETRYABLE, probe.retry());
             assertEquals(4, inner.get());
             AttemptOutcome<String> secondProbe = handler.attempt(prepared(InterServiceCall.get("/v1/second-probe")));
             InterServiceHttpFailure.Unavailable denied = assertInstanceOf(InterServiceHttpFailure.Unavailable.class,
@@ -569,6 +617,7 @@ class DispatchHandlerTests {
             enterHalfOpen(breaker);
             AttemptOutcome<String> probe = handler.attempt(prepared(InterServiceCall.get("/v1/probe")));
             assertTrue(probe.halfOpenProbe());
+            assertEquals(AttemptOutcome.RetryClass.NOT_RETRYABLE, probe.retry());
             assertEquals(CircuitBreaker.State.OPEN, breaker.getState());
             AttemptOutcome<String> secondProbe = handler.attempt(prepared(InterServiceCall.get("/v1/second-probe")));
             InterServiceHttpFailure.Unavailable denied = assertInstanceOf(InterServiceHttpFailure.Unavailable.class,

@@ -6,17 +6,29 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import de.hsh.favs.sharewise.shared.infra.http.HttpDestination;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceCall;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationId;
 import de.hsh.favs.sharewise.shared.infra.http.JsonResponseContract;
+import de.hsh.favs.sharewise.shared.infra.security.JwtSignatureService;
+import de.hsh.favs.sharewise.shared.infra.security.ServiceIdentity;
 import de.hsh.favs.sharewise.shared.result.Result;
 import java.net.URI;
+import java.net.http.HttpClient;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtClaimsSet;
 
 class PipelineComposerTests {
     private static final DestinationId GROUPS = new DestinationId("groups");
+    private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-11-20T12:00:00Z"), ZoneOffset.UTC);
     private static final HttpDestination ENDPOINT = HttpDestination.of(
         GROUPS, URI.create("https://groups.test"), "urn:sharewise:api:groups", false);
 
@@ -64,9 +76,59 @@ class PipelineComposerTests {
     @Test
     void attemptWrapperRequiresNext() {
         IllegalStateException missing = assertThrows(IllegalStateException.class,
-            () -> PipelineComposer.compose(ENDPOINT, List.of(), new RecordingAdapter("adapter"),
-                List.of(new WrapperWithoutNext())));
+            () -> PipelineComposer.compose(ENDPOINT, List.of(), new OnceAdapterFactory(),
+                List.of(new AttemptGateHandlerFactory(List.of()))));
         assertTrue(missing.getMessage().contains("next"));
+    }
+
+    @Test
+    void circuitBreakerFactoryRequiresNext() {
+        IllegalStateException missing = assertThrows(IllegalStateException.class,
+            () -> PipelineComposer.compose(ENDPOINT, List.of(), new OnceAdapterFactory(),
+                List.of(new CircuitBreakerHandlerFactory())));
+        assertTrue(missing.getMessage().contains("next"));
+    }
+
+    @Test
+    void preparedAttemptRejectsPresentNext() {
+        IllegalStateException terminal = assertThrows(IllegalStateException.class,
+            () -> PipelineComposer.compose(ENDPOINT, List.of(), new OnceAdapterFactory(),
+                List.of(
+                    new PreparedAttemptHandlerFactory(
+                        new RequestPreparation(unusedSigner(), ENDPOINT),
+                        new JdkHttpExchange(HttpClient.newHttpClient(), Duration.ofSeconds(1)),
+                        new ResponseProcessor(),
+                        new AtomicBoolean()),
+                    recordingAttempt("inner", 300, new ArrayList<>()))));
+        assertTrue(terminal.getMessage().contains("terminal"));
+    }
+
+    @Test
+    void shuffledLogicalPrioritiesProduceTheSameInvocationOrder() {
+        List<String> first = new ArrayList<>();
+        List<String> second = new ArrayList<>();
+        LogicalDispatch outerFirst = PipelineComposer.compose(ENDPOINT,
+            List.of(recordingLogical("outer", 0, first), recordingLogical("inner", 50, first)),
+            new RecordingAdapter("adapter"),
+            List.of(recordingAttempt("prepared", 200, first)));
+        LogicalDispatch outerSecond = PipelineComposer.compose(ENDPOINT,
+            List.of(recordingLogical("inner", 50, second), recordingLogical("outer", 0, second)),
+            new RecordingAdapter("adapter"),
+            List.of(recordingAttempt("prepared", 200, second)));
+        assertEquals("ok", dispatch(outerFirst));
+        assertEquals("ok", dispatch(outerSecond));
+        assertEquals(List.of("outer", "inner", "prepared"), first);
+        assertEquals(List.of("outer", "inner", "prepared"), second);
+    }
+
+    @Test
+    void duplicateLogicalPriorityIsRejected() {
+        IllegalStateException duplicate = assertThrows(IllegalStateException.class,
+            () -> PipelineComposer.compose(ENDPOINT,
+                List.of(recordingLogical("a", 0, new ArrayList<>()), recordingLogical("b", 0, new ArrayList<>())),
+                new RecordingAdapter("adapter"),
+                List.of(recordingAttempt("prepared", 200, new ArrayList<>()))));
+        assertTrue(duplicate.getMessage().contains("priority"));
     }
 
     private static String dispatch(LogicalDispatch pipeline) {
@@ -76,6 +138,31 @@ class PipelineComposerTests {
         return pipeline.dispatch(call).fold(value -> value, error -> {
             throw new AssertionError(error);
         });
+    }
+
+    private static LogicalHandlerFactory recordingLogical(String id, int priority, List<String> trace) {
+        return new LogicalHandlerFactory() {
+            @Override
+            public String id() {
+                return id;
+            }
+
+            @Override
+            public int priority() {
+                return priority;
+            }
+
+            @Override
+            public LogicalDispatch create(HttpDestination destination, LogicalDispatch next) {
+                return new LogicalDispatch() {
+                    @Override
+                    public <T> Result<T, InterServiceHttpFailure> dispatch(PreparedCall<T> call) {
+                        trace.add(id);
+                        return next.dispatch(call);
+                    }
+                };
+            }
+        };
     }
 
     private static AttemptHandlerFactory recordingAttempt(String id, int priority, List<String> trace) {
@@ -132,21 +219,18 @@ class PipelineComposerTests {
         }
     }
 
-    private static final class WrapperWithoutNext implements AttemptHandlerFactory {
-        @Override
-        public String id() {
-            return "wrapper";
-        }
+    private static ServiceAudienceSigner unusedSigner() {
+        JwtSignatureService signatures = new JwtSignatureService() {
+            @Override
+            public String sign(String tokenType, JwtClaimsSet claims) {
+                throw new IllegalStateException("unused");
+            }
 
-        @Override
-        public int priority() {
-            return 0;
-        }
-
-        @Override
-        public AttemptDispatch create(HttpDestination destination, Optional<AttemptDispatch> next) {
-            return new AttemptGateHandler(destination.id(), List.of(),
-                next.orElseThrow(() -> new IllegalStateException("Attempt wrapper requires next")));
-        }
+            @Override
+            public Jwt verify(String token, String expectedType) {
+                throw new IllegalStateException("unused");
+            }
+        };
+        return new ServiceAudienceSigner(new ServiceIdentity("groups", "groups-main"), signatures, CLOCK);
     }
 }

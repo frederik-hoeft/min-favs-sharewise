@@ -39,17 +39,11 @@ final class RetryHandler implements LogicalDispatch {
         DestinationResiliencePolicy resilience = endpoint.resilience();
         int maxAttempts = 1 + (call.call().safety() == ReplaySafety.REPLAY_SAFE
             ? resilience.retry().maxRetries() : 0);
-        if (interrupted()) {
-            return Result.err(InterServiceHttpFailure.unavailable(endpoint.id(), "interrupted"));
-        }
         AttemptOutcome<T> outcome = attempts.attempt(call);
         int completed = 1;
         while (completed < maxAttempts && outcome.retry() == AttemptOutcome.RetryClass.RETRYABLE) {
             Duration backoff = resilience.retry().backoff();
             if (!backoff.isZero() && !sleep(backoff)) {
-                return Result.err(InterServiceHttpFailure.unavailable(endpoint.id(), "interrupted"));
-            }
-            if (interrupted()) {
                 return Result.err(InterServiceHttpFailure.unavailable(endpoint.id(), "interrupted"));
             }
             outcome = attempts.attempt(call);
@@ -66,13 +60,5 @@ final class RetryHandler implements LogicalDispatch {
             Thread.currentThread().interrupt();
             return false;
         }
-    }
-
-    private static boolean interrupted() {
-        if (!Thread.interrupted()) {
-            return false;
-        }
-        Thread.currentThread().interrupt();
-        return true;
     }
 }
