@@ -2,11 +2,11 @@
 
 **Status:** Proposed for human review (H0). **Contract:** [Specification](specification.md). **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md), human-gated.
 
-Implement on `task/p9.3c-finance-projection-ingress`, branched from `main` at `ce21957b` and merged with `main` at `bdca77a6` (2026-12-26, bringing P9.2b1/b4 and the P9.3a/b specification). Each phase produces one focused commit, reviewed by the maintainer before the next phase starts. Autonomous execution is not authorized; if the maintainer opts in later, record the authorization, delegated phases and human gates here before continuing.
+Implement on `task/p9.3c-finance-projection-ingress`. Alignment baseline: supplied branch at `86aed2cf`, containing the merged P9.2b2/b3 revision `abc86a82` and P9.1c platform. P9.3c remains one branch and one merge, potentially with dual ingress if the gateway is not yet ready. Real broker-only integration and retirement belong to whichever of P9.3c and P9.6b completes integration second (D6). Each coherent increment produces a focused reviewable commit. Default human gates remain in force. Autonomous execution is not authorized; if the maintainer opts in, record explicit authorization, exact approved baseline, delegated phases, mandatory human gates and any patch-only publication exception before continuing. Independent reviewer gates below apply in either mode.
 
 ## How to execute a phase
 
-Before editing, read [AGENTS.md](../../../../AGENTS.md), the [engineering quality](../../../../.agents/skills/engineering-quality/SKILL.md) and [autonomous review](../../../../.agents/skills/autonomous-review/SKILL.md) skills, and the [documentation](../../../../.agents/skills/documentation/SKILL.md) skill for any documentation change. Trace the affected call paths from ingress through operation scope, transaction segment and persistence, rather than treating the classes named here as a complete change list. The specification is the authoritative contract; a change to a decision returns to the specification before dependent work continues.
+This is an intent-based plan, not a file-by-file coding recipe. Before each increment, read [AGENTS.md](../../../../AGENTS.md) and open and follow the complete [engineering quality](../../../../.agents/skills/engineering-quality/SKILL.md) and [autonomous review](../../../../.agents/skills/autonomous-review/SKILL.md) skills, and the [documentation](../../../../.agents/skills/documentation/SKILL.md) skill for documentation work. Trace the executed behavior and surrounding system rather than treating classes named here as an exhaustive change list. In particular, understand the Group producer transaction and stable fact/registry identities; both Finance ingress paths and operation-scope/transaction finalization; root/actor locks and retained revisions; verified caller/profile admission and JSON/problem mapping; the gateway's acknowledgment/correlation/retry responsibility and the rendered ingress, PKI and topology dependencies. Reuse established contracts and extract cohesive responsibilities only where justified. Avoid parallel validators, ad hoc exception classification, test-only production APIs or speculative generalizations. Keep each candidate coherent and buildable; do not bypass module, security, transaction or test gates for a temporary intermediate state. Material changes to the specification, trust, persistence or scope require maintainer approval before dependent work.
 
 Select tests by the boundary a change can break, following the [backend test guide](../../../development/tests.md). Unit tests run in their owning artifact (`finance` or `hosts/modulith`); PostgreSQL Integration and E2E suites run from the reactor root with `-Dit.test`. For example, from `src/backend/sharewise`:
 
@@ -16,90 +16,147 @@ Select tests by the boundary a change can break, following the [backend test gui
 ./mvnw -B -ntp -Pe2e-tests -Dit.test=FinanceProjectionServiceE2E,GroupEventListenerE2E verify
 ```
 
-Each phase report lists the covered decisions and test cases, the exact commands and outcomes, a self-review record (severity, title, disposition, regression evidence, or "No review findings") and any unavailable checks. `.agents/local.toml` does not exist yet; the maintainer supplies `testParallelism` before the first full-suite gate.
+At each checkpoint record the exact revision, covered decisions/test IDs, commands and outcomes, self-review and independent findings/dispositions, regression evidence, integration limitations and acceptance status. Validate with the configured local `testParallelism`; read the gitignored `.agents/local.toml` (ask and wait if missing or invalid) before full-suite baseline and human gates. For all applicable full-suite commands run the [autonomous review full-suite gate](../../../../.agents/skills/autonomous-review/SKILL.md#full-suite-gate), including frontend checks as applicable and the deployment checks affected by the paired infrastructure change. Distinguish the smallest focused checks per increment from full-gate verification. Tests establish observable guarantees: controlled collaborators for policy/validation, real PostgreSQL and actual admitted HTTP for transaction/security effects, real RabbitMQ and gateway for delivery, and rendered/deployed ingress for private exposure. Synchronize on observable states, use isolated fixtures and generous bounded waits, not narrow sleep/deadline windows or test-only production behavior. Verify representative regressions fail; a green suite that exercises the wrong path is insufficient.
 
 ## H0 - Specification and plan approval
 
-- [x] Maintainer decides [OQ-1](specification.md#open-questions-and-deferrals): no split; one branch, one merge (2026-12-23).
-- [x] Commit and push both documents and the backlog link to the task branch.
-- [ ] Wait until P9.3a and P9.6b each have a task branch with a specification and plan, then re-check this specification against their contracts and revise it if needed. *2026-12-26:* P9.6b is approved and implemented through Phase C; P9.3a has a proposed specification but no plan. The specification was re-checked against P9.3a/b, P9.6a/b, P9.2b2/b3 and P9.1c production and revised (D3 status codes and decoding, D4 audience, D5 edge, D6 retirement, OQ-2 to OQ-5). Re-check once P9.3a has a plan.
-- [ ] Maintainer decides [OQ-3](specification.md#open-questions-and-deferrals) (listener retirement under a single merge) and the ownership split of [OQ-5](specification.md#open-questions-and-deferrals).
-- [ ] Maintainer approves the specification and plan.
-- [x] Record whether P9.2b1 has merged into `main`: merged at `9016e586` and merged into this branch.
+- [x] Maintainer agrees revised [OQ-1/OQ-3/OQ-5](specification.md#open-questions-and-deferrals) (2026-12-29): dual ingress until the second-ready task integrates and retires local listeners, coherent reset instead of migration, existing shared client/signer with P9.2b6 preparation.
+- [x] Initial specification, plan and backlog link are present on the task branch.
+- [x] Re-check the specification against dependent task specifications and plans. Alignment 2026-12-29: PR #69 is merged; P9.3a/b PR #71 at `dd18bde9` has both documents and implementation in review; P9.6a/b at `7a200caf1` has accepted H1 for A–C and pending integration. Re-check the actual final provider changes before D. The alignment patch is documentation only, not behavioral verification or human approval.
+- [ ] Communicate the agreed D6 and OQ-5 contracts to P9.3a/b and P9.6b owners; reconcile their plans (including earlier listener-preservation rules and dependency-minimal gateway assumption), choose the actual integration owner and paired schedule at H1. Fixture-backed A–C do not require P9.2b6 or real providers. No environment reset/rollout is authorized by this plan.
+- [ ] Maintainer approves this revised specification and plan (including the proposed 4 KiB projection request bound), chooses human-gated or explicitly authorized autonomous execution, and commits/publishes the approved artifacts. Record the approved revision and any amendments.
+- [ ] Prepare the baseline toolchain and dependencies, confirm local `testParallelism`, and verify unchanged baseline with applicable full suites and local smoke. Record exact commands, revision and any pre-existing failures or unsupported checks; do not alter product or dependencies just to make an incomplete environment pass.
+- [x] Record merged dependencies: P9.2b1/b4 `9016e586` and P9.2b2/b3 `abc86a82` are present in the supplied branch; P9.1c Kubernetes-only platform is present.
+
+## Every implementation increment: mandatory independent adversarial review
+
+Applies to A–E, all focused implementation follow-ups and any integration or documentation correction, whether or not autonomous execution is authorized. The gate is required for **each focused increment**, not merely after the combined implementation. The agent must:
+
+1. Work from the identified predecessor, implement the coherent intent, add appropriate focused unit/integration/E2E tests, and run the strongest relevant available checks. Self-review the entire diff **and affected call paths** using engineering-quality, correct findings and rerun affected checks.
+2. Freeze the candidate revision. Spawn **two independent adversarial code-review subagents** against the same candidate and predecessor. Both must be read-only, with independent context and access to the full repository, relevant documents and tests. Neither may write code, modify the branch, post reviews, coordinate with the other, or receive the other's findings before returning its report. Do not merely have the implementing agent take two roles. If two independent agents cannot actually be dispatched, stop and disclose the blocker; do not fabricate or silently waive the gate.
+3. Give each reviewer the following conceptual prompt, adapting only the concrete scope, references and concise intent. Do not supply a list of suspected issues, prescribe a narrow focus, steer reviewers to only particular acceptance criteria/files, provide a desired conclusion or ask them simply to confirm a fix. Let them independently select attack surfaces and inspect any relevant unchanged code, transitive callers, tests or architecture. They may independently run read-only inspection/checks where safe and available, without changing the candidate.
+
+   ```text
+   Context: You are an independent reviewer, not the implementing agent.
+   Read AGENTS.md, load and follow the applicable repository skills
+   (especially engineering-quality and its review checklist), and read
+   the relevant architecture and task documents. You have read-only
+   access to the repository and review evidence; do not edit files,
+   make commits, post comments or coordinate with the other reviewer.
+   Review the full candidate at <candidate revision> relative to
+   <predecessor revision>. You may inspect unchanged code and all
+   relevant call paths, composition, configuration and tests.
+
+   Perform a careful, adversarial review of <change set> based on
+   <specification.md, plan.md, phase-9-foundation.md and relevant
+   neighboring contracts> and on how well the changes integrate into
+   the existing system. Your goal is to find architectural,
+   maintainability, security, test quality and implementation issues,
+   as well as to falsify the implementation against its contract.
+
+   Intent of the changes: <brief neutral description of the increment's
+   purpose and its place in Finance projection and broker integration; not a list of
+   suspected defects or prescribed review targets>.
+
+   Return concrete findings with severity, code location, triggering
+   condition, consequence and suggested correction where possible.
+   Distinguish demonstrated defects and missing contractual evidence
+   from preferences, and state actual verification limitations.
+   ```
+
+4. Evaluate both reports independently against the code/contract and deduplicate only after receiving them. Address confirmed substantive findings, record evidence-based dispositions for other findings, add regression tests, rerun affected checks, and obtain **two fresh independent adversarial reviews of the revised candidate** whenever the candidate changes substantively to close the gate. They must review the revised integration, not only confirm the previously identified defects. Do not suppress new findings in re-review or defer a known substantive defect to an unrelated phase. A required acceptance check that is unavailable remains open; any explicitly agreed deferred gate must be recorded with the remaining evidence and dependencies.
+5. Record predecessor/resulting revision, changes and covered acceptance IDs, commands and actual outcomes, self-review and both independent reports/dispositions, regression evidence, remaining limitations and approval status in the plan or linked task-local records. Commit and publish the reviewed increment. Provide an actual human-reviewable diff and status before beginning subsequent work. In the default workflow obtain human acceptance of each increment; with recorded autonomous authorization, successful agent gates permit continuation until a mandatory human gate. Either way stop for material decisions, unmet prerequisites or blocking defects.
+
+For patch-based execution, provide an incremental binary-capable Git patch (intended commit message, predecessor/resulting source tree, SHA-256), verify clean replay against the predecessor and the resulting tree, keep incremental checkpoints recoverable, and supply cumulative diff/ordered manifest at human gates. Do not include toolchains, secrets, generated build outputs or gitignored local settings in patches. Never assume a rebased or externally revised tree matches the last checkpoint.
 
 ## Phase A - Simplified membership contract and recovery retirement
 
 **Covers:** D1, D2, D7; P93C-T01 to T05. **Prerequisites:** H0. No dependency on P9.2b1, P9.3a or P9.6b.
 
-- [ ] Replace `Duplicate`, `Stale` and `Contradiction` with one `Unchanged` transition in `MembershipTransitionPolicy`; reduce `MembershipOutcome` to `INSERTED`, `SUPERSEDED` and `UNCHANGED`. Log the equal-revision state mismatch once at `WARN` from `FinanceProjectionService`, inside the abstaining segment. Delete `ConflictingMembershipFactException` and update the listener's and service's contract documentation.
+- [ ] Replace `Duplicate`, `Stale` and `Contradiction` with one `Unchanged` transition in `MembershipTransitionPolicy`; reduce `MembershipOutcome` to `INSERTED`, `SUPERSEDED` and `UNCHANGED`. Log the equal-revision state mismatch once per observation at `WARN` from the operation inside the abstaining segment, without duplicating transition logic or logging raw payloads. Delete `ConflictingMembershipFactException` and update the listener's and service's contract documentation.
 - [ ] Adapt the policy, service, concurrency and listener tests: equal-revision mismatches abstain, keep the first committed state, complete their publication and emit the diagnostic. Keep the existing coverage of ordering, tombstones, lifecycle states, rollback and bystander isolation.
 - [ ] Delete `resolve_membership_contradiction.sql`, the `db/recovery` directory and `MembershipContradictionRecoveryE2E`, together with any test support used only by them.
 - [ ] Audit the Group producer tests named in D7 and add the missing cases for distinct revisions and matching publications under concurrent and failed changes.
-- [ ] Reconcile the documents that would otherwise describe removed behavior: remove the development runbook section and its mention in "Inspect and resubmit event publications"; rewrite the contradiction paragraphs and the verification paragraph of the messaging architecture; update the decision table and failure paragraph of the persistence architecture. Search for `ConflictingMembershipFactException`, `contradict`, `DUPLICATE` and `STALE` across `docs/` and the backend. Historical task and foundation documents stay unchanged.
+- [ ] Reconcile the documents that would otherwise describe removed behavior: remove the development runbook section and its mention in "Inspect and resubmit event publications"; rewrite the contradiction paragraphs and the verification paragraph of the messaging architecture; update the decision table and failure paragraph of the persistence architecture. Search for `ConflictingMembershipFactException`, `contradict`, `DUPLICATE` and `STALE` across `docs/` and the backend. Leave historical task records intact; reconcile any still-authoritative foundation contract that would otherwise conflict. Do not remove pending registry rows merely because mismatch recovery is retired.
 
-**Gate:** Focused Unit tests for the policy, service and listener; E2E `FinanceProjectionServiceE2E`, `FinanceProjectionConcurrencyE2E`, `GroupEventListenerE2E`, `GroupFinanceDeliveryE2E`, `GroupMembershipE2E` and any new producer E2E; `ApplicationModuleStructureTests`; `git grep` for dangling references; `git diff --check`. Maintainer review.
+**Gate:** Focused Unit tests for the policy, service and listener; E2E `FinanceProjectionServiceE2E`, `FinanceProjectionConcurrencyE2E`, `GroupEventListenerE2E`, `GroupFinanceDeliveryE2E`, `GroupMembershipE2E` and any new producer E2E; `ApplicationModuleStructureTests`; `git grep` for dangling references; `git diff --check`. **Mandatory two-agent adversarial gate**, then maintainer review unless explicitly authorized to continue autonomously.
 
 Suggested commit: `P9.3c-A: Treat non-newer membership facts as no-ops and retire contradiction recovery`
 
 ## Phase B - Private projection HTTP ingress
 
-**Covers:** D3, the route declaration and audience binding of D4, the dual path of D6; P93C-T06 to T11 and the audience cases of T13. **Prerequisites:** Phase A accepted; P9.2b1 merged (done); P9.2b2/b3 merged into `main` and merged into this branch, with affected tests re-run.
+**Covers:** D3, D4 (including the full route inventory), overlap in D6; P93C-T06 to T14. **Prerequisites:** Phase A accepted/checkpointed under the authorized workflow; P9.2b1/b4 and b2/b3 merged (done). Fixture-backed, no broker consumer required yet.
 
-- [ ] Add the projection controller beside `GroupEventListener` in `finance.internal.events`, so that one package owns Group fact ingress and both adapters build the same commands. Declare `@ApiAccess(value = SERVICE, principals = "finance-messaging-gateway", audience = "urn:sharewise:api:finance")` and explicit `@PostMapping` routes under the D3 prefix.
-- [ ] Implement strict request decoding with Finance-owned DTOs: closed field sets, canonical UUIDs, lossless positive 64-bit revision, UTC `Z` `occurredAt`, path/body group correlation. Reuse `CanonicalUuid` and the shared `validation_failed` problem rather than a second validation mechanism; check whether P9.2b1's `StrictJson` already provides the strict reader. Ensure unknown or duplicate fields fail regardless of the global JSON mapper configuration, and that malformed JSON yields `validation_failed`, not the framework's `malformed_request`.
+- [ ] Add the projection controller beside `GroupEventListener` in `finance.internal.events`, so that one package owns Group fact ingress and both adapters build the same commands. Declare the D4 service-only policy and explicit D3 routes, with a Finance-owned canonical protocol location for shared audience/principal values. Reuse the existing operation dispatcher and unchanged authority route-admission mechanism.
+- [ ] Implement typed MVC request/response DTOs and strict decoding: closed field sets, canonical UUIDs, lossless positive 64-bit revision, UTC `Z` `occurredAt`, path/body group correlation. Use the existing shared strict JSON mapper/scalars and common problems; make focused reusable extensions to shared ingress infrastructure where genuinely needed (e.g. opt-in bounded body consumption), configuring projection-specific limits locally and testing unaffected public routes. Do not pass JSON strings or introduce a competing parser or bespoke MVC pipeline. Map permanent input failures to `validation_failed` only within the projection boundary; verify real MVC binding/mapping, fixed/chunked body limits and unchanged ordinary ingress, not just DTO parsing. Do not reclassify persistence or operational exceptions.
 - [ ] Map operation outcomes to `COMMITTED` and `NO_OP`; return the correlated response with `no-store`. Let exceptions propagate to the existing problem handling so that they surface as `5xx` without a success claim.
-- [ ] Extend `ApiRouteAuthorizationManager` so that `SERVICE` admission requires a non-blank `@ApiAccess.audience` that exactly matches the verified profile audience, reusing P9.2b2/b3's `DELEGATED` check. Update the admission tests that currently assert `SERVICE` without audience (`BearerSourceAdmissionTests` probe route) and the `FullApplicationIamIngressTests` inventory assertion that only the verify routes declare an audience.
-- [ ] Configure the modulith's test composition to verify Service JWTs for `urn:sharewise:api:finance` from the Messaging Gateway principal, using the P9.2b1 inbound configuration and `TestServiceTokens`. Cover a gateway token addressed to the Groups or IAM API on a host that verifies that audience.
-- [ ] Add Unit tests for decoding and outcome mapping, and HTTP E2E tests for T06 to T11, using real signed gateway credentials and the existing Finance HTTP and statement-log fixtures. Inject the commit failure with the existing projection failure hooks rather than a new mechanism.
+- [ ] Use the existing exact `SERVICE` principal/audience check in `ApiRouteAuthorizationManager`; do not expand route authorization infrastructure. Reconcile affected existing inventories (including `FullApplicationIamIngressTests`, `RestrictedCompositionRouteInventoryTests`) with the genuine new capability, without weakening existing restrictions.
+- [ ] Extend `TestServiceTokens` / its multi-profile verifier with the Finance audience. Test signed wrong-mode, wrong-principal and verified wrong-audience evidence (403), and missing/invalid/expired or unconfigured-profile evidence (401). Separately verify production-shaped single-audience configuration using the real `ServiceInboundVerificationConfiguration` and test CA material; don't treat the fixture bean as deployment evidence.
+- [ ] Add Unit tests for decoding and mapping and HTTP/PostgreSQL E2E for T06–T14 with real signed gateway credentials, existing Finance fixtures and statement capture. Exercise rollback versus committed-but-lost response; reuse existing transaction failure hooks and verify committed state outside the request.
+- [ ] Update `FinanceRouteAuthorizationE2E` in the same increment as the routes: exact reviewed map, effective annotation parity, existing `GROUP_MEMBER` challenge proof, cross-policy rejection with well-formed route-specific requests and real credentials, zero Finance statements/unchanged committed state, admitted positive controls for both policies. Do not leave an intentionally red inventory for the next phase.
 
-**Gate:** Focused Unit tests; E2E for the new HTTP suite, the projection suites and `FinanceRouteAuthorizationE2E` (which fails until Phase C classifies the routes, so Phases B and C may be reviewed together if the maintainer prefers a green intermediate state); `ApplicationModuleStructureTests`. Maintainer review.
+**Gate:** Focused shared/Finance/host Unit tests; real HTTP E2E, projection suites and updated `FinanceRouteAuthorizationE2E`; affected IAM admission/inventory tests, `ApplicationModuleStructureTests`. All affected tests must be green together. **Mandatory two-agent adversarial gate**, then maintainer review unless authorized otherwise.
 
 Suggested commit: `P9.3c-B: Expose private Finance projection routes for the Messaging Gateway`
 
-## Phase C - Exhaustive route policy and private exposure
+## Phase C - Private exposure and deployment alignment
 
-**Covers:** D4 inventory, D5; P93C-T12 to T15. **Prerequisites:** Phase B; P9.1c production merged into `main` and into this branch, so the edge rules target the infrastructure repository (otherwise apply the D5 fallback).
+**Covers:** D5; P93C-T15 and revalidation of D4 against actual deployment. **Prerequisites:** Phase B; P9.1c Kubernetes platform (present). Identify and pin the corresponding infrastructure checkout via `SHAREWISE_INFRA_CHECKOUT`; no automatic fetch, rebasing or application CI write to infrastructure.
 
-- [ ] Turn `FinanceRouteAuthorizationE2E` into the D4 policy inventory: reviewed route-to-policy map, declared `@ApiAccess` check per route, existing `GROUP_MEMBER` challenge proof, and cross-policy rejection in both directions with real direct, delegated and service credentials. Assert no `finance` statement and unchanged committed state for every rejection, plus a positive control per policy. Check whether other route inventories, such as `RestrictedCompositionRouteInventoryTests`, need the new routes.
-- [ ] Reject the private prefix at every Traefik route that forwards `/api`, on the normalized path: the developer, staging and production overlays in the infrastructure repository and `deploy/k3d/origin/ingress.yaml` and `fixture-ingress.yaml` here. Prefer excluding the prefix from the backend router so that the request falls through to the static frontend, which answers `404` for `/api/`; verify Traefik's path sanitization for encoded and duplicated separators. Deliver it as a compatible application/infrastructure pair. Extend the deployment-contract tests and the k3d smoke with public requests to the private prefix.
-- [ ] Confirm that the backend's cluster-internal Service remains the only path for the gateway and record the NetworkPolicy follow-up for P9.4a.
+- [ ] Exclude the complete private prefix from every public Traefik forwarding path in the infrastructure developer/staging/production overlays and the application disposable origin/fixture ingresses. Review the rendered routes, priority, actual normalization and backend path handling; preserve existing public route, TLS, Host/forwarded-header and request-size contracts. Coordinate compatible application/infrastructure revisions and ensure the edge exclusion precedes activation of the routes in exposed environments.
+- [ ] Extend manifest checks and k3d smoke to establish canonical and ambiguous-path exclusion **before backend dispatch**, including with an otherwise valid gateway Service JWT, and positive public Finance forwarding. Prove the internal endpoint is reachable by the intended gateway in the integrated topology; a backend 401/403/404 or a frontend fallback alone is not evidence that private forwarding was excluded.
+- [ ] Identify the minimal gateway-to-backend internal NetworkPolicy and transport prerequisites with P9.2b5/P9.4a; actual verified reachability is required at the joint D6 integration gate. Do not reintroduce application Compose or relax the public edge to make internal delivery work.
 
-**Gate:** `FinanceRouteAuthorizationE2E` and the other affected E2E suites; deployment-contract tests (`python3 -m unittest discover -s deploy/tests`) and the infrastructure repository's manifest checks for the paired revision; `python3 scripts/ci/check-script-modes.py`; `git diff --check`. Maintainer review.
+**Gate:** `FinanceRouteAuthorizationE2E` and affected E2E; deployment-contract tests (`python3 -m unittest discover -s deploy/tests`), infrastructure manifest checks on the paired revision, script-mode check and `git diff --check`; real ingress smoke at H1. **Mandatory two-agent adversarial gate** covering both repos, then maintainer review unless authorized otherwise.
 
-Suggested commit: `P9.3c-C: Classify every Finance route and keep projection ingress private`
+Suggested commit: `P9.3c-C: Keep projection ingress private across deployment overlays`
 
 ## H1 - Aggregate acceptance of A to C
 
-- [ ] Agent: review the complete branch against the specification, run the full Unit, Integration and E2E suites with the maintainer's `testParallelism`, and publish the aggregate evidence.
-- [ ] Maintainer: review the increments, run CI and the k3d smoke (`./deploy/scripts/test-k3d.sh`), and accept the implemented behavior or return findings for focused follow-up commits.
+- [ ] Agent: cumulative self-review and two independent adversarial reviews of A–C against H0 (full diff and affected composition), address findings, run the full applicable suites with the maintainer's `testParallelism`, and publish aggregate evidence and exact paired revisions.
+- [ ] Maintainer: review the increments, run CI and the k3d smoke (`./deploy/scripts/test-k3d.sh`), and accept the implemented behavior or return findings for focused follow-up commits. Decide whether P9.3c owns D6 or hands it off to P9.6b based on real provider readiness; record the explicit ownership and acceptance path below.
 
-## Phase D - Broker path verification and listener retirement
+## Phase D - Joint broker integration and legacy ingress retirement (second-ready task)
 
-**Covers:** D6; P93C-T16, T17. **Prerequisites:** P9.3a merged with Group facts externalized and the Finance subscription provisioned; P9.6b merged and deployable on k3d against the modulith, with its signing identity provisioned and its credential provider signing for `urn:sharewise:api:finance` (OQ-5); decision on OQ-3.
+**Covers:** D6; P93C-T16, T17. **Prerequisites for execution:** H1 human acceptance; pinned real P9.3a/b publication/topology, P9.2b6 shared client and P9.6b AMQP-to-HTTP candidate compatible with the reviewed A–C projection candidate (no circular merge dependency); provisioned credentials, verified transport, restricted internal reachability and agreed operator reset procedure. A–C cannot substitute for D's real providers.
 
-- [ ] Enable `sharewise.service.inbound` for the deployed modulith (principal `finance-messaging-gateway`, audience `urn:sharewise:api:finance`, Credential Signing CA) in the infrastructure repository, as OQ-5 assigns it.
-- [ ] With both paths active, run the broker-backed journey on k3d: Group changes through the public API reach Finance through RabbitMQ and the gateway; a dropped response redelivers as `NO_OP`; a duplicate acknowledges without a second write.
-- [ ] Remove `GroupEventListener`, its tests and listener IDs, and the `groups::events` entry in Finance's `allowedDependencies`. Account for residual registry rows of the retired listener IDs as decided in OQ-3 (proposed: the D6 precondition check in the runbook and a reviewed Flyway migration), and document the release procedure.
-- [ ] Update the deployment smoke so that Finance projection is verified through the broker path, and confirm that no deployment still relies on the local listener.
+### Ownership gate
 
-**Gate:** Module structure tests; affected E2E suites; deployed k3d evidence for T16 and T17 recorded by the maintainer. Maintainer review.
+- [ ] At H1, record the actual owner's branch/PR and revisions. If P9.6b is ready, P9.3c performs D1–D2. If P9.3c completes A–C before the gateway is ready, keep local listeners, their meaningful coverage and the `groups::events` dependency; hand D1–D2 and T16/T17 to P9.6b, with acceptance of the handoff by both task owners and the remaining integration criteria in that plan/backlog. P9.3c can proceed to H2 and E with dual ingress. Mark D1–D2 as transferred/pending, not executed or passed; the broader broker integration gate remains open. Any transfer of work after review still uses the required independent and human gates.
+- [ ] Do not deploy the listener-free host with local-only publication; no reset merely to make A–C or the handoff pass. The second-ready owner coordinates the actual cutover.
 
-Suggested commit: `P9.3c-D: Retire the local Finance listeners after verifying the broker path`
+### D1 - Real integration and broker-only evidence (execute if P9.3c owns D6)
 
-## H2 - Aggregate acceptance of D
+- [ ] Reconcile the actual P9.3a/b and P9.6b changes with D3–D6 at pinned revisions. Verify durable broker obligations and topology, strict correlated outcomes and gateway retry classification. Confirm the gateway uses accepted P9.2b6 `InterServiceHttpClient`, its own PKIX signer, one attempt, disabled destination-wide breaker, bounded concurrency and service-only calls; no mock signer, disabled verification or unrelated remote authority activation in deployed acceptance.
+- [ ] Coordinate certificate provisioning/renewal, verified internal HTTPS and restricted reachability. Enable the modulith's existing inbound verifier for Finance audience and gateway principal in the paired infrastructure composition.
+- [ ] Run T16 with both paths active, then with the local Finance listener disabled/removed in a reviewed integration candidate. Establish independent broker delivery evidence for creation, add/remove/rejoin, duplicates, lost responses and unavailable receiver recovery, including that the local listener cannot mask broken delivery. Verify public exclusion and internal admission with actual credentials.
 
-- [ ] Agent: full suites with the maintainer's `testParallelism` and aggregate evidence. Maintainer: CI, k3d smoke and the broker-backed journey; accepts the behavior or returns findings.
+**Gate:** Focused real protocol/provider suites and k3d journey with pinned source and infrastructure revisions; record exact commands and observed delivery/commit/acknowledgment evidence. **Mandatory two-agent adversarial gate** covering the real integration changes and configuration, then human acceptance of D1 evidence and authorized reset procedure before D2.
+
+### D2 - Retire local Finance ingress and verify coherent reset (execute if P9.3c owns D6)
+
+- [ ] Remove `GroupEventListener`, obsolete listener tests and IDs, and Finance's dependency on `groups::events`. Replace (rather than discard) meaningful producer-to-projection and recovery coverage with broker-backed evidence; update recovery/smoke tooling and check all host/fixture compositions for stale references. No Finance AMQP consumer or second projection operation.
+- [ ] Apply the D6 reset contract in a disposable, explicitly authorized acceptance environment. Fence old writers and in-flight processing; reset the affected authoritative state, dependent projections, registries and all relevant broker queues including retries/dead letters, reseed via supported interfaces and verify topology before traffic resumes. Seed pre-reset obligations to prove they cannot enter the new dataset. No bespoke drain, transfer or selective cleanup migration; no normal reconciliation-triggered reset. Do not reset a live environment without operator authorization.
+- [ ] Re-run T16 and T17 on the retiring candidate with the actual compatible provider artifacts. Record environment rollover/fencing, reset boundary and successful redelivery. Coordinate merge/promotion of the compatible pair; the final listener-free revision must never be activated in an environment still using local-only delivery.
+
+**Gate:** Module structure, affected Unit/Integration/E2E, real deployed k3d evidence for T16/T17 and reset boundaries; no unresolved provider or data-safety gap. **Mandatory two-agent adversarial gate**, then maintainer review.
+
+Suggested commit (when owned): `P9.3c-D: Retire local Finance listeners after broker verification and coherent reset`
+
+## H2 - Aggregate acceptance of the owned scope
+
+- [ ] Agent: complete branch cumulative self-review and two independent adversarial reviews against H0, full applicable suites with the maintainer's `testParallelism` and aggregate evidence. If P9.3c owns D6, maintainer runs CI, k3d smoke and broker-backed journey with real providers (including reset boundaries and negative paths), accepts the behavior or returns findings. If D6 is handed off, maintainer accepts the tested dual-ingress behavior and explicit P9.6b ownership of pending T16/T17; this does not accept or waive the joint broker gate. Stop at this mandatory human gate even under autonomous execution.
 
 ## Phase E - Documentation reconciliation
 
 **Prerequisites:** H2 accepted.
 
-- [ ] Reconcile the steady-state documents with the accepted behavior: the broker path as the only Finance projection ingress, its outcomes and the transition in the [messaging](../../../architecture/messaging.md) and [persistence](../../../architecture/persistence.md) architecture and the messaging design; the route policy and service-only capability in the [distributed authorization](../../../architecture/distributed-authorization.md) and [security](../../../stack/security.md) documents; operational guidance in [development.md](../../../development.md). Update the Phase 9 foundation only where an agreed shared contract changed, and point the P9.6b owner to D3 for its OQ-3 and OQ-4.
-- [ ] Search for superseded wording, including listener-specific guidance, across `docs/` and verify local links.
+- [ ] Reconcile the steady-state documents with the accepted behavior: dual ingress if D6 is handed off, otherwise the broker path as the only Finance projection ingress, its outcomes and the transition in the [messaging](../../../architecture/messaging.md) and [persistence](../../../architecture/persistence.md) architecture and the messaging design; the route policy and service-only capability in the [distributed authorization](../../../architecture/distributed-authorization.md) and [security](../../../stack/security.md) documents; operational guidance in [development.md](../../../development.md). If D6 is handed off, distinguish planned retirement from implemented behavior and link the remaining second-task acceptance gate. Point the P9.6b owner to D3/D4 and OQ-5 for its wire contract and shared client composition. Update the foundation only for agreed shared contracts.
+- [ ] Search for superseded wording, including listener-specific guidance where retired, across `docs/` and verify local links.
 
-**Gate:** Documentation review by the maintainer.
+**Gate:** Local links, stale contract search, diff check; **mandatory two-agent adversarial review** of documentation reconciliation against the accepted behavior and affected neighboring docs; maintainer review.
 
 ## H3 - Independent review and merge
 
-- [ ] Independent agent review of the complete merge request against the specification; resolve findings and re-verify affected behavior.
-- [ ] Maintainer runs the local smoke and manual acceptance, records the results, marks P9.3c complete in the backlog and authorizes the merge.
+- [ ] Two independent adversarial reviewers examine the complete merge request and paired infrastructure changes against the approved specification/plan and the entire system integration, not only the last phase. Resolve findings through focused increments under the same gate, re-verify affected behavior and repeat independent review of revised candidates. Run final applicable full suites and verify the actual owned revisions (including the real provider pair if owned; otherwise record the explicit pending joint gate).
+- [ ] Maintainer runs the local smoke and manual acceptance, records the results, marks the owned P9.3c scope complete and authorizes the merge. If dual ingress remains, retain the outstanding D6 acceptance in the P9.6b entry with owner and handoff evidence; do not mark the overall broker integration gate complete.
