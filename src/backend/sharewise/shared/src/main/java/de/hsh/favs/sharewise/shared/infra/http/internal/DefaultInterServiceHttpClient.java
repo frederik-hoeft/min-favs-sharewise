@@ -8,6 +8,7 @@ import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationId;
 import de.hsh.favs.sharewise.shared.infra.http.DirectUserCredentialSource;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpClient;
+import de.hsh.favs.sharewise.shared.infra.http.InterServicePipeline;
 import de.hsh.favs.sharewise.shared.infra.http.JdkHttpClientProcessPolicy;
 import de.hsh.favs.sharewise.shared.infra.http.JsonResponseContract;
 import de.hsh.favs.sharewise.shared.infra.http.PreExecutionGuard;
@@ -42,16 +43,27 @@ public final class DefaultInterServiceHttpClient implements InterServiceHttpClie
             SSLContext trust,
             ObjectProvider<DirectUserCredentialSource> userCredentials,
             List<PreExecutionGuard> guards) {
+        this(destinations, signer, trust, userCredentials, guards, InterServicePipeline.AUTHORITY);
+    }
+
+    public DefaultInterServiceHttpClient(
+            List<HttpDestination> destinations,
+            ServiceAudienceSigner signer,
+            SSLContext trust,
+            ObjectProvider<DirectUserCredentialSource> userCredentials,
+            List<PreExecutionGuard> guards,
+            InterServicePipeline pipeline) {
         Objects.requireNonNull(destinations, "destinations");
         Objects.requireNonNull(signer, "signer");
         Objects.requireNonNull(trust, "trust");
+        Objects.requireNonNull(pipeline, "pipeline");
         this.userCredentials = Objects.requireNonNull(userCredentials, "userCredentials");
         this.guards = List.copyOf(Objects.requireNonNull(guards, "guards"));
         JdkHttpClientProcessPolicy.require();
         Map<DestinationId, DestinationRuntime> bound = new LinkedHashMap<>();
         try {
             for (HttpDestination destination : destinations) {
-                DestinationRuntime runtime = new DestinationRuntime(destination, trust, signer, this.guards);
+                DestinationRuntime runtime = new DestinationRuntime(destination, trust, signer, this.guards, pipeline);
                 if (bound.putIfAbsent(destination.id(), runtime) != null) {
                     runtime.close();
                     throw new IllegalStateException("Duplicate HTTP destination: " + destination.id().name());

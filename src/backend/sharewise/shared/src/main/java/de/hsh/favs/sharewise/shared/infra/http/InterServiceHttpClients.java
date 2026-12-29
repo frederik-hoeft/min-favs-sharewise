@@ -47,11 +47,26 @@ public final class InterServiceHttpClients {
         Clock clock,
         List<PreExecutionGuard> guards
     ) {
+        return create(destinations, identity, signatures, transportTrustAnchor, userCredentials, clock, guards,
+            InterServicePipeline.AUTHORITY);
+    }
+
+    public static InterServiceHttpClient create(
+        List<HttpDestination> destinations,
+        ServiceIdentity identity,
+        JwtSignatureService signatures,
+        Path transportTrustAnchor,
+        ObjectProvider<DirectUserCredentialSource> userCredentials,
+        Clock clock,
+        List<PreExecutionGuard> guards,
+        InterServicePipeline pipeline
+    ) {
         return new DefaultInterServiceHttpClient(
             destinations,
             new ServiceAudienceSigner(identity, signatures, clock),
             TlsContexts.fromTrustAnchorPem(transportTrustAnchor),
             userCredentials,
-            guards);
+            guards,
+            pipeline);
     }
 }

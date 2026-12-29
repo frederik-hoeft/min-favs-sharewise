@@ -3,13 +3,16 @@ package de.hsh.favs.sharewise.shared.infra.http.internal;
 import de.hsh.favs.sharewise.shared.infra.http.HttpDestination;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationResiliencePolicy;
+import de.hsh.favs.sharewise.shared.infra.http.InterServicePipeline;
 import de.hsh.favs.sharewise.shared.infra.http.PreExecutionGuard;
 import de.hsh.favs.sharewise.shared.result.Result;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import java.net.http.HttpClient;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -43,6 +46,12 @@ final class DestinationRuntime {
 
     DestinationRuntime(HttpDestination endpoint, SSLContext trust, ServiceAudienceSigner signer,
             List<PreExecutionGuard> guards) {
+        this(endpoint, trust, signer, guards, InterServicePipeline.AUTHORITY);
+    }
+
+    DestinationRuntime(HttpDestination endpoint, SSLContext trust, ServiceAudienceSigner signer,
+            List<PreExecutionGuard> guards, InterServicePipeline factorySet) {
+        Objects.requireNonNull(factorySet, "factorySet");
         this.endpoint = endpoint;
         DestinationResiliencePolicy resilience = endpoint.resilience();
         AtomicInteger workerIndex = new AtomicInteger();
@@ -76,14 +85,17 @@ final class DestinationRuntime {
             JdkHttpExchange transport = new JdkHttpExchange(http, resilience.timeouts().request());
             ResponseProcessor responses = new ResponseProcessor();
             AtomicReference<CircuitBreaker> createdBreaker = new AtomicReference<>();
+            ArrayList<AttemptHandlerFactory> attempts = new ArrayList<>();
+            attempts.add(new AttemptGateHandlerFactory(guards));
+            if (factorySet == InterServicePipeline.AUTHORITY) {
+                attempts.add(new CircuitBreakerHandlerFactory(createdBreaker::set));
+            }
+            attempts.add(new PreparedAttemptHandlerFactory(preparation, transport, responses, closed));
             pipeline = PipelineComposer.compose(
                 endpoint,
                 List.of(new BulkheadHandlerFactory()),
-                adapterFactory(endpoint),
-                List.of(
-                    new AttemptGateHandlerFactory(guards),
-                    new CircuitBreakerHandlerFactory(createdBreaker::set),
-                    new PreparedAttemptHandlerFactory(preparation, transport, responses, closed)));
+                adapterFactory(endpoint, factorySet),
+                List.copyOf(attempts));
             breaker = Optional.ofNullable(createdBreaker.get());
         } catch (RuntimeException | Error failure) {
             if (http != null) {
@@ -160,10 +172,12 @@ final class DestinationRuntime {
         }
     }
 
-    private static LogicalAttemptAdapterFactory adapterFactory(HttpDestination destination) {
-        if (destination.resilience().retry().maxRetries() >= 1) {
-            return new RetryAdapterFactory();
+    private static LogicalAttemptAdapterFactory adapterFactory(
+            HttpDestination destination, InterServicePipeline factorySet) {
+        if (factorySet == InterServicePipeline.SERVICE_DELIVERY
+                || destination.resilience().retry().maxRetries() < 1) {
+            return new OnceAdapterFactory();
         }
-        return new OnceAdapterFactory();
+        return new RetryAdapterFactory();
     }
 }

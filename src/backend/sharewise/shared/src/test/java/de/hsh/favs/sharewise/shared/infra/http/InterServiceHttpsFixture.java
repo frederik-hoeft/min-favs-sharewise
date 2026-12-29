@@ -241,11 +241,22 @@ final class InterServiceHttpsFixture implements AutoCloseable {
 
     InterServiceHttpClient client(Path trust, ServiceIdentity identity, PkixTestCertificates.Issued leaf,
             boolean delegate, Supplier<Optional<OpaqueCredential>> user, List<PreExecutionGuard> guards) {
+        return client(trust, identity, leaf, delegate, user, guards, InterServicePipeline.AUTHORITY);
+    }
+
+    InterServiceHttpClient client(Path trust, ServiceIdentity identity, PkixTestCertificates.Issued leaf,
+            boolean delegate, Supplier<Optional<OpaqueCredential>> user, List<PreExecutionGuard> guards,
+            InterServicePipeline pipeline) {
         HttpDestination endpoint = new HttpDestination(GROUPS, URI.create("https://localhost:" + port()),
             "urn:sharewise:api:groups", delegate, testResilience());
         return register(InterServiceHttpClients.create(List.of(endpoint), identity,
             leaf.signing(credentialCa.trust(JwtSignerPolicy.service(identity.principal())), CLOCK),
-            trust, provider(() -> user::get), CLOCK, guards));
+            trust, provider(() -> user::get), CLOCK, guards, pipeline));
+    }
+
+    InterServiceHttpClient deliveryClient(List<PreExecutionGuard> guards) {
+        return client(trustFile, FINANCE, serviceLeaf, false, Optional::empty, guards,
+            InterServicePipeline.SERVICE_DELIVERY);
     }
 
     InterServiceHttpClient register(InterServiceHttpClient client) {
