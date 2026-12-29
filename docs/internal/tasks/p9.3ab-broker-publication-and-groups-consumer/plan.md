@@ -53,11 +53,11 @@ Suggested commit: `P9.3a-B: Provision RabbitMQ topology, broker identities and r
 - [x] Unit tests for the transport and the budgets; E2E tests for T01 to T05 and T10 (`BrokerPublicationE2E`, `UserRegisteredBrokerPublicationE2E`). T03 revokes the publisher's write permission instead of stopping the shared broker.
 - [ ] Phase C2: RabbitMQ for every environment as the infrastructure component `cluster/components/broker`. Done: component, local and disposable k3d support (`deploy/k3d/brokerstate.py`), digest pins, deployed smoke green (28.12.). Declarative rework (D5/D7): the RabbitMQ pod renders the definitions (`broker.py render`) and imports them on boot; the backend has no init container.
   - Runtime checks in k3d (not executable in the authoring environment, so open until run):
-    - [ ] Fresh namespace: `rabbitmq-0` Ready, `rabbitmqctl list_users` shows exactly the administrator and the six identities (no `guest`), `list_queues -p sharewise` the six queues, `list_bindings -p sharewise` the ten bindings.
+    - [x] Fresh namespace: `rabbitmq-0` Ready, `rabbitmqctl list_users` shows exactly the administrator and the six identities (no `guest`), `list_queues -p sharewise` the six queues, `list_bindings -p sharewise` the ten bindings.
     - [ ] A broken definitions file stops the broker's boot (the pod never becomes Ready).
-    - [ ] Registration and group creation: `groups.iam-user-projection` drains to 0, `finance.group-projection` grows by 2 per new group.
-    - [ ] T06: restarting `rabbitmq-0` keeps the messages and the backend publishes again afterwards.
-    - [ ] Identity regeneration: deleting `sharewise-broker-identities` and running `k3d.sh up` restarts broker and backend, and publication continues.
+    - [x] Registration and group creation: `groups.iam-user-projection` drains to 0, `finance.group-projection` grows by 2 per new group.
+    - [x] T06: restarting `rabbitmq-0` keeps the messages and the backend publishes again afterwards.
+    - [x] Identity regeneration: deleting `sharewise-broker-identities` and running `k3d.sh up` restarts broker and backend, and publication continues.
     - [ ] `test-k3d.sh` green.
   - [ ] The encrypted broker Secrets in staging (infrastructure MR, before merge).
 - [x] T08 (two concurrent relays) with two application contexts on one database: `BrokerPublicationE2E.concurrentRelaysDeliverEveryOutstandingFactWithoutLosingAny` (`IntegrationTestContext.startPeer`); both instances relay confirmed facts, nothing is lost or left outstanding.
