@@ -194,7 +194,7 @@ The same rule (disable, drain to zero, then delete) answers P9.3c OQ-3 for the F
 - **INV-4 (Stable identity):** Every republication, retry, dead-letter transfer and replay keeps `message_id`, `type`, `app_id`, `content_type` and body bytes; only `user_id` is replaced by `x-original-user-id` on consumer or operator republication.
 - **INV-5 (Ack after effect):** A consumer acks only after a physical commit, a confirmed no-op or a confirmed dead-letter transfer.
 - **INV-6 (Least privilege):** Runtime identities cannot configure topology, use the default exchange, publish on another producer's exchange or routing keys, or publish to retry/redeliver.
-- **INV-7 (Topology before publication):** Publication is enabled only after every expected binding has been verified.
+- **INV-7 (Topology before publication):** Publishers can connect only to a broker that has imported every expected binding: RabbitMQ opens its client listeners only after the definitions import, and a failed import stops its boot (D5). A binding removed by hand afterwards is detected by `broker.py check`, not by publication.
 - **INV-8 (No lost obligations at retirement):** A local listener is removed only after its registry rows are drained or a reviewed coherent reset is applied.
 
 ## Acceptance criteria and test cases
