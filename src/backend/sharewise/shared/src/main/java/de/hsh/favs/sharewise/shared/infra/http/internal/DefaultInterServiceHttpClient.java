@@ -27,8 +27,9 @@ import org.springframework.beans.factory.ObjectProvider;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Destination-scoped JDK HTTPS with Service JWT, optional captured IAM proof,
- * bulkhead, classified retry and attempt-level circuit accounting.
+ * Destination-scoped JDK HTTPS with Service JWT, optional captured IAM proof
+ * and a published {@link de.hsh.favs.sharewise.shared.infra.http.InterServicePipeline}
+ * factory set.
  */
 public final class DefaultInterServiceHttpClient implements InterServiceHttpClient {
     private static final JsonMapper JSON = StrictJson.mapper();

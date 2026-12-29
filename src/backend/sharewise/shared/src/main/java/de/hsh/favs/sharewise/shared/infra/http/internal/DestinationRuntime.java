@@ -28,7 +28,7 @@ import org.slf4j.LoggerFactory;
 /**
  * Per-destination resources and the composed dispatch pipeline.
  *
- * <p>The authority factory set is composed at construction. Dispatch logs
+ * <p>A published factory set is composed at construction. Dispatch logs
  * {@code attempts} as the number of application attempts recorded for that
  * logical call, including classified retries and short-circuits that never
  * reach the wire; it does not count JDK-internal retries.

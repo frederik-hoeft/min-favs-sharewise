@@ -69,6 +69,38 @@ class InterServiceDeliveryPipelineTests {
     }
 
     @Test
+    void initialGuardRejectionDoesNotHitTheWire() {
+        AtomicInteger checks = new AtomicInteger();
+        PreExecutionGuard blocked = (destination, call) -> {
+            checks.incrementAndGet();
+            return Optional.of(rejection("blocked"));
+        };
+        try (InterServiceHttpClient client = https.deliveryClient(List.of(blocked))) {
+            IllegalStateException thrown = assertThrows(IllegalStateException.class,
+                () -> client.execute(GROUPS, InterServiceCall.get("/v1/echo"), Probe.class));
+            assertEquals("blocked", thrown.getMessage());
+            assertEquals(0, https.hits.get());
+            assertEquals(1, checks.get());
+        }
+    }
+
+    @Test
+    void successfulCallRunsBothGuardBoundariesOnce() {
+        AtomicInteger checks = new AtomicInteger();
+        PreExecutionGuard counting = (destination, call) -> {
+            checks.incrementAndGet();
+            return Optional.empty();
+        };
+        try (InterServiceHttpClient client = https.deliveryClient(List.of(counting))) {
+            Result<Probe, InterServiceHttpFailure> ok = client.execute(GROUPS, InterServiceCall.get("/v1/echo"),
+                Probe.class);
+            assertEquals("true", ok.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
+            assertEquals(1, https.hits.get());
+            assertEquals(2, checks.get());
+        }
+    }
+
+    @Test
     void attemptGuardCanRejectAfterInitialCapture() {
         AtomicInteger checks = new AtomicInteger();
         PreExecutionGuard secondCall = (destination, call) -> {
@@ -88,8 +120,8 @@ class InterServiceDeliveryPipelineTests {
 
     @Test
     void preInterruptedCallerDoesNotHitTheWire() {
-        Thread.currentThread().interrupt();
         try (InterServiceHttpClient client = https.deliveryClient(List.of())) {
+            Thread.currentThread().interrupt();
             Result<Probe, InterServiceHttpFailure> interrupted =
                 client.execute(GROUPS, InterServiceCall.get("/v1/echo"), Probe.class);
             InterServiceHttpFailure.Unavailable unavailable = assertInstanceOf(
@@ -116,6 +148,7 @@ class InterServiceDeliveryPipelineTests {
                     failed.fold(value -> { throw new AssertionError(value); }, error -> error));
                 assertEquals("http_error", unavailable.reason());
                 assertEquals(Optional.of(503), unavailable.status());
+                assertEquals(Optional.of("unavailable"), unavailable.problemCode());
             }
             assertEquals(8, https.hits.get());
             Result<Probe, InterServiceHttpFailure> healthy = client.execute(GROUPS, InterServiceCall.get("/v1/echo"),
