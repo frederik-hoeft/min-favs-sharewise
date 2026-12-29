@@ -275,6 +275,9 @@ class CompatibilityTests(unittest.TestCase):
         self.assertIn("smokewebsecure", rendered.stdout)
         self.assertIn("kind: Certificate", rendered.stdout)
         self.assertIn("iam-signing", rendered.stdout)
+        self.assertIn("kind: Issuer", rendered.stdout)
+        self.assertIn("name: transport-ca", rendered.stdout)
+        self.assertIn("name: credential-signing-ca", rendered.stdout)
 
 
 class BenchModuleTests(unittest.TestCase):
