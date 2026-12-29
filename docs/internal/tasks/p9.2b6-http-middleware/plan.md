@@ -72,10 +72,12 @@ For patch-based execution, provide an incremental binary-capable Git patch (inte
 
 **Covers:** D1, D3; P92B6-T01, T02, T06, T08. **Prerequisite:** H0.
 
-- [ ] Extract chain construction from `DestinationRuntime` into a composer that sorts priority-ordered factories. Enforce only cardinality: zero or more logical handlers (required next), exactly one adapter, at least one attempt handler (`Optional` next). Duplicate IDs or duplicate priorities in a scope, two adapters, or zero attempt handlers fail at construction. Attempt factories enforce whether next must be present or empty. Worker pool size is independent of bulkhead permits. Preserve one resource-owning runtime per destination.
-- [ ] Split retry from the attempt gate and the once adapter so guards, interruption and attempt counting do not live on `RetryHandler`. Allocate a circuit breaker only from the breaker factory. Half-open probes that must not loop are non-retryable outcomes from the breaker handler.
-- [ ] Point `InterServiceHttpClients.create` at the authority factory set without changing observed behavior or requiring a Spring application context. Keep request capture on the client. Ensure invalid composition and partial construction cannot leak resources.
-- [ ] Add deterministic composition tests with shuffled registration, isolated factory `next` rules and controlled continuations; retain existing retry/breaker, cancellation, credential, concurrency and lifecycle coverage. Verify both real authority consumers still use the same path.
+- [x] Extract chain construction from `DestinationRuntime` into a composer that sorts priority-ordered factories. Enforce only cardinality: zero or more logical handlers (required next), exactly one adapter, at least one attempt handler (`Optional` next). Duplicate IDs or duplicate priorities in a scope, two adapters, or zero attempt handlers fail at construction. Attempt factories enforce whether next must be present or empty. Worker pool size is independent of bulkhead permits. Preserve one resource-owning runtime per destination.
+- [x] Split retry from the attempt gate and the once adapter so guards, interruption and attempt counting do not live on `RetryHandler`. Allocate a circuit breaker only from the breaker factory. Half-open probes that must not loop are non-retryable outcomes from the breaker handler.
+- [x] Point `InterServiceHttpClients.create` at the authority factory set without changing observed behavior or requiring a Spring application context. Keep request capture on the client. Ensure invalid composition and partial construction cannot leak resources.
+- [x] Add deterministic composition tests with shuffled registration, isolated factory `next` rules and controlled continuations; retain existing retry/breaker, cancellation, credential, concurrency and lifecycle coverage. Verify both real authority consumers still use the same path.
+
+**Agent checkpoint (A):** predecessor `12553cfc`, resulting `a9660ecb` after review follow-ups. Two independent adversarial reviews at `4794c387` and two re-reviews at `6de588ea` / `84d944c8`. Confirmed findings fixed: factory-owned breaker allocation, half-open `NOT_RETRYABLE` evidence, gate-owned interrupt, duplicate logical ids. Remaining recorded gaps: worker-pool vs bulkhead is proven on the policy record, not a runtime executor probe; T05 concurrent mixed-group SERVICE_DELIVERY load is Phase B.
 
 **Gate:** Shared Unit and real-HTTPS tests including `DispatchHandlerTests`, `InterServiceRetryBreakerTests`, `InterServiceConcurrencyTests`, `InterServiceLifecycleTests`, `InterServiceCredentialTests`, `InterServiceTimeoutTests`, `InterServiceResponseContractTests` and `ReloadingServiceJwtCompositionTests`; IAM/Groups client Unit/composition and focused remote authority E2E; module architecture checks and diff check. **Mandatory two-agent adversarial gate**, then human review unless explicitly authorized otherwise.
 
@@ -85,10 +87,12 @@ Suggested commit: `P9.2b6-A: Compose destination middleware with unchanged autho
 
 **Covers:** D2–D3; P92B6-T03 to T08. **Prerequisite:** Accepted/checkpointed A.
 
-- [ ] Publish the service-delivery factory set (bulkhead, once adapter, attempt gate, prepared attempt) through `shared::http`. Do not add a disabled-breaker policy flag. A destination without retry or breaker simply omits those factories and their resources.
-- [ ] Expose service-only host composition through the existing shared public APIs without a relational context or dummy admitted user. Reuse PKIX signer, destination trust and strict response contracts; retain process/JVM startup requirements and host cleanup.
-- [ ] Verify T03–T07 with deterministic handlers and real HTTPS: one-attempt gate behavior, retry without a breaker factory, mixed healthy/failing groups on one URL with no circuit-open, independent destinations, and gateway-shaped signed calls. Do not treat this fixture as real gateway/shard/broker acceptance.
-- [ ] Audit existing host composition, caller APIs, architecture checks, cancellation, guard and response regressions. Leave gateway adapter, broker decisions and certificate/transport provisioning to P9.6b; document the public factory-set contract for that owner.
+- [x] Publish the service-delivery factory set (bulkhead, once adapter, attempt gate, prepared attempt) through `shared::http`. Do not add a disabled-breaker policy flag. A destination without retry or breaker simply omits those factories and their resources.
+- [x] Expose service-only host composition through the existing shared public APIs without a relational context or dummy admitted user. Reuse PKIX signer, destination trust and strict response contracts; retain process/JVM startup requirements and host cleanup.
+- [x] Verify T03–T07 with deterministic handlers and real HTTPS: one-attempt gate behavior, retry without a breaker factory, mixed healthy/failing groups on one URL with no circuit-open, independent destinations, and gateway-shaped signed calls. Do not treat this fixture as real gateway/shard/broker acceptance.
+- [x] Audit existing host composition, caller APIs, architecture checks, cancellation, guard and response regressions. Leave gateway adapter, broker decisions and certificate/transport provisioning to P9.6b; document the public factory-set contract for that owner.
+
+**Agent checkpoint (B):** resulting `caba08b4`. Two independent reviews of `444d3720` plus two re-reviews of `36d891c6`. Follow-ups: `DispatchRecipes` lists, once-attempt 503 (`hits==1`), capture then attempt-gate rejection, interrupt after client construction, JWT/JTI on `/v1/verify`, composer retry-without-breaker, problem `code` on 503. Remaining: T05 concurrent mixed-group/stall cancellation on SERVICE_DELIVERY (serial 8×503 then echo is locked); T04 HTTPS through a resource-owning runtime (composer-level retry-without-breaker is locked); T07 TLS/reload still evidenced on the AUTHORITY composition.
 
 **Gate:** All Phase A suites affected by the new composition; focused new T03–T07 cases including real HTTPS, full existing remote-authority acceptance paths, module structure and diff checks. **Mandatory two-agent adversarial gate**, then human review unless authorized otherwise.
 
@@ -96,7 +100,8 @@ Suggested commit: `P9.2b6-B: Publish service-delivery HTTP factory set`
 
 ## H1 - Aggregate implementation acceptance
 
-- [ ] Agent: complete cumulative self-review and two independent adversarial reviews of A–B against the approved contract and existing system, fix findings, run full applicable suites with the maintainer's `testParallelism` and publish exact evidence.
+- [x] Agent: complete cumulative self-review and two independent adversarial reviews of A–B against the approved contract and existing system, fix findings, run full applicable suites with the maintainer's `testParallelism` and publish exact evidence.
+    HEAD `caba08b4`, `testParallelism=24`: Unit `clean verify` 512 tests; Integration `clean verify` 152 tests; E2E `clean verify` 341 tests; all BUILD SUCCESS. Focused remote-authority E2E 14 tests also passed after Phase B. Frontend suites were not run (no UI change). Phase C documentation waits for maintainer H1.
 - [ ] Maintainer: review implementation, run CI, relevant local k3d smoke and manual real-HTTPS/composition acceptance (including a destination that omits the breaker factory). The normal modulith smoke selects local authority ports, so supplement it with actual remote-provider evidence and do not claim smoke alone proves this change. Stop for mandatory human acceptance even under autonomous execution.
 
 ## Phase C - Documentation reconciliation
