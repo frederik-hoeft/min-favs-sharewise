@@ -135,6 +135,20 @@ class EnsureBrokerSecretsTests(unittest.TestCase):
         self.assertEqual(["statefulset/rabbitmq", "waited:statefulset/rabbitmq", "deployment/backend"],
                          cluster.restarted)
 
+    def test_fully_missing_identities_restart_the_broker_and_then_the_backend(self) -> None:
+        # Deleting the whole identity Secret while broker and backend run (P3 of the PR review).
+        cluster = FakeCluster({("secret", "sharewise-broker-admin"): {"password": "kept"},
+                               ("statefulset", "rabbitmq"): {}, ("deployment", "backend"): {}})
+        self.ensure(cluster)
+
+        self.assertEqual(["sharewise-broker-identities"], cluster.created)
+        self.assertEqual([], cluster.deleted)
+        self.assertEqual(set(brokerstate.IDENTITIES),
+                         set(cluster.objects[("secret", "sharewise-broker-identities")]))
+        self.assertEqual("kept", cluster.objects[("secret", "sharewise-broker-admin")]["password"])
+        self.assertEqual(["statefulset/rabbitmq", "waited:statefulset/rabbitmq", "deployment/backend"],
+                         cluster.restarted)
+
     def test_empty_identity_value_counts_as_missing(self) -> None:
         identities = {identity: identity + "-pw" for identity in brokerstate.IDENTITIES}
         identities["groups-iam-consumer"] = ""

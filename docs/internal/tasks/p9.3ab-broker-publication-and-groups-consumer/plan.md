@@ -37,7 +37,7 @@ Suggested commit: `P9.3a-A: Add versioned wire codecs and golden vectors for int
 - [x] Add RabbitMQ 4 with the shovel plugins to the dev container and as a CI service of the PostgreSQL test jobs.
 - [x] Add the `RabbitTestBroker` fixture to `test-support`: one disposable vhost per test with the production topology file.
 - [x] E2E tests for T07, T11, T12, T13 (`BrokerTopologyE2E`); T09 as `broker.py check` tests.
-- Moved to Phase C, where the backend first connects to the broker: RabbitMQ in the k3d base and Compose rehearsal stack with the check as a deployment step (D5, D7), and the broker restart check T06 as part of the k3d smoke.
+- Moved to Phase C, where the backend first connects to the broker: RabbitMQ in the k3d base and Compose rehearsal stack with the check as a deployment step (D5, D7; in k3d replaced by the declarative rework in C2), and the broker restart check T06 as part of the k3d smoke.
 
 **Gate (passed):** `BrokerTopologyE2E`; `python3 -m unittest tests.test_rabbitmq_broker`; `ApplicationModuleStructureTests`; `git diff --check`. Maintainer review.
 
@@ -51,7 +51,7 @@ Suggested commit: `P9.3a-B: Provision RabbitMQ topology, broker identities and r
 - [x] Add the host module `brokerpublication`: the registry-backed `BrokerFactExternalizer` with the non-blocking `ConfirmingFactTransport` (per-producer `CachingConnectionFactory`, correlated confirms, returns, mandatory routing, D2 properties via the Phase A codecs), selection and routing of the four facts, and the `PublicationGate`. Active only with `sharewise.messaging.broker.enabled=true`; composed through `BrokerPublicationCompositionConfiguration`.
 - [x] Give externalized publications their own resubmission budget in the shared recovery configuration; the local resubmitter skips them.
 - [x] Unit tests for the transport and the budgets; E2E tests for T01 to T05 and T10 (`BrokerPublicationE2E`, `UserRegisteredBrokerPublicationE2E`). T03 revokes the publisher's write permission instead of stopping the shared broker.
-- [ ] Phase C2: RabbitMQ for every environment as the infrastructure component `cluster/components/broker`. Done: component, local and disposable k3d support (`deploy/k3d/brokerstate.py`), digest pins, deployed smoke green (28.12.). Declarative rework (D5/D7): the RabbitMQ pod renders the definitions (`broker.py render`) and imports them on boot; the backend has no init container.
+- [ ] Phase C2: RabbitMQ for every environment as the infrastructure component `cluster/components/broker`. Done: component, local and disposable k3d support (`deploy/k3d/brokerstate.py`), digest pins, deployed smoke green (28.12., before the declarative rework). Declarative rework (D5/D7): the RabbitMQ pod renders the definitions (`broker.py render`) and imports them on boot; the backend has no init container.
   - Runtime checks in k3d (not executable in the authoring environment, so open until run):
     - [x] Fresh namespace: `rabbitmq-0` Ready, `rabbitmqctl list_users` shows exactly the administrator and the six identities (no `guest`), `list_queues -p sharewise` the six queues, `list_bindings -p sharewise` the ten bindings.
     - [ ] A broken definitions file stops the broker's boot (the pod never becomes Ready).
