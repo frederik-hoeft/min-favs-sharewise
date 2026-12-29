@@ -14,6 +14,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 import unittest
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[2]
 K3D = ROOT / "deploy" / "k3d"
 
@@ -273,11 +275,18 @@ class CompatibilityTests(unittest.TestCase):
             )
         self.assertIn("namespace: sharewise-smoke", rendered.stdout)
         self.assertIn("smokewebsecure", rendered.stdout)
-        self.assertIn("kind: Certificate", rendered.stdout)
-        self.assertIn("iam-signing", rendered.stdout)
-        self.assertIn("kind: Issuer", rendered.stdout)
-        self.assertIn("name: transport-ca", rendered.stdout)
-        self.assertIn("name: credential-signing-ca", rendered.stdout)
+        identities = {
+            (
+                document.get("kind"),
+                (document.get("metadata") or {}).get("namespace"),
+                (document.get("metadata") or {}).get("name"),
+            )
+            for document in yaml.safe_load_all(rendered.stdout)
+            if isinstance(document, dict)
+        }
+        self.assertIn(("Certificate", "sharewise-smoke", "iam-signing"), identities)
+        self.assertIn(("Issuer", "sharewise-smoke", "transport-ca"), identities)
+        self.assertIn(("Issuer", "sharewise-smoke", "credential-signing-ca"), identities)
 
 
 class BenchModuleTests(unittest.TestCase):
