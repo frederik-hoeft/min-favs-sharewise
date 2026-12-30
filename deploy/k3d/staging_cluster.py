@@ -9,6 +9,7 @@ writes the developer kubeconfig or mutates sharewise-local-k3d.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -390,6 +391,15 @@ def _encrypt_secrets(
             str(secrets),
         ],
     )
+    _refresh_monitor_role_hash(secrets)
+
+
+def _refresh_monitor_role_hash(secrets: Path) -> None:
+    digest_file = secrets.parent.parent / "postgres-monitor-role" / "sops.sha256"
+    digest_file.parent.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256(secrets.read_bytes()).hexdigest()
+    digest_file.write_text(digest + "\n", encoding="utf-8")
+    progress(f"Wrote {digest_file} for monitor-role and exporter rotation")
 
 
 def _export_transport_ca(

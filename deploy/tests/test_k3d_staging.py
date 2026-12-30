@@ -271,6 +271,7 @@ class StagingIsolationSourceTests(unittest.TestCase):
         self.assertIn("Never copy `secrets.example.yaml` over a file that already exists", readme)
         self.assertIn('git -C "$SHAREWISE_INFRA_CHECKOUT"', readme)
         self.assertIn("docs/gitops-bootstrap.md", readme)
+        self.assertIn("sops.sha256", readme)
         self.assertNotIn("test ! -e cluster/overlays/production/secrets.enc.yaml", readme)
         self.assertIn("staging-k3d.sh bootstrap", readme)
         self.assertIn("Certificate Authority Pool", readme)
@@ -490,6 +491,14 @@ class StagingRunnerGuardTests(unittest.TestCase):
             self.assertTrue(any("--encrypted-regex ^(data|stringData)$" in item for item in joined))
             self.assertTrue(any(f"-e -i {secrets}" in item for item in joined))
             self.assertFalse(any(".sops.yaml" in item for item in joined))
+            digest_file = (
+                secrets.parent.parent / "postgres-monitor-role" / "sops.sha256"
+            )
+            self.assertTrue(digest_file.is_file())
+            self.assertEqual(
+                digest_file.read_text(encoding="utf-8").strip(),
+                __import__("hashlib").sha256(secrets.read_bytes()).hexdigest(),
+            )
 
     def test_encrypt_refuses_already_encrypted_ciphertext(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
