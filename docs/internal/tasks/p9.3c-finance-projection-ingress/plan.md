@@ -26,7 +26,7 @@ At each checkpoint record the exact revision, covered decisions/test IDs, comman
 - [x] Communicate the agreed D6 and OQ-5 contracts to P9.3a/b and P9.6b owners.
 - [ ] Reconcile the P9.3a/b and P9.6b plans (including earlier listener-preservation rules and dependency-minimal gateway assumption), choose the actual integration owner and paired schedule at H1. Fixture-backed A–C do not require P9.2b6 or real providers. No environment reset/rollout is authorized by this plan.
 - [x] Maintainer approves this revised specification and plan (including the proposed 4 KiB projection request bound), chooses human-gated or explicitly authorized autonomous execution, and commits/publishes the approved artifacts. Record the approved revision and any amendments.
-- [ ] Prepare the baseline toolchain and dependencies, confirm local `testParallelism`, and verify unchanged baseline with applicable full suites and local smoke. Record exact commands, revision and any pre-existing failures or unsupported checks; do not alter product or dependencies just to make an incomplete environment pass. *Suites verified 2026-12-29; local smoke remains open and is due by Phase C, see the H0 record.*
+- [x] Prepare the baseline toolchain and dependencies, confirm local `testParallelism`, and verify unchanged baseline with applicable full suites and local smoke. Record exact commands, revision and any pre-existing failures or unsupported checks; do not alter product or dependencies just to make an incomplete environment pass. *Suites verified 2026-12-29, see the H0 record. The unchanged baseline itself was never smoke-tested; the k3d smoke first ran on the Phase C candidate and passed again in the maintainer's H1 run.*
 - [x] Record merged dependencies: P9.2b1/b4 `9016e586` and P9.2b2/b3 `abc86a82` are present in the supplied branch; P9.1c Kubernetes-only platform is present.
 
 **H0 record (2026-12-29):** dennis.block01 approved the specification and plan at `2331d3d3`, including the 4 KiB projection request bound, and chose human-gated execution. Autonomous execution is not authorized.
@@ -175,9 +175,9 @@ Prerequisites for the gateway's internal path, for the D6 owner with P9.2b5 and 
 ## H1 - Aggregate acceptance of A to C
 
 - [x] Agent: cumulative self-review and two independent adversarial reviews of A–C against H0 (full diff and affected composition), address findings, run the full applicable suites with the maintainer's `testParallelism`, and publish aggregate evidence and exact paired revisions.
-- [ ] Maintainer: review the increments, run CI and the k3d smoke (`./deploy/scripts/test-k3d.sh`), and accept the implemented behavior or return findings for focused follow-up commits. Decide whether P9.3c owns D6 or hands it off to P9.6b based on real provider readiness; record the explicit ownership and acceptance path below.
+- [x] Maintainer: review the increments, run CI and the k3d smoke (`./deploy/scripts/test-k3d.sh`), and accept the implemented behavior or return findings for focused follow-up commits. Decide whether P9.3c owns D6 or hands it off to P9.6b based on real provider readiness; record the explicit ownership and acceptance path below.
 
-**H1 record (2026-12-30):** candidate application `2a0013ba` against `2331d3d3`, paired with infrastructure `f0306a9` against `cdf3cd0`; review corrections in application `ab70c937` and infrastructure `c0f4bfd`. Agent-verified; awaiting maintainer acceptance, CI and the maintainer's k3d smoke.
+**H1 record (2026-12-30):** candidate application `2a0013ba` against `2331d3d3`, paired with infrastructure `f0306a9` against `cdf3cd0`; review corrections in application `ab70c937` and infrastructure `c0f4bfd`. Accepted by dennis.block01 on 2026-12-30, who reported green CI in both repositories and a fully passing local smoke.
 
 The full suites ran on snapshots of `2a0013ba` with `testParallelism=4`:
 
@@ -195,7 +195,7 @@ The full suites ran on snapshots of `2a0013ba` with `testParallelism=4`:
 - **Accepted as is:** The Finance route inventory selects routes by the `/api/finance/` prefix; the exact route count in `ModulithCompositionTests` covers a route mapped elsewhere. `@MaxRequestBody` does not validate its limit, whose only use is the constant 4096.
 - **Smoke:** The agent's last k3d smoke ran on the content of `61f543e1`; later commits do not change what it deploys or checks.
 
-**D6 ownership (2026-12-30):** dennis.block01 decided that P9.3c owns D6 and executes D1 and D2, including P93C-T16 and T17. Nothing is handed off to P9.6b. Phase D still waits for H1 acceptance and for its listed prerequisites, among them compatible P9.3a/b, P9.2b6 and P9.6b candidates.
+**D6 ownership (2026-12-30):** dennis.block01 decided that P9.3c owns D6 and executes D1 and D2, including P93C-T16 and T17. Nothing is handed off to P9.6b. H1 is accepted; the [provider state](#provider-state) records which Phase D prerequisites are met.
 
 ## Phase D - Joint broker integration and legacy ingress retirement (second-ready task)
 
@@ -203,8 +203,21 @@ The full suites ran on snapshots of `2a0013ba` with `testParallelism=4`:
 
 ### Ownership gate
 
-- [ ] At H1, record the actual owner's branch/PR and revisions. If P9.6b is ready, P9.3c performs D1–D2. If P9.3c completes A–C before the gateway is ready, keep local listeners, their meaningful coverage and the `groups::events` dependency; hand D1–D2 and T16/T17 to P9.6b, with acceptance of the handoff by both task owners and the remaining integration criteria in that plan/backlog. P9.3c can proceed to H2 and E with dual ingress. Mark D1–D2 as transferred/pending, not executed or passed; the broader broker integration gate remains open. Any transfer of work after review still uses the required independent and human gates.
+- [x] At H1, record the actual owner's branch/PR and revisions. If P9.6b is ready, P9.3c performs D1–D2. If P9.3c completes A–C before the gateway is ready, keep local listeners, their meaningful coverage and the `groups::events` dependency; hand D1–D2 and T16/T17 to P9.6b, with acceptance of the handoff by both task owners and the remaining integration criteria in that plan/backlog. P9.3c can proceed to H2 and E with dual ingress. Mark D1–D2 as transferred/pending, not executed or passed; the broader broker integration gate remains open. Any transfer of work after review still uses the required independent and human gates.
 - [ ] Do not deploy the listener-free host with local-only publication; no reset merely to make A–C or the handoff pass. The second-ready owner coordinates the actual cutover.
+
+### Provider state
+
+The providers reach `main` through their own merge requests. Until then Phase D builds on `task/p9.3-declarative-broker`, as dennis.block01 decided on 2026-12-30, and pins the unmerged revisions it uses. State inspected on 2026-12-30:
+
+| Provider | Branch and revision | Available | Missing for D1 |
+| --- | --- | --- | --- |
+| P9.3a/b broker publication and topology | `task/p9.3-declarative-broker` at `a8d6e6c9` | Group fact externalization, wire codecs, golden vectors, `finance.group-projection` with its retry and dead-letter queues, broker identity `finance-messaging-gateway` | Plan approval (its H0), deployed smoke with the local Groups listener disabled |
+| P9.3a broker infrastructure | infrastructure `task/p9.3-rabbitmq-broker` at `6e397fb` | Broker component and overlays | Merge with the edge exclusion at `c0f4bfd` |
+| P9.2b6 shared client | `task/p9.2b6-http-middleware` at `eb02e16b` | Named clients and the service-delivery handler set | Maintainer H1 |
+| P9.6b Messaging Gateway | `task/p9.6-finance-gateways` at `7a200caf` | Decoder, delivery classification, HTTP client, Dockerfile, test-only simulator | Its Phase D: AMQP listener, credential signer and P9.2b6 client. Nothing consumes `finance.group-projection` |
+
+D1 can therefore start with the broker integration, but T16 and D2 need a gateway that consumes from RabbitMQ. The local Finance listener stays until then.
 
 ### D1 - Real integration and broker-only evidence (execute if P9.3c owns D6)
 
