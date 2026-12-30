@@ -213,7 +213,7 @@ The providers reach `main` through their own merge requests. Until then Phase D 
 | Provider | Branch and revision | Available | Missing for D1 |
 | --- | --- | --- | --- |
 | P9.3a/b broker publication and topology | `task/p9.3-declarative-broker` at `a8d6e6c9` | Group fact externalization, wire codecs, golden vectors, `finance.group-projection` with its retry and dead-letter queues, broker identity `finance-messaging-gateway` | Plan approval (its H0), deployed smoke with the local Groups listener disabled |
-| P9.3a broker infrastructure | infrastructure `task/p9.3-rabbitmq-broker` at `6e397fb` | Broker component and overlays | Merge with the edge exclusion at `c0f4bfd` |
+| P9.3a broker infrastructure | infrastructure `task/p9.3-rabbitmq-broker` at `6e397fb` | Broker component and overlays | Encrypted staging Secrets; merge to `main` |
 | P9.2b6 shared client | `task/p9.2b6-http-middleware` at `eb02e16b` | Named clients and the service-delivery handler set | Maintainer H1 |
 | P9.6b Messaging Gateway | `task/p9.6-finance-gateways` at `7a200caf` | Decoder, delivery classification, HTTP client, Dockerfile, test-only simulator | Its Phase D: AMQP listener, credential signer and P9.2b6 client. Nothing consumes `finance.group-projection` |
 
@@ -223,9 +223,14 @@ The integration candidate lives on `task/p9.3c-broker-integration` in both repos
 
 Points to settle with the provider owners before D1 completes:
 
-- **Retirement rule:** P9.3a/b D6 states that "disable, drain to zero, then delete" also answers this task's OQ-3. The agreed Finance cutover is the coherent reset in D6 of this specification, which P9.3a/b INV-8 already permits. The P9.3a/b owner should correct that sentence.
+- **Request failures under concurrency (P9.3a/b, blocks D1 acceptance):** `BrokerFactExternalizer.externalize` runs on the committing request thread, and Spring Modulith's registry update there takes a second database connection while the first is still held. A temporary probe with a pool of 3 connections and 12 concurrent Group creations produced connection timeouts and 54 failed creations with the broker enabled, and none without it. The production pool has Hikari's default of 10 connections. Annotating the method with `@Async`, like the local listeners, removed the failures in the same probe, and `BrokerPublicationE2E` still passed. P9.3a/b OQ-4 already describes the asynchronous behavior. The correction and a regression test belong to the P9.3a/b owner; this candidate does not contain them.
+- **Shared recovery window (P9.3a/b):** the local resubmitter reads the 50 oldest failed publications and only then discards externalized ones, so an older broker backlog can delay retries of failed local Finance deliveries. This follows from the source and was not reproduced.
+- **Expired sends (P9.3a/b):** `ConfirmingFactTransport` does not cancel a queued send whose attempt timed out, so a slow broker outage can publish duplicates later. Consumers tolerate them. This was not reproduced either.
+- **Unused setting (P9.3a/b):** `sharewise.events.externalized-resubmission.batch-size` is validated but never read.
+- **Retirement rule (P9.3a/b):** its D6 states that "disable, drain to zero, then delete" also answers this task's OQ-3. The agreed Finance cutover is the coherent reset in D6 of this specification, which P9.3a/b INV-8 already permits.
+- **Queue growth:** every overlay enables publication, but `finance.group-projection` has no consumer, length limit or expiry. Messages accumulate until the gateway runs. The D6 reset must include this queue.
 - **Broker reachability:** the `rabbitmq-from-backend` NetworkPolicy admits only the backend on port 5672. The gateway needs its own rule.
-- **Staging Secrets:** staging has no encrypted `sharewise-broker-admin` and `sharewise-broker-identities` yet. The infrastructure test `test_staging_provides_every_secret_its_workloads_reference` fails for that reason, on the provider branch as well, until an operator adds them.
+- **Staging Secrets:** staging has no encrypted `sharewise-broker-admin` and `sharewise-broker-identities`. New backend pods mount the latter, so the infrastructure candidate must not reach staging before an operator adds both. The infrastructure test `test_staging_provides_every_secret_its_workloads_reference` fails for this reason, on the provider branch as well.
 
 ### D1 - Real integration and broker-only evidence (execute if P9.3c owns D6)
 
@@ -233,17 +238,24 @@ Points to settle with the provider owners before D1 completes:
 - [ ] Coordinate certificate provisioning/renewal, verified internal HTTPS and restricted reachability. Enable the modulith's existing inbound verifier for Finance audience and gateway principal in the paired infrastructure composition.
 - [ ] Run T16 with both paths active, then with the local Finance listener disabled/removed in a reviewed integration candidate. Establish independent broker delivery evidence for creation, add/remove/rejoin, duplicates, lost responses and unavailable receiver recovery, including that the local listener cannot mask broken delivery. Verify public exclusion and internal admission with actual credentials.
 
-**D1 record, broker integration (2026-12-30):** application `f333a40e` merges `a8d6e6c9` into `f04193ed`; infrastructure `6fa48ee` merges `6e397fb` into `c0f4bfd`. This covers only the broker part of the first D1 item. No gateway takes part, so it is no evidence for T16.
+**D1 record, broker integration (2026-12-30):** application merge `9b7c772e` brings `a8d6e6c9` into `f04193ed`; infrastructure merge `6fa48ee` brings `6e397fb` into `c0f4bfd`. This covers only the broker part of the first D1 item. No gateway takes part, so it is no evidence for T16.
 
 - **Merge:** six application conflicts and one infrastructure conflict, each combining both sides. Both ingress paths stay active. The broker files are identical in the two repositories.
-- **Contract:** `GroupProjectionControllerTests.theRoutesAcceptExactlyTheBodiesOfTheBrokerContract` runs the broker's golden vectors through the projection routes. Valid bodies dispatch the fact that the producer's codec decodes; rejected bodies are permanent errors.
+- **Contract:** `GroupProjectionControllerTests.theRoutesAgreeWithTheBrokersGroupVectors` runs the broker's Group vectors through the projection routes. Valid bodies dispatch the fact that the producer's codec decodes; rejected bodies are permanent errors. The Group vectors do not cover encodings, where Finance is more lenient than the codec: a temporary probe showed that the routes accept UTF-16 bodies and a UTF-8 byte order mark, which `FactJson` rejects. The gateway decodes strictly and encodes its own request, so no such body reaches Finance through it.
+- **Dual ingress:** `BrokerPublicationE2E.financeConvergesLocallyWhileTheBrokerRefusesTheSameFacts` shows that a refusing broker does not delay the local Finance delivery and that local success does not settle the broker's obligation.
+- **Reviews:** two independent reviewers examined `eabfaa4b` with `6fa48ee`. Neither found a defect in the merge. Both found the connection problem above and an overstated contract test, since corrected. The remaining provider findings are listed above.
 
-| Check | Outcome |
-| --- | --- |
-| Unit, full suite with `testParallelism=4` | 1,206 passed |
-| E2E, 12 affected classes with PostgreSQL 18 and RabbitMQ 4.2 | 57 passed |
-| Deployment contracts against the paired infrastructure | 303 run, 4 skipped (no local Nginx), no failures |
-| Infrastructure | 33 run, 1 failure: the missing staging Secrets above |
+| Check | Command | Outcome |
+| --- | --- | --- |
+| Unit, on the merge with the first version of the contract test | `./mvnw -B -ntp -Punit-tests -DtestParallelism=4 verify` | 1,206 passed |
+| E2E, same content | `./mvnw -B -ntp -Pe2e-tests -DtestParallelism=4 -Dit.test='Broker*E2E,*Broker*E2E,GroupProjection*E2E,FinanceRouteAuthorizationE2E,EventPublication*E2E,*Remote*E2E,*Delivery*E2E' verify` | 57 passed in 12 classes |
+| E2E, corrected candidate | same command with `-Dit.test=BrokerPublicationE2E` | 8 passed |
+| Unit, corrected candidate | `-Punit-tests` with `-Dtest=GroupProjectionControllerTests` and one class for each other module | Passed |
+| Deployment contracts, paired infrastructure | `python3 -m unittest discover -s deploy/tests` | 303 run, 4 skipped (no local Nginx), no failures |
+| k3d smoke, paired infrastructure | `./deploy/scripts/test-k3d.sh` | Passed; it waits for RabbitMQ but does not inspect publications or queues |
+| Infrastructure | `python3 -m unittest discover -s tests` | 33 run, 1 failure: the missing staging Secrets above |
+
+The Integration suite and the complete E2E suite did not run on this candidate.
 
 **Gate:** Focused real protocol/provider suites and k3d journey with pinned source and infrastructure revisions; record exact commands and observed delivery/commit/acknowledgment evidence. **Mandatory two-agent adversarial gate** covering the real integration changes and configuration, then human acceptance of D1 evidence and authorized reset procedure before D2.
 

@@ -1,5 +1,8 @@
 package de.hsh.favs.sharewise.groups.internal.persistence;
 
+import static de.hsh.favs.sharewise.finance.internal.events.GroupDeliveryFixture.awaitActor;
+import static de.hsh.favs.sharewise.finance.internal.events.GroupDeliveryFixture.awaitDelivered;
+import static de.hsh.favs.sharewise.finance.internal.events.GroupDeliveryFixture.awaitOpenRoot;
 import static de.hsh.favs.sharewise.groups.internal.persistence.GroupE2ESupport.ALICE;
 import static de.hsh.favs.sharewise.groups.internal.persistence.GroupE2ESupport.BOB;
 import static de.hsh.favs.sharewise.groups.internal.persistence.GroupE2ESupport.create;
@@ -18,6 +21,7 @@ import com.rabbitmq.client.GetResponse;
 import de.hsh.favs.sharewise.ShareWiseApplication;
 import de.hsh.favs.sharewise.brokerpublication.internal.BrokerFactExternalizer;
 import de.hsh.favs.sharewise.brokerpublication.internal.PublicationGate;
+import de.hsh.favs.sharewise.finance.internal.actor.MembershipState;
 import de.hsh.favs.sharewise.groups.events.GroupCreatedV1;
 import de.hsh.favs.sharewise.groups.events.GroupMemberAddedV1;
 import de.hsh.favs.sharewise.groups.events.wire.GroupFactWire;
@@ -127,6 +131,34 @@ class BrokerPublicationE2E {
             broker.restorePermissions("groups-publisher");
             awaitMessages(2);
             await("obligations completed", () -> outstanding(fixture) == 0);
+        }
+    }
+
+    /**
+     * P9.3c D6 (dual ingress): each Group fact owes one local and one broker delivery. A refusing
+     * broker does not delay the local Finance listener, whose success does not settle the broker's
+     * obligation either.
+     */
+    @Test
+    void financeConvergesLocallyWhileTheBrokerRefusesTheSameFacts() throws Exception {
+        try (IntegrationTestContext fixture = start(true)) {
+            GroupTestFixture.provision(fixture, ALICE, BOB);
+            broker.revokeWrite("groups-publisher");
+
+            UUID group = ok(create(fixture, ALICE, "Trip")).id();
+            ok(redeem(fixture, BOB, invitation(fixture, group, null, null)));
+
+            awaitOpenRoot(fixture, group);
+            awaitActor(fixture, group, ALICE, MembershipState.ACTIVE, 1);
+            awaitActor(fixture, group, BOB, MembershipState.ACTIVE, 2);
+            awaitDelivered(fixture);
+            await("every broker attempt refused", () -> failedAttempts(fixture) == 3);
+            assertEquals(3, outstanding(fixture));
+            assertEquals(0, drain().size());
+
+            broker.restorePermissions("groups-publisher");
+            awaitMessages(3);
+            await("broker obligations completed", () -> outstanding(fixture) == 0);
         }
     }
 

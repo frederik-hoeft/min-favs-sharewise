@@ -159,12 +159,13 @@ class GroupProjectionControllerTests {
     }
 
     /**
-     * The broker contract and these routes describe the same facts: every body Group Management may
-     * publish dispatches the fact its codec decodes, and every body that codec rejects is a permanent
-     * error here too.
+     * Runs the broker's Group vectors through these routes: each valid body dispatches the fact the
+     * producer's codec decodes, and each body the vectors reject is a permanent error here too. Both
+     * membership routes take every rejected membership body, because the vectors reject only additions.
+     * The vectors do not cover the encoding: unlike the codec, these routes also read UTF-16.
      */
     @Test
-    void theRoutesAcceptExactlyTheBodiesOfTheBrokerContract() throws Exception {
+    void theRoutesAgreeWithTheBrokersGroupVectors() throws Exception {
         Map<String, String> routes = Map.of(
             GroupFactWire.GROUP_CREATED, FinanceProjectionProtocol.GROUP_CREATED,
             GroupFactWire.MEMBER_ADDED, FinanceProjectionProtocol.MEMBER_ADDED,
@@ -180,21 +181,25 @@ class GroupProjectionControllerTests {
                 continue;
             }
             clearInvocations(projection);
-            String body = new String(vector.body(), StandardCharsets.UTF_8);
-            MockHttpServletResponse response = send(GroupFactBodies.path(VECTOR_GROUP, route), body);
             if (vector.valid()) {
-                assertEquals(200, response.getStatus(), () -> vector + " -> " + body);
+                MockHttpServletResponse response = send(GroupFactBodies.path(VECTOR_GROUP, route), vector.body());
+                assertEquals(200, response.getStatus(), vector + " -> " + response.getContentAsString());
                 verifyDispatched(GroupFactWire.decode(
                     new WireFact(vector.type(), vector.messageId(), vector.contentType(), vector.body())));
-                accepted.add(vector.type());
+                accepted.add(route);
             } else {
-                assertProblem(response, 400, "validation_failed", vector.name());
-                rejected.add(vector.type());
+                List<String> targets = route.equals(FinanceProjectionProtocol.GROUP_CREATED) ? List.of(route)
+                    : List.of(FinanceProjectionProtocol.MEMBER_ADDED, FinanceProjectionProtocol.MEMBER_REMOVED);
+                for (String target : targets) {
+                    assertProblem(send(GroupFactBodies.path(VECTOR_GROUP, target), vector.body()), 400,
+                        "validation_failed", vector + " to " + target);
+                    rejected.add(target);
+                }
             }
             verifyNoMoreInteractions(projection);
         }
-        assertEquals(routes.keySet(), accepted);
-        assertFalse(rejected.isEmpty(), "the vectors contain rejected bodies");
+        assertEquals(Set.copyOf(routes.values()), accepted);
+        assertEquals(Set.copyOf(routes.values()), rejected);
     }
 
     private void verifyDispatched(Record fact) {
@@ -328,6 +333,10 @@ class GroupProjectionControllerTests {
     }
 
     private MockHttpServletResponse send(String path, String body) throws Exception {
+        return send(path, body.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private MockHttpServletResponse send(String path, byte[] body) throws Exception {
         return mvc.perform(post(path).header(HttpHeaders.AUTHORIZATION, gateway())
             .accept(MediaType.APPLICATION_JSON).contentType(MediaType.APPLICATION_JSON).content(body))
             .andReturn().getResponse();
