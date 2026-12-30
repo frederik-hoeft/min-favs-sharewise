@@ -18,8 +18,8 @@ import org.springframework.stereotype.Component;
  * mutable state, and is idempotent with respect to committed state, so redelivery after any
  * failure or uncertain commit is safe. Changing outcomes commit; no-change outcomes abstain.
  *
- * <p>The service performs no caller authorization: only Finance's own inbound event adapter may
- * invoke it, and the module boundary keeps other callers out. It never retries and neither
+ * <p>The service performs no caller authorization: only Finance's own inbound event and HTTP
+ * adapters may invoke it, and the module boundary keeps other callers out. It never retries and neither
  * catches nor maps persistence or lock failures. Root and actor writes share the segment's
  * physical transaction. A failure inside the segment rolls it back, so a confirmed rollback
  * commits nothing of the attempt; a failed commit can leave the outcome uncertain, a failure

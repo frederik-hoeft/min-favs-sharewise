@@ -31,7 +31,9 @@ public final class FinanceFaultTriggers {
         SHARES("allocations"),
         /** After the journal entry was inserted. */
         JOURNAL("change_records"),
-        /** At commit, through a deferred constraint trigger on the journal. */
+        /** After an actor was inserted or superseded. */
+        ACTOR("actors"),
+        /** At commit, through deferred constraint triggers on the journal and the actors. */
         COMMIT("commit");
 
         private final String target;
@@ -67,6 +69,11 @@ public final class FinanceFaultTriggers {
             FOR EACH ROW EXECUTE FUNCTION finance_test.fail_if_armed('allocations');
         CREATE TRIGGER test_fault AFTER INSERT ON finance.change_records
             FOR EACH ROW EXECUTE FUNCTION finance_test.fail_if_armed('change_records');
+        CREATE TRIGGER test_fault AFTER INSERT OR UPDATE ON finance.actors
+            FOR EACH ROW EXECUTE FUNCTION finance_test.fail_if_armed('actors');
+        CREATE CONSTRAINT TRIGGER test_commit_fault AFTER INSERT OR UPDATE ON finance.actors
+            DEFERRABLE INITIALLY DEFERRED
+            FOR EACH ROW EXECUTE FUNCTION finance_test.fail_if_armed('commit');
         CREATE CONSTRAINT TRIGGER test_commit_fault AFTER INSERT ON finance.change_records
             DEFERRABLE INITIALLY DEFERRED
             FOR EACH ROW EXECUTE FUNCTION finance_test.fail_if_armed('commit');

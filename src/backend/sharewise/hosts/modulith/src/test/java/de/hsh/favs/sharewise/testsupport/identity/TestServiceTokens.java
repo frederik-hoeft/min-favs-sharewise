@@ -1,5 +1,6 @@
 package de.hsh.favs.sharewise.testsupport.identity;
 
+import de.hsh.favs.sharewise.finance.internal.events.FinanceProjectionProtocol;
 import de.hsh.favs.sharewise.groups.protocol.GroupMembershipVerificationProtocol;
 import de.hsh.favs.sharewise.identity.protocol.IamIdentityVerificationProtocol;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
@@ -57,8 +58,27 @@ public final class TestServiceTokens {
     }
 
     public static String token(ServiceIdentity identity, String audience) {
-        Instant now = TestAccessTokens.NOW;
-        return signer(identity.principal(), audience).sign(JwtIssueRequest.service(identity, UUID.randomUUID().toString(),
+        return token(signer(identity.principal(), audience), identity, TestAccessTokens.NOW);
+    }
+
+    /** Correctly signed, but its lifetime ended before the verifier's clock. */
+    public static String expiredToken(ServiceIdentity identity, String audience) {
+        return token(signer(identity.principal(), audience), identity, TestAccessTokens.NOW.minusSeconds(300));
+    }
+
+    /** Valid in every claim, but signed under a CA the verifier does not trust. */
+    public static String untrustedToken(ServiceIdentity identity, String audience) {
+        CredentialCertificates.Authority foreign = CredentialCertificates.credentialCa(CERT_NBF, CERT_EXP);
+        CredentialCertificates.Issued leaf = CredentialCertificates.issue(foreign,
+            JwtSignerName.service(identity.principal(), identity.deployment()), CERT_NBF, CERT_EXP);
+        PkixJwtSignatureService signature = leaf.signer(
+            foreign.trust(JwtSignerPolicy.service(identity.principal())), TestAccessTokens.CLOCK);
+        return token(new JwtCredentialCodec(profile(identity.principal(), audience), signature, TestAccessTokens.CLOCK),
+            identity, TestAccessTokens.NOW);
+    }
+
+    private static String token(JwtCredentialCodec signer, ServiceIdentity identity, Instant now) {
+        return signer.sign(JwtIssueRequest.service(identity, UUID.randomUUID().toString(),
             now.minusSeconds(1), now.minusSeconds(1), now.plusSeconds(30)));
     }
 
@@ -73,7 +93,7 @@ public final class TestServiceTokens {
     public static ServiceCredentialVerifier verifier() {
         List<JwtCredentialCodec> codecs = new ArrayList<>();
         List<String> audiences = List.of(API_AUDIENCE, IamIdentityVerificationProtocol.AUDIENCE,
-            GroupMembershipVerificationProtocol.AUDIENCE);
+            GroupMembershipVerificationProtocol.AUDIENCE, FinanceProjectionProtocol.AUDIENCE);
         for (String principal : List.of(GROUPS, FINANCE, MESSAGING_GATEWAY)) {
             for (String audience : audiences) {
                 codecs.add(new JwtCredentialCodec(profile(principal, audience), trustOnly(principal),

@@ -35,12 +35,15 @@ class ModulithCompositionTests {
             .run(context -> {
                 assertNull(context.getStartupFailure());
                 Set<String> routes = RestrictedCompositionFixture.routes(context);
-                assertEquals(41, routes.size());
+                assertEquals(44, routes.size());
                 assertTrue(routes.containsAll(Set.of("GET /api/system/v1/health", "POST /api/iam/v1/auth/login",
                     "POST /api/iam/v1/domain-principal/verify",
                     "POST /api/groups/v1/domain-principal/attestations",
                     "POST /api/groups/v1/domain-principal/verify",
-                    "POST /api/finance/v1/groups/{groupId}/transitions")));
+                    "POST /api/finance/v1/groups/{groupId}/transitions",
+                    "POST /api/finance/v1/groups/{groupId}/internal/events/group-created",
+                    "POST /api/finance/v1/groups/{groupId}/internal/events/member-added",
+                    "POST /api/finance/v1/groups/{groupId}/internal/events/member-removed")));
                 assertEquals(20, RestrictedCompositionFixture.repositories(context).size());
                 assertTrue(context.containsBean("iamUserEventListener"));
                 assertTrue(context.containsBean("groupEventListener"));

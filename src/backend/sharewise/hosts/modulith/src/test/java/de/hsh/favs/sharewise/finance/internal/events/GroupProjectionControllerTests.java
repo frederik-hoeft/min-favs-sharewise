@@ -1,0 +1,275 @@
+package de.hsh.favs.sharewise.finance.internal.events;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+
+import com.jayway.jsonpath.JsonPath;
+import de.hsh.favs.sharewise.ShareWiseApplication;
+import de.hsh.favs.sharewise.finance.internal.actor.MembershipState;
+import de.hsh.favs.sharewise.finance.internal.projection.ActivateFinancialGroup;
+import de.hsh.favs.sharewise.finance.internal.projection.ActivationOutcome;
+import de.hsh.favs.sharewise.finance.internal.projection.ApplyMembershipChange;
+import de.hsh.favs.sharewise.finance.internal.projection.FinanceProjectionService;
+import de.hsh.favs.sharewise.finance.internal.projection.MembershipOutcome;
+import de.hsh.favs.sharewise.shared.infra.di.OperationIngressDispatcher;
+import de.hsh.favs.sharewise.shared.test.ComponentTest;
+import de.hsh.favs.sharewise.testsupport.configuration.DatabaseFreeContext;
+import de.hsh.favs.sharewise.testsupport.identity.TestAccessTokenConfiguration;
+import de.hsh.favs.sharewise.testsupport.identity.TestServiceTokenConfiguration;
+import de.hsh.favs.sharewise.testsupport.identity.TestServiceTokens;
+import jakarta.servlet.ServletContext;
+import jakarta.servlet.ServletInputStream;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.SequenceInputStream;
+import java.net.SocketTimeoutException;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.function.Function;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.MediaType;
+import org.springframework.mock.web.DelegatingServletInputStream;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.AbstractMockHttpServletRequestBuilder;
+import tools.jackson.core.exc.StreamReadException;
+
+/**
+ * The projection routes through the production MVC binding, JSON policy and problem handling with a
+ * recorded projection operation: the exact command per route, the outcome mapping, and the inputs
+ * that never reach an operation (P93C-T08). Admission and persistence are covered against
+ * PostgreSQL by {@code GroupProjectionHttpE2E} and {@code FinanceRouteAuthorizationE2E}.
+ */
+@ComponentTest
+@SpringBootTest(classes = ShareWiseApplication.class, properties = {
+    DatabaseFreeContext.EXCLUDE_DATABASE_AUTOCONFIGURATION,
+    "spring.main.lazy-initialization=true"
+})
+@AutoConfigureMockMvc
+@Import({TestAccessTokenConfiguration.class, TestServiceTokenConfiguration.class})
+class GroupProjectionControllerTests {
+
+    private static final UUID EVENT = UUID.fromString("01900000-0000-7000-8000-000000000001");
+    private static final UUID GROUP = UUID.fromString("018f8706-7b6e-7acc-9061-c3e78a1be410");
+    private static final UUID USER = UUID.fromString("018f8706-7b6e-7acc-9061-c3e78a1be401");
+
+    @Autowired MockMvc mvc;
+    @MockitoBean(name = "httpOperationIngressDispatcher", enforceOverride = true)
+    OperationIngressDispatcher ingress;
+
+    private final FinanceProjectionService projection = mock(FinanceProjectionService.class);
+
+    @BeforeEach
+    void dispatchToTheRecordedProjection() {
+        when(ingress.dispatch(eq(FinanceProjectionService.class), any())).thenAnswer(invocation -> {
+            Function<FinanceProjectionService, Object> action = invocation.getArgument(1);
+            return action.apply(projection);
+        });
+    }
+
+    @Test
+    void creationActivatesTheGroupOnceAndReportsWhetherItWrote() throws Exception {
+        ActivateFinancialGroup command = new ActivateFinancialGroup(GROUP);
+        when(projection.activate(command)).thenReturn(ActivationOutcome.ACTIVATED, ActivationOutcome.UNCHANGED);
+
+        assertSettled(deliver(FinanceProjectionProtocol.GROUP_CREATED, GroupFactBodies.created(EVENT, GROUP)), "COMMITTED");
+        assertSettled(deliver(FinanceProjectionProtocol.GROUP_CREATED, GroupFactBodies.created(EVENT, GROUP)), "NO_OP");
+
+        verify(projection, times(2)).activate(command);
+        verify(ingress, times(2)).dispatch(eq(FinanceProjectionService.class), any());
+        verifyNoMoreInteractions(projection);
+    }
+
+    @Test
+    void eachMembershipRouteAppliesItsOwnStateAndMapsEveryOutcome() throws Exception {
+        Map<String, MembershipState> states = Map.of(FinanceProjectionProtocol.MEMBER_ADDED, MembershipState.ACTIVE,
+            FinanceProjectionProtocol.MEMBER_REMOVED, MembershipState.REMOVED);
+        for (Map.Entry<String, MembershipState> route : states.entrySet()) {
+            // The largest revision must survive decoding without loss.
+            ApplyMembershipChange command =
+                new ApplyMembershipChange(GROUP, USER, Long.MAX_VALUE, route.getValue());
+            String body = GroupFactBodies.membership(EVENT, GROUP, USER, Long.MAX_VALUE);
+            when(projection.applyMembershipChange(command)).thenReturn(
+                MembershipOutcome.INSERTED, MembershipOutcome.SUPERSEDED, MembershipOutcome.UNCHANGED);
+
+            assertSettled(deliver(route.getKey(), body), "COMMITTED");
+            assertSettled(deliver(route.getKey(), body), "COMMITTED");
+            assertSettled(deliver(route.getKey(), body), "NO_OP");
+            verify(projection, times(3)).applyMembershipChange(command);
+        }
+        verifyNoMoreInteractions(projection);
+    }
+
+    @Test
+    void everyInvalidMembershipFactIsAValidationFailureWithoutDispatch() throws Exception {
+        for (Map.Entry<String, String> invalid : GroupFactBodies.invalidMemberships(GROUP, USER).entrySet()) {
+            for (String route : List.of(FinanceProjectionProtocol.MEMBER_ADDED, FinanceProjectionProtocol.MEMBER_REMOVED)) {
+                assertProblem(deliver(route, invalid.getValue()), 400, "validation_failed", invalid.getKey());
+            }
+        }
+        verifyNoInteractions(ingress);
+    }
+
+    @Test
+    void creationRequiresExactlyItsOwnFields() throws Exception {
+        String valid = GroupFactBodies.created(EVENT, GROUP);
+        Map<String, String> invalid = Map.of(
+            "membership fields", GroupFactBodies.membership(EVENT, GROUP, USER, 1),
+            "no fields", "{}",
+            "missing occurredAt", valid.replaceFirst(",\"occurredAt\":\"[^\"]*\"", ""),
+            "offset", valid.replace("Z\"", "+00:00\""),
+            "another group", GroupFactBodies.created(EVENT, UUID.randomUUID()));
+        for (Map.Entry<String, String> body : invalid.entrySet()) {
+            assertProblem(deliver(FinanceProjectionProtocol.GROUP_CREATED, body.getValue()), 400,
+                "validation_failed", body.getKey());
+        }
+        verifyNoInteractions(ingress);
+    }
+
+    @Test
+    void invalidFieldsAreReportedByName() throws Exception {
+        MockHttpServletResponse response = deliver(FinanceProjectionProtocol.MEMBER_ADDED, "{\"membershipRevision\":0}");
+
+        assertEquals(List.of("eventId", "groupId", "userId", "membershipRevision", "occurredAt"),
+            JsonPath.read(response.getContentAsString(), "$.fieldErrors[*].field"));
+    }
+
+    @Test
+    void aNoncanonicalPathGroupIsRejectedEvenIfTheBodyNamesTheSameGroup() throws Exception {
+        String upper = GROUP.toString().toUpperCase();
+        String path = GroupFactBodies.path(GROUP, FinanceProjectionProtocol.GROUP_CREATED)
+            .replace(GROUP.toString(), upper);
+
+        assertProblem(send(path, GroupFactBodies.created(EVENT, GROUP)), 400, "validation_failed", path);
+        verifyNoInteractions(ingress);
+    }
+
+    @Test
+    void factsUpToTheLimitAreAcceptedAndLargerOnesRejected() throws Exception {
+        when(projection.activate(any())).thenReturn(ActivationOutcome.ACTIVATED);
+        String body = GroupFactBodies.created(EVENT, GROUP);
+
+        assertSettled(deliver(FinanceProjectionProtocol.GROUP_CREATED,
+            GroupFactBodies.padded(body, FinanceProjectionProtocol.MAX_FACT_BYTES)), "COMMITTED");
+        assertProblem(deliver(FinanceProjectionProtocol.GROUP_CREATED,
+            GroupFactBodies.padded(body, FinanceProjectionProtocol.MAX_FACT_BYTES + 1)), 400, "validation_failed",
+            "oversized");
+        verify(projection, times(1)).activate(any());
+    }
+
+    /**
+     * An operation failure never becomes a fact error, even if it is caused by or resembles a decoding
+     * failure: the gateway would discard a valid fact.
+     */
+    @Test
+    void operationFailuresAreServerErrorsWhateverTheirCause() throws Exception {
+        for (RuntimeException failure : List.of(new IllegalStateException("database unavailable"),
+                new IllegalStateException(new IOException("connection reset")),
+                new IllegalStateException(new StreamReadException(null, "unreadable column")))) {
+            doThrow(failure).when(projection).applyMembershipChange(any());
+
+            assertProblem(deliver(FinanceProjectionProtocol.MEMBER_ADDED,
+                GroupFactBodies.membership(EVENT, GROUP, USER, 1)), 500, "internal_error", failure.toString());
+        }
+    }
+
+    /** A sender that stalls is a transport failure, not evidence about the fact. */
+    @Test
+    void aBodyThatCannotBeReadKeepsTheCommonErrorCode() throws Exception {
+        MockHttpServletResponse response = mvc.perform(new StalledTransfer(
+                GroupFactBodies.path(GROUP, FinanceProjectionProtocol.MEMBER_ADDED))
+            .header(HttpHeaders.AUTHORIZATION, gateway()).contentType(MediaType.APPLICATION_JSON))
+            .andReturn().getResponse();
+
+        assertProblem(response, 400, "malformed_request", "stalled transfer");
+        verifyNoInteractions(ingress);
+    }
+
+    @Test
+    void anotherMediaTypeIsNotAFactError() throws Exception {
+        MockHttpServletResponse response = mvc.perform(
+            post(GroupFactBodies.path(GROUP, FinanceProjectionProtocol.GROUP_CREATED))
+                .header(HttpHeaders.AUTHORIZATION, gateway()).contentType(MediaType.TEXT_PLAIN)
+                .content(GroupFactBodies.created(EVENT, GROUP))).andReturn().getResponse();
+
+        assertProblem(response, 415, "unsupported_media_type", "text/plain");
+        verifyNoInteractions(ingress);
+    }
+
+    /** A request whose body times out after its first bytes. */
+    private static final class StalledTransfer extends AbstractMockHttpServletRequestBuilder<StalledTransfer> {
+
+        StalledTransfer(String path) {
+            super(HttpMethod.POST);
+            uri(path);
+        }
+
+        @Override
+        protected MockHttpServletRequest createServletRequest(ServletContext context) {
+            InputStream stalled = new SequenceInputStream(
+                new ByteArrayInputStream("{\"eventId\":".getBytes(StandardCharsets.UTF_8)), new InputStream() {
+                    @Override
+                    public int read() throws IOException {
+                        throw new SocketTimeoutException("Read timed out");
+                    }
+                });
+            return new MockHttpServletRequest(context) {
+                @Override
+                public ServletInputStream getInputStream() {
+                    return new DelegatingServletInputStream(stalled);
+                }
+            };
+        }
+    }
+
+    private MockHttpServletResponse deliver(String route, String body) throws Exception {
+        return send(GroupFactBodies.path(GROUP, route), body);
+    }
+
+    private MockHttpServletResponse send(String path, String body) throws Exception {
+        return mvc.perform(post(path).header(HttpHeaders.AUTHORIZATION, gateway())
+            .accept(MediaType.APPLICATION_JSON).contentType(MediaType.APPLICATION_JSON).content(body))
+            .andReturn().getResponse();
+    }
+
+    private static String gateway() {
+        return TestServiceTokens.bearer(TestServiceTokens.messagingGateway(), FinanceProjectionProtocol.AUDIENCE);
+    }
+
+    private static void assertSettled(MockHttpServletResponse response, String outcome) throws Exception {
+        String body = response.getContentAsString();
+        assertEquals(200, response.getStatus(), body);
+        assertEquals("no-store", response.getHeader(HttpHeaders.CACHE_CONTROL));
+        assertEquals(Map.of("eventId", EVENT.toString(), "groupId", GROUP.toString(), "outcome", outcome),
+            JsonPath.read(body, "$"));
+    }
+
+    private static void assertProblem(MockHttpServletResponse response, int status, String code, String scenario)
+            throws Exception {
+        String body = response.getContentAsString();
+        assertEquals(status, response.getStatus(), scenario + " -> " + body);
+        assertEquals("application/problem+json", response.getContentType(), scenario);
+        assertEquals(code, JsonPath.read(body, "$.code"), scenario);
+    }
+}

@@ -16,6 +16,7 @@ import de.hsh.favs.sharewise.testsupport.execution.AdjustableClock;
 import de.hsh.favs.sharewise.testsupport.groups.GroupAttestationTestKeys;
 import de.hsh.favs.sharewise.testsupport.identity.TestAccessTokenConfiguration;
 import de.hsh.favs.sharewise.testsupport.identity.TestAccessTokens;
+import de.hsh.favs.sharewise.testsupport.identity.TestServiceTokenConfiguration;
 import de.hsh.favs.sharewise.testsupport.integration.IntegrationTestContext;
 import de.hsh.favs.sharewise.testsupport.postgres.JooqStatementLog;
 import de.hsh.favs.sharewise.testsupport.postgres.PostgresTestDatabase;
@@ -27,7 +28,9 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -72,11 +75,18 @@ final class FinanceHttpFixture {
 
     static void withServer(IntegrationTestContext.DatabasePreparation preparation, ServerTest test)
             throws Exception {
+        withServer(preparation, List.of(), test);
+    }
+
+    static void withServer(IntegrationTestContext.DatabasePreparation preparation, List<Class<?>> configurations,
+            ServerTest test) throws Exception {
+        List<Class<?>> sources = new ArrayList<>(List.of(ShareWiseApplication.class,
+            ProductionEntityScanConfiguration.class, TestAccessTokenConfiguration.class,
+            TestServiceTokenConfiguration.class, AttestationClock.class, JooqStatementLog.LogConfiguration.class));
+        sources.addAll(configurations);
         try (IntegrationTestContext fixture = IntegrationTestContext.startServlet(
                 PostgresTestDatabase.ConnectionSettings.fromEnvironment(), preparation,
-                GroupAttestationTestKeys.settings(), ShareWiseApplication.class,
-                ProductionEntityScanConfiguration.class, TestAccessTokenConfiguration.class, AttestationClock.class,
-                JooqStatementLog.LogConfiguration.class);
+                GroupAttestationTestKeys.settings(), sources.toArray(Class<?>[]::new));
              HttpClient client = HttpClient.newHttpClient()) {
             int port = ((ServletWebServerApplicationContext) fixture.context()).getWebServer().getPort();
             GroupTestFixture.provision(fixture, ALICE, BOB, CAROL);
@@ -180,6 +190,19 @@ final class FinanceHttpFixture {
         HttpResponse<String> send(String method, String path, Optional<String> authorization, String json,
                 String attestation) throws Exception {
             return send(method, path, authorization, JSON, json, attestation);
+        }
+
+        /** Sends exactly these headers, so a test chooses every credential itself. */
+        HttpResponse<String> send(String method, String path, Map<String, String> headers, String json)
+                throws Exception {
+            HttpRequest.Builder request = HttpRequest.newBuilder(base.resolve(path)).timeout(Duration.ofSeconds(20))
+                .method(method, json == null
+                    ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(json));
+            if (json != null) {
+                request.header("Content-Type", JSON);
+            }
+            headers.forEach(request::header);
+            return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
         }
 
         /** Sends the body, if any, with the content type; without a body, no content type is sent. */

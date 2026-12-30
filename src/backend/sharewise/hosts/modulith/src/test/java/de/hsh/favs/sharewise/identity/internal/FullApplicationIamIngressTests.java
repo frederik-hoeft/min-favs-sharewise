@@ -13,6 +13,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import de.hsh.favs.sharewise.ShareWiseApplication;
+import de.hsh.favs.sharewise.finance.internal.events.FinanceProjectionProtocol;
 import de.hsh.favs.sharewise.identity.IdentityContext;
 import de.hsh.favs.sharewise.groups.protocol.GroupMembershipVerificationProtocol;
 import de.hsh.favs.sharewise.identity.protocol.IamIdentityVerificationProtocol;
@@ -171,6 +172,17 @@ class FullApplicationIamIngressTests {
                     () -> "Group membership verification admits only the Finance principal: " + handler);
                 assertEquals(GroupMembershipVerificationProtocol.AUDIENCE, declaration.audience(),
                     () -> "Group membership verification requires the Groups audience: " + handler);
+                continue;
+            }
+            if (isFinanceProjection(mapping.getKey())) {
+                assertEquals(ApiAccess.Mode.SERVICE, declaration.value(),
+                    () -> "Finance projection ingress is a service-only capability: " + handler);
+                assertEquals(0, declaration.also().length,
+                    () -> "Finance projection ingress admits no user, direct or delegated: " + handler);
+                assertEquals(List.of("finance-messaging-gateway"), List.of(declaration.principals()),
+                    () -> "Finance projection ingress admits only the Messaging Gateway: " + handler);
+                assertEquals("urn:sharewise:api:finance", declaration.audience(),
+                    () -> "Finance projection ingress requires the Finance audience: " + handler);
                 continue;
             }
             assertEquals(0, declaration.also().length,
@@ -375,6 +387,14 @@ class FullApplicationIamIngressTests {
 
     private static boolean isIamIdentityVerification(RequestMappingInfo mapping) {
         return mapping.getPatternValues().equals(Set.of(IamIdentityVerificationProtocol.PATH))
+            && mapping.getMethodsCondition().getMethods().equals(Set.of(RequestMethod.POST));
+    }
+
+    private static boolean isFinanceProjection(RequestMappingInfo mapping) {
+        Set<String> routes = Set.of(FinanceProjectionProtocol.EVENTS + FinanceProjectionProtocol.GROUP_CREATED,
+            FinanceProjectionProtocol.EVENTS + FinanceProjectionProtocol.MEMBER_ADDED,
+            FinanceProjectionProtocol.EVENTS + FinanceProjectionProtocol.MEMBER_REMOVED);
+        return mapping.getPatternValues().size() == 1 && routes.containsAll(mapping.getPatternValues())
             && mapping.getMethodsCondition().getMethods().equals(Set.of(RequestMethod.POST));
     }
 
