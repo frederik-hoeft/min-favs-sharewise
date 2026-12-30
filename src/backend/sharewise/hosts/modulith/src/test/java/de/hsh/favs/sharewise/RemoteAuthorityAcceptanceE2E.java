@@ -36,6 +36,8 @@ import de.hsh.favs.sharewise.shared.infra.claims.SupplementaryCredentialInputs;
 import de.hsh.favs.sharewise.shared.infra.di.OperationDispatcher;
 import de.hsh.favs.sharewise.shared.infra.di.OperationIngressDispatcher;
 import de.hsh.favs.sharewise.shared.infra.http.DirectUserCredentialSource;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceClient;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceClientName;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpClient;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
@@ -479,6 +481,7 @@ class RemoteAuthorityAcceptanceE2E {
         }
 
         @Bean(destroyMethod = "close")
+        @InterServiceClient(InterServiceClientName.AUTHORITY)
         InterServiceHttpClient interServiceHttpClient(RemoteDestinationBinding iamDestination,
                 ObjectProvider<DirectUserCredentialSource> userCredentials) {
             return iamDestination.openClient(userCredentials);
@@ -488,6 +491,7 @@ class RemoteAuthorityAcceptanceE2E {
     @TestConfiguration(proxyBeanMethods = false)
     static class FinanceRemoteWiring {
         @Bean(destroyMethod = "close")
+        @InterServiceClient(InterServiceClientName.AUTHORITY)
         InterServiceHttpClient interServiceHttpClient(RemoteDestinationBinding groupsDestination,
                 ObjectProvider<DirectUserCredentialSource> userCredentials) {
             return groupsDestination.openClient(userCredentials);

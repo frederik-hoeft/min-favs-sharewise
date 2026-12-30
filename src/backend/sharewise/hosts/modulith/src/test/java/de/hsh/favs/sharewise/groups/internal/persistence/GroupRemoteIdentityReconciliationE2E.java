@@ -22,6 +22,8 @@ import de.hsh.favs.sharewise.identity.protocol.IamIdentityVerificationProtocol;
 import de.hsh.favs.sharewise.shared.composition.SharedInfrastructureConfiguration;
 import de.hsh.favs.sharewise.shared.infra.di.OperationDispatcher;
 import de.hsh.favs.sharewise.shared.infra.http.DirectUserCredentialSource;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceClient;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceClientName;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpClient;
 import de.hsh.favs.sharewise.shared.infra.security.OpaqueCredential;
 import de.hsh.favs.sharewise.shared.infra.security.VerifiedJwtCredentialCandidate;
@@ -230,6 +232,7 @@ class GroupRemoteIdentityReconciliationE2E {
     @TestConfiguration(proxyBeanMethods = false)
     static class GroupsRemoteIamWiring {
         @Bean(destroyMethod = "close")
+        @InterServiceClient(InterServiceClientName.AUTHORITY)
         InterServiceHttpClient interServiceHttpClient(RemoteDestinationBinding iamDestination,
                 ObjectProvider<DirectUserCredentialSource> userCredentials) {
             return iamDestination.openClient(userCredentials);

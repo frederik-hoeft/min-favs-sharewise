@@ -7,7 +7,11 @@ import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 import org.springframework.beans.factory.annotation.Qualifier;
 
-/** Qualifier for one named {@link InterServiceHttpClient} bean. */
+/**
+ * Qualifier for one named {@link InterServiceHttpClient} bean.
+ *
+ * <p>IAM and Groups remote ports inject {@link InterServiceClientName#AUTHORITY}.
+ */
 @Target({ElementType.FIELD, ElementType.PARAMETER, ElementType.METHOD, ElementType.TYPE})
 @Retention(RetentionPolicy.RUNTIME)
 @Documented
