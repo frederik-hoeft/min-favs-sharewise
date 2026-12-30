@@ -84,7 +84,7 @@ For example, `GroupAuthorizationContext` exposes checks such as `requireMember(g
 
 ### Finance as a consumer
 
-Finance is the first implemented consumer. Every Finance route asks for the same credential (Group, `membership`, scope = the group in the path, requirement ID `group-membership`, `path_affine`); the role inside the attestation decides administrator operations. Its [authorization matrix](../internal/tasks/p4.5-finance-authorization/specification.md#d1---authorization-matrix):
+Finance is the first implemented consumer. Every user-facing Finance route asks for the same credential (Group, `membership`, scope = the group in the path, requirement ID `group-membership`, `path_affine`); the role inside the attestation decides administrator operations. The [private projection routes](../stack/security.md) admit only a Service Principal and ask for no attestation. The [authorization matrix](../internal/tasks/p4.5-finance-authorization/specification.md#d1---authorization-matrix):
 
 | Operations | Evidence | Local eligibility (under the Finance root lock) | Current Group verification |
 | --- | --- | --- | --- |

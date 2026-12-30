@@ -148,6 +148,8 @@ In the broker-backed modulith, the Messaging Gateway reaches the backend's inter
 
 ### D6 - Dual ingress, integration ownership and reset-based cutover
 
+**Ownership decided 2026-12-30:** P9.3c owns this integration. The conditional rules below record how ownership was to be determined.
+
 The HTTP adapter and `GroupEventListener` invoke the same application operations with the same commands, so both paths can run at the same time and any interleaving of the same valid fact converges on one write. Keep dual ingress until the Finance endpoints and real Messaging Gateway are both ready. The transition does not require either task to merge before the other can exercise a compatible candidate.
 
 The task owner who completes the real integration (P9.3c or P9.6b, whichever is ready second) owns broker-only verification, removal of Finance's local ingress and coordination of the reset. If P9.3c finishes first, its own merge may retain `GroupEventListener` and its meaningful tests; record the explicit outstanding D6 acceptance/evidence and its P9.6b owner in the plan/backlog handoff. If P9.6b finishes its gateway-side preparation first, P9.3c owns D6. The earlier task must not be required to remove a working ingress or declare real integration complete against a fixture. Reconcile both plans and the P9.3a owner with this split; any earlier task-specific gate adjustments require that task's maintainer's approval.
