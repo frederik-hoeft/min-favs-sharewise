@@ -158,7 +158,11 @@ class GroupProjectionHttpE2E {
         });
     }
 
-    /** The gateway discards a fact on {@code validation_failed}, so a broken connection must not cause it. */
+    /**
+     * The gateway discards a fact on {@code validation_failed}, so a broken connection must not cause
+     * it. This pins the server's answer, which replaces the controller's; the controller's own mapping
+     * of read failures is covered by {@code GroupProjectionControllerTests}.
+     */
     @Test
     void anIncompleteTransferIsNotReportedAsAnInvalidFact() throws Exception {
         withServer(server -> {

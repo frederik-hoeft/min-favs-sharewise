@@ -118,7 +118,7 @@ Broker migration verifies the new paths before removing local listeners. If both
 
 ## Service Principal authentication and delegation
 
-**Status:** P9.2b1/b4 implements the certificate-backed JWT trust model, Service Principal and delegated admission, retained credential material, the shared outbound HTTP facility and deployment-local PKI described here. P9.2b2/b3 implements the IAM and Group verification endpoints, host-selectable remote adapters and composed inter-service HTTP resilience; the production modulith still binds local authority ports. Production service-only routes, full internal TLS and the IAM cookie-path cutover remain later P9.2 tasks.
+**Status:** P9.2b1/b4 implements the certificate-backed JWT trust model, Service Principal and delegated admission, retained credential material, the shared outbound HTTP facility and deployment-local PKI described here. P9.2b2/b3 implements the IAM and Group verification endpoints, host-selectable remote adapters and composed inter-service HTTP resilience; the production modulith still binds local authority ports. Service JWT verification in a deployment, full internal TLS and the IAM cookie-path cutover remain later P9.2 tasks.
 
 ShareWise continues to own credential semantics and issuance. The deployment platform supplies keys, certificates, trust anchors, URLs and network configuration; it is not an application credential authority. Extend the existing explicitly configured, issuer-qualified `JwtCredentialProfile` and `JwtSignatureService` architecture, preserving the distinction between verified evidence, contextual admission, semantic interpretation and business authorization.
 
