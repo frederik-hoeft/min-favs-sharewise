@@ -1,8 +1,10 @@
 package de.hsh.favs.sharewise.finance.internal.events;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
@@ -20,12 +22,18 @@ import de.hsh.favs.sharewise.finance.internal.projection.ActivationOutcome;
 import de.hsh.favs.sharewise.finance.internal.projection.ApplyMembershipChange;
 import de.hsh.favs.sharewise.finance.internal.projection.FinanceProjectionService;
 import de.hsh.favs.sharewise.finance.internal.projection.MembershipOutcome;
+import de.hsh.favs.sharewise.groups.events.GroupCreatedV1;
+import de.hsh.favs.sharewise.groups.events.GroupMemberAddedV1;
+import de.hsh.favs.sharewise.groups.events.GroupMemberRemovedV1;
+import de.hsh.favs.sharewise.groups.events.wire.GroupFactWire;
+import de.hsh.favs.sharewise.identity.events.wire.WireFact;
 import de.hsh.favs.sharewise.shared.infra.di.OperationIngressDispatcher;
 import de.hsh.favs.sharewise.shared.test.ComponentTest;
 import de.hsh.favs.sharewise.testsupport.configuration.DatabaseFreeContext;
 import de.hsh.favs.sharewise.testsupport.identity.TestAccessTokenConfiguration;
 import de.hsh.favs.sharewise.testsupport.identity.TestServiceTokenConfiguration;
 import de.hsh.favs.sharewise.testsupport.identity.TestServiceTokens;
+import de.hsh.favs.sharewise.testsupport.messaging.GoldenFactVectors;
 import jakarta.servlet.ServletContext;
 import jakarta.servlet.ServletInputStream;
 import java.io.ByteArrayInputStream;
@@ -34,8 +42,10 @@ import java.io.InputStream;
 import java.io.SequenceInputStream;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import org.junit.jupiter.api.BeforeEach;
@@ -73,6 +83,7 @@ class GroupProjectionControllerTests {
     private static final UUID EVENT = UUID.fromString("01900000-0000-7000-8000-000000000001");
     private static final UUID GROUP = UUID.fromString("018f8706-7b6e-7acc-9061-c3e78a1be410");
     private static final UUID USER = UUID.fromString("018f8706-7b6e-7acc-9061-c3e78a1be401");
+    private static final UUID VECTOR_GROUP = UUID.fromString("0190a2b4-0000-7000-8000-00000000a001");
 
     @Autowired MockMvc mvc;
     @MockitoBean(name = "httpOperationIngressDispatcher", enforceOverride = true)
@@ -145,6 +156,56 @@ class GroupProjectionControllerTests {
                 "validation_failed", body.getKey());
         }
         verifyNoInteractions(ingress);
+    }
+
+    /**
+     * The broker contract and these routes describe the same facts: every body Group Management may
+     * publish dispatches the fact its codec decodes, and every body that codec rejects is a permanent
+     * error here too.
+     */
+    @Test
+    void theRoutesAcceptExactlyTheBodiesOfTheBrokerContract() throws Exception {
+        Map<String, String> routes = Map.of(
+            GroupFactWire.GROUP_CREATED, FinanceProjectionProtocol.GROUP_CREATED,
+            GroupFactWire.MEMBER_ADDED, FinanceProjectionProtocol.MEMBER_ADDED,
+            GroupFactWire.MEMBER_REMOVED, FinanceProjectionProtocol.MEMBER_REMOVED);
+        when(projection.activate(any())).thenReturn(ActivationOutcome.ACTIVATED);
+        when(projection.applyMembershipChange(any())).thenReturn(MembershipOutcome.INSERTED);
+        Set<String> accepted = new HashSet<>();
+        Set<String> rejected = new HashSet<>();
+        for (GoldenFactVectors.Vector vector : GoldenFactVectors.forOwner("groups")) {
+            String route = routes.get(vector.type());
+            if (route == null) {
+                assertFalse(vector.valid(), () -> "no route for " + vector);
+                continue;
+            }
+            clearInvocations(projection);
+            String body = new String(vector.body(), StandardCharsets.UTF_8);
+            MockHttpServletResponse response = send(GroupFactBodies.path(VECTOR_GROUP, route), body);
+            if (vector.valid()) {
+                assertEquals(200, response.getStatus(), () -> vector + " -> " + body);
+                verifyDispatched(GroupFactWire.decode(
+                    new WireFact(vector.type(), vector.messageId(), vector.contentType(), vector.body())));
+                accepted.add(vector.type());
+            } else {
+                assertProblem(response, 400, "validation_failed", vector.name());
+                rejected.add(vector.type());
+            }
+            verifyNoMoreInteractions(projection);
+        }
+        assertEquals(routes.keySet(), accepted);
+        assertFalse(rejected.isEmpty(), "the vectors contain rejected bodies");
+    }
+
+    private void verifyDispatched(Record fact) {
+        switch (fact) {
+            case GroupCreatedV1 created -> verify(projection).activate(new ActivateFinancialGroup(created.groupId()));
+            case GroupMemberAddedV1 added -> verify(projection).applyMembershipChange(new ApplyMembershipChange(
+                added.groupId(), added.userId(), added.membershipRevision(), MembershipState.ACTIVE));
+            case GroupMemberRemovedV1 removed -> verify(projection).applyMembershipChange(new ApplyMembershipChange(
+                removed.groupId(), removed.userId(), removed.membershipRevision(), MembershipState.REMOVED));
+            default -> throw new AssertionError("unexpected fact " + fact);
+        }
     }
 
     @Test
