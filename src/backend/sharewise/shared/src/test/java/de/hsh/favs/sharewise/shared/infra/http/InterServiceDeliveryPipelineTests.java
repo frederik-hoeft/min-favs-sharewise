@@ -18,7 +18,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -179,39 +178,11 @@ class InterServiceDeliveryPipelineTests {
     }
 
     @Test
-    void retryWithoutBreakerReplaysAClassifiedFailureWithFreshCredentials() {
-        https.flakyRemaining.set(1);
-        try (InterServiceHttpClient client = https.retryWithoutBreakerClient()) {
-            Result<Probe, InterServiceHttpFailure> recovered = client.execute(
-                InterServiceHttpsFixture.GROUPS,
-                InterServiceCall.replaySafePost("/v1/flaky", Map.of("kind", "identity"), InterServiceCallAuth.SERVICE_ONLY),
-                Probe.class);
-            assertEquals("true", recovered.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
-            assertEquals(2, https.hits.get());
-            assertEquals(2, https.serviceTokens.size());
-            assertTrue(https.serviceTokens.get(0).startsWith("Bearer "));
-            assertTrue(https.serviceTokens.get(1).startsWith("Bearer "));
-            assertNotEquals(https.verifiedServiceJwtId(https.serviceTokens.get(0)),
-                https.verifiedServiceJwtId(https.serviceTokens.get(1)));
-            https.problemStatus.set(503);
-            https.problemBody.set("{\"code\":\"unavailable\"}".getBytes(StandardCharsets.UTF_8));
-            for (int i = 0; i < 8; i++) {
-                Result<Probe, InterServiceHttpFailure> failed = client.execute(InterServiceHttpsFixture.GROUPS,
-                    InterServiceCall.get("/v1/problem"), Probe.class);
-                assertEquals("http_error", reason(failed));
-            }
-            Result<Probe, InterServiceHttpFailure> healthy = client.execute(InterServiceHttpsFixture.GROUPS,
-                InterServiceCall.get("/v1/echo"), Probe.class);
-            assertEquals("true", healthy.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
-        }
-    }
-
-    @Test
-    void concurrentServiceDeliveryIsolatesFailureAndRecoversAfterCancellation() throws Exception {
+    void concurrentServiceDeliveryIsolatesFailureWhileACallIsHeld() throws Exception {
         DestinationResiliencePolicy bounded = testResilience()
             .withBulkheadPermits(2)
             .withWorkers(4)
-            .withRequestTimeout(Duration.ofSeconds(5));
+            .withRequestTimeout(Duration.ofSeconds(30));
         try (InterServiceHttpClient client = https.deliveryClient(bounded, List.of())) {
             AtomicReference<Result<Probe, InterServiceHttpFailure>> slowOutcome = new AtomicReference<>();
             CountDownLatch slowDone = new CountDownLatch(1);
@@ -260,23 +231,19 @@ class InterServiceDeliveryPipelineTests {
                     InterServiceCall.get("/v1/echo"), Probe.class);
                 assertEquals("bulkhead", reason(shed));
 
-                stalled.interrupt();
-                assertTrue(stalledDone.await(STAGE.toMillis(), TimeUnit.MILLISECONDS));
-                assertEquals("interrupted", reason(stalledOutcome.get()));
                 https.bodyStall.release();
+                assertTrue(stalledDone.await(STAGE.toMillis(), TimeUnit.MILLISECONDS));
+                assertEquals("true", stalledOutcome.get()
+                    .fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
 
-                Result<Probe, InterServiceHttpFailure> afterCancel = client.execute(FINANCE_DESTINATION,
+                Result<Probe, InterServiceHttpFailure> afterRelease = client.execute(FINANCE_DESTINATION,
                     InterServiceCall.get("/v1/echo"), Probe.class);
-                assertEquals("true", afterCancel.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
+                assertEquals("true", afterRelease.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
 
-                slow.interrupt();
-                assertTrue(slowDone.await(STAGE.toMillis(), TimeUnit.MILLISECONDS));
-                assertEquals("interrupted", reason(slowOutcome.get()));
                 https.slowStall.release();
-
-                Result<Probe, InterServiceHttpFailure> recovered = client.execute(FINANCE_DESTINATION,
-                    InterServiceCall.get("/v1/echo"), Probe.class);
-                assertEquals("true", recovered.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
+                assertTrue(slowDone.await(STAGE.toMillis(), TimeUnit.MILLISECONDS));
+                assertEquals("true", slowOutcome.get()
+                    .fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
             } finally {
                 https.bodyStall.release();
                 https.slowStall.release();

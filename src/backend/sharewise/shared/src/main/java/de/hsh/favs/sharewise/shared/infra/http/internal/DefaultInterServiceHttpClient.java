@@ -60,23 +60,7 @@ public final class DefaultInterServiceHttpClient implements InterServiceHttpClie
                 Objects.requireNonNull(pipeline, "pipeline")));
     }
 
-    /**
-     * Test composition: retry adapter, attempt gate and prepared HTTPS without
-     * a circuit-breaker factory. Not a published pipeline.
-     */
-    public static InterServiceHttpClient retryWithoutBreaker(
-            List<HttpDestination> destinations,
-            ServiceAudienceSigner signer,
-            SSLContext trust,
-            ObjectProvider<DirectUserCredentialSource> userCredentials,
-            List<PreExecutionGuard> guards) {
-        List<PreExecutionGuard> boundGuards = List.copyOf(Objects.requireNonNull(guards, "guards"));
-        return new DefaultInterServiceHttpClient(destinations, signer, trust, userCredentials, boundGuards,
-            destination -> new DestinationRuntime(destination, trust, signer, boundGuards,
-                new RetryAdapterFactory(), List.of()));
-    }
-
-    private DefaultInterServiceHttpClient(
+    DefaultInterServiceHttpClient(
             List<HttpDestination> destinations,
             ServiceAudienceSigner signer,
             SSLContext trust,
@@ -110,7 +94,7 @@ public final class DefaultInterServiceHttpClient implements InterServiceHttpClie
     }
 
     @FunctionalInterface
-    private interface RuntimeFactory {
+    interface RuntimeFactory {
         DestinationRuntime create(HttpDestination destination);
     }
 

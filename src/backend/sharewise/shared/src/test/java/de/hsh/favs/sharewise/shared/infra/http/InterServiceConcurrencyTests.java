@@ -6,6 +6,7 @@ import static de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpsFixture.G
 import static de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpsFixture.provider;
 import static de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpsFixture.testResilience;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpsFixture.Probe;
@@ -76,8 +77,14 @@ class InterServiceConcurrencyTests {
 
     @Test
     void destinationsKeepIndependentPermitBounds() throws Exception {
-        DestinationResiliencePolicy tight = testResilience().withBulkheadPermits(1);
-        DestinationResiliencePolicy wide = testResilience().withBulkheadPermits(8);
+        DestinationResiliencePolicy tight = testResilience()
+            .withBulkheadPermits(1)
+            .withMaxRetries(0)
+            .withRequestTimeout(Duration.ofSeconds(30));
+        DestinationResiliencePolicy wide = testResilience()
+            .withBulkheadPermits(8)
+            .withMaxRetries(0)
+            .withRequestTimeout(Duration.ofSeconds(30));
         HttpDestination groups = new HttpDestination(GROUPS, URI.create("https://localhost:" + https.port()),
             "urn:sharewise:api:groups", false, tight);
         DestinationId iam = new DestinationId("iam");
@@ -86,7 +93,7 @@ class InterServiceConcurrencyTests {
         InterServiceHttpClient client = https.register(InterServiceHttpClients.create(List.of(groups, iamEndpoint), FINANCE,
             https.serviceLeaf.signing(https.credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
             https.trustFile, provider(() -> Optional::empty), CLOCK));
-        ExecutorService pool = Executors.newSingleThreadExecutor();
+        ExecutorService pool = Executors.newFixedThreadPool(2);
         try {
             Future<Result<Probe, InterServiceHttpFailure>> slow = pool.submit(
                 () -> client.execute(GROUPS, InterServiceCall.get("/v1/slow"), Probe.class));
@@ -96,13 +103,26 @@ class InterServiceConcurrencyTests {
             assertEquals("bulkhead", ((InterServiceHttpFailure.Unavailable) shed.fold(value -> {
                 throw new AssertionError(value);
             }, failure -> failure)).reason());
-            Result<Probe, InterServiceHttpFailure> other = client.execute(iam, InterServiceCall.get("/v1/echo"),
+
+            https.flakyRemaining.set(1);
+            Future<Result<Probe, InterServiceHttpFailure>> heldWide = pool.submit(
+                () -> client.execute(iam, InterServiceCall.get("/v1/stalled-body"), Probe.class));
+            assertTrue(https.bodyStall.awaitHeaders(Duration.ofSeconds(5)),
+                "wide destination never held a stalled call");
+            assertFalse(heldWide.isDone(), "wide destination never admitted a second in-flight call");
+            Result<Probe, InterServiceHttpFailure> secondWide = client.execute(iam, InterServiceCall.get("/v1/echo"),
                 Probe.class);
-            assertEquals("true", other.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
+            assertEquals("true", secondWide.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
+            assertFalse(heldWide.isDone());
+
             https.slowStall.release();
+            https.bodyStall.release();
             assertEquals("true", slow.get(5, TimeUnit.SECONDS)
                 .fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
+            assertEquals("true", heldWide.get(5, TimeUnit.SECONDS)
+                .fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
         } finally {
+            https.bodyStall.release();
             https.slowStall.release();
             pool.shutdownNow();
         }

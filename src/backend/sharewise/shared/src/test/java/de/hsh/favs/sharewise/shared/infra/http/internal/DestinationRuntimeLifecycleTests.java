@@ -25,6 +25,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.net.ssl.SSLContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -101,6 +102,31 @@ class DestinationRuntimeLifecycleTests {
             first.close();
             second.close();
         }
+    }
+
+    @Test
+    void laterDestinationConstructionFailureClosesEarlierRuntimes() throws Exception {
+        DestinationId groups = new DestinationId("groups");
+        DestinationId iam = new DestinationId("iam");
+        HttpDestination first = destination(groups, DestinationResiliencePolicy.defaults().withWorkers(2));
+        HttpDestination second = destination(iam, DestinationResiliencePolicy.defaults().withWorkers(4));
+        SSLContext trust = trust();
+        ServiceAudienceSigner signer = unusedSigner();
+        AtomicReference<DestinationRuntime> acquired = new AtomicReference<>();
+        IllegalStateException failure = assertThrows(IllegalStateException.class,
+            () -> new DefaultInterServiceHttpClient(List.of(first, second), signer, trust, absentCredentials(),
+                List.of(), destination -> {
+                    if (destination.id().equals(iam)) {
+                        throw new IllegalStateException("bind failed");
+                    }
+                    DestinationRuntime runtime = new DestinationRuntime(destination, trust, signer, List.of());
+                    acquired.set(runtime);
+                    return runtime;
+                }));
+        assertTrue(failure.getMessage().contains("bind failed"));
+        DestinationRuntime firstRuntime = acquired.get();
+        assertTrue(firstRuntime.closed());
+        assertTrue(firstRuntime.workerPoolShutdown());
     }
 
     @Test
