@@ -48,6 +48,7 @@ from pki_lifecycle import (  # noqa: E402
     require_reloaded_iam_jwt,
     _require_backend_container_unchanged,
 )
+from private_ingress import private_ingress_checks  # noqa: E402
 
 
 MARKER = "identity.p91c_k3d_smoke_marker"
@@ -498,6 +499,8 @@ def main(argv: list[str] | None = None) -> int:
         handoff = CredentialHandoff.create()
         progress("Checking the published HTTPS origin")
         origin_checks(ca)
+        progress("Checking that the public origin keeps projection routes private")
+        private_ingress_checks(document, tools, ca, curl_https)
         progress("Checking cert-manager PKI mounts and isolation")
         backend_before = pki_checks(document, tools, ca)
         pem = export_iam_public_key(document, tools, execute)

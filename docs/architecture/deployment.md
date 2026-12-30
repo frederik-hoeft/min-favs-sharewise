@@ -41,6 +41,8 @@ flowchart TB
 
 The Cloudflare connector is an additive Deployment. It does not change the application origin, issuers or ingress certificate. Flux healthChecks omit it, so a missing or failed connector does not hold application readiness. Cloudflare Access, when enabled, authenticates the public hostname; it does not mint application credentials. The staging overlay includes the connector Component; the production overlay omits it until native rollout selects it. Overlay composition is documented in the [infrastructure repository](https://gitlab.gwdg.de/min-favs/infrastructure). Disposable smoke and the named benchmark run on `sharewise-local-k3d`, not on staging.
 
+Private API routes are never public. They live below an `internal` path segment, such as the Finance projection routes under `/api/finance/v1/groups/{groupId}/internal`, and every public Traefik rule for the backend excludes that segment anywhere below `/api`. An excluded request matches the frontend rule instead, whose Nginx answers `404` for `/api/` without contacting the backend. Traefik resolves dot segments, repeated slashes and percent-encoded letters before it matches; the rule itself also covers case variants, path parameters and encoded separators. A public route therefore cannot use `internal` as a path segment. The exclusion is an exposure control on top of [application admission](../stack/security.md), not a replacement for it.
+
 Default-deny NetworkPolicy keeps PostgreSQL and the backend private. Traefik in `kube-system` may reach frontend port 80 and backend port 8080; only the backend may reach PostgreSQL port 5432. Disposable smoke adds a private fixture listener that has no host port and must not appear on the public origin.
 
 ## Profiles
