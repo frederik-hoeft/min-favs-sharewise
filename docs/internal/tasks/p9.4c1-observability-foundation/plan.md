@@ -1,6 +1,6 @@
 # P9.4c1 - Implementation plan
 
-**Status:** approved. Autonomous A–E authorized 2026-12-27; stop at H1. H2, G and H3 remain human gates.
+**Status:** approved. Autonomous A–E authorized 2026-12-27. H1 accepted 2026-12-30 after live staging testing. F, H2, G and H3 remain human gates. H1 authorized reconciling steady-state topology and access docs; G still closes after H2.
 
 **Contract:** [Specification and acceptance cases](specification.md).
 
@@ -205,6 +205,8 @@ Human-requested during H1 review. Developer Grafana is `http://127.0.0.1:18183` 
 **Gate:** Present the compatible app/infra candidate revisions, phase reviews and applicable full-suite evidence to the human. Obtain authorization to publish/rehearse the pair on a trusted remote staging branch and consume a real CI-validated released-image digest set. The human supplies/authorizes the release descriptor, readonly Flux source, staging namespace/CA/SOPS inputs, DB role provisioning and separate Grafana Access/tunnel hostname/app/audience and verified origin configuration. State exactly what actions the human must perform. The executor does not push, change authoritative desired state, touch native production or inject faults on protected main.
 
 Do not attempt to validate released-image staging with substituted local images, mock Flux, unverified TLS or an unavailable credential. If human-controlled prerequisites are absent, stop here; prior local phase evidence does not establish staging acceptance. Record authorization, release identity and candidate revisions before F.
+
+**H1 accepted (2026-12-30).** Human reported live staging (application origin, Grafana Host, Prometheus scrape, postgres-exporter/`pg_up`, monitor-role Job, and browser access with and without cloudflared) as working, and authorized documenting that topology. Documentation increment predecessor: application `2184ffca`, infrastructure `5296a02`. Dual adversarial reviews of the docs (documentation skill and writing examples) iterated until both reviewers reported no unresolved High/Medium on the topology, Flux independence, Chrome MAP/CA/443 path, and native skip-application Grafana path. Live rehearsal may follow a trusted remote branch such as `staging/public-testing` with the cloudflared Component uncommented; the overlay default on the task branch keeps that Component commented. The executor does not push. F (T09/T10 fault injection, Access denial, live annotation POST, gotk revision join) and H2 remain. G remains the post-H2 full documentation close.
 
 ## F - Real integrated failure/recovery and operational acceptance
 

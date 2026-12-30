@@ -27,7 +27,7 @@ curl -sS --connect-to 127.0.0.1:18183:host.docker.internal:18183 \
   http://127.0.0.1:18183/api/health
 ```
 
-Open `http://127.0.0.1:18183` in a browser on the Docker daemon host. Anonymous access is disabled. Print the generated admin login with `./deploy/scripts/k3d.sh grafana` (Secret `kube-prometheus-stack-grafana` keys `admin-user` and `admin-password`). Folder **ShareWise** has Cluster and workload, GitOps and rollout, Application and ingress, and Database dashboards. Empty panels are missing scrape, not a successful zero. Developer k3d has no Flux, so GitOps panels stay empty (not applicable). Staging Grafana is `https://sharewise-staging-grafana.hoeft.foo` with a separate Transport-CA leaf and Grafana authentication; Cloudflare Access is an extra control configured in the Cloudflare dashboard at H1.
+Open `http://127.0.0.1:18183` in a browser on the Docker daemon host. Anonymous access is disabled. Print the generated admin login with `./deploy/scripts/k3d.sh grafana` (Secret `kube-prometheus-stack-grafana` keys `admin-user` and `admin-password`). Folder **ShareWise** has Cluster and workload, GitOps and rollout, Application and ingress, and Database dashboards. Empty panels are missing scrape, not a successful zero. Developer k3d has no Flux, so GitOps panels stay empty (not applicable). Staging Grafana is `https://sharewise-staging-grafana.hoeft.foo` with a separate Transport-CA leaf and Grafana authentication. Cloudflare Access is an extra control on the public hostnames when the connector is selected.
 
 The cluster is one K3s node. A loopback registry proxy (`127.0.0.1:15000`) makes `dev.sharewise.local` images built on the host visible to the node. Packaged Traefik is the only HTTP edge: it terminates TLS, routes `/api` to the modulith and other `Host(localhost)` paths to the frontend Service. Frontend Nginx serves the static export on port 80. PostgreSQL and the backend have no host ports. Bootstrap writes a Credential Signing CA and a Transport CA per namespace; cert-manager issues leaves. The application mounts PEM files and does not call the Kubernetes API.
 
@@ -35,6 +35,7 @@ The cluster is one K3s node. A loopback registry proxy (`127.0.0.1:15000`) makes
 flowchart TB
   subgraph host["Docker daemon host"]
     browser["Browser<br/>https://localhost:28443"]
+    grafanaBrowser["Browser<br/>http://127.0.0.1:18183"]
     daemon["Docker daemon"]
     registry["k3d-sharewise-local-registry<br/>127.0.0.1:15000"]
   end
@@ -53,9 +54,15 @@ flowchart TB
 
     subgraph dev["namespace sharewise"]
       fe["frontend static :80"]
-      be["backend :8080"]
+      be["backend :8080 / metrics :9091"]
       pg["postgres PVC"]
+      exporter["postgres-exporter :9187"]
       pki["Credential Signing CA<br/>Transport CA"]
+    end
+
+    subgraph monitoringNs["namespace monitoring"]
+      grafana["Grafana :3000"]
+      prom["Prometheus"]
     end
 
     subgraph smoke["namespace sharewise-smoke"]
@@ -72,18 +79,25 @@ flowchart TB
   end
 
   browser --> lb
+  grafanaBrowser --> lb
   curlClient --> lb
   registry -->|reads host images| daemon
   lb -->|18180 to 80, 28443 to 443<br/>18183 to 18183<br/>18181 to 9101, 28445 to 9443| traefik
   lb -->|16443 to 6443| kapi
   traefik -->|Host localhost and /api| be
   traefik -->|Host localhost| fe
+  traefik -->|Host 127.0.0.1 grafanaweb| grafana
   traefik -->|smokewebsecure Host localhost /api| sbe
   traefik -->|smokewebsecure Host localhost| sfe
   traefik -.->|fixturewebsecure unpublished| fixture
   jobs -->|in-cluster 9443 and 9444| traefik
   pclient --> pserver
   be --> pg
+  exporter --> pg
+  prom -->|9091| be
+  prom -->|9187| exporter
+  prom -->|9100| traefik
+  grafana --> prom
   sbe --> spg
   cm --> pki
   cm --> spki
@@ -137,7 +151,50 @@ Prefer the `sharewise_app` role for inspection once you have its password from `
 
 Staging rehearses the production-shaped workload graph with a **CI-released** backend `production` and frontend `static` image pair. It is a second k3d cluster, not a namespace on the developer cluster. Working-tree `k3d.sh up`, disposable smoke and the named benchmark stay on `sharewise-local-k3d`.
 
-The canonical origin is always `https://sharewise-staging.hoeft.foo`. IAM/Group issuers, Traefik Host match, the ingress certificate SAN and forwarded Host/proto/port agree with that name whether or not a Cloudflare connector is running. ShareWise cookies are host-only, so this origin has a distinct cookie jar from developer `localhost:28443`.
+The canonical origin is always `https://sharewise-staging.hoeft.foo`. IAM/Group issuers, Traefik Host match, the ingress certificate SAN and forwarded Host/proto/port agree with that name whether or not a Cloudflare connector is running. Grafana is a second origin on the same Traefik HTTPS listener, `https://sharewise-staging-grafana.hoeft.foo`, with leaf `sharewise-grafana-tls`. ShareWise cookies are host-only, so the application origin has a distinct cookie jar from developer `localhost:28443` and from Grafana.
+
+The diagram below is the local staging cluster. Direct access hits Traefik on the published host ports. The optional Cloudflare connector is an outbound tunnel to the same Traefik Service; it does not replace the origin.
+
+```mermaid
+flowchart TB
+  subgraph host["Docker daemon host"]
+    chromeDirect["Dedicated Chrome profile<br/>MAP both Hosts to 127.0.0.1<br/>host 443 to 28447"]
+    chromePublic["Ordinary browser<br/>public DNS and Access"]
+  end
+  cfEdge["Optional Cloudflare HTTPS and Access"]
+  subgraph cluster["k3d sharewise-staging-k3d"]
+    lb["serverlb<br/>18182 HTTP / 28447 HTTPS"]
+    traefik["Traefik"]
+    cf["Optional cloudflared"]
+    flux["Flux"]
+    subgraph sharewiseNs["namespace sharewise"]
+      fe["frontend"]
+      be["backend"]
+      pg["postgres PVC"]
+      exporter["postgres-exporter"]
+    end
+    subgraph monitoringNs["namespace monitoring"]
+      grafana["Grafana"]
+      prom["Prometheus"]
+    end
+  end
+  git["Infrastructure GitLab repository"]
+  chromeDirect -->|Host and SNI staging Hosts| lb
+  chromePublic --> cfEdge
+  cf <-->|Outbound tunnel| cfEdge
+  lb --> traefik
+  cf -->|Verified HTTPS| traefik
+  traefik -->|application Host /api| be
+  traefik -->|application Host| fe
+  traefik -->|Grafana Host| grafana
+  be --> pg
+  exporter --> pg
+  prom --> be
+  prom --> exporter
+  grafana --> prom
+  git --> flux
+  flux --> cluster
+```
 
 From the repository root:
 
@@ -159,16 +216,45 @@ A fresh bootstrap follows protected `main`. To rehearse a trusted remote feature
 
 Write a GitLab deploy-token username and password to gitignored `deploy/.k3d/flux-git` (mode 0600). Use a read-only `read_repository` token, not the registry deploy token and not cluster-admin credentials. Flux pulls `https://gitlab.gwdg.de/min-favs/infrastructure.git`. Staging already tracks `secrets/secrets.enc.yaml` for Flux `sharewise-staging-secrets`; edit that ciphertext with `sops` as below. The staging overlay comments the cloudflared Component out by default; uncomment it in a reviewed infrastructure commit after coordinating the public hostname. Flux healthChecks omit it so a missing token does not hold application Ready. Prune removes a previously reconciled connector when the Component is omitted. Do not `destroy` unless the database should be wiped. Overlay image pins, Flux diagnosis and the standalone GitOps bootstrap runbook (`docs/gitops-bootstrap.md` in the infrastructure checkout) live in the infrastructure repository.
 
-After bootstrap, wait for Flux and ingress TLS with ordinary tools:
+After bootstrap, inspect Flux objects, then wait for each origin on its owning Kustomization. Skip the application fence when you only need Grafana during an application failure.
 
 ```sh
 kubectl --kubeconfig deploy/.k3d/staging/kubeconfig \
   -n flux-system get gitrepository,kustomization
-kubectl --kubeconfig deploy/.k3d/staging/kubeconfig \
-  wait --for=condition=Ready certificate/sharewise-tls -n sharewise
 ```
 
-Confirm the GitRepository artifact revision, the Kustomization Ready condition, and the backend/frontend image digests. Promotion, compatible revert and Flux diagnosis are documented in the [infrastructure README](https://gitlab.gwdg.de/min-favs/infrastructure). Git revert does not undo Flyway or business writes. The `postgres-data` claim is provisioned once at bootstrap and is not part of the Flux overlay.
+Application origin TLS (`sharewise-staging` healthChecks backend, frontend, postgres and `sharewise-tls`):
+
+```sh
+kubectl --kubeconfig deploy/.k3d/staging/kubeconfig \
+  wait --for=condition=Ready kustomization/sharewise-staging -n flux-system --timeout=10m
+kubectl --kubeconfig deploy/.k3d/staging/kubeconfig \
+  wait --for=condition=Ready certificate/sharewise-tls -n sharewise --timeout=180s
+```
+
+Grafana Host TLS (`sharewise-grafana-edge`; does not wait on `sharewise-staging`):
+
+```sh
+kubectl --kubeconfig deploy/.k3d/staging/kubeconfig \
+  wait --for=condition=Ready kustomization/sharewise-grafana-edge -n flux-system --timeout=10m
+kubectl --kubeconfig deploy/.k3d/staging/kubeconfig \
+  wait --for=condition=Ready certificate/sharewise-grafana-tls -n sharewise --timeout=180s
+```
+
+A Ready Grafana leaf is origin TLS, not the Grafana process. For `/login` and ShareWise dashboards, reconcile monitoring in `dependsOn` order (independent of `sharewise-staging`) and wait until Deployment `kube-prometheus-stack-grafana` is Ready and Secret `monitoring/grafana-admin` exists; otherwise the Host can return 502. Empty ShareWise panels before `sharewise-monitoring-config` is Ready mean missing dashboards or PodMonitors, not a scrape failure.
+
+```sh
+flux --kubeconfig deploy/.k3d/staging/kubeconfig \
+  -n flux-system reconcile kustomization sharewise-monitoring-policies --timeout=10m
+flux --kubeconfig deploy/.k3d/staging/kubeconfig \
+  -n flux-system reconcile kustomization sharewise-monitoring-stack --timeout=10m
+flux --kubeconfig deploy/.k3d/staging/kubeconfig \
+  -n flux-system reconcile kustomization sharewise-monitoring-config --timeout=10m
+kubectl --kubeconfig deploy/.k3d/staging/kubeconfig \
+  -n monitoring rollout status deploy/kube-prometheus-stack-grafana --timeout=180s
+```
+
+Confirm the GitRepository artifact revision, the relevant Kustomization Ready conditions, and the backend/frontend image digests. Promotion, compatible revert and Flux diagnosis are documented in the [infrastructure README](https://gitlab.gwdg.de/min-favs/infrastructure). Git revert does not undo Flyway or business writes. The `postgres-data` claim is provisioned once at bootstrap and is not part of the Flux overlay.
 
 ### SOPS creation and Flux decryption
 
@@ -203,7 +289,9 @@ The hash recreates Job `postgres-monitor-role` and rolls `postgres-exporter` so 
 
 ### Direct access and local trust
 
-Reach the origin on the Docker daemon host without changing the URL. Traefik matches Host `sharewise-staging.hoeft.foo`; HTTP on host port `18182` redirects that Host to HTTPS on port 443. The Kubernetes API is `127.0.0.1:16444`. Those ports are reserved so the developer cluster cannot bind them.
+Reach both origins on the Docker daemon host without changing the URL. Traefik matches Host `sharewise-staging.hoeft.foo` and `sharewise-staging-grafana.hoeft.foo`. HTTP on host port `18182` redirects both Hosts to HTTPS on port 443. k3d publishes that HTTPS listener as `127.0.0.1:28447`. The Kubernetes API is `127.0.0.1:16444`. Those ports are reserved so the developer cluster cannot bind them.
+
+Use the independent application and Grafana waits above before curling. Grafana TLS does not wait on `sharewise-staging`.
 
 ```sh
 curl -fsS --cacert deploy/.k3d/staging/tls/ca.pem \
@@ -217,18 +305,58 @@ From the Dev Container, use `host.docker.internal` as the connect-to target:
 curl -fsS --cacert deploy/.k3d/staging/tls/ca.pem \
   --connect-to sharewise-staging.hoeft.foo:443:host.docker.internal:28447 \
   https://sharewise-staging.hoeft.foo/api/system/v1/health
-```
-
-A browser-compatible local path is a hosts-file or resolver override to the Docker host plus forwarding port 443; the application origin stays `https://sharewise-staging.hoeft.foo`. Trust `deploy/.k3d/staging/tls/ca.pem` in that browser the same way curl uses `--cacert`. After Flux reports the staging Kustomization Ready, wait for ingress TLS:
-
-```sh
-kubectl --kubeconfig deploy/.k3d/staging/kubeconfig \
-  wait --for=condition=Ready certificate/sharewise-tls -n sharewise
+curl -fsS --cacert deploy/.k3d/staging/tls/ca.pem \
+  --connect-to sharewise-staging-grafana.hoeft.foo:443:host.docker.internal:28447 \
+  -o /dev/null -w '%{http_code} %{ssl_verify_result}\n' \
+  https://sharewise-staging-grafana.hoeft.foo/login
 ```
 
 Diagnose with ordinary `kubectl --kubeconfig deploy/.k3d/staging/kubeconfig` commands. Disposable `test-k3d.sh` still owns working-tree application smoke.
 
 K3s Secrets encryption at rest is a native production concern. This local k3d rehearsal keeps cluster state on the Docker volume k3d already isolates; it does not pass `--secrets-encryption`.
+
+#### Browser access without Cloudflare
+
+The application origin stays `https://sharewise-staging.hoeft.foo` and Grafana stays `https://sharewise-staging-grafana.hoeft.foo`. Opening those URLs with `:28447` as the origin port would change the origin, so the browser must resolve both names to `127.0.0.1` on the Docker daemon host and send HTTPS to host port 443, which you forward to `28447`. Run the browser on the Docker daemon host, not inside the Dev Container. Open the `https://` URLs directly; host port `18182` is the HTTP redirect listener, not host port 80.
+
+Forward host 443 to the published HTTPS port. `socat` is one way on a Unix Docker daemon host (the machine that publishes `127.0.0.1:28447`). Run it in a second **host** terminal, not a Dev Container terminal, and leave it running until you are done with the browser:
+
+```sh
+sudo socat TCP-LISTEN:443,fork,reuseaddr,bind=127.0.0.1 TCP:127.0.0.1:28447
+```
+
+Start a dedicated Chrome profile so the resolver rules apply even when another Chrome window is already open, and so the Transport CA lives only in that profile. On Linux:
+
+```sh
+google-chrome \
+  --user-data-dir="${HOME}/.config/sharewise/chrome-staging" \
+  --host-resolver-rules="MAP sharewise-staging.hoeft.foo 127.0.0.1,MAP sharewise-staging-grafana.hoeft.foo 127.0.0.1"
+```
+
+The Chrome flags also work with `chrome.exe` and a profile directory such as `%LOCALAPPDATA%\sharewise\chrome-staging` when host 443 already forwards to `28447`. This guide documents that forward with Unix `socat`. Prefer `--host-resolver-rules` over a hosts file: these names can have public AAAA records, and a `127.0.0.1` hosts entry does not stop Chrome from using IPv6.
+
+In that Chrome profile, open `chrome://settings/certificates`, choose **Authorities**, import `deploy/.k3d/staging/tls/ca.pem` from the repository on the Docker host, and enable trust for identifying websites. That file is the cluster Transport CA, the same trust curl uses with `--cacert`. Bootstrap writes it; a replaced Transport CA needs a fresh import. Do not disable certificate verification.
+
+Then open `https://sharewise-staging.hoeft.foo/` and `https://sharewise-staging-grafana.hoeft.foo/login`. Anonymous Grafana access is off. Print the Grafana admin login (do not paste it into tickets or transcripts):
+
+```sh
+kubectl --kubeconfig deploy/.k3d/staging/kubeconfig \
+  -n monitoring get secret grafana-admin \
+  -o jsonpath='{.data.admin-user}' | base64 -d; echo
+kubectl --kubeconfig deploy/.k3d/staging/kubeconfig \
+  -n monitoring get secret grafana-admin \
+  -o jsonpath='{.data.admin-password}' | base64 -d; echo
+```
+
+Folder **ShareWise** has the same four dashboards as developer k3d. Empty panels are missing scrape.
+
+Keep this MAP profile off the public Cloudflare hostnames. It sends those names to `127.0.0.1`, so it never exercises Access or Cloudflare's certificate.
+
+#### Browser access with Cloudflare
+
+When the cloudflared Component is uncommented and the dashboard hostnames are live, use an ordinary browser profile. Public DNS already maps both Hosts; Cloudflare presents a publicly trusted certificate and Access in front of Traefik. Trust the public edge, complete the Access login, and do not import the Transport CA into that profile. Configure the tunnel and Access applications as in [Optional Cloudflare Tunnel](#optional-cloudflare-tunnel).
+
+The MAP profile remains the way to reach the origin while Access or the connector is down. Successful Access login does not prove the Transport CA path, and a healthy direct origin does not prove the tunnel.
 
 ### Optional Cloudflare Tunnel
 

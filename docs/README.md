@@ -15,7 +15,7 @@ Start with the [architecture overview](architecture-overview.md) to understand t
 
 - [Development environment](development.md): Toolchains, devcontainer, local configuration and builds.
 - [Development guides](development/README.md): Backend tests, frontend development, deployment acceptance and contribution workflows.
-- [Deployment topology](architecture/deployment.md): Shared Kubernetes workload graph, profiles, GitOps ownership and the pending native host gate.
+- [Deployment topology](architecture/deployment.md): Shared Kubernetes workload graph, parallel monitoring plane, profiles, GitOps ownership and the pending native host gate.
 - [Deployment guide](../deploy/README.md): Operator commands for local k3d, staging Flux, smoke and benchmark. Native university cutover is a separate rollout task.
 
 ## Plan and review changes

@@ -278,6 +278,15 @@ class StagingIsolationSourceTests(unittest.TestCase):
         self.assertIn("/run/origin-ca/ca.pem", readme)
         self.assertIn("SHAREWISE_INFRA_CHECKOUT", readme)
         self.assertIn("/workspace/deploy/.infra/infrastructure", readme)
+        self.assertIn("--host-resolver-rules=", readme)
+        self.assertIn(
+            "MAP sharewise-staging.hoeft.foo 127.0.0.1,MAP sharewise-staging-grafana.hoeft.foo 127.0.0.1",
+            readme,
+        )
+        self.assertIn("--user-data-dir=", readme)
+        self.assertIn("deploy/.k3d/staging/tls/ca.pem", readme)
+        self.assertIn("TCP-LISTEN:443", readme)
+        self.assertIn("chrome://settings/certificates", readme)
 
 
 class StagingRunnerGuardTests(unittest.TestCase):
