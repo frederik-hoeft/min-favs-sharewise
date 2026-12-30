@@ -152,7 +152,7 @@ Suggested commit: `P9.3c-B: Expose private Finance projection routes for the Mes
 
 Suggested commit: `P9.3c-C: Keep projection ingress private across deployment overlays`
 
-**Phase C record (2026-12-30):** application `79ba266d` and `61f543e1` on predecessor `391de2cc`, paired with infrastructure `3be2417` and `f0306a9` on `cdf3cd0`, branch `task/p9.3c-finance-projection-ingress` in both repositories. Agent-verified; awaiting maintainer review.
+**Phase C record (2026-12-30):** application `79ba266d` and `61f543e1` on predecessor `391de2cc`, paired with infrastructure `3be2417` and `f0306a9` on `cdf3cd0`, branch `task/p9.3c-finance-projection-ingress` in both repositories. Agent-verified; accepted by dennis.block01 on 2026-12-30.
 
 - **Exclusion:** Every public `/api` rule excludes paths with an `internal` segment, in the developer, staging and production overlays and in the disposable origin and fixture routes. Excluded requests fall through to the frontend, whose Nginx answers `404`. The rule covers any `internal` segment below `/api`, not only the Finance prefix, because an anchored rule misses spellings such as `/api;x/finance/...`. No public route uses that segment.
 - **Traefik behavior:** Measured on 3.6.13, the version that the pinned K3s packages. It resolves dot segments, repeated slashes and encoded letters before matching, but forwards `%2F`, `%5C`, path parameters and case variants, which the rule therefore names. `%2569nternal` still reaches the backend; it does not decode to the segment.
@@ -176,6 +176,8 @@ Prerequisites for the gateway's internal path, for the D6 owner with P9.2b5 and 
 
 - [ ] Agent: cumulative self-review and two independent adversarial reviews of A–C against H0 (full diff and affected composition), address findings, run the full applicable suites with the maintainer's `testParallelism`, and publish aggregate evidence and exact paired revisions.
 - [ ] Maintainer: review the increments, run CI and the k3d smoke (`./deploy/scripts/test-k3d.sh`), and accept the implemented behavior or return findings for focused follow-up commits. Decide whether P9.3c owns D6 or hands it off to P9.6b based on real provider readiness; record the explicit ownership and acceptance path below.
+
+**D6 ownership (2026-12-30):** dennis.block01 decided that P9.3c owns D6 and executes D1 and D2, including P93C-T16 and T17. Nothing is handed off to P9.6b. Phase D still waits for H1 acceptance and for its listed prerequisites, among them compatible P9.3a/b, P9.2b6 and P9.6b candidates.
 
 ## Phase D - Joint broker integration and legacy ingress retirement (second-ready task)
 
