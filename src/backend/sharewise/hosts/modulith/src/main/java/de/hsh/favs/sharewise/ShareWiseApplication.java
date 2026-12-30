@@ -1,5 +1,6 @@
 package de.hsh.favs.sharewise;
 
+import de.hsh.favs.sharewise.brokerpublication.composition.BrokerPublicationCompositionConfiguration;
 import de.hsh.favs.sharewise.finance.composition.FinanceConfiguration;
 import de.hsh.favs.sharewise.groups.composition.GroupAuthorityConfiguration;
 import de.hsh.favs.sharewise.groups.composition.GroupLocalAuthorizationPortConfiguration;
@@ -17,6 +18,7 @@ import org.springframework.context.annotation.Import;
 @Import({SharedInfrastructureConfiguration.class, IamAuthorityConfiguration.class,
     IamLocalIdentityPortConfiguration.class, GroupAuthorityConfiguration.class,
     GroupLocalAuthorizationPortConfiguration.class, FinanceConfiguration.class,
+    BrokerPublicationCompositionConfiguration.class,
     ApiHttpSecurityConfiguration.class})
 public class ShareWiseApplication {
 

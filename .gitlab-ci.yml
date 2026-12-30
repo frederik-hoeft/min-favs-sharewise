@@ -200,6 +200,18 @@ verify-backend-jooq-codegen:
 test-backend-e2e:
   extends: [.postgres-tests, .backend-test-reports]
   stage: e2e-tests
+  # Job services replace the template list, so PostgreSQL is repeated here.
+  services:
+    - name: postgres:18-trixie
+      alias: postgres
+    # P9.3a broker suites provision one disposable vhost per test from deploy/rabbitmq/topology.json.
+    - name: rabbitmq:4.2-management
+      alias: rabbitmq
+      entrypoint: ["sh", "-c", "rabbitmq-plugins enable --offline rabbitmq_shovel rabbitmq_shovel_management && exec docker-entrypoint.sh rabbitmq-server"]
+  variables:
+    RABBITMQ_DEFAULT_USER: sharewise-admin
+    RABBITMQ_DEFAULT_PASS: rabbitmq_dev
+    SHAREWISE_TEST_BROKER_HOST: rabbitmq
   needs:
     - job: test-backend-integration
       artifacts: false

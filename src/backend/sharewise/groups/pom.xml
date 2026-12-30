@@ -33,6 +33,11 @@
             <artifactId>sharewise-groups-client</artifactId>
             <version>${project.version}</version>
         </dependency>
+        <!-- Broker consumer of IAM registration facts (P9.3b). Version from the Boot BOM. -->
+        <dependency>
+            <groupId>org.springframework.amqp</groupId>
+            <artifactId>spring-rabbit</artifactId>
+        </dependency>
         <dependency>
             <groupId>jakarta.xml.bind</groupId>
             <artifactId>jakarta.xml.bind-api</artifactId>

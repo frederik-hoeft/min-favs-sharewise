@@ -1,0 +1,347 @@
+[
+  {
+    "name": "user-registered",
+    "owner": "iam",
+    "valid": true,
+    "type": "iam.user-registered.v1",
+    "messageId": "0190a2b4-0000-4000-8000-00000000e001",
+    "contentType": "application/json",
+    "bodyText": "{\"eventId\":\"0190a2b4-0000-4000-8000-00000000e001\",\"userId\":\"0190a2b4-0000-4000-8000-00000000b001\",\"occurredAt\":\"2026-12-27T08:00:00Z\"}"
+  },
+  {
+    "name": "user-registered without message_id",
+    "owner": "iam",
+    "valid": true,
+    "type": "iam.user-registered.v1",
+    "messageId": null,
+    "contentType": "application/json",
+    "bodyText": "{\"eventId\":\"0190a2b4-0000-4000-8000-00000000e001\",\"userId\":\"0190a2b4-0000-4000-8000-00000000b001\",\"occurredAt\":\"2026-12-27T08:00:00Z\"}"
+  },
+  {
+    "name": "user-registered missing userId",
+    "owner": "iam",
+    "valid": false,
+    "type": "iam.user-registered.v1",
+    "messageId": "0190a2b4-0000-4000-8000-00000000e001",
+    "contentType": "application/json",
+    "bodyText": "{\"eventId\":\"0190a2b4-0000-4000-8000-00000000e001\",\"occurredAt\":\"2026-12-27T08:00:00Z\"}"
+  },
+  {
+    "name": "user-registered unknown field",
+    "owner": "iam",
+    "valid": false,
+    "type": "iam.user-registered.v1",
+    "messageId": "0190a2b4-0000-4000-8000-00000000e001",
+    "contentType": "application/json",
+    "bodyText": "{\"eventId\":\"0190a2b4-0000-4000-8000-00000000e001\",\"userId\":\"0190a2b4-0000-4000-8000-00000000b001\",\"occurredAt\":\"2026-12-27T08:00:00Z\",\"email\":\"a@b.c\"}"
+  },
+  {
+    "name": "user-registered uppercase uuid",
+    "owner": "iam",
+    "valid": false,
+    "type": "iam.user-registered.v1",
+    "messageId": "0190a2b4-0000-4000-8000-00000000e001",
+    "contentType": "application/json",
+    "bodyText": "{\"eventId\":\"0190a2b4-0000-4000-8000-00000000e001\",\"userId\":\"0190A2B4-0000-4000-8000-00000000B001\",\"occurredAt\":\"2026-12-27T08:00:00Z\"}"
+  },
+  {
+    "name": "user-registered offset instant",
+    "owner": "iam",
+    "valid": false,
+    "type": "iam.user-registered.v1",
+    "messageId": "0190a2b4-0000-4000-8000-00000000e001",
+    "contentType": "application/json",
+    "bodyText": "{\"eventId\":\"0190a2b4-0000-4000-8000-00000000e001\",\"userId\":\"0190a2b4-0000-4000-8000-00000000b001\",\"occurredAt\":\"2026-12-27T09:00:00+01:00\"}"
+  },
+  {
+    "name": "user-registered message_id mismatch",
+    "owner": "iam",
+    "valid": false,
+    "type": "iam.user-registered.v1",
+    "messageId": "0190a2b4-0000-4000-8000-00000000b001",
+    "contentType": "application/json",
+    "bodyText": "{\"eventId\":\"0190a2b4-0000-4000-8000-00000000e001\",\"userId\":\"0190a2b4-0000-4000-8000-00000000b001\",\"occurredAt\":\"2026-12-27T08:00:00Z\"}"
+  },
+  {
+    "name": "user-registered wrong content type",
+    "owner": "iam",
+    "valid": false,
+    "type": "iam.user-registered.v1",
+    "messageId": "0190a2b4-0000-4000-8000-00000000e001",
+    "contentType": "text/plain",
+    "bodyText": "{\"eventId\":\"0190a2b4-0000-4000-8000-00000000e001\",\"userId\":\"0190a2b4-0000-4000-8000-00000000b001\",\"occurredAt\":\"2026-12-27T08:00:00Z\"}"
+  },
+  {
+    "name": "user-registered wrong type",
+    "owner": "iam",
+    "valid": false,
+    "type": "iam.user-registered.v2",
+    "messageId": "0190a2b4-0000-4000-8000-00000000e001",
+    "contentType": "application/json",
+    "bodyText": "{\"eventId\":\"0190a2b4-0000-4000-8000-00000000e001\",\"userId\":\"0190a2b4-0000-4000-8000-00000000b001\",\"occurredAt\":\"2026-12-27T08:00:00Z\"}"
+  },
+  {
+    "name": "user-registered duplicate field",
+    "owner": "iam",
+    "valid": false,
+    "type": "iam.user-registered.v1",
+    "messageId": "0190a2b4-0000-4000-8000-00000000e001",
+    "contentType": "application/json",
+    "bodyText": "{\"eventId\":\"0190a2b4-0000-4000-8000-00000000e001\",\"userId\":\"0190a2b4-0000-4000-8000-00000000b001\",\"userId\":\"0190a2b4-0000-4000-8000-00000000b001\",\"occurredAt\":\"2026-12-27T08:00:00Z\"}"
+  },
+  {
+    "name": "user-registered trailing token",
+    "owner": "iam",
+    "valid": false,
+    "type": "iam.user-registered.v1",
+    "messageId": "0190a2b4-0000-4000-8000-00000000e001",
+    "contentType": "application/json",
+    "bodyText": "{\"eventId\":\"0190a2b4-0000-4000-8000-00000000e001\",\"userId\":\"0190a2b4-0000-4000-8000-00000000b001\",\"occurredAt\":\"2026-12-27T08:00:00Z\"}{}"
+  },
+  {
+    "name": "user-registered json array",
+    "owner": "iam",
+    "valid": false,
+    "type": "iam.user-registered.v1",
+    "messageId": "0190a2b4-0000-4000-8000-00000000e001",
+    "contentType": "application/json",
+    "bodyText": "[]"
+  },
+  {
+    "name": "user-registered numeric uuid",
+    "owner": "iam",
+    "valid": false,
+    "type": "iam.user-registered.v1",
+    "messageId": "0190a2b4-0000-4000-8000-00000000e001",
+    "contentType": "application/json",
+    "bodyText": "{\"eventId\":\"0190a2b4-0000-4000-8000-00000000e001\",\"userId\":42,\"occurredAt\":\"2026-12-27T08:00:00Z\"}"
+  },
+  {
+    "name": "group-created",
+    "owner": "groups",
+    "valid": true,
+    "type": "groups.group-created.v1",
+    "messageId": "0190a2b4-0000-4000-8000-00000000e001",
+    "contentType": "application/json",
+    "bodyText": "{\"eventId\":\"0190a2b4-0000-4000-8000-00000000e001\",\"groupId\":\"0190a2b4-0000-7000-8000-00000000a001\",\"occurredAt\":\"2026-12-27T08:00:00Z\"}"
+  },
+  {
+    "name": "member-added",
+    "owner": "groups",
+    "valid": true,
+    "type": "groups.member-added.v1",
+    "messageId": "0190a2b4-0000-4000-8000-00000000e001",
+    "contentType": "application/json",
+    "bodyText": "{\"eventId\":\"0190a2b4-0000-4000-8000-00000000e001\",\"groupId\":\"0190a2b4-0000-7000-8000-00000000a001\",\"userId\":\"0190a2b4-0000-4000-8000-00000000b001\",\"membershipRevision\":1,\"occurredAt\":\"2026-12-27T08:00:00Z\"}"
+  },
+  {
+    "name": "member-removed",
+    "owner": "groups",
+    "valid": true,
+    "type": "groups.member-removed.v1",
+    "messageId": "0190a2b4-0000-4000-8000-00000000e001",
+    "contentType": "application/json",
+    "bodyText": "{\"eventId\":\"0190a2b4-0000-4000-8000-00000000e001\",\"groupId\":\"0190a2b4-0000-7000-8000-00000000a001\",\"userId\":\"0190a2b4-0000-4000-8000-00000000b001\",\"membershipRevision\":7,\"occurredAt\":\"2026-12-27T08:00:00Z\"}"
+  },
+  {
+    "name": "member-added max revision",
+    "owner": "groups",
+    "valid": true,
+    "type": "groups.member-added.v1",
+    "messageId": "0190a2b4-0000-4000-8000-00000000e001",
+    "contentType": "application/json",
+    "bodyText": "{\"eventId\":\"0190a2b4-0000-4000-8000-00000000e001\",\"groupId\":\"0190a2b4-0000-7000-8000-00000000a001\",\"userId\":\"0190a2b4-0000-4000-8000-00000000b001\",\"membershipRevision\":9223372036854775807,\"occurredAt\":\"2026-12-27T08:00:00Z\"}"
+  },
+  {
+    "name": "member-added revision zero",
+    "owner": "groups",
+    "valid": false,
+    "type": "groups.member-added.v1",
+    "messageId": "0190a2b4-0000-4000-8000-00000000e001",
+    "contentType": "application/json",
+    "bodyText": "{\"eventId\":\"0190a2b4-0000-4000-8000-00000000e001\",\"groupId\":\"0190a2b4-0000-7000-8000-00000000a001\",\"userId\":\"0190a2b4-0000-4000-8000-00000000b001\",\"membershipRevision\":0,\"occurredAt\":\"2026-12-27T08:00:00Z\"}"
+  },
+  {
+    "name": "member-added revision negative",
+    "owner": "groups",
+    "valid": false,
+    "type": "groups.member-added.v1",
+    "messageId": "0190a2b4-0000-4000-8000-00000000e001",
+    "contentType": "application/json",
+    "bodyText": "{\"eventId\":\"0190a2b4-0000-4000-8000-00000000e001\",\"groupId\":\"0190a2b4-0000-7000-8000-00000000a001\",\"userId\":\"0190a2b4-0000-4000-8000-00000000b001\",\"membershipRevision\":-1,\"occurredAt\":\"2026-12-27T08:00:00Z\"}"
+  },
+  {
+    "name": "member-added revision string",
+    "owner": "groups",
+    "valid": false,
+    "type": "groups.member-added.v1",
+    "messageId": "0190a2b4-0000-4000-8000-00000000e001",
+    "contentType": "application/json",
+    "bodyText": "{\"eventId\":\"0190a2b4-0000-4000-8000-00000000e001\",\"groupId\":\"0190a2b4-0000-7000-8000-00000000a001\",\"userId\":\"0190a2b4-0000-4000-8000-00000000b001\",\"membershipRevision\":\"5\",\"occurredAt\":\"2026-12-27T08:00:00Z\"}"
+  },
+  {
+    "name": "member-added revision fraction",
+    "owner": "groups",
+    "valid": false,
+    "type": "groups.member-added.v1",
+    "messageId": "0190a2b4-0000-4000-8000-00000000e001",
+    "contentType": "application/json",
+    "bodyText": "{\"eventId\":\"0190a2b4-0000-4000-8000-00000000e001\",\"groupId\":\"0190a2b4-0000-7000-8000-00000000a001\",\"userId\":\"0190a2b4-0000-4000-8000-00000000b001\",\"membershipRevision\":5.0,\"occurredAt\":\"2026-12-27T08:00:00Z\"}"
+  },
+  {
+    "name": "member-added revision exponent",
+    "owner": "groups",
+    "valid": false,
+    "type": "groups.member-added.v1",
+    "messageId": "0190a2b4-0000-4000-8000-00000000e001",
+    "contentType": "application/json",
+    "bodyText": "{\"eventId\":\"0190a2b4-0000-4000-8000-00000000e001\",\"groupId\":\"0190a2b4-0000-7000-8000-00000000a001\",\"userId\":\"0190a2b4-0000-4000-8000-00000000b001\",\"membershipRevision\":1e3,\"occurredAt\":\"2026-12-27T08:00:00Z\"}"
+  },
+  {
+    "name": "member-added revision 2^63",
+    "owner": "groups",
+    "valid": false,
+    "type": "groups.member-added.v1",
+    "messageId": "0190a2b4-0000-4000-8000-00000000e001",
+    "contentType": "application/json",
+    "bodyText": "{\"eventId\":\"0190a2b4-0000-4000-8000-00000000e001\",\"groupId\":\"0190a2b4-0000-7000-8000-00000000a001\",\"userId\":\"0190a2b4-0000-4000-8000-00000000b001\",\"membershipRevision\":9223372036854775808,\"occurredAt\":\"2026-12-27T08:00:00Z\"}"
+  },
+  {
+    "name": "member-added revision null",
+    "owner": "groups",
+    "valid": false,
+    "type": "groups.member-added.v1",
+    "messageId": "0190a2b4-0000-4000-8000-00000000e001",
+    "contentType": "application/json",
+    "bodyText": "{\"eventId\":\"0190a2b4-0000-4000-8000-00000000e001\",\"groupId\":\"0190a2b4-0000-7000-8000-00000000a001\",\"userId\":\"0190a2b4-0000-4000-8000-00000000b001\",\"membershipRevision\":null,\"occurredAt\":\"2026-12-27T08:00:00Z\"}"
+  },
+  {
+    "name": "member-added missing revision",
+    "owner": "groups",
+    "valid": false,
+    "type": "groups.member-added.v1",
+    "messageId": "0190a2b4-0000-4000-8000-00000000e001",
+    "contentType": "application/json",
+    "bodyText": "{\"eventId\":\"0190a2b4-0000-4000-8000-00000000e001\",\"groupId\":\"0190a2b4-0000-7000-8000-00000000a001\",\"userId\":\"0190a2b4-0000-4000-8000-00000000b001\",\"occurredAt\":\"2026-12-27T08:00:00Z\"}"
+  },
+  {
+    "name": "group-created with membership fields",
+    "owner": "groups",
+    "valid": false,
+    "type": "groups.group-created.v1",
+    "messageId": "0190a2b4-0000-4000-8000-00000000e001",
+    "contentType": "application/json",
+    "bodyText": "{\"eventId\":\"0190a2b4-0000-4000-8000-00000000e001\",\"groupId\":\"0190a2b4-0000-7000-8000-00000000a001\",\"userId\":\"0190a2b4-0000-4000-8000-00000000b001\",\"membershipRevision\":1,\"occurredAt\":\"2026-12-27T08:00:00Z\"}"
+  },
+  {
+    "name": "unknown group type",
+    "owner": "groups",
+    "valid": false,
+    "type": "groups.group-renamed.v1",
+    "messageId": "0190a2b4-0000-4000-8000-00000000e001",
+    "contentType": "application/json",
+    "bodyText": "{\"eventId\":\"0190a2b4-0000-4000-8000-00000000e001\",\"groupId\":\"0190a2b4-0000-7000-8000-00000000a001\",\"occurredAt\":\"2026-12-27T08:00:00Z\"}"
+  },
+  {
+    "name": "user-registered eventId object",
+    "owner": "iam",
+    "valid": false,
+    "type": "iam.user-registered.v1",
+    "messageId": "0190a2b4-0000-4000-8000-00000000e001",
+    "contentType": "application/json",
+    "bodyText": "{\"eventId\":{},\"userId\":\"0190a2b4-0000-4000-8000-00000000b001\",\"occurredAt\":\"2026-12-27T08:00:00Z\"}"
+  },
+  {
+    "name": "user-registered eventId array",
+    "owner": "iam",
+    "valid": false,
+    "type": "iam.user-registered.v1",
+    "messageId": "0190a2b4-0000-4000-8000-00000000e001",
+    "contentType": "application/json",
+    "bodyText": "{\"eventId\":[],\"userId\":\"0190a2b4-0000-4000-8000-00000000b001\",\"occurredAt\":\"2026-12-27T08:00:00Z\"}"
+  },
+  {
+    "name": "user-registered UTF-16LE body",
+    "owner": "iam",
+    "valid": false,
+    "type": "iam.user-registered.v1",
+    "messageId": "0190a2b4-0000-4000-8000-00000000e001",
+    "contentType": "application/json",
+    "bodyBase64": "ewAiAGUAdgBlAG4AdABJAGQAIgA6ACIAMAAxADkAMABhADIAYgA0AC0AMAAwADAAMAAtADQAMAAwADAALQA4ADAAMAAwAC0AMAAwADAAMAAwADAAMAAwAGUAMAAwADEAIgAsACIAdQBzAGUAcgBJAGQAIgA6ACIAMAAxADkAMABhADIAYgA0AC0AMAAwADAAMAAtADQAMAAwADAALQA4ADAAMAAwAC0AMAAwADAAMAAwADAAMAAwAGIAMAAwADEAIgAsACIAbwBjAGMAdQByAHIAZQBkAEEAdAAiADoAIgAyADAAMgA2AC0AMQAyAC0AMgA3AFQAMAA4ADoAMAAwADoAMAAwAFoAIgB9AA=="
+  },
+  {
+    "name": "user-registered UTF-8 byte order mark",
+    "owner": "iam",
+    "valid": false,
+    "type": "iam.user-registered.v1",
+    "messageId": "0190a2b4-0000-4000-8000-00000000e001",
+    "contentType": "application/json",
+    "bodyBase64": "77u/eyJldmVudElkIjoiMDE5MGEyYjQtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDBlMDAxIiwidXNlcklkIjoiMDE5MGEyYjQtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDBiMDAxIiwib2NjdXJyZWRBdCI6IjIwMjYtMTItMjdUMDg6MDA6MDBaIn0="
+  },
+  {
+    "name": "user-registered overlong UTF-8",
+    "owner": "iam",
+    "valid": false,
+    "type": "iam.user-registered.v1",
+    "messageId": "0190a2b4-0000-4000-8000-00000000e001",
+    "contentType": "application/json",
+    "bodyBase64": "eyJldmVudElkIjoiMDE5MGEyYjQtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDBlMDAxIiwidXNlcklkIjoiMDE5MGEyYjQtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDBiMDAxIiwib2NjdXJyZWRBdCI6IjIwMjYtMTItMjdUMDg6MDA6MDBawIAifQ=="
+  },
+  {
+    "name": "user-registered with __TypeId__ header",
+    "owner": "iam",
+    "valid": false,
+    "type": "iam.user-registered.v1",
+    "messageId": "0190a2b4-0000-4000-8000-00000000e001",
+    "contentType": "application/json",
+    "bodyText": "{\"eventId\":\"0190a2b4-0000-4000-8000-00000000e001\",\"userId\":\"0190a2b4-0000-4000-8000-00000000b001\",\"occurredAt\":\"2026-12-27T08:00:00Z\"}",
+    "headers": [
+      "__TypeId__"
+    ]
+  },
+  {
+    "name": "user-registered with __ContentTypeId__ header",
+    "owner": "iam",
+    "valid": false,
+    "type": "iam.user-registered.v1",
+    "messageId": "0190a2b4-0000-4000-8000-00000000e001",
+    "contentType": "application/json",
+    "bodyText": "{\"eventId\":\"0190a2b4-0000-4000-8000-00000000e001\",\"userId\":\"0190a2b4-0000-4000-8000-00000000b001\",\"occurredAt\":\"2026-12-27T08:00:00Z\"}",
+    "headers": [
+      "__ContentTypeId__"
+    ]
+  },
+  {
+    "name": "user-registered with __KeyTypeId__ header",
+    "owner": "iam",
+    "valid": false,
+    "type": "iam.user-registered.v1",
+    "messageId": "0190a2b4-0000-4000-8000-00000000e001",
+    "contentType": "application/json",
+    "bodyText": "{\"eventId\":\"0190a2b4-0000-4000-8000-00000000e001\",\"userId\":\"0190a2b4-0000-4000-8000-00000000b001\",\"occurredAt\":\"2026-12-27T08:00:00Z\"}",
+    "headers": [
+      "__KeyTypeId__"
+    ]
+  },
+  {
+    "name": "user-registered with unrelated header",
+    "owner": "iam",
+    "valid": true,
+    "type": "iam.user-registered.v1",
+    "messageId": "0190a2b4-0000-4000-8000-00000000e001",
+    "contentType": "application/json",
+    "bodyText": "{\"eventId\":\"0190a2b4-0000-4000-8000-00000000e001\",\"userId\":\"0190a2b4-0000-4000-8000-00000000b001\",\"occurredAt\":\"2026-12-27T08:00:00Z\"}",
+    "headers": [
+      "x-original-user-id"
+    ]
+  },
+  {
+    "name": "user-registered 4097 bytes",
+    "owner": "iam",
+    "valid": false,
+    "type": "iam.user-registered.v1",
+    "messageId": "0190a2b4-0000-4000-8000-00000000e001",
+    "contentType": "application/json",
+    "bodyText": "{\"eventId\":\"0190a2b4-0000-4000-8000-00000000e001\",\"userId\":\"0190a2b4-0000-4000-8000-00000000b001\",\"occurredAt\":\"2026-12-27T08:00:00Z\"                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           }"
+  }
+]

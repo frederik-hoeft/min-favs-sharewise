@@ -100,10 +100,10 @@ class ApplicationModuleStructureTests {
     void groupsDeclaresExactlyItsConsumedContractsAndPublishesAuthorizationApi() {
         ApplicationModule groups = modules.getModuleByName("groups")
                 .orElseThrow(() -> new AssertionError("module 'groups' must exist"));
-        assertEquals(List.of("identity", "identity::events", "shared::claims", "shared::di", "shared::http", "shared::jooq", "shared::result", "shared::security", "shared::transactions",
+        assertEquals(List.of("identity", "identity::events", "identity::events-wire", "shared::claims", "shared::di", "shared::http", "shared::jooq", "shared::result", "shared::security", "shared::transactions",
                 "shared::validation", "shared::web"),
                 ApplicationModuleInformation.of(groups.getBasePackage()).getDeclaredDependencies(),
-                "groups may consume only the IAM identity contract, IAM integration events (P2.4a) and its declared "
+                "groups may consume only the IAM identity contract, IAM integration events (P2.4a), their wire contract (P9.3a) and its declared "
                 + "shared contracts");
         Set<String> publishedTypes = groups.getNamedInterfaces().getUnnamedInterface().asJavaClasses()
                 .map(type -> type.getName())
@@ -122,8 +122,21 @@ class ApplicationModuleStructureTests {
         assertEquals(List.of(
                 "groups :: events publishes de.hsh.favs.sharewise.groups.events.GroupCreatedV1",
                 "groups :: events publishes de.hsh.favs.sharewise.groups.events.GroupMemberAddedV1",
-                "groups :: events publishes de.hsh.favs.sharewise.groups.events.GroupMemberRemovedV1"),
+                "groups :: events publishes de.hsh.favs.sharewise.groups.events.GroupMemberRemovedV1",
+                "groups :: events-wire publishes de.hsh.favs.sharewise.groups.events.wire.GroupFactWire"),
                 ModulePublications.publishedTypesIn(modules, "de.hsh.favs.sharewise.groups.events"),
+                "event type names are persisted in the publication registry; publish only the reviewed contracts");
+    }
+
+    @Test
+    void identityPublishesExactlyItsVersionedIntegrationEventAndWireContract() {
+        assertEquals(List.of(
+                "identity :: events publishes de.hsh.favs.sharewise.identity.events.UserRegisteredV1",
+                "identity :: events-wire publishes de.hsh.favs.sharewise.identity.events.wire.FactJson",
+                "identity :: events-wire publishes de.hsh.favs.sharewise.identity.events.wire.MalformedFactException",
+                "identity :: events-wire publishes de.hsh.favs.sharewise.identity.events.wire.UserRegisteredV1Wire",
+                "identity :: events-wire publishes de.hsh.favs.sharewise.identity.events.wire.WireFact"),
+                ModulePublications.publishedTypesIn(modules, "de.hsh.favs.sharewise.identity.events"),
                 "event type names are persisted in the publication registry; publish only the reviewed contracts");
     }
 

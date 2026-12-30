@@ -100,6 +100,12 @@ Each fixture creates a uniquely named `sharewise_it_*` database, executes P1.2's
 
 For local execution, start the dev container's PostgreSQL service and run the commands above inside its `dev` container. When running Maven outside that network, set `SHAREWISE_TEST_DB_URL` to a PostgreSQL 18 endpoint reachable from the **Maven process**, along with matching credentials. A separately launched Testcontainers-managed PostgreSQL instance can provide such an endpoint, but the current fixture does not start Testcontainers itself. The ordinary development datasource variables (`SPRING_DATASOURCE_*`, `SPRING_FLYWAY_*`) configure application startup, not which PostgreSQL server the **test provisioner** contacts.
 
+## RabbitMQ prerequisites
+
+Broker suites (P9.3a) use a real RabbitMQ 4 broker with the management and shovel plugins. The dev container supplies it at `rabbitmq` (AMQP `5672`, management API `15672`) through `.devcontainer/docker-compose.yml`; GitLab CI adds the same image as a service of the PostgreSQL test jobs. `RabbitTestBroker` creates one disposable vhost per test, applies the production [`deploy/rabbitmq/topology.json`](../../deploy/rabbitmq/topology.json), creates one user per broker identity with a random password and the production permissions, and deletes vhost and users afterwards. Only the retry delay may be shortened for tests. Override the broker with `SHAREWISE_TEST_BROKER_HOST`, `SHAREWISE_TEST_BROKER_AMQP_PORT`, `SHAREWISE_TEST_BROKER_MANAGEMENT_PORT`, `SHAREWISE_TEST_BROKER_ADMIN_USER` and `SHAREWISE_TEST_BROKER_ADMIN_PASSWORD`. Without a reachable broker the suites fail; there is no fake broker.
+
+An existing dev container needs the new service once: `docker compose -p sharewise_devcontainer -f .devcontainer/docker-compose.yml up -d rabbitmq`.
+
 ## Author tests
 
 ### Unit: directly constructed collaborators and narrow Spring tests
