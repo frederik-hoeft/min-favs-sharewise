@@ -156,8 +156,13 @@ def exercise(edge: Callable[[str, str, str | None, dict[str, object] | None], in
         raise ClusterError(f"Public edge forwarded private paths to the backend: {', '.join(leaked)}")
 
 
-def private_ingress_checks(plan: dict[str, object], tools: dict[str, str], ca: Path, curl_https: Curl) -> None:
-    """Enable the projection receiver on the disposable backend and exercise both ways in."""
+def private_ingress_checks(plan: dict[str, object], tools: dict[str, str], ca: Path, *,
+                           curl_https: Curl, wait_origin_health: Callable[[Path], None]) -> None:
+    """Enable the projection receiver on the disposable backend, then exercise the edge and the backend.
+
+    The backend keeps the receiver configuration afterwards. Direct requests use its loopback, so they
+    establish admission and commit, not that another pod can reach the backend.
+    """
     manifest = overlay_dir(plan, str(plan["image_tag"])) / "gateway-signing.yaml"
     _kubectl(plan, tools, execute, ["apply", "-f", str(manifest)])
     wait_reissued_leaves(plan, tools, execute, DISPOSABLE_NAMESPACE, names=(GATEWAY_CERTIFICATE,))
@@ -192,20 +197,8 @@ def private_ingress_checks(plan: dict[str, object], tools: dict[str, str], ca: P
         return kubectl_exec(plan, tools, execute, DISPOSABLE_NAMESPACE, "deploy/backend",
                             ["sh", "-c", "cat /tmp/access/*"])
 
-    _wait_public_backend(edge)
+    wait_origin_health(ca)
     exercise(edge, direct, received, lambda audience: service_token(certificate, key, audience))
-
-
-def _wait_public_backend(edge: Callable[[str, str, str | None, dict[str, object] | None], int]) -> None:
-    """Traefik may still answer 502 or 503 shortly after the backend was replaced."""
-    deadline = time.monotonic() + 60
-    status = 0
-    while time.monotonic() < deadline:
-        status = edge("GET", "/api/system/v1/health", None, None)
-        if status == 200:
-            return
-        time.sleep(1)
-    raise ClusterError(f"Edge did not reach the restarted backend (HTTP {status})")
 
 
 def _curl_config(bearer: str | None, fact: dict[str, object] | None) -> str:

@@ -157,7 +157,7 @@ def _wait_origin_health(
         last = health.stdout.strip() or health.stderr.strip() or f"exit {health.returncode}"
         pause(2)
     raise ClusterError(
-        f"Backend did not recover after Credential Signing CA replacement: {last}"
+        f"Backend did not recover behind the public origin after its restart: {last}"
     )
 
 
@@ -499,8 +499,6 @@ def main(argv: list[str] | None = None) -> int:
         handoff = CredentialHandoff.create()
         progress("Checking the published HTTPS origin")
         origin_checks(ca)
-        progress("Checking that the public origin keeps projection routes private")
-        private_ingress_checks(document, tools, ca, curl_https)
         progress("Checking cert-manager PKI mounts and isolation")
         backend_before = pki_checks(document, tools, ca)
         pem = export_iam_public_key(document, tools, execute)
@@ -524,6 +522,9 @@ def main(argv: list[str] | None = None) -> int:
         )
         progress("Checking PostgreSQL persistence")
         persistence_checks(document, tools, ca)
+        # Reconfigures the backend, so it follows every check of the default workload.
+        progress("Checking that the public origin keeps projection routes private")
+        private_ingress_checks(document, tools, ca, curl_https=curl_https, wait_origin_health=_wait_origin_health)
         apply_fixture(document, environ=environ, tag=tag)
         fixture = curl_https(
             f"{DISPOSABLE_IAM_ISSUER}/api/smoke/v1/effects",

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -19,7 +20,6 @@ sys.path[:0] = [str(K3D), str(ROOT / "deploy" / "scripts")]
 import infra  # noqa: E402
 import private_ingress  # noqa: E402
 from http_smoke.credentials import der_integer  # noqa: E402
-from launch import LaunchError  # noqa: E402
 
 GROUP = "018f8706-7b6e-7acc-9061-c3e78a1be410"
 ROUTE = re.compile(r"^\s*- match: (?P<match>.+)$(?P<rest>(?:\n(?!\s*- match: |\s*tls:|---).*)*)", re.MULTILINE)
@@ -63,10 +63,9 @@ class IngressRuleTests(unittest.TestCase):
             self.assertNotRegex(path, pattern)
 
     def test_infrastructure_overlays_use_the_same_exclusion(self) -> None:
-        try:
-            cluster = infra.cluster_dir(ROOT)
-        except LaunchError:
-            self.skipTest("SHAREWISE_INFRA_CHECKOUT is unset or invalid")
+        if not os.environ.get(infra.INFRA_ENV):
+            self.skipTest("SHAREWISE_INFRA_CHECKOUT is unset")
+        cluster = infra.cluster_dir(ROOT)
         for overlay in ("local", "staging", "production"):
             rendered = subprocess.run(["kubectl", "kustomize", str(cluster / "overlays" / overlay)],
                                       check=True, capture_output=True, text=True).stdout
