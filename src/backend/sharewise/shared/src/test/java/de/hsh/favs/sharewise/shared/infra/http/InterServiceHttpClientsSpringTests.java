@@ -24,7 +24,6 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.springframework.beans.factory.BeanCreationException;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Bean;
@@ -38,9 +37,21 @@ class InterServiceHttpClientsSpringTests {
     @TempDir static Path directory;
 
     @Test
-    void duplicateClientDefinitionFailsAtStartup() {
+    void duplicateClientQualifierFailsAtStartup() {
         IllegalStateException failure = startupFailure(DuplicateDefinitionConfig.class);
-        assertTrue(failure.getMessage().contains("Duplicate HTTP client definition"));
+        assertTrue(failure.getMessage().contains("Duplicate HTTP client qualifier"));
+    }
+
+    @Test
+    void swappedDefinitionNamesFailAtStartup() {
+        IllegalStateException failure = startupFailure(SwappedNamesConfig.class);
+        assertTrue(failure.getMessage().contains("does not match"));
+    }
+
+    @Test
+    void occupiedClientBeanNameFailsAtStartup() {
+        IllegalStateException failure = startupFailure(OccupiedClientBeanConfig.class);
+        assertTrue(failure.getMessage().contains("already registered"));
     }
 
     @Test
@@ -65,6 +76,25 @@ class InterServiceHttpClientsSpringTests {
     void registrationWithoutADefinitionFailsAtStartup() {
         IllegalStateException failure = startupFailure(RegistrationOnlyConfig.class);
         assertTrue(failure.getMessage().contains("Unknown HTTP client"));
+    }
+
+    @Test
+    void serviceOnlyCreateRejectsCredentialCapture() {
+        InterServiceClientDefinition captured = new InterServiceClientDefinition(
+            InterServiceClientName.authority(),
+            List.of(HttpDestination.of(
+                new DestinationId("groups"),
+                URI.create("https://example.test"),
+                "urn:sharewise:api:groups",
+                false)),
+            new ServiceIdentity("finance", "finance-main"),
+            directory.resolve("trust.pem"),
+            FIXED,
+            List.of(),
+            true);
+        IllegalStateException failure = assertThrows(IllegalStateException.class,
+            () -> InterServiceHttpClients.create(captured, null, HttpMiddlewareTemplates.authority()));
+        assertTrue(failure.getMessage().contains("cannot capture user credentials"));
     }
 
     @Test
@@ -117,7 +147,7 @@ class InterServiceHttpClientsSpringTests {
     }
 
     private static IllegalStateException startupFailure(Class<?> config) {
-        BeanCreationException failure = assertThrows(BeanCreationException.class, () -> refresh(config));
+        RuntimeException failure = assertThrows(RuntimeException.class, () -> refresh(config));
         Throwable cause = failure;
         while (cause != null && !(cause instanceof IllegalStateException)) {
             cause = cause.getCause();
@@ -158,6 +188,37 @@ class InterServiceHttpClientsSpringTests {
         @Bean
         @InterServiceClient("authority")
         InterServiceClientDefinition second() {
+            return definition("delivery");
+        }
+    }
+
+    @TestConfiguration(proxyBeanMethods = false)
+    @Import(InterServiceHttpClientsConfiguration.class)
+    static class SwappedNamesConfig {
+        @Bean
+        @InterServiceClient("authority")
+        InterServiceClientDefinition first() {
+            return definition("delivery");
+        }
+
+        @Bean
+        @InterServiceClient("delivery")
+        InterServiceClientDefinition second() {
+            return definition("authority");
+        }
+    }
+
+    @TestConfiguration(proxyBeanMethods = false)
+    @Import(InterServiceHttpClientsConfiguration.class)
+    static class OccupiedClientBeanConfig {
+        @Bean(name = "interServiceHttpClient.authority")
+        String occupied() {
+            return "occupied";
+        }
+
+        @Bean
+        @InterServiceClient("authority")
+        InterServiceClientDefinition authority() {
             return definition("authority");
         }
     }

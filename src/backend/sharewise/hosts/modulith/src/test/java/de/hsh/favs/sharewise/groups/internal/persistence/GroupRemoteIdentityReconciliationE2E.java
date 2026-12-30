@@ -21,10 +21,6 @@ import de.hsh.favs.sharewise.identity.internal.auth.credential.PasswordPolicy;
 import de.hsh.favs.sharewise.identity.protocol.IamIdentityVerificationProtocol;
 import de.hsh.favs.sharewise.shared.composition.SharedInfrastructureConfiguration;
 import de.hsh.favs.sharewise.shared.infra.di.OperationDispatcher;
-import de.hsh.favs.sharewise.shared.infra.http.DirectUserCredentialSource;
-import de.hsh.favs.sharewise.shared.infra.http.InterServiceClient;
-import de.hsh.favs.sharewise.shared.infra.http.InterServiceClientName;
-import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpClient;
 import de.hsh.favs.sharewise.shared.infra.security.OpaqueCredential;
 import de.hsh.favs.sharewise.shared.infra.security.VerifiedJwtCredentialCandidate;
 import de.hsh.favs.sharewise.shared.result.Result;
@@ -34,6 +30,7 @@ import de.hsh.favs.sharewise.testsupport.postgres.ProductionEntityScanConfigurat
 import de.hsh.favs.sharewise.testsupport.remote.RemoteAdmissionProbe;
 import de.hsh.favs.sharewise.testsupport.remote.RemoteAuthorityMaterial;
 import de.hsh.favs.sharewise.testsupport.remote.RemoteDestinationBinding;
+import de.hsh.favs.sharewise.testsupport.remote.RemoteNamedAuthorityClientConfiguration;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -47,10 +44,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 
 /** C4: Groups local-miss reconciliation through the production remote IAM adapter and HTTPS. */
@@ -168,7 +163,7 @@ class GroupRemoteIdentityReconciliationE2E {
         return IntegrationTestContext.start(
                 PostgresTestDatabase.ConnectionSettings.fromEnvironment(), database -> { }, settings,
                 Map.of("iamDestination", iamDestination),
-                GroupsRemoteIamHost.class, ProductionEntityScanConfiguration.class, GroupsRemoteIamWiring.class);
+                GroupsRemoteIamHost.class, ProductionEntityScanConfiguration.class);
     }
 
     private static AuthenticationResult register(IntegrationTestContext iam, String email) {
@@ -225,17 +220,8 @@ class GroupRemoteIdentityReconciliationE2E {
     @TestConfiguration(proxyBeanMethods = false)
     @EnableAutoConfiguration
     @Import({SharedInfrastructureConfiguration.class, IamClientConfiguration.class,
-        IamRemoteIdentityPortConfiguration.class, GroupAuthorityConfiguration.class})
+        IamRemoteIdentityPortConfiguration.class, GroupAuthorityConfiguration.class,
+        RemoteNamedAuthorityClientConfiguration.class})
     static class GroupsRemoteIamHost {
-    }
-
-    @TestConfiguration(proxyBeanMethods = false)
-    static class GroupsRemoteIamWiring {
-        @Bean(destroyMethod = "close")
-        @InterServiceClient(InterServiceClientName.AUTHORITY)
-        InterServiceHttpClient interServiceHttpClient(RemoteDestinationBinding iamDestination,
-                ObjectProvider<DirectUserCredentialSource> userCredentials) {
-            return iamDestination.openClient(userCredentials);
-        }
     }
 }

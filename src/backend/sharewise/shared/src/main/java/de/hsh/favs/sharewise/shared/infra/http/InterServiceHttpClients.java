@@ -103,6 +103,9 @@ public final class InterServiceHttpClients {
         MiddlewareRegistrations registrations
     ) {
         Objects.requireNonNull(definition, "definition");
+        if (definition.captureUserCredentials()) {
+            throw new IllegalStateException("Service-only HTTP client cannot capture user credentials");
+        }
         requireMatchingClient(definition.name(), registrations);
         return create(
             definition.destinations(),

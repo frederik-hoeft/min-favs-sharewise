@@ -40,17 +40,4 @@ public final class HttpMiddlewareTemplateSupport {
                 new AttemptHandlerRegistration(client, HttpMiddlewareTemplates.PREPARED_ID,
                     HttpMiddlewareTemplates.PREPARED_PRIORITY, new PreparedAttemptHandlerFactory())));
     }
-
-    static MiddlewareRegistrations retryWithoutBreaker(InterServiceClientName client) {
-        return new MiddlewareRegistrations(
-            List.of(new LogicalHandlerRegistration(client, HttpMiddlewareTemplates.BULKHEAD_ID,
-                HttpMiddlewareTemplates.BULKHEAD_PRIORITY, new BulkheadHandlerFactory())),
-            new LogicalAttemptAdapterRegistration(client, HttpMiddlewareTemplates.ADAPTER_ID,
-                new RetryAdapterFactory()),
-            List.of(
-                new AttemptHandlerRegistration(client, HttpMiddlewareTemplates.GATE_ID,
-                    HttpMiddlewareTemplates.GATE_PRIORITY, new AttemptGateHandlerFactory()),
-                new AttemptHandlerRegistration(client, HttpMiddlewareTemplates.PREPARED_ID,
-                    HttpMiddlewareTemplates.PREPARED_PRIORITY, new PreparedAttemptHandlerFactory())));
-    }
 }

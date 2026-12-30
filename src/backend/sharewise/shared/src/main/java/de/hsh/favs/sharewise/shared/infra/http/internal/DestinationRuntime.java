@@ -1,6 +1,7 @@
 package de.hsh.favs.sharewise.shared.infra.http.internal;
 
 import de.hsh.favs.sharewise.shared.infra.http.HttpDestination;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceClientName;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationResiliencePolicy;
 import de.hsh.favs.sharewise.shared.infra.http.LogicalDispatch;
@@ -34,6 +35,7 @@ final class DestinationRuntime {
     private static final Logger LOG = LoggerFactory.getLogger(DestinationRuntime.class);
 
     private final HttpDestination endpoint;
+    private final InterServiceClientName client;
     private final HttpClient http;
     private final ThreadPoolExecutor workers;
     private final LogicalDispatch pipeline;
@@ -44,10 +46,12 @@ final class DestinationRuntime {
             List<PreExecutionGuard> guards, MiddlewareRegistrations registrations) {
         this.endpoint = endpoint;
         Objects.requireNonNull(registrations, "registrations");
+        this.client = registrations.adapter().client();
         DestinationResiliencePolicy resilience = endpoint.resilience();
         AtomicInteger workerIndex = new AtomicInteger();
         ThreadFactory threads = runnable -> {
-            Thread thread = new Thread(runnable, "inter-service-" + endpoint.id().name() + "-" + workerIndex.incrementAndGet());
+            Thread thread = new Thread(runnable,
+                "inter-service-" + client.value() + "-" + endpoint.id().name() + "-" + workerIndex.incrementAndGet());
             thread.setDaemon(true);
             return thread;
         };
@@ -109,11 +113,11 @@ final class DestinationRuntime {
         Result<T, InterServiceHttpFailure> result = pipeline.dispatch(call);
         String outcome = outcomeLabel(result);
         if (result.isFailure()) {
-            LOG.info("inter-service destination={} outcome={} attempts={} breaker={}",
-                endpoint.id().name(), outcome, call.attempts(), breakerLabel());
+            LOG.info("inter-service client={} destination={} outcome={} attempts={} breaker={}",
+                client.value(), endpoint.id().name(), outcome, call.attempts(), breakerLabel());
         } else if (LOG.isDebugEnabled()) {
-            LOG.debug("inter-service destination={} outcome={} attempts={} breaker={}",
-                endpoint.id().name(), outcome, call.attempts(), breakerLabel());
+            LOG.debug("inter-service client={} destination={} outcome={} attempts={} breaker={}",
+                client.value(), endpoint.id().name(), outcome, call.attempts(), breakerLabel());
         }
         return result;
     }
