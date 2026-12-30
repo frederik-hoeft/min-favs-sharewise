@@ -219,11 +219,31 @@ The providers reach `main` through their own merge requests. Until then Phase D 
 
 D1 can therefore start with the broker integration, but T16 and D2 need a gateway that consumes from RabbitMQ. The local Finance listener stays until then.
 
+The integration candidate lives on `task/p9.3c-broker-integration` in both repositories, so the P9.3c merge request does not carry unmerged provider commits. When the providers reach `main`, merge `main` instead and drop the pinned merges.
+
+Points to settle with the provider owners before D1 completes:
+
+- **Retirement rule:** P9.3a/b D6 states that "disable, drain to zero, then delete" also answers this task's OQ-3. The agreed Finance cutover is the coherent reset in D6 of this specification, which P9.3a/b INV-8 already permits. The P9.3a/b owner should correct that sentence.
+- **Broker reachability:** the `rabbitmq-from-backend` NetworkPolicy admits only the backend on port 5672. The gateway needs its own rule.
+- **Staging Secrets:** staging has no encrypted `sharewise-broker-admin` and `sharewise-broker-identities` yet. The infrastructure test `test_staging_provides_every_secret_its_workloads_reference` fails for that reason, on the provider branch as well, until an operator adds them.
+
 ### D1 - Real integration and broker-only evidence (execute if P9.3c owns D6)
 
 - [ ] Reconcile the actual P9.3a/b and P9.6b changes with D3–D6 at pinned revisions. Verify durable broker obligations and topology, strict correlated outcomes and gateway retry classification. Confirm the gateway uses accepted P9.2b6 `InterServiceHttpClient`, its own PKIX signer, one attempt, disabled destination-wide breaker, bounded concurrency and service-only calls; no mock signer, disabled verification or unrelated remote authority activation in deployed acceptance.
 - [ ] Coordinate certificate provisioning/renewal, verified internal HTTPS and restricted reachability. Enable the modulith's existing inbound verifier for Finance audience and gateway principal in the paired infrastructure composition.
 - [ ] Run T16 with both paths active, then with the local Finance listener disabled/removed in a reviewed integration candidate. Establish independent broker delivery evidence for creation, add/remove/rejoin, duplicates, lost responses and unavailable receiver recovery, including that the local listener cannot mask broken delivery. Verify public exclusion and internal admission with actual credentials.
+
+**D1 record, broker integration (2026-12-30):** application `f333a40e` merges `a8d6e6c9` into `f04193ed`; infrastructure `6fa48ee` merges `6e397fb` into `c0f4bfd`. This covers only the broker part of the first D1 item. No gateway takes part, so it is no evidence for T16.
+
+- **Merge:** six application conflicts and one infrastructure conflict, each combining both sides. Both ingress paths stay active. The broker files are identical in the two repositories.
+- **Contract:** `GroupProjectionControllerTests.theRoutesAcceptExactlyTheBodiesOfTheBrokerContract` runs the broker's golden vectors through the projection routes. Valid bodies dispatch the fact that the producer's codec decodes; rejected bodies are permanent errors.
+
+| Check | Outcome |
+| --- | --- |
+| Unit, full suite with `testParallelism=4` | 1,206 passed |
+| E2E, 12 affected classes with PostgreSQL 18 and RabbitMQ 4.2 | 57 passed |
+| Deployment contracts against the paired infrastructure | 303 run, 4 skipped (no local Nginx), no failures |
+| Infrastructure | 33 run, 1 failure: the missing staging Secrets above |
 
 **Gate:** Focused real protocol/provider suites and k3d journey with pinned source and infrastructure revisions; record exact commands and observed delivery/commit/acknowledgment evidence. **Mandatory two-agent adversarial gate** covering the real integration changes and configuration, then human acceptance of D1 evidence and authorized reset procedure before D2.
 
