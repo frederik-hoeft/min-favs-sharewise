@@ -42,6 +42,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
@@ -62,12 +63,11 @@ import tools.jackson.core.exc.StreamReadException;
  * PostgreSQL by {@code GroupProjectionHttpE2E} and {@code FinanceRouteAuthorizationE2E}.
  */
 @ComponentTest
-@SpringBootTest(classes = ShareWiseApplication.class, properties = {
+@SpringBootTest(classes = {ShareWiseApplication.class, GroupProjectionControllerTests.Fixture.class}, properties = {
     DatabaseFreeContext.EXCLUDE_DATABASE_AUTOCONFIGURATION,
     "spring.main.lazy-initialization=true"
 })
 @AutoConfigureMockMvc
-@Import({TestAccessTokenConfiguration.class, TestServiceTokenConfiguration.class})
 class GroupProjectionControllerTests {
 
     private static final UUID EVENT = UUID.fromString("01900000-0000-7000-8000-000000000001");
@@ -179,11 +179,11 @@ class GroupProjectionControllerTests {
     }
 
     /**
-     * An operation failure never becomes a fact error, even if it is caused by or resembles a decoding
-     * failure: the gateway would discard a valid fact.
+     * A persistence failure never becomes a fact error, even if I/O or decoding of stored data caused
+     * it: the gateway would discard a valid fact.
      */
     @Test
-    void operationFailuresAreServerErrorsWhateverTheirCause() throws Exception {
+    void persistenceFailuresAreServerErrorsEvenIfCausedByIoOrDecoding() throws Exception {
         for (RuntimeException failure : List.of(new IllegalStateException("database unavailable"),
                 new IllegalStateException(new IOException("connection reset")),
                 new IllegalStateException(new StreamReadException(null, "unreadable column")))) {
@@ -203,6 +203,19 @@ class GroupProjectionControllerTests {
             .andReturn().getResponse();
 
         assertProblem(response, 400, "malformed_request", "stalled transfer");
+        verifyNoInteractions(ingress);
+    }
+
+    /** Negotiation must fail before the operation, not after it committed. */
+    @Test
+    void anUnacceptableResponseTypeIsRejectedBeforeDispatch() throws Exception {
+        MockHttpServletResponse response = mvc.perform(
+            post(GroupFactBodies.path(GROUP, FinanceProjectionProtocol.GROUP_CREATED))
+                .header(HttpHeaders.AUTHORIZATION, gateway()).accept(MediaType.TEXT_PLAIN)
+                .contentType(MediaType.APPLICATION_JSON).content(GroupFactBodies.created(EVENT, GROUP)))
+            .andReturn().getResponse();
+
+        assertEquals(406, response.getStatus(), response.getContentAsString());
         verifyNoInteractions(ingress);
     }
 
@@ -241,6 +254,12 @@ class GroupProjectionControllerTests {
                 }
             };
         }
+    }
+
+    /** Keeps this class's context, and so its dispatcher mock, apart from classes running concurrently. */
+    @TestConfiguration(proxyBeanMethods = false)
+    @Import({TestAccessTokenConfiguration.class, TestServiceTokenConfiguration.class})
+    static class Fixture {
     }
 
     private MockHttpServletResponse deliver(String route, String body) throws Exception {

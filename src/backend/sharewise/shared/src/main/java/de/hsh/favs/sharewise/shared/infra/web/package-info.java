@@ -1,6 +1,6 @@
 /**
- * Published HTTP API error contracts and boundary validation exceptions for inbound REST
- * controllers.
+ * Published HTTP API error contracts, boundary validation exceptions and request limits for inbound
+ * REST controllers.
  *
  * <p>This package is the named interface {@code shared::web} of the {@code shared} module.
  * Modules whose controllers build {@code ProblemDetail} responses or throw boundary validation

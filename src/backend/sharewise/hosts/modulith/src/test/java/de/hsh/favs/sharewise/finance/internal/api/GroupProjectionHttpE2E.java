@@ -14,6 +14,7 @@ import static de.hsh.favs.sharewise.testsupport.postgres.PostgresLockWaits.await
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.jayway.jsonpath.JsonPath;
 import de.hsh.favs.sharewise.finance.internal.actor.FinancialActor;
@@ -170,8 +171,9 @@ class GroupProjectionHttpE2E {
                 try (Socket socket = open(server, group, framing)) {
                     socket.shutdownOutput();
                     String answer = new String(socket.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-                    assertFalse(answer.contains("validation_failed"), answer);
-                    assertFalse(answer.startsWith("HTTP/1.1 2"), answer);
+                    // Tomcat's own error response: a 400 without any problem code.
+                    assertTrue(answer.startsWith("HTTP/1.1 400"), answer);
+                    assertFalse(answer.contains("\"code\""), answer);
                 }
             }
             assertEquals(before, server.committed());

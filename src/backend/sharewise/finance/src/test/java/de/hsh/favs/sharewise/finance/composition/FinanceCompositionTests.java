@@ -81,7 +81,10 @@ class FinanceCompositionTests {
                     "PUT " + group + "/expenses/{expenseKey}", "DELETE " + group + "/expenses/{expenseKey}",
                     "GET " + group + "/settlements", "POST " + group + "/settlements",
                     "GET " + group + "/settlements/{settlementKey}", "GET " + group + "/settlements/{settlementKey}/history",
-                    "PUT " + group + "/settlements/{settlementKey}", "DELETE " + group + "/settlements/{settlementKey}"),
+                    "PUT " + group + "/settlements/{settlementKey}", "DELETE " + group + "/settlements/{settlementKey}",
+                    "POST " + group + "/internal/events/group-created",
+                    "POST " + group + "/internal/events/member-added",
+                    "POST " + group + "/internal/events/member-removed"),
                     RestrictedCompositionFixture.routes(context));
                 assertEquals(Set.of("JooqFinancialLedgerStore", "JooqFinancialActorReader", "JooqJournalReader",
                     "JooqBalanceReader", "JooqFinancialActorStore", "JooqExpenseReader", "JooqSettlementReader",

@@ -12,7 +12,7 @@ public final class FinanceProjectionProtocol {
     /** The only Service Principal that may deliver Group facts. */
     public static final String GATEWAY_PRINCIPAL = "finance-messaging-gateway";
 
-    /** Private prefix; no public edge forwards a path below {@code .../internal}. */
+    /** Private prefix: public edges must not forward {@code .../internal} or any path below it. */
     public static final String EVENTS = "/api/finance/v1/groups/{groupId}/internal/events";
     public static final String GROUP_CREATED = "/group-created";
     public static final String MEMBER_ADDED = "/member-added";

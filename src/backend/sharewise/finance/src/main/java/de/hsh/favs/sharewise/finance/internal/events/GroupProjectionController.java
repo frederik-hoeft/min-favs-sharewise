@@ -15,6 +15,8 @@ import java.io.IOException;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -42,8 +44,10 @@ import org.springframework.web.server.ContentTooLargeException;
 @RestController
 @ApiAccess(value = ApiAccess.Mode.SERVICE, principals = FinanceProjectionProtocol.GATEWAY_PRINCIPAL,
     audience = FinanceProjectionProtocol.AUDIENCE)
-@RequestMapping(path = FinanceProjectionProtocol.EVENTS)
+@RequestMapping(path = FinanceProjectionProtocol.EVENTS, produces = MediaType.APPLICATION_JSON_VALUE)
 final class GroupProjectionController {
+
+    private static final Logger LOG = LoggerFactory.getLogger(GroupProjectionController.class);
 
     private final OperationIngressDispatcher ingress;
 
@@ -98,13 +102,16 @@ final class GroupProjectionController {
     }
 
     private static ResponseEntity<ProjectionResult> settled(GroupFactRequest fact, Outcome outcome) {
+        LOG.debug("Settled {} {} for group {}: {}", fact.getClass().getSimpleName(), fact.eventId(), fact.groupId(),
+            outcome);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
             .body(new ProjectionResult(fact.eventId(), fact.groupId(), outcome));
     }
 
     /**
      * A body that arrived but does not decode is a permanent fact error. A body that could not be
-     * read from the connection says nothing about the fact and keeps the common error code.
+     * read from the connection says nothing about the fact and must not be reported as invalid. The
+     * server may replace this answer with its own error response, which carries no problem code.
      */
     @ExceptionHandler
     ResponseEntity<ProblemDetail> undecodable(HttpMessageNotReadableException failure) {

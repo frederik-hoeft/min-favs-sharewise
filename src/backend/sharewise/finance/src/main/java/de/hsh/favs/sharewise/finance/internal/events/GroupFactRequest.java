@@ -34,7 +34,7 @@ sealed interface GroupFactRequest {
     }
 
     /**
-     * @param pathGroupId the undecoded group ID of the request path
+     * @param pathGroupId the path variable as text, percent-decoded by MVC but not yet validated
      * @throws RequestValidationException naming every invalid field
      */
     default void requireValid(String pathGroupId) {
