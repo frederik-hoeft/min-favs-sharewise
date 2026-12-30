@@ -101,7 +101,7 @@ For patch-based execution, provide an incremental binary-capable Git patch (inte
 
 Suggested commit: `P9.3c-A: Treat non-newer membership facts as no-ops and retire contradiction recovery`
 
-**Phase A record (2026-12-29):** candidate `c7ad7cf5` on predecessor `24aa783b`, followed by the review corrections committed with this record. Agent-verified; maintainer acceptance pending.
+**Phase A record (2026-12-29):** candidate `c7ad7cf5` on predecessor `24aa783b`, followed by the review corrections committed with this record. Agent-verified; accepted by dennis.block01 on 2026-12-30.
 
 - **Coverage:** P93C-T01 in `MembershipTransitionPolicyTests`, `FinanceProjectionServiceTests` and `FinanceProjectionServiceE2E`; T02 in `FinanceProjectionConcurrencyE2E`; T03 in `GroupEventListenerE2E`; T04 by `git grep`, where only historical task records, this task's documents, the Phase 9 retirement text and the annotated P3.2 backlog entries name the removed procedure or outcomes; T05 in `GroupMembershipFactsE2E`.
 - **D7 audit:** `GroupEventPublicationTests` already covers one fact per successful change, `GroupMembershipE2E` distinct revisions of concurrent joins, and `GroupFinanceDeliveryE2E` sequential facts and commit failures. Missing were concurrent changes of one user, the pairing of user, state and revision in the durable facts of concurrent changes, and a failed commit among concurrent changes. `GroupMembershipFactsE2E` adds these three cases.
@@ -125,7 +125,7 @@ Suggested commit: `P9.3c-A: Treat non-newer membership facts as no-ops and retir
 
 Suggested commit: `P9.3c-B: Expose private Finance projection routes for the Messaging Gateway`
 
-**Phase B record (2026-12-30):** candidates `e61387f4` and `eb125c58` on predecessor `8fdf79a7`, followed by the documentation corrections committed with this record. Agent-verified; maintainer acceptance pending. dennis.block01 directed the start of Phase B on 2026-12-30.
+**Phase B record (2026-12-30):** candidates `e61387f4` and `eb125c58` on predecessor `8fdf79a7`, followed by the documentation corrections committed with this record. Agent-verified; accepted by dennis.block01 on 2026-12-30, at revision `6930cf2c`. Phase C has not started; it waits for the maintainer's go-ahead.
 
 - **Coverage:** P93C-T06, T07 and T09 to T11 in `GroupProjectionHttpE2E`; T08 there and in `GroupProjectionControllerTests`, which share one table of invalid bodies; T12 to T14 in `FinanceRouteAuthorizationE2E`; the single-audience production verifier of T13 in `GroupProjectionInboundTrustTests`. `MaxRequestBodyAdviceTests` covers the opt-in body limit added to `shared::web`.
 - **Checks:** On the content of `eb125c58`, with `testParallelism=4`, the full Unit suite passed (1,146 tests). With 3 workers, 35 E2E tests passed: the two classes above, `GroupEventListenerE2E` and the three failure suites that use `FinanceFaultTriggers`. On `e61387f4`, 76 E2E tests of twelve affected classes passed, including the projection, delivery and remote-authority suites. The full Integration and E2E suites were not run; they belong to H1.
