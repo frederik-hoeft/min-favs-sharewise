@@ -174,8 +174,26 @@ Prerequisites for the gateway's internal path, for the D6 owner with P9.2b5 and 
 
 ## H1 - Aggregate acceptance of A to C
 
-- [ ] Agent: cumulative self-review and two independent adversarial reviews of A–C against H0 (full diff and affected composition), address findings, run the full applicable suites with the maintainer's `testParallelism`, and publish aggregate evidence and exact paired revisions.
+- [x] Agent: cumulative self-review and two independent adversarial reviews of A–C against H0 (full diff and affected composition), address findings, run the full applicable suites with the maintainer's `testParallelism`, and publish aggregate evidence and exact paired revisions.
 - [ ] Maintainer: review the increments, run CI and the k3d smoke (`./deploy/scripts/test-k3d.sh`), and accept the implemented behavior or return findings for focused follow-up commits. Decide whether P9.3c owns D6 or hands it off to P9.6b based on real provider readiness; record the explicit ownership and acceptance path below.
+
+**H1 record (2026-12-30):** candidate application `2a0013ba` against `2331d3d3`, paired with infrastructure `f0306a9` against `cdf3cd0`; review corrections in application `ab70c937` and infrastructure `c0f4bfd`. Agent-verified; awaiting maintainer acceptance, CI and the maintainer's k3d smoke.
+
+The full suites ran on snapshots of `2a0013ba` with `testParallelism=4`:
+
+| Check | Command | Outcome |
+| --- | --- | --- |
+| Unit | `./mvnw -B -ntp -Punit-tests -DtestParallelism=4 clean verify` | 1,146 passed |
+| Integration | `./mvnw -B -ntp -Pintegration-tests -DtestParallelism=4 clean verify` | 152 passed |
+| E2E | `./mvnw -B -ntp -Pe2e-tests -DtestParallelism=4 clean verify` | 344 passed |
+| Frontend | `npm run lint`, `typecheck`, `test:typecheck`, `test` | Passed, 742 tests |
+| Deployment contracts | `python3 -m unittest discover -s deploy/tests` | 272 run, 4 skipped (no local Nginx), no failures |
+| Infrastructure | `python3 -m unittest discover -s tests` | 27 passed; the overlay tests passed again on `c0f4bfd` |
+
+- **Reviews:** The self-review of the cumulative production changes found nothing further. Two independent reviewers found no blocking defect in admission, decoding, transactions, idempotency or exposure. Both compared the routes with the P9.6b client at `7a200caf` and found paths, fields, outcomes and error classification compatible; that is a source comparison, not an integration run.
+- **Corrected:** `security.md` still called the edge exclusion outstanding; two documents applied the membership challenge to every Finance route; the backlog kept the conditional D6 ownership beside the decision; and the infrastructure test accepted the HTTP redirect as the fallback for excluded HTTPS requests. The strengthened test fails when the HTTPS fallback is removed. The corrections change only documentation and one test, so the suites were not repeated and no second review round was run.
+- **Accepted as is:** The Finance route inventory selects routes by the `/api/finance/` prefix; the exact route count in `ModulithCompositionTests` covers a route mapped elsewhere. `@MaxRequestBody` does not validate its limit, whose only use is the constant 4096.
+- **Smoke:** The agent's last k3d smoke ran on the content of `61f543e1`; later commits do not change what it deploys or checks.
 
 **D6 ownership (2026-12-30):** dennis.block01 decided that P9.3c owns D6 and executes D1 and D2, including P93C-T16 and T17. Nothing is handed off to P9.6b. Phase D still waits for H1 acceptance and for its listed prerequisites, among them compatible P9.3a/b, P9.2b6 and P9.6b candidates.
 
