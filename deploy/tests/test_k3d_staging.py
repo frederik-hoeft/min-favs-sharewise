@@ -59,6 +59,11 @@ def write_infra(root: Path) -> Path:
         overlay = infra_root / "cluster" / "overlays" / name
         overlay.mkdir(parents=True, exist_ok=True)
         (overlay / "kustomization.yaml").write_text("kind: Kustomization\n", encoding="utf-8")
+    staging_secrets = infra_root / "cluster" / "overlays" / "staging" / "secrets"
+    staging_secrets.mkdir(parents=True, exist_ok=True)
+    (staging_secrets / "kustomization.yaml").write_text(
+        "kind: Kustomization\n", encoding="utf-8"
+    )
     flux = infra_root / "cluster" / "flux" / "staging"
     flux.mkdir(parents=True, exist_ok=True)
     (flux / "kustomization.yaml").write_text("kind: Kustomization\n", encoding="utf-8")
@@ -171,7 +176,7 @@ class StagingPlanTests(unittest.TestCase):
             self.assertEqual(document["reset_command"], "staging-k3d.sh destroy --yes")
             self.assertEqual(
                 document["secrets"],
-                str(infra_root / "cluster" / "overlays" / "staging" / "secrets.enc.yaml"),
+                str(infra_root / "cluster" / "overlays" / "staging" / "secrets" / "secrets.enc.yaml"),
             )
             self.assertEqual(
                 document["connector_overlay"],
@@ -258,7 +263,7 @@ class StagingIsolationSourceTests(unittest.TestCase):
         readme = (ROOT / "deploy" / "README.md").read_text(encoding="utf-8")
         self.assertIn("staging-k3d.sh encrypt", readme)
         self.assertIn(
-            'sops "$SHAREWISE_INFRA_CHECKOUT/cluster/overlays/staging/secrets.enc.yaml"',
+            'sops "$SHAREWISE_INFRA_CHECKOUT/cluster/overlays/staging/secrets/secrets.enc.yaml"',
             readme,
         )
         self.assertIn('SOPS_AGE_KEY_FILE="$PWD/deploy/.k3d/sops-age-staging.key"', readme)
@@ -324,6 +329,7 @@ class StagingRunnerGuardTests(unittest.TestCase):
             text = stdout.getvalue()
             self.assertIn("sharewise-staging", text)
             self.assertIn("sharewise-prereqs", text)
+            self.assertIn("sharewise-staging-secrets", text)
             self.assertIn("sharewise-grafana-edge", text)
             self.assertIn("sharewise-monitoring-policies", text)
             self.assertIn("sharewise-monitoring-stack", text)
@@ -453,6 +459,7 @@ class StagingRunnerGuardTests(unittest.TestCase):
                 / "cluster"
                 / "overlays"
                 / "staging"
+                / "secrets"
                 / "secrets.enc.yaml"
             )
             secrets.write_text("apiVersion: v1\nkind: Secret\n", encoding="utf-8")
@@ -493,6 +500,7 @@ class StagingRunnerGuardTests(unittest.TestCase):
                 / "cluster"
                 / "overlays"
                 / "staging"
+                / "secrets"
                 / "secrets.enc.yaml"
             )
             secrets.write_text("apiVersion: v1\nsops:\n  age: []\n", encoding="utf-8")
@@ -518,6 +526,7 @@ class StagingRunnerGuardTests(unittest.TestCase):
                 / "cluster"
                 / "overlays"
                 / "staging"
+                / "secrets"
                 / "secrets.enc.yaml"
             )
             secrets.write_text("apiVersion: v1\nkind: Secret\n", encoding="utf-8")
