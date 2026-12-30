@@ -26,6 +26,7 @@ import de.hsh.favs.sharewise.groups.events.GroupCreatedV1;
 import de.hsh.favs.sharewise.groups.events.GroupMemberAddedV1;
 import de.hsh.favs.sharewise.groups.events.GroupMemberRemovedV1;
 import de.hsh.favs.sharewise.groups.events.wire.GroupFactWire;
+import de.hsh.favs.sharewise.identity.events.wire.MalformedFactException;
 import de.hsh.favs.sharewise.identity.events.wire.WireFact;
 import de.hsh.favs.sharewise.shared.infra.di.OperationIngressDispatcher;
 import de.hsh.favs.sharewise.shared.test.ComponentTest;
@@ -160,9 +161,10 @@ class GroupProjectionControllerTests {
 
     /**
      * Runs the broker's Group vectors through these routes: each valid body dispatches the fact the
-     * producer's codec decodes, and each body the vectors reject is a permanent error here too. Both
+     * producer's codec decodes, and each body the codec rejects is a permanent error here too. Vectors
+     * with an invalid envelope but a valid body do not apply, because HTTP carries no envelope. Both
      * membership routes take every rejected membership body, because the vectors reject only additions.
-     * The vectors do not cover the encoding: unlike the codec, these routes also read UTF-16.
+     * The other invalid forms of a body are covered by {@link GroupFactBodies#invalidMemberships}.
      */
     @Test
     void theRoutesAgreeWithTheBrokersGroupVectors() throws Exception {
@@ -187,7 +189,7 @@ class GroupProjectionControllerTests {
                 verifyDispatched(GroupFactWire.decode(
                     new WireFact(vector.type(), vector.messageId(), vector.contentType(), vector.body())));
                 accepted.add(route);
-            } else {
+            } else if (codecRejectsBody(vector)) {
                 List<String> targets = route.equals(FinanceProjectionProtocol.GROUP_CREATED) ? List.of(route)
                     : List.of(FinanceProjectionProtocol.MEMBER_ADDED, FinanceProjectionProtocol.MEMBER_REMOVED);
                 for (String target : targets) {
@@ -200,6 +202,16 @@ class GroupProjectionControllerTests {
         }
         assertEquals(Set.copyOf(routes.values()), accepted);
         assertEquals(Set.copyOf(routes.values()), rejected);
+    }
+
+    /** Whether the body alone is invalid, judged with an envelope that raises no objection. */
+    private static boolean codecRejectsBody(GoldenFactVectors.Vector vector) {
+        try {
+            GroupFactWire.decode(new WireFact(vector.type(), null, MediaType.APPLICATION_JSON_VALUE, vector.body()));
+            return false;
+        } catch (MalformedFactException invalidBody) {
+            return true;
+        }
     }
 
     private void verifyDispatched(Record fact) {
