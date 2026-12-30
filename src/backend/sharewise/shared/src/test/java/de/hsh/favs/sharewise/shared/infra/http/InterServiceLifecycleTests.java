@@ -127,5 +127,10 @@ class InterServiceLifecycleTests {
                 https.serviceLeaf.signing(https.credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
                 https.trustFile, provider(() -> Optional::empty), CLOCK));
         assertTrue(failure.getMessage().contains("Duplicate HTTP destination"));
+        try (InterServiceHttpClient recovered = https.client(false, Optional::empty)) {
+            Result<Probe, InterServiceHttpFailure> ok = recovered.execute(GROUPS, InterServiceCall.get("/v1/echo"),
+                Probe.class);
+            assertEquals("true", ok.fold(Probe::ok, error -> { throw new AssertionError(error); }));
+        }
     }
 }

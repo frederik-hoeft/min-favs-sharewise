@@ -2,6 +2,7 @@ package de.hsh.favs.sharewise.shared.infra.http.internal;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -26,7 +27,9 @@ import java.util.Optional;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
 
@@ -90,27 +93,40 @@ class PipelineComposerTests {
         AtomicBoolean created = new AtomicBoolean();
         IllegalStateException missing = assertThrows(IllegalStateException.class,
             () -> PipelineComposer.compose(ENDPOINT, List.of(), new OnceAdapterFactory(),
-                List.of(new CircuitBreakerHandlerFactory(breaker -> created.set(true)))));
+                List.of(new CircuitBreakerHandlerFactory(diagnostics -> created.set(true)))));
         assertTrue(missing.getMessage().contains("next"));
         assertFalse(created.get());
     }
 
     @Test
     void circuitBreakerFactoryAllocatesIndependentlyPerCreate() {
-        List<CircuitBreaker> created = new ArrayList<>();
-        CircuitBreakerHandlerFactory factory = new CircuitBreakerHandlerFactory(created::add);
-        AttemptDispatch inner = new AttemptDispatch() {
+        List<Supplier<String>> diagnostics = new ArrayList<>();
+        CircuitBreakerHandlerFactory factory = new CircuitBreakerHandlerFactory(diagnostics::add);
+        AttemptDispatch failing = new AttemptDispatch() {
             @Override
             public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
-                return success();
+                return classified(
+                    Result.err(InterServiceHttpFailure.unavailable(call.endpoint().id(), "http_error", 503)),
+                    AttemptOutcome.BreakerClass.FAILURE,
+                    AttemptOutcome.RetryClass.RETRYABLE);
             }
         };
         HttpDestination other = HttpDestination.of(
             new DestinationId("iam"), URI.create("https://iam.test"), "urn:sharewise:api:iam", false);
-        factory.create(ENDPOINT, Optional.of(inner));
-        factory.create(other, Optional.of(inner));
-        assertEquals(2, created.size());
-        assertNotSame(created.get(0), created.get(1));
+        AttemptDispatch first = factory.create(ENDPOINT, Optional.of(failing));
+        AttemptDispatch second = factory.create(other, Optional.of(failing));
+        assertEquals(2, diagnostics.size());
+        assertNotSame(diagnostics.get(0), diagnostics.get(1));
+        PreparedCall<String> firstCall = prepared(ENDPOINT, InterServiceCall.get("/v1/echo"));
+        PreparedCall<String> secondCall = prepared(other, InterServiceCall.get("/v1/echo"));
+        for (int i = 0; i < 4; i++) {
+            first.attempt(firstCall);
+        }
+        assertEquals(CircuitBreaker.State.OPEN.toString(), diagnostics.get(0).get());
+        assertEquals(CircuitBreaker.State.CLOSED.toString(), diagnostics.get(1).get());
+        second.attempt(secondCall);
+        assertEquals(CircuitBreaker.State.OPEN.toString(), diagnostics.get(0).get());
+        assertEquals(CircuitBreaker.State.CLOSED.toString(), diagnostics.get(1).get());
     }
 
     @Test
@@ -188,10 +204,51 @@ class PipelineComposerTests {
                 };
             }
         };
-        LogicalDispatch pipeline = PipelineComposer.compose(ENDPOINT, List.of(), new RetryAdapterFactory(),
-            List.of(new AttemptGateHandlerFactory(List.of()), inner));
-        assertEquals("ok", dispatch(pipeline));
+        LogicalDispatch pipeline = retryWithoutBreaker(inner);
+        assertEquals("ok", dispatch(pipeline, InterServiceCall.get("/v1/echo")));
         assertEquals(2, attempts.get());
+    }
+
+    @Test
+    void retryAdapterWithoutBreakerDoesNotReplayAnUncertainCall() {
+        AtomicInteger attempts = new AtomicInteger();
+        LogicalDispatch pipeline = retryWithoutBreaker(alwaysRetryableFailure(attempts));
+        InterServiceHttpFailure.Unavailable unavailable = assertInstanceOf(
+            InterServiceHttpFailure.Unavailable.class,
+            dispatchResult(pipeline, InterServiceCall.uncertain(HttpMethod.POST, "/v1/echo"))
+                .fold(value -> { throw new AssertionError(value); }, error -> error));
+        assertEquals("http_error", unavailable.reason());
+        assertEquals(1, attempts.get());
+    }
+
+    @Test
+    void retryAdapterWithoutBreakerDoesNotReplayAProtocolError() {
+        AtomicInteger attempts = new AtomicInteger();
+        LogicalDispatch pipeline = retryWithoutBreaker(constantAttempt(attempts, classified(
+            Result.err(InterServiceHttpFailure.unavailable(GROUPS, "tls")),
+            AttemptOutcome.BreakerClass.FAILURE,
+            AttemptOutcome.RetryClass.NOT_RETRYABLE)));
+        InterServiceHttpFailure.Unavailable unavailable = assertInstanceOf(
+            InterServiceHttpFailure.Unavailable.class,
+            dispatchResult(pipeline, InterServiceCall.get("/v1/echo"))
+                .fold(value -> { throw new AssertionError(value); }, error -> error));
+        assertEquals("tls", unavailable.reason());
+        assertEquals(1, attempts.get());
+    }
+
+    @Test
+    void retryAdapterWithoutBreakerDoesNotReplayANonRetryableOutcome() {
+        AtomicInteger attempts = new AtomicInteger();
+        LogicalDispatch pipeline = retryWithoutBreaker(constantAttempt(attempts, classified(
+            Result.err(InterServiceHttpFailure.denied(GROUPS, 404, "group_not_found")),
+            AttemptOutcome.BreakerClass.SUCCESS,
+            AttemptOutcome.RetryClass.NOT_RETRYABLE)));
+        InterServiceHttpFailure.Denied denied = assertInstanceOf(
+            InterServiceHttpFailure.Denied.class,
+            dispatchResult(pipeline, InterServiceCall.get("/v1/echo"))
+                .fold(value -> { throw new AssertionError(value); }, error -> error));
+        assertEquals(404, denied.status());
+        assertEquals(1, attempts.get());
     }
 
     @Test
@@ -206,12 +263,73 @@ class PipelineComposerTests {
     }
 
     private static String dispatch(LogicalDispatch pipeline) {
-        PreparedCall<String> call = new PreparedCall<>(ENDPOINT, InterServiceCall.get("/v1/echo"),
-            URI.create("https://groups.test/v1/echo"), Optional.empty(), Optional.empty(),
-            JsonResponseContract.of(String.class));
-        return pipeline.dispatch(call).fold(value -> value, error -> {
+        return dispatch(pipeline, InterServiceCall.get("/v1/echo"));
+    }
+
+    private static String dispatch(LogicalDispatch pipeline, InterServiceCall call) {
+        return dispatchResult(pipeline, call).fold(value -> value, error -> {
             throw new AssertionError(error);
         });
+    }
+
+    private static Result<String, InterServiceHttpFailure> dispatchResult(
+            LogicalDispatch pipeline, InterServiceCall call) {
+        return pipeline.dispatch(prepared(ENDPOINT, call));
+    }
+
+    private static PreparedCall<String> prepared(HttpDestination endpoint, InterServiceCall call) {
+        return new PreparedCall<>(endpoint, call, endpoint.baseUri().resolve(call.path()), Optional.empty(),
+            Optional.empty(), JsonResponseContract.of(String.class));
+    }
+
+    private static LogicalDispatch retryWithoutBreaker(AttemptHandlerFactory inner) {
+        return PipelineComposer.compose(ENDPOINT, List.of(), new RetryAdapterFactory(),
+            List.of(new AttemptGateHandlerFactory(List.of()), inner));
+    }
+
+    private static AttemptHandlerFactory alwaysRetryableFailure(AtomicInteger attempts) {
+        return constantAttempt(attempts, classified(
+            Result.err(InterServiceHttpFailure.unavailable(GROUPS, "http_error", 503)),
+            AttemptOutcome.BreakerClass.FAILURE,
+            AttemptOutcome.RetryClass.RETRYABLE));
+    }
+
+    private static AttemptHandlerFactory constantAttempt(AtomicInteger attempts, AttemptOutcome<String> outcome) {
+        return new AttemptHandlerFactory() {
+            @Override
+            public String id() {
+                return "prepared";
+            }
+
+            @Override
+            public int priority() {
+                return PreparedAttemptHandlerFactory.PRIORITY;
+            }
+
+            @Override
+            public AttemptDispatch create(HttpDestination destination, Optional<AttemptDispatch> next) {
+                return new AttemptDispatch() {
+                    @Override
+                    public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
+                        attempts.incrementAndGet();
+                        return classified(outcome);
+                    }
+                };
+            }
+        };
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> AttemptOutcome<T> classified(AttemptOutcome<String> outcome) {
+        return (AttemptOutcome<T>) outcome;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> AttemptOutcome<T> classified(
+            Result<String, InterServiceHttpFailure> result,
+            AttemptOutcome.BreakerClass breaker,
+            AttemptOutcome.RetryClass retry) {
+        return (AttemptOutcome<T>) new AttemptOutcome<String>(result, breaker, retry, false);
     }
 
     private static LogicalHandlerFactory recordingLogical(String id, int priority, List<String> trace) {

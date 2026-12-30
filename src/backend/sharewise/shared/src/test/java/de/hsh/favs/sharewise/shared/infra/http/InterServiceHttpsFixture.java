@@ -3,6 +3,9 @@ package de.hsh.favs.sharewise.shared.infra.http;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
+import de.hsh.favs.sharewise.shared.infra.http.internal.DefaultInterServiceHttpClient;
+import de.hsh.favs.sharewise.shared.infra.http.internal.ServiceAudienceSigner;
+import de.hsh.favs.sharewise.shared.infra.http.internal.TlsContexts;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialException;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
@@ -64,7 +67,11 @@ final class InterServiceHttpsFixture implements AutoCloseable {
     static final Instant CERT_EXP = Instant.parse("2027-12-31T00:00:00Z");
     static final ServiceIdentity FINANCE = new ServiceIdentity("finance", "finance-shard-0");
     static final ServiceIdentity GROUPS_SERVICE = new ServiceIdentity("groups", "groups-main");
+    static final ServiceIdentity MESSAGING_GATEWAY =
+        new ServiceIdentity("finance-messaging-gateway", "finance-messaging-gateway-main");
     static final DestinationId GROUPS = new DestinationId("groups");
+    static final DestinationId FINANCE_DESTINATION = new DestinationId("finance");
+    static final String FINANCE_AUDIENCE = "urn:sharewise:api:finance";
     static final UUID USER = UUID.fromString("12345678-1234-4123-8123-1234567890ab");
     static final String SESSION = "12345678-1234-4123-8123-1234567890ac";
     private static final JwtCredentialProfile IAM_PROFILE = new JwtCredentialProfile(
@@ -95,6 +102,7 @@ final class InterServiceHttpsFixture implements AutoCloseable {
 
     Path trustFile;
     PkixTestCertificates.Issued serviceLeaf;
+    PkixTestCertificates.Issued gatewayLeaf;
     PkixTestCertificates.Authority credentialCa;
     JwtCredentialCodec iamCodec;
 
@@ -255,8 +263,28 @@ final class InterServiceHttpsFixture implements AutoCloseable {
     }
 
     InterServiceHttpClient deliveryClient(List<PreExecutionGuard> guards) {
-        return client(trustFile, FINANCE, serviceLeaf, false, Optional::empty, guards,
-            InterServicePipeline.SERVICE_DELIVERY);
+        return deliveryClient(testResilience(), guards);
+    }
+
+    InterServiceHttpClient deliveryClient(DestinationResiliencePolicy policy, List<PreExecutionGuard> guards) {
+        return deliveryClient(URI.create("https://localhost:" + port()), policy, guards);
+    }
+
+    InterServiceHttpClient deliveryClient(URI baseUri, DestinationResiliencePolicy policy,
+            List<PreExecutionGuard> guards) {
+        HttpDestination endpoint = new HttpDestination(FINANCE_DESTINATION, baseUri, FINANCE_AUDIENCE, false, policy);
+        return register(InterServiceHttpClients.create(List.of(endpoint), MESSAGING_GATEWAY,
+            gatewayLeaf.signing(credentialCa.trust(JwtSignerPolicy.service(MESSAGING_GATEWAY.principal())), CLOCK),
+            trustFile, CLOCK, guards, InterServicePipeline.SERVICE_DELIVERY));
+    }
+
+    InterServiceHttpClient retryWithoutBreakerClient() {
+        HttpDestination endpoint = new HttpDestination(GROUPS, URI.create("https://localhost:" + port()),
+            "urn:sharewise:api:groups", false, testResilience());
+        return register(DefaultInterServiceHttpClient.retryWithoutBreaker(List.of(endpoint),
+            new ServiceAudienceSigner(FINANCE,
+                serviceLeaf.signing(credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK), CLOCK),
+            TlsContexts.fromTrustAnchorPem(trustFile), provider(() -> Optional::empty), List.of()));
     }
 
     InterServiceHttpClient register(InterServiceHttpClient client) {
@@ -330,19 +358,30 @@ final class InterServiceHttpsFixture implements AutoCloseable {
         credentialCa = PkixTestCertificates.ca(CERT_NBF, CERT_EXP);
         serviceLeaf = PkixTestCertificates.issue(credentialCa,
             JwtSignerName.service(FINANCE.principal(), FINANCE.deployment()), CERT_NBF, CERT_EXP);
+        gatewayLeaf = PkixTestCertificates.issue(credentialCa,
+            JwtSignerName.service(MESSAGING_GATEWAY.principal(), MESSAGING_GATEWAY.deployment()), CERT_NBF, CERT_EXP);
         PkixTestCertificates.Issued iamLeaf = PkixTestCertificates.issue(credentialCa,
             PkixTestCertificates.iamSigner("iam-main"), CERT_NBF, CERT_EXP);
         iamCodec = new JwtCredentialCodec(IAM_PROFILE,
             iamLeaf.signing(credentialCa.trust(PkixTestCertificates.iamPolicy()), CLOCK), CLOCK);
         iamVerifier = new JwtCredentialCodec(IAM_PROFILE,
             iamLeaf.verifying(credentialCa.trust(PkixTestCertificates.iamPolicy()), CLOCK), CLOCK);
-        JwtCredentialProfile inboundService = new JwtCredentialProfile(
+        JwtCredentialProfile inboundFinanceGroups = new JwtCredentialProfile(
             "service", FINANCE.issuer(), ServiceCredentialVerifier.TOKEN_TYPE, Set.of("urn:sharewise:api:groups"),
             JwtCredentialProfile.Kind.SERVICE, Set.of(), Duration.ofSeconds(60), Duration.ofSeconds(5),
             ServiceCredentialVerifier.MAX_HTTP_SERVICE_TOKEN_LENGTH);
-        inboundServices = new ServiceCredentialVerifier(List.of(new JwtCredentialCodec(inboundService,
-            new PkixJwtSignatureService(credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
-            CLOCK)));
+        JwtCredentialProfile inboundGatewayFinance = new JwtCredentialProfile(
+            "service", MESSAGING_GATEWAY.issuer(), ServiceCredentialVerifier.TOKEN_TYPE, Set.of(FINANCE_AUDIENCE),
+            JwtCredentialProfile.Kind.SERVICE, Set.of(), Duration.ofSeconds(60), Duration.ofSeconds(5),
+            ServiceCredentialVerifier.MAX_HTTP_SERVICE_TOKEN_LENGTH);
+        inboundServices = new ServiceCredentialVerifier(List.of(
+            new JwtCredentialCodec(inboundFinanceGroups,
+                new PkixJwtSignatureService(credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
+                CLOCK),
+            new JwtCredentialCodec(inboundGatewayFinance,
+                new PkixJwtSignatureService(
+                    credentialCa.trust(JwtSignerPolicy.service(MESSAGING_GATEWAY.principal())), CLOCK),
+                CLOCK)));
         SSLContext serverTls = serverContext(tls);
         server = HttpsServer.create(new InetSocketAddress("localhost", 0), 0);
         serverWorkers = Executors.newCachedThreadPool();

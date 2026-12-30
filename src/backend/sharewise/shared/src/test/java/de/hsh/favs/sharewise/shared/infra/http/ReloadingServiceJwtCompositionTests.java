@@ -232,6 +232,50 @@ class ReloadingServiceJwtCompositionTests {
         inboundServices.get().verify(compact(authorization.get()));
     }
 
+    @Test
+    void serviceDeliveryReloadUsesMessagingGatewayIdentityAndFinanceAudience() throws Exception {
+        ServiceIdentity gateway = new ServiceIdentity("finance-messaging-gateway", "finance-messaging-gateway-main");
+        Path certificate = directory.resolve("gateway-leaf.pem");
+        Path key = directory.resolve("gateway-key.pem");
+        PkixTestCertificates.Issued first = issueService(credentialCa, gateway);
+        write(certificate, first.certificatePem());
+        write(key, first.privateKeyPem());
+        MutableClock clock = new MutableClock(NOW);
+        inboundServices.set(verifier(credentialCa, clock, gateway, "urn:sharewise:api:finance"));
+        ReloadingJwtSigner signer = new ReloadingJwtSigner(
+            credentialCa.trust(JwtSignerPolicy.service(gateway.principal())),
+            certificate, key, Duration.ofMinutes(1), clock);
+        DestinationId finance = new DestinationId("finance");
+        HttpDestination endpoint = new HttpDestination(finance, URI.create("https://localhost:" + port()),
+            "urn:sharewise:api:finance", false, InterServiceHttpsFixture.testResilience());
+        InterServiceHttpClient client = InterServiceHttpClients.create(List.of(endpoint), gateway, signer, trustFile,
+            clock, List.of(), InterServicePipeline.SERVICE_DELIVERY);
+        clients.add(client);
+        clock.now = NOW.plusSeconds(59);
+        Result<Probe, InterServiceHttpFailure> original = client.execute(finance, InterServiceCall.get("/v1/verify"),
+            Probe.class);
+        assertEquals("true", original.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
+        assertEquals("finance-messaging-gateway", admittedPrincipal.get());
+        String previousCompact = compact(authorization.get());
+        String previousX5c = x5c(previousCompact);
+        assertEquals(encoded(first), previousX5c);
+        inboundServices.get().verify(previousCompact);
+
+        PkixTestCertificates.Issued rotated = issueService(credentialCa, gateway);
+        write(certificate, rotated.certificatePem());
+        write(key, rotated.privateKeyPem());
+        clock.now = NOW.plus(Duration.ofMinutes(1));
+        Result<Probe, InterServiceHttpFailure> renewed = client.execute(finance, InterServiceCall.get("/v1/verify"),
+            Probe.class);
+        assertEquals("true", renewed.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
+        assertEquals("finance-messaging-gateway", admittedPrincipal.get());
+        String currentCompact = compact(authorization.get());
+        assertEquals(encoded(rotated), x5c(currentCompact));
+        assertNotEquals(previousX5c, x5c(currentCompact));
+        inboundServices.get().verify(previousCompact);
+        inboundServices.get().verify(currentCompact);
+    }
+
     private InterServiceHttpClient client(ReloadingJwtSigner signer, Clock clock) {
         HttpDestination endpoint = new HttpDestination(GROUPS, URI.create("https://localhost:" + port()),
             "urn:sharewise:api:groups", false, InterServiceHttpsFixture.testResilience());
@@ -246,17 +290,26 @@ class ReloadingServiceJwtCompositionTests {
     }
 
     private ServiceCredentialVerifier verifier(PkixTestCertificates.Authority ca, Clock clock) {
+        return verifier(ca, clock, FINANCE, "urn:sharewise:api:groups");
+    }
+
+    private ServiceCredentialVerifier verifier(PkixTestCertificates.Authority ca, Clock clock, ServiceIdentity identity,
+            String audience) {
         JwtCredentialProfile inboundService = new JwtCredentialProfile(
-            "service", FINANCE.issuer(), ServiceCredentialVerifier.TOKEN_TYPE, Set.of("urn:sharewise:api:groups"),
+            "service", identity.issuer(), ServiceCredentialVerifier.TOKEN_TYPE, Set.of(audience),
             JwtCredentialProfile.Kind.SERVICE, Set.of(), Duration.ofSeconds(60), Duration.ofSeconds(5),
             ServiceCredentialVerifier.MAX_HTTP_SERVICE_TOKEN_LENGTH);
-        PkixTrust trust = ca.trust(JwtSignerPolicy.service(FINANCE.principal()));
+        PkixTrust trust = ca.trust(JwtSignerPolicy.service(identity.principal()));
         return new ServiceCredentialVerifier(List.of(new JwtCredentialCodec(inboundService,
             new PkixJwtSignatureService(trust, clock), clock)));
     }
 
     private static PkixTestCertificates.Issued issueService(PkixTestCertificates.Authority ca) {
-        return PkixTestCertificates.issue(ca, JwtSignerName.service(FINANCE.principal(), FINANCE.deployment()),
+        return issueService(ca, FINANCE);
+    }
+
+    private static PkixTestCertificates.Issued issueService(PkixTestCertificates.Authority ca, ServiceIdentity identity) {
+        return PkixTestCertificates.issue(ca, JwtSignerName.service(identity.principal(), identity.deployment()),
             CERT_NBF, CERT_EXP);
     }
 

@@ -54,17 +54,46 @@ public final class DefaultInterServiceHttpClient implements InterServiceHttpClie
             ObjectProvider<DirectUserCredentialSource> userCredentials,
             List<PreExecutionGuard> guards,
             InterServicePipeline pipeline) {
+        List<PreExecutionGuard> boundGuards = List.copyOf(Objects.requireNonNull(guards, "guards"));
+        this(destinations, signer, trust, userCredentials, boundGuards,
+            destination -> new DestinationRuntime(destination, trust, signer, boundGuards,
+                Objects.requireNonNull(pipeline, "pipeline")));
+    }
+
+    /**
+     * Test composition: retry adapter, attempt gate and prepared HTTPS without
+     * a circuit-breaker factory. Not a published pipeline.
+     */
+    public static InterServiceHttpClient retryWithoutBreaker(
+            List<HttpDestination> destinations,
+            ServiceAudienceSigner signer,
+            SSLContext trust,
+            ObjectProvider<DirectUserCredentialSource> userCredentials,
+            List<PreExecutionGuard> guards) {
+        List<PreExecutionGuard> boundGuards = List.copyOf(Objects.requireNonNull(guards, "guards"));
+        return new DefaultInterServiceHttpClient(destinations, signer, trust, userCredentials, boundGuards,
+            destination -> new DestinationRuntime(destination, trust, signer, boundGuards,
+                new RetryAdapterFactory(), List.of()));
+    }
+
+    private DefaultInterServiceHttpClient(
+            List<HttpDestination> destinations,
+            ServiceAudienceSigner signer,
+            SSLContext trust,
+            ObjectProvider<DirectUserCredentialSource> userCredentials,
+            List<PreExecutionGuard> guards,
+            RuntimeFactory runtimes) {
         Objects.requireNonNull(destinations, "destinations");
         Objects.requireNonNull(signer, "signer");
         Objects.requireNonNull(trust, "trust");
-        Objects.requireNonNull(pipeline, "pipeline");
+        Objects.requireNonNull(runtimes, "runtimes");
         this.userCredentials = Objects.requireNonNull(userCredentials, "userCredentials");
         this.guards = List.copyOf(Objects.requireNonNull(guards, "guards"));
         JdkHttpClientProcessPolicy.require();
         Map<DestinationId, DestinationRuntime> bound = new LinkedHashMap<>();
         try {
             for (HttpDestination destination : destinations) {
-                DestinationRuntime runtime = new DestinationRuntime(destination, trust, signer, this.guards, pipeline);
+                DestinationRuntime runtime = runtimes.create(destination);
                 if (bound.putIfAbsent(destination.id(), runtime) != null) {
                     runtime.close();
                     throw new IllegalStateException("Duplicate HTTP destination: " + destination.id().name());
@@ -78,6 +107,11 @@ public final class DefaultInterServiceHttpClient implements InterServiceHttpClie
             closeAll(bound.values());
             throw failure;
         }
+    }
+
+    @FunctionalInterface
+    private interface RuntimeFactory {
+        DestinationRuntime create(HttpDestination destination);
     }
 
     @Override
@@ -124,7 +158,11 @@ public final class DefaultInterServiceHttpClient implements InterServiceHttpClie
         closeAll(destinations.values());
     }
 
-    private static void closeAll(Iterable<DestinationRuntime> runtimes) {
+    DestinationRuntime runtime(DestinationId destination) {
+        return destinations.get(destination);
+    }
+
+    static void closeAll(Iterable<DestinationRuntime> runtimes) {
         RuntimeException failure = null;
         for (DestinationRuntime runtime : runtimes) {
             try {

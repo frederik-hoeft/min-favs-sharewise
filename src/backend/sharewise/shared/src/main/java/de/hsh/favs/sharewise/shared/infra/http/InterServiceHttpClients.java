@@ -8,6 +8,7 @@ import de.hsh.favs.sharewise.shared.infra.security.ServiceIdentity;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.util.List;
+import org.springframework.beans.factory.NoSuchBeanDefinitionException;
 import org.springframework.beans.factory.ObjectProvider;
 
 /**
@@ -68,5 +69,46 @@ public final class InterServiceHttpClients {
             userCredentials,
             guards,
             pipeline);
+    }
+
+    /**
+     * Service-only composition with no registered user-credential source.
+     * Gateway hosts and standalone tests use this overload.
+     */
+    public static InterServiceHttpClient create(
+        List<HttpDestination> destinations,
+        ServiceIdentity identity,
+        JwtSignatureService signatures,
+        Path transportTrustAnchor,
+        Clock clock,
+        List<PreExecutionGuard> guards,
+        InterServicePipeline pipeline
+    ) {
+        return create(destinations, identity, signatures, transportTrustAnchor, absentUserCredentials(), clock,
+            guards, pipeline);
+    }
+
+    private static ObjectProvider<DirectUserCredentialSource> absentUserCredentials() {
+        return new ObjectProvider<>() {
+            @Override
+            public DirectUserCredentialSource getObject() {
+                throw new NoSuchBeanDefinitionException(DirectUserCredentialSource.class);
+            }
+
+            @Override
+            public DirectUserCredentialSource getObject(Object... args) {
+                throw new NoSuchBeanDefinitionException(DirectUserCredentialSource.class);
+            }
+
+            @Override
+            public DirectUserCredentialSource getIfAvailable() {
+                return null;
+            }
+
+            @Override
+            public DirectUserCredentialSource getIfUnique() {
+                return null;
+            }
+        };
     }
 }

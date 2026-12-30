@@ -6,21 +6,17 @@ import de.hsh.favs.sharewise.shared.infra.http.DestinationResiliencePolicy;
 import de.hsh.favs.sharewise.shared.infra.http.InterServicePipeline;
 import de.hsh.favs.sharewise.shared.infra.http.PreExecutionGuard;
 import de.hsh.favs.sharewise.shared.result.Result;
-import io.github.resilience4j.circuitbreaker.CircuitBreaker;
-import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import java.net.http.HttpClient;
-import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 import javax.net.ssl.SSLContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -38,9 +34,9 @@ final class DestinationRuntime {
 
     private final HttpDestination endpoint;
     private final HttpClient http;
-    private final ExecutorService workers;
+    private final ThreadPoolExecutor workers;
     private final LogicalDispatch pipeline;
-    private final Optional<CircuitBreaker> breaker;
+    private final Supplier<String> breakerDiagnostics;
     private final AtomicBoolean closed = new AtomicBoolean();
 
     DestinationRuntime(HttpDestination endpoint, SSLContext trust, ServiceAudienceSigner signer,
@@ -50,7 +46,19 @@ final class DestinationRuntime {
 
     DestinationRuntime(HttpDestination endpoint, SSLContext trust, ServiceAudienceSigner signer,
             List<PreExecutionGuard> guards, InterServicePipeline factorySet) {
-        Objects.requireNonNull(factorySet, "factorySet");
+        this(endpoint, trust, signer, guards, Objects.requireNonNull(factorySet, "factorySet"), null, null);
+    }
+
+    DestinationRuntime(HttpDestination endpoint, SSLContext trust, ServiceAudienceSigner signer,
+            List<PreExecutionGuard> guards, LogicalAttemptAdapterFactory adapter,
+            List<AttemptHandlerFactory> extraAttemptHandlers) {
+        this(endpoint, trust, signer, guards, null, Objects.requireNonNull(adapter, "adapter"),
+            List.copyOf(Objects.requireNonNull(extraAttemptHandlers, "extraAttemptHandlers")));
+    }
+
+    private DestinationRuntime(HttpDestination endpoint, SSLContext trust, ServiceAudienceSigner signer,
+            List<PreExecutionGuard> guards, InterServicePipeline factorySet, LogicalAttemptAdapterFactory adapter,
+            List<AttemptHandlerFactory> extraAttemptHandlers) {
         this.endpoint = endpoint;
         DestinationResiliencePolicy resilience = endpoint.resilience();
         AtomicInteger workerIndex = new AtomicInteger();
@@ -70,7 +78,7 @@ final class DestinationRuntime {
             new ThreadPoolExecutor.AbortPolicy());
         HttpClient http = null;
         LogicalDispatch pipeline;
-        Optional<CircuitBreaker> breaker;
+        Supplier<String> breakerDiagnostics;
         try {
             http = HttpClient.newBuilder()
                 .connectTimeout(resilience.timeouts().connect())
@@ -83,14 +91,19 @@ final class DestinationRuntime {
             RequestPreparation preparation = new RequestPreparation(signer, endpoint);
             JdkHttpExchange transport = new JdkHttpExchange(http, resilience.timeouts().request());
             ResponseProcessor responses = new ResponseProcessor();
-            AtomicReference<CircuitBreaker> createdBreaker = new AtomicReference<>();
+            AtomicReference<Supplier<String>> diagnostics = new AtomicReference<>(() -> "none");
+            LogicalAttemptAdapterFactory resolvedAdapter = adapter != null
+                ? adapter
+                : DispatchRecipes.adapter(endpoint, factorySet);
+            List<AttemptHandlerFactory> wrappers = extraAttemptHandlers != null
+                ? extraAttemptHandlers
+                : DispatchRecipes.attemptWrappers(factorySet, diagnostics::set);
             pipeline = PipelineComposer.compose(
                 endpoint,
                 DispatchRecipes.logical(),
-                DispatchRecipes.adapter(endpoint, factorySet),
-                DispatchRecipes.attempts(factorySet, guards, preparation, transport, responses, closed,
-                    createdBreaker::set));
-            breaker = Optional.ofNullable(createdBreaker.get());
+                resolvedAdapter,
+                DispatchRecipes.attempts(guards, preparation, transport, responses, closed, wrappers));
+            breakerDiagnostics = diagnostics.get();
         } catch (RuntimeException | Error failure) {
             if (http != null) {
                 try {
@@ -106,7 +119,7 @@ final class DestinationRuntime {
         this.workers = workers;
         this.http = http;
         this.pipeline = pipeline;
-        this.breaker = breaker;
+        this.breakerDiagnostics = breakerDiagnostics;
     }
 
     HttpDestination endpoint() {
@@ -129,21 +142,24 @@ final class DestinationRuntime {
         return result;
     }
 
-    static CircuitBreakerConfig circuitBreakerConfig(DestinationResiliencePolicy resilience) {
-        DestinationResiliencePolicy.CircuitBreakerPolicy breaker = resilience.breaker();
-        return CircuitBreakerConfig.custom()
-            .failureRateThreshold(breaker.failureRateThreshold())
-            .slidingWindowSize(breaker.slidingWindowSize())
-            .minimumNumberOfCalls(breaker.minimumCalls())
-            .waitDurationInOpenState(breaker.openWait())
-            .permittedNumberOfCallsInHalfOpenState(breaker.halfOpenCalls())
-            .slowCallRateThreshold(100.0f)
-            .slowCallDurationThreshold(Duration.ofHours(24))
-            .build();
+    int workerPoolSize() {
+        return workers.getMaximumPoolSize();
+    }
+
+    int workerQueueRemainingCapacity() {
+        return workers.getQueue().remainingCapacity();
+    }
+
+    boolean workerPoolShutdown() {
+        return workers.isShutdown();
+    }
+
+    boolean closed() {
+        return closed.get();
     }
 
     private String breakerLabel() {
-        return breaker.map(CircuitBreaker::getState).map(Object::toString).orElse("none");
+        return breakerDiagnostics.get();
     }
 
     private static String outcomeLabel(Result<?, InterServiceHttpFailure> result) {

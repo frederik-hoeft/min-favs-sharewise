@@ -442,7 +442,7 @@ class DispatchHandlerTests {
     @Test
     void slowSuccessfulCallsDoNotOpenTheBreaker() {
         CircuitBreaker breaker = CircuitBreaker.of("slow-success",
-            DestinationRuntime.circuitBreakerConfig(DestinationResiliencePolicy.defaults()));
+            CircuitBreakerHandlerFactory.circuitBreakerConfig(DestinationResiliencePolicy.defaults()));
         for (int i = 0; i < 8; i++) {
             breaker.onSuccess(Duration.ofMinutes(30).toNanos(), TimeUnit.NANOSECONDS);
         }
