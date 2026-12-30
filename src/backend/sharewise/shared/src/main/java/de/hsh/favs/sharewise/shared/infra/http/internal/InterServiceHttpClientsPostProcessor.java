@@ -59,7 +59,7 @@ public final class InterServiceHttpClientsPostProcessor
                 throw new IllegalStateException("Duplicate HTTP client qualifier: " + clientName);
             }
             String beanName = CLIENT_BEAN_PREFIX + clientName;
-            if (registry.containsBeanDefinition(beanName)) {
+            if (registry.isBeanNameInUse(beanName)) {
                 throw new IllegalStateException("HTTP client bean already registered: " + beanName);
             }
             GenericBeanDefinition definition = new GenericBeanDefinition();

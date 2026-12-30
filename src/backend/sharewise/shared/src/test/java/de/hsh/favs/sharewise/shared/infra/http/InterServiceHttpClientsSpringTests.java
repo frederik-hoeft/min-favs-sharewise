@@ -55,6 +55,12 @@ class InterServiceHttpClientsSpringTests {
     }
 
     @Test
+    void occupiedClientBeanAliasFailsAtStartupWhenOverridingIsEnabled() {
+        IllegalStateException failure = startupFailure(OccupiedClientAliasConfig.class, true);
+        assertTrue(failure.getMessage().contains("already registered"));
+    }
+
+    @Test
     void unknownClientOnARegistrationFailsAtStartup() {
         IllegalStateException failure = startupFailure(UnknownClientConfig.class);
         assertTrue(failure.getMessage().contains("Unknown HTTP client"));
@@ -147,7 +153,12 @@ class InterServiceHttpClientsSpringTests {
     }
 
     private static IllegalStateException startupFailure(Class<?> config) {
-        RuntimeException failure = assertThrows(RuntimeException.class, () -> refresh(config));
+        return startupFailure(config, false);
+    }
+
+    private static IllegalStateException startupFailure(Class<?> config, boolean allowBeanDefinitionOverriding) {
+        RuntimeException failure = assertThrows(RuntimeException.class,
+            () -> refresh(config, allowBeanDefinitionOverriding));
         Throwable cause = failure;
         while (cause != null && !(cause instanceof IllegalStateException)) {
             cause = cause.getCause();
@@ -156,7 +167,12 @@ class InterServiceHttpClientsSpringTests {
     }
 
     private static void refresh(Class<?> config) {
+        refresh(config, false);
+    }
+
+    private static void refresh(Class<?> config, boolean allowBeanDefinitionOverriding) {
         try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
+            context.setAllowBeanDefinitionOverriding(allowBeanDefinitionOverriding);
             context.register(config);
             context.refresh();
         }
@@ -212,6 +228,21 @@ class InterServiceHttpClientsSpringTests {
     @Import(InterServiceHttpClientsConfiguration.class)
     static class OccupiedClientBeanConfig {
         @Bean(name = "interServiceHttpClient.authority")
+        String occupied() {
+            return "occupied";
+        }
+
+        @Bean
+        @InterServiceClient("authority")
+        InterServiceClientDefinition authority() {
+            return definition("authority");
+        }
+    }
+
+    @TestConfiguration(proxyBeanMethods = false)
+    @Import(InterServiceHttpClientsConfiguration.class)
+    static class OccupiedClientAliasConfig {
+        @Bean(name = {"occupiedClient", "interServiceHttpClient.authority"})
         String occupied() {
             return "occupied";
         }
