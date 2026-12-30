@@ -1,10 +1,10 @@
 # P9.2b6 - Implementation plan
 
-**Status:** H0 accepted. **Contract:** [Specification](specification.md). **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md) **autonomous implementation extension**.
+**Status:** H0 revised (named-client composition pending maintainer acceptance). **Contract:** [Specification](specification.md). **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md).
 
 Implement on dedicated branch `task/p9.2b6-http-middleware` from accepted main containing P9.2b2/b3 (PR #69, `abc86a82`). Baseline product revision `fe16f133`. This is a standalone preparation for P9.6b, not part of Finance projection implementation. Keep the branch coherent and maintain existing authority behavior at every checkpoint.
 
-**Autonomous authorization** (2026-12-29): the maintainer approved autonomous execution of Phases A and B through the H1 aggregate implementation-acceptance gate. Delegated scope is the approved specification. Mandatory human gates: H1 (aggregate acceptance) and H2 (final review and merge). Phase C waits for H1. Two independent adversarial reviewers remain required after every implementation increment. Default human-gated review of intermediate A/B checkpoints is waived.
+**Autonomous authorization** (2026-12-29): the maintainer approved autonomous execution of Phases A and B through the H1 aggregate implementation-acceptance gate. That authorization does **not** cover S1–S3. Named-client D1/D2 is a scope revision: S0 is a mandatory human gate; S1–S3 follow the default human-gated increment workflow unless the maintainer records a new autonomous grant. Mandatory human gates remain H1 (aggregate acceptance) and H2 (final review and merge). Phase C waits for H1. Two independent adversarial reviewers remain required after every implementation increment.
 
 ## Execution and verification
 
@@ -22,14 +22,15 @@ Read the gitignored `.agents/local.toml` for the developer's `testParallelism` (
 
 ## H0 - Specification and plan approval
 
-- [x] Maintainer approves the composer model (0..n logical factories with required next, exactly one adapter, at least one attempt factory, `Optional` next only on attempt factories, duplicate priorities rejected in a scope), independent worker-pool vs bulkhead sizing, the authority and service-delivery factory sets, and sequencing with P9.6b.
+- [x] Maintainer approves the composer model (0..n logical factories with required next, exactly one adapter, at least one attempt factory, `Optional` next only on attempt factories, duplicate priorities rejected in a scope), independent worker-pool vs bulkhead sizing, the authority and service-delivery factory sets, and sequencing with P9.6b. Superseded for composition encoding by the named-client D1/D2 revision below.
+- [ ] Maintainer accepts the named-client D1/D2 revision (registrations own membership and order, templates replace `InterServicePipeline`, narrow SPI, T09–T11) before S1 removes the enum from Java.
 - [x] Record approved revision, workflow authorization (autonomous A–B through H1), commit/publish approved documents to the task branch, configure local testing and validate unchanged baseline.
     Unchanged product baseline on predecessor `fe16f133`, `testParallelism=24`: shared HTTP/JWT Unit 93, remote-adapter Unit 55, admission/verify HTTP Unit 22, remote-authority E2E 14; all passed. Full-suite gate remains for H1.
 - [x] Identify actual host composition and call sites; coordinate shared-library dependency, gateway identity and protocol requirements with P9.6b without implementing that host here. Call sites are `InterServiceHttpClients.create` (tests and remote adapters); production `ShareWiseApplication` does not register the client.
 
 ## Every implementation increment: mandatory independent adversarial review
 
-Applies to A–C, all focused implementation follow-ups and any integration or documentation correction, whether or not autonomous execution is authorized. The gate is required for **each focused increment**, not merely after the combined implementation. The agent must:
+Applies to A–C, S0–S3, all focused implementation follow-ups and any integration or documentation correction, whether or not autonomous execution is authorized. The gate is required for **each focused increment**, not merely after the combined implementation. The agent must:
 
 1. Work from the identified predecessor, implement the coherent intent, add appropriate focused unit/integration/E2E tests, and run the strongest relevant available checks. Self-review the entire diff **and affected call paths** using engineering-quality, correct findings and rerun affected checks.
 2. Freeze the candidate revision. Spawn **two independent adversarial code-review subagents** against the same candidate and predecessor. Both must be read-only, with independent context and access to the full repository, relevant documents and tests. Neither may write code, modify the branch, post reviews, coordinate with the other, or receive the other's findings before returning its report. Do not merely have the implementing agent take two roles. If two independent agents cannot actually be dispatched, stop and disclose the blocker; do not fabricate or silently waive the gate.
@@ -103,14 +104,58 @@ Suggested commit: `P9.2b6-B: Publish service-delivery HTTP factory set`
 - [x] Agent: complete cumulative self-review and two independent adversarial reviews of A–B against the approved contract and existing system, fix findings, run full applicable suites with the maintainer's `testParallelism` and publish exact evidence.
     HEAD `caba08b4`, `testParallelism=24`: Unit `clean verify` 512 tests; Integration `clean verify` 152 tests; E2E `clean verify` 341 tests; all BUILD SUCCESS. Focused remote-authority E2E 14 tests also passed after Phase B. Frontend suites were not run (no UI change). Phase C documentation waits for maintainer H1.
 - [x] PR #73 follow-up (breaker ownership, T04–T07/T06 evidence): two independent reviews plus two close-reviews. `CircuitBreakerHandlerFactory` owns config and a diagnostic `Supplier<String>`; `DestinationRuntime` no longer holds Resilience4j types. SERVICE_DELIVERY fixture is messaging-gateway + Finance audience with no user-credential source. T04 keeps composer forbidden-replay and one signed HTTPS retry without a third `InterServicePipeline`. Focused shared Unit 89 tests, `testParallelism=24`, BUILD SUCCESS.
-- [x] PR #73 re-review follow-up: mixed SERVICE_DELIVERY isolation is separate from transport cancellation; `InterServiceTimeoutTests` cancellation (aborted peer write and permit restore) is parameterized for both factory sets; `retryWithoutBreaker` lives on an internal test fixture using a package-private `RuntimeFactory` seam; constructor rollback asserts the first runtime is closed; the wider destination admits a second in-flight call while the tight destination is saturated. Focused shared Unit 39 tests, `testParallelism=24`, BUILD SUCCESS. Phase C still waits for maintainer H1.
-- [ ] Maintainer: review implementation, run CI, relevant local k3d smoke and manual real-HTTPS/composition acceptance (including a destination that omits the breaker factory). The normal modulith smoke selects local authority ports, so supplement it with actual remote-provider evidence and do not claim smoke alone proves this change. Stop for mandatory human acceptance even under autonomous execution.
+- [x] PR #73 re-review follow-up: mixed SERVICE_DELIVERY isolation is separate from transport cancellation; `InterServiceTimeoutTests` cancellation (aborted peer write and permit restore) is parameterized for both factory sets; `retryWithoutBreaker` lives on an internal test fixture using a package-private `RuntimeFactory` seam; constructor rollback asserts the first runtime is closed; the wider destination admits a second in-flight call while the tight destination is saturated. Focused shared Unit 39 tests, `testParallelism=24`, BUILD SUCCESS.
+- [ ] Maintainer: after S0–S3, review implementation, run CI, relevant local k3d smoke and manual real-HTTPS/composition acceptance (including a destination that omits the breaker factory, two named clients, and qualified IAM/Groups bindings). The normal modulith smoke selects local authority ports, so supplement it with actual remote-provider evidence and do not claim smoke alone proves this change. Stop for mandatory human acceptance.
+
+## S0 - Named-client specification
+
+**Covers:** revised D1, D2; T09–T11 added. **Prerequisite:** PR #73 architectural follow-up (2026-12-30).
+
+- [x] Rewrite D1/D2 for named clients, registration-level ordering, templates, destination-binding factory inputs and the narrow `shared::http` SPI. Align the plan, backlog P9.2b6 summary and P9.6b pointer. Do not leave the enum as the documented composition contract.
+- [x] Two independent adversarial reviews of the specification/plan revision. Confirmed contract gaps fixed: published wrapper view versus unpublished `PreparedCall`/transport; assembler fail-fast in D1; per-client optional credentials; SPI publication in S1; T01 shuffle versus priority change; T06 policy slices versus two templates on one client; retire public enum in S1. Stop for maintainer acceptance before Java that removes `InterServicePipeline`.
+
+**Gate:** Documentation skill, internal links, no contradictory factory-set contract in task docs. **Mandatory two-agent adversarial gate**, then **human acceptance**.
+
+Suggested commit: `P9.2b6-S0: Specify named-client HTTP middleware composition`
+
+## S1 - Registration composer, one standalone path
+
+**Covers:** D1; T01–T04, T06 constructor/lifecycle. **Prerequisite:** Accepted S0.
+
+- [ ] Move id and priority onto registrations. Composer and `DestinationRuntime` consume resolved registration lists only. Introduce destination-binding inputs so factories stay stateless on both the Spring and standalone paths. Authority and delivery templates produce ordinary registrations. Publish the narrow `shared::http` SPI (client name/definition, registrations, factory interfaces without id/priority, continuations over the read-only call view, `AttemptOutcome`). Keep concrete handlers, `PreparedCall`, bearer material, signer/keys and `HttpClient` unpublished.
+- [ ] Retire `InterServicePipeline` and the pipeline overloads of `InterServiceHttpClients.create`. Fold `DispatchRecipes` into template helpers. Drop the special adapter/wrapper fallback and `RuntimeFactory` extra-handler path so production and tests share one registration list.
+- [ ] Retarget existing composer, dispatch, retry/breaker, delivery, timeout, lifecycle, credential and retry-without-breaker HTTPS tests onto that single path.
+
+**Gate:** Shared HTTP Unit listed above; IAM/Groups adapter Unit compile against the new create signature. **Mandatory two-agent adversarial gate**, then human review.
+
+Suggested commit: `P9.2b6-S1: Compose named-client registrations without a pipeline enum`
+
+## S2 - Spring named-client assembly
+
+**Covers:** D1/D2 Spring path; T09, T10. **Prerequisite:** Accepted S1.
+
+- [ ] Client definition beans, registration beans, optional contribution-bundle flattening, startup assembler, fail-fast validation, named `InterServiceHttpClient` beans with `@InterServiceClient`.
+- [ ] One application context: two named clients, same destination/URL, both templates, an independent extra registration from a configuration that compiles against the published SPI, the same factory bean at two priorities, omitted handlers absent, unknown client and duplicate definition fail at startup.
+
+**Gate:** New Spring composition tests plus S1 suites. **Mandatory two-agent adversarial gate**, then human review.
+
+Suggested commit: `P9.2b6-S2: Assemble named InterServiceHttpClient beans from registrations`
+
+## S3 - Isolation, host consumers, H1
+
+**Covers:** T05–T08, T11. **Prerequisite:** Accepted S2.
+
+- [ ] Qualify IAM and Groups remote injection at both constructor and operation-scoped port factory. Prove mutable-handler isolation across two named clients to the same peer. Preserve mixed isolation, parameterized cancellation/permit restore, gateway-shaped service-only composition, constructor rollback and remote-authority E2E with IAM delegation invariants.
+
+**Gate:** S1–S2 tests, IAM/Groups composition tests, focused remote-authority E2E, then full Unit/Integration/E2E with `testParallelism` from `.agents/local.toml`. **Mandatory two-agent adversarial gate**, then maintainer H1. Phase C after that.
+
+Suggested commit: `P9.2b6-S3: Qualify remote ports and isolate named HTTP clients`
 
 ## Phase C - Documentation reconciliation
 
 **Prerequisite:** H1 accepted.
 
-- [ ] Reconcile the [inter-service HTTP architecture](../../../architecture/inter-service-http.md), affected DI/host composition and developer guidance with factory sets, priority, lifetime and security invariants. Describe omitted handlers as absent factories, not disabled instances. Update usage examples for the service-delivery set with pointers to canonical policy definitions. Preserve implemented versus planned distinctions and reconcile any affected neighboring task contracts.
+- [ ] Reconcile the [inter-service HTTP architecture](../../../architecture/inter-service-http.md), affected DI/host composition and developer guidance with named clients, registration-level ordering, templates, lifetime and security invariants. Describe omitted handlers as absent registrations, not disabled instances. Update usage examples for the service-delivery template with pointers to canonical policy definitions. Preserve implemented versus planned distinctions and reconcile any affected neighboring task contracts.
 - [ ] Check links, terminology, approved scope and test evidence; record the exact revision P9.6b should integrate. Do not introduce planned gateway behavior into steady-state docs as if implemented.
 
 **Gate:** Documentation skill, links, diff check; **mandatory two-agent adversarial gate** against accepted behavior and affected documents; maintainer review.
