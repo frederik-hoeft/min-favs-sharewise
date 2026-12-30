@@ -77,7 +77,7 @@ final class DestinationRuntime {
             ResponseProcessor responses = new ResponseProcessor();
             AtomicReference<Supplier<String>> diagnostics = new AtomicReference<>(() -> "none");
             DestinationResources resources = new DestinationResources(
-                guards, closed, preparation, transport, responses, diagnostics);
+                registrations.adapter().client(), guards, closed, preparation, transport, responses, diagnostics);
             pipeline = PipelineComposer.compose(endpoint, resources, registrations);
             breakerDiagnostics = resources.breakerDiagnostics();
         } catch (RuntimeException | Error failure) {

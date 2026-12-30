@@ -136,8 +136,10 @@ Suggested commit: `P9.2b6-S1: Compose named-client registrations without a pipel
 
 **Covers:** D1/D2 Spring path; T09, T10. **Prerequisite:** Accepted S1.
 
-- [ ] Client definition beans, registration beans, optional contribution-bundle flattening, startup assembler, fail-fast validation, named `InterServiceHttpClient` beans with `@InterServiceClient`.
-- [ ] One application context: two named clients, same destination/URL, both templates, an independent extra registration from a configuration that compiles against the published SPI, the same factory bean at two priorities, omitted handlers absent, unknown client and duplicate definition fail at startup.
+- [x] Client definition beans, registration beans, optional contribution-bundle flattening, startup assembler, fail-fast validation, named `InterServiceHttpClient` beans with `@InterServiceClient`.
+- [x] One application context: two named clients, same destination/URL, both templates, an independent extra registration from a configuration that compiles against the published SPI, the same factory bean at two priorities, omitted handlers absent, unknown client and duplicate definition fail at startup.
+
+**Agent checkpoint (S2):** predecessor `fc8bda5a`. Two independent reviews plus two close-review rounds. Confirmed findings fixed: HTTP clients and registration factories are no longer built inside a `BeanFactoryPostProcessor`; `InterServiceHttpClientsAssembly` uses constructor injection; the post-processor only registers qualified bean definitions from `@InterServiceClient` metadata on definition `@Bean` methods; `captureUserCredentials` on the definition so delivery omits the context credential source; HTTP composition excluded from `SharedInfrastructureConfiguration` scan; test inner configs use `@TestConfiguration`; extra logical handler at a lower priority than the shared factory so traces prove registration order. Remaining recorded: T10 duplicate-id / wrapper-terminal stay on the S1 composer path (startup *or* standalone); extra T09 wrapper lives in the shared test source set using only published SPI types. Focused shared Unit: assembler 5 + Spring 6 + composer 24, `testParallelism=24`, BUILD SUCCESS; `ApplicationModuleStructureTests` 16 and `TestComponentDiscoveryConventionTests` 1 BUILD SUCCESS.
 
 **Gate:** New Spring composition tests plus S1 suites. **Mandatory two-agent adversarial gate**, then human review.
 

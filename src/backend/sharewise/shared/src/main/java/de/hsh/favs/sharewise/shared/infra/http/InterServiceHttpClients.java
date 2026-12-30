@@ -82,6 +82,9 @@ public final class InterServiceHttpClients {
     ) {
         Objects.requireNonNull(definition, "definition");
         requireMatchingClient(definition.name(), registrations);
+        if (!definition.captureUserCredentials()) {
+            return create(definition, signatures, registrations);
+        }
         return create(
             definition.destinations(),
             definition.identity(),

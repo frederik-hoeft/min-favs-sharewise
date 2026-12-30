@@ -9,6 +9,8 @@ import java.util.List;
  * not part of this view; unpublished factories receive those internally.
  */
 public interface DestinationBinding {
+    InterServiceClientName client();
+
     List<PreExecutionGuard> guards();
 
     boolean closed();

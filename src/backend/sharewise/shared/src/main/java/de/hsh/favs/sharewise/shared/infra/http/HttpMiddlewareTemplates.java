@@ -1,6 +1,7 @@
 package de.hsh.favs.sharewise.shared.infra.http;
 
 import de.hsh.favs.sharewise.shared.infra.http.internal.HttpMiddlewareTemplateSupport;
+import java.util.List;
 
 /**
  * Reusable authority and service-delivery registration templates.
@@ -39,5 +40,10 @@ public final class HttpMiddlewareTemplates {
 
     public static MiddlewareRegistrations delivery(InterServiceClientName client) {
         return HttpMiddlewareTemplateSupport.delivery(client);
+    }
+
+    public static MiddlewareContribution contribution(MiddlewareRegistrations registrations) {
+        return new MiddlewareContribution(
+            registrations.logical(), List.of(registrations.adapter()), registrations.attempts());
     }
 }

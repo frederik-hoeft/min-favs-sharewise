@@ -55,6 +55,11 @@ class PipelineComposerTests {
         GROUPS, URI.create("https://groups.test"), "urn:sharewise:api:groups", false);
     private static final DestinationBinding BINDING = new DestinationBinding() {
         @Override
+        public InterServiceClientName client() {
+            return CLIENT;
+        }
+
+        @Override
         public List<PreExecutionGuard> guards() {
             return List.of();
         }
@@ -538,6 +543,7 @@ class PipelineComposerTests {
 
     private static DestinationResources resources(HttpClient client) {
         return new DestinationResources(
+            CLIENT,
             List.of(),
             new AtomicBoolean(),
             new RequestPreparation(unusedSigner(), ENDPOINT),

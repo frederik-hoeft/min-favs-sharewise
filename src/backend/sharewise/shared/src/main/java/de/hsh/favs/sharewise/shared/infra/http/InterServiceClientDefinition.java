@@ -16,7 +16,8 @@ public record InterServiceClientDefinition(
     ServiceIdentity identity,
     Path transportTrustAnchor,
     Clock clock,
-    List<PreExecutionGuard> guards
+    List<PreExecutionGuard> guards,
+    boolean captureUserCredentials
 ) {
     public InterServiceClientDefinition {
         Objects.requireNonNull(name, "name");
@@ -25,5 +26,15 @@ public record InterServiceClientDefinition(
         Objects.requireNonNull(transportTrustAnchor, "transportTrustAnchor");
         Objects.requireNonNull(clock, "clock");
         guards = List.copyOf(Objects.requireNonNull(guards, "guards"));
+    }
+
+    public InterServiceClientDefinition(
+            InterServiceClientName name,
+            List<HttpDestination> destinations,
+            ServiceIdentity identity,
+            Path transportTrustAnchor,
+            Clock clock,
+            List<PreExecutionGuard> guards) {
+        this(name, destinations, identity, transportTrustAnchor, clock, guards, false);
     }
 }
