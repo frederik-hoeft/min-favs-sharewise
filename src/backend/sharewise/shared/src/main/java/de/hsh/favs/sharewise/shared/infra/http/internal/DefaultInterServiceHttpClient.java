@@ -7,9 +7,10 @@ import de.hsh.favs.sharewise.shared.infra.http.HttpDestination;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationId;
 import de.hsh.favs.sharewise.shared.infra.http.DirectUserCredentialSource;
+import de.hsh.favs.sharewise.shared.infra.http.HttpMiddlewareTemplates;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpClient;
-import de.hsh.favs.sharewise.shared.infra.http.InterServicePipeline;
 import de.hsh.favs.sharewise.shared.infra.http.JdkHttpClientProcessPolicy;
+import de.hsh.favs.sharewise.shared.infra.http.MiddlewareRegistrations;
 import de.hsh.favs.sharewise.shared.infra.http.JsonResponseContract;
 import de.hsh.favs.sharewise.shared.infra.http.PreExecutionGuard;
 import de.hsh.favs.sharewise.shared.infra.http.ResponseContract;
@@ -28,8 +29,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Destination-scoped JDK HTTPS with Service JWT, optional captured IAM proof
- * and a published {@link de.hsh.favs.sharewise.shared.infra.http.InterServicePipeline}
- * factory set.
+ * and resolved {@link de.hsh.favs.sharewise.shared.infra.http.MiddlewareRegistrations}.
  */
 public final class DefaultInterServiceHttpClient implements InterServiceHttpClient {
     private static final JsonMapper JSON = StrictJson.mapper();
@@ -44,7 +44,7 @@ public final class DefaultInterServiceHttpClient implements InterServiceHttpClie
             SSLContext trust,
             ObjectProvider<DirectUserCredentialSource> userCredentials,
             List<PreExecutionGuard> guards) {
-        this(destinations, signer, trust, userCredentials, guards, InterServicePipeline.AUTHORITY);
+        this(destinations, signer, trust, userCredentials, guards, HttpMiddlewareTemplates.authority());
     }
 
     public DefaultInterServiceHttpClient(
@@ -53,11 +53,11 @@ public final class DefaultInterServiceHttpClient implements InterServiceHttpClie
             SSLContext trust,
             ObjectProvider<DirectUserCredentialSource> userCredentials,
             List<PreExecutionGuard> guards,
-            InterServicePipeline pipeline) {
+            MiddlewareRegistrations registrations) {
         List<PreExecutionGuard> boundGuards = List.copyOf(Objects.requireNonNull(guards, "guards"));
+        MiddlewareRegistrations boundRegistrations = Objects.requireNonNull(registrations, "registrations");
         this(destinations, signer, trust, userCredentials, boundGuards,
-            destination -> new DestinationRuntime(destination, trust, signer, boundGuards,
-                Objects.requireNonNull(pipeline, "pipeline")));
+            destination -> new DestinationRuntime(destination, trust, signer, boundGuards, boundRegistrations));
     }
 
     DefaultInterServiceHttpClient(

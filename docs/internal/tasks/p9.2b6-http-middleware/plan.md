@@ -1,10 +1,10 @@
 # P9.2b6 - Implementation plan
 
-**Status:** H0 revised (named-client composition pending maintainer acceptance). **Contract:** [Specification](specification.md). **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md).
+**Status:** H0 named-client D1/D2 accepted. S1–S3 under autonomous implementation. **Contract:** [Specification](specification.md). **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md) **autonomous implementation extension**.
 
 Implement on dedicated branch `task/p9.2b6-http-middleware` from accepted main containing P9.2b2/b3 (PR #69, `abc86a82`). Baseline product revision `fe16f133`. This is a standalone preparation for P9.6b, not part of Finance projection implementation. Keep the branch coherent and maintain existing authority behavior at every checkpoint.
 
-**Autonomous authorization** (2026-12-29): the maintainer approved autonomous execution of Phases A and B through the H1 aggregate implementation-acceptance gate. That authorization does **not** cover S1–S3. Named-client D1/D2 is a scope revision: S0 is a mandatory human gate; S1–S3 follow the default human-gated increment workflow unless the maintainer records a new autonomous grant. Mandatory human gates remain H1 (aggregate acceptance) and H2 (final review and merge). Phase C waits for H1. Two independent adversarial reviewers remain required after every implementation increment.
+**Autonomous authorization** (2026-12-29): the maintainer approved autonomous execution of Phases A and B through the H1 aggregate implementation-acceptance gate. **S0 named-client D1/D2** was accepted 2026-12-30; the maintainer authorized the established autonomous workflow through S1–S3, still stopping at H1 and H2. Phase C waits for H1. Two independent adversarial reviewers remain required after every implementation increment.
 
 ## Execution and verification
 
@@ -23,7 +23,7 @@ Read the gitignored `.agents/local.toml` for the developer's `testParallelism` (
 ## H0 - Specification and plan approval
 
 - [x] Maintainer approves the composer model (0..n logical factories with required next, exactly one adapter, at least one attempt factory, `Optional` next only on attempt factories, duplicate priorities rejected in a scope), independent worker-pool vs bulkhead sizing, the authority and service-delivery factory sets, and sequencing with P9.6b. Superseded for composition encoding by the named-client D1/D2 revision below.
-- [ ] Maintainer accepts the named-client D1/D2 revision (registrations own membership and order, templates replace `InterServicePipeline`, narrow SPI, T09–T11) before S1 removes the enum from Java.
+- [x] Maintainer accepts the named-client D1/D2 revision (registrations own membership and order, templates replace `InterServicePipeline`, narrow SPI, T09–T11) before S1 removes the enum from Java. Accepted 2026-12-30; autonomous S1–S3 authorized.
 - [x] Record approved revision, workflow authorization (autonomous A–B through H1), commit/publish approved documents to the task branch, configure local testing and validate unchanged baseline.
     Unchanged product baseline on predecessor `fe16f133`, `testParallelism=24`: shared HTTP/JWT Unit 93, remote-adapter Unit 55, admission/verify HTTP Unit 22, remote-authority E2E 14; all passed. Full-suite gate remains for H1.
 - [x] Identify actual host composition and call sites; coordinate shared-library dependency, gateway identity and protocol requirements with P9.6b without implementing that host here. Call sites are `InterServiceHttpClients.create` (tests and remote adapters); production `ShareWiseApplication` does not register the client.
@@ -122,9 +122,11 @@ Suggested commit: `P9.2b6-S0: Specify named-client HTTP middleware composition`
 
 **Covers:** D1; T01–T04, T06 constructor/lifecycle. **Prerequisite:** Accepted S0.
 
-- [ ] Move id and priority onto registrations. Composer and `DestinationRuntime` consume resolved registration lists only. Introduce destination-binding inputs so factories stay stateless on both the Spring and standalone paths. Authority and delivery templates produce ordinary registrations. Publish the narrow `shared::http` SPI (client name/definition, registrations, factory interfaces without id/priority, continuations over the read-only call view, `AttemptOutcome`). Keep concrete handlers, `PreparedCall`, bearer material, signer/keys and `HttpClient` unpublished.
-- [ ] Retire `InterServicePipeline` and the pipeline overloads of `InterServiceHttpClients.create`. Fold `DispatchRecipes` into template helpers. Drop the special adapter/wrapper fallback and `RuntimeFactory` extra-handler path so production and tests share one registration list.
-- [ ] Retarget existing composer, dispatch, retry/breaker, delivery, timeout, lifecycle, credential and retry-without-breaker HTTPS tests onto that single path.
+- [x] Move id and priority onto registrations. Composer and `DestinationRuntime` consume resolved registration lists only. Introduce destination-binding inputs so factories stay stateless on both the Spring and standalone paths. Authority and delivery templates produce ordinary registrations. Publish the narrow `shared::http` SPI (client name/definition, registrations, factory interfaces without id/priority, continuations over the read-only call view, `AttemptOutcome`). Keep concrete handlers, `PreparedCall`, bearer material, signer/keys and `HttpClient` unpublished.
+- [x] Retire `InterServicePipeline` and the pipeline overloads of `InterServiceHttpClients.create`. Fold `DispatchRecipes` into template helpers. Drop the special adapter/wrapper fallback and `RuntimeFactory` extra-handler path so production and tests share one registration list.
+- [x] Retarget existing composer, dispatch, retry/breaker, delivery, timeout, lifecycle, credential and retry-without-breaker HTTPS tests onto that single path.
+
+**Agent checkpoint (S1):** predecessor `d79f91fc`. Two independent adversarial reviews plus two close-review rounds. Confirmed findings fixed: public `retryWithoutBreaker` recipe removed (T04 uses generic lists / package-private helper); diagnostic mutation removed from published `DestinationBinding`; template id/priority constants and adapter identity published; T01 cross-scope/mixed-client/template-stamp tests; T06 retry-vs-once on one client with two destinations via `InterServiceClientDefinition`; definition `create` requires registration client names to match; empty attempt registrations fail at `DestinationRuntime` construction; breaker factory fail-fast without `DestinationResources`. Remaining recorded: `RuntimeFactory` is a construction-rollback seam only; `PreparedCall.require` documents that wrappers must forward the same instance; `AttemptOutcome` stays on the published SPI as specified; host-module SPI wrapper over a resource-owning client is S2 T09. Focused shared HTTP Unit 130+ tests across the listed classes, `testParallelism=24`, BUILD SUCCESS; IAM/Groups remote Unit 51 tests and `ApplicationModuleStructureTests` 16 tests BUILD SUCCESS.
 
 **Gate:** Shared HTTP Unit listed above; IAM/Groups adapter Unit compile against the new create signature. **Mandatory two-agent adversarial gate**, then human review.
 

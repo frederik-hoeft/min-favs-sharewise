@@ -17,17 +17,20 @@ import java.net.URI;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 /**
  * Real HTTPS timeout, cancellation and overflow at the transport boundary.
@@ -92,10 +95,11 @@ class InterServiceTimeoutTests {
         assertTrue(https.bodyStall.awaitFinished(STAGE));
     }
 
-    @ParameterizedTest
-    @EnumSource(InterServicePipeline.class)
-    void timeoutAbortsAStalledChunkedBody(InterServicePipeline pipeline) throws Exception {
-        InterServiceHttpClient client = warmed(transportTimeoutPolicy().withBulkheadPermits(1), pipeline);
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("templates")
+    void timeoutAbortsAStalledChunkedBody(String name, MiddlewareRegistrations registrations) throws Exception {
+        Objects.requireNonNull(name, "name");
+        InterServiceHttpClient client = warmed(transportTimeoutPolicy().withBulkheadPermits(1), registrations);
         Result<Probe, InterServiceHttpFailure> timedOut = executeUntilDone(
             () -> client.execute(GROUPS, InterServiceCall.get("/v1/stalled-chunk"), Probe.class),
             () -> https.chunkStall.awaitBodyStarted(STAGE));
@@ -109,12 +113,13 @@ class InterServiceTimeoutTests {
         assertTrue(https.chunkStall.awaitFinished(STAGE));
     }
 
-    @ParameterizedTest
-    @EnumSource(InterServicePipeline.class)
-    void interruptAbortsAStalledChunkedBody(InterServicePipeline pipeline) throws Exception {
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("templates")
+    void interruptAbortsAStalledChunkedBody(String name, MiddlewareRegistrations registrations) throws Exception {
+        Objects.requireNonNull(name, "name");
         InterServiceHttpClient client = warmed(transportTimeoutPolicy()
             .withRequestTimeout(Duration.ofSeconds(30))
-            .withBulkheadPermits(1), pipeline);
+            .withBulkheadPermits(1), registrations);
         AtomicReference<Result<Probe, InterServiceHttpFailure>> outcome = new AtomicReference<>();
         CountDownLatch done = new CountDownLatch(1);
         Thread worker = new Thread(() -> {
@@ -161,15 +166,21 @@ class InterServiceTimeoutTests {
         }
     }
 
-    private InterServiceHttpClient warmed(DestinationResiliencePolicy policy) {
-        return warmed(policy, InterServicePipeline.AUTHORITY);
+    static Stream<Arguments> templates() {
+        return Stream.of(
+            Arguments.of("authority", HttpMiddlewareTemplates.authority()),
+            Arguments.of("delivery", HttpMiddlewareTemplates.delivery()));
     }
 
-    private InterServiceHttpClient warmed(DestinationResiliencePolicy policy, InterServicePipeline pipeline) {
+    private InterServiceHttpClient warmed(DestinationResiliencePolicy policy) {
+        return warmed(policy, HttpMiddlewareTemplates.authority());
+    }
+
+    private InterServiceHttpClient warmed(DestinationResiliencePolicy policy, MiddlewareRegistrations registrations) {
         InterServiceHttpClient client = https.register(InterServiceHttpClients.create(
             List.of(destination(policy)), FINANCE,
             https.serviceLeaf.signing(https.credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
-            https.trustFile, provider(() -> Optional::empty), CLOCK, List.of(), pipeline));
+            https.trustFile, provider(() -> Optional::empty), CLOCK, List.of(), registrations));
         Result<Probe, InterServiceHttpFailure> warm = client.execute(GROUPS, InterServiceCall.get("/v1/verify"),
             Probe.class);
         assertEquals("true", warm.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));

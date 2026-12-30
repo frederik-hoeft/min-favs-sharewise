@@ -6,7 +6,10 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import de.hsh.favs.sharewise.shared.infra.http.AttemptDispatch;
+import de.hsh.favs.sharewise.shared.infra.http.AttemptOutcome;
 import de.hsh.favs.sharewise.shared.infra.http.CompletedHttpResponse;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceDispatchCall;
 import de.hsh.favs.sharewise.shared.infra.http.GuardRejection;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceCall;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceCallAuth;
@@ -78,7 +81,7 @@ class DispatchHandlerTests {
         CountDownLatch finishBackoff = new CountDownLatch(1);
         AttemptDispatch inner = new AttemptDispatch() {
             @Override
-            public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
+            public <T> AttemptOutcome<T> attempt(InterServiceDispatchCall<T> call) {
                 int n = attempts.incrementAndGet();
                 if (n == 1) {
                     return retryable();
@@ -120,7 +123,7 @@ class DispatchHandlerTests {
         AtomicInteger attempts = new AtomicInteger();
         RetryHandler retry = new RetryHandler(ENDPOINT, new AttemptDispatch() {
             @Override
-            public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
+            public <T> AttemptOutcome<T> attempt(InterServiceDispatchCall<T> call) {
                 attempts.incrementAndGet();
                 return timeoutOutcome();
             }
@@ -138,7 +141,7 @@ class DispatchHandlerTests {
         AtomicInteger attempts = new AtomicInteger();
         RetryHandler retry = new RetryHandler(ENDPOINT, new AttemptDispatch() {
             @Override
-            public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
+            public <T> AttemptOutcome<T> attempt(InterServiceDispatchCall<T> call) {
                 if (attempts.incrementAndGet() == 1) {
                     return timeoutOutcome();
                 }
@@ -164,7 +167,7 @@ class DispatchHandlerTests {
         AtomicInteger inner = new AtomicInteger();
         CircuitBreakerHandler handler = new CircuitBreakerHandler(GROUPS, breaker, new AttemptDispatch() {
             @Override
-            public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
+            public <T> AttemptOutcome<T> attempt(InterServiceDispatchCall<T> call) {
                 inner.incrementAndGet();
                 return timeoutOutcome();
             }
@@ -217,7 +220,7 @@ class DispatchHandlerTests {
         Semaphore bulkhead = new Semaphore(1);
         OnceHandler once = new OnceHandler(new AttemptDispatch() {
             @Override
-            public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
+            public <T> AttemptOutcome<T> attempt(InterServiceDispatchCall<T> call) {
                 return timeoutOutcome();
             }
         });
@@ -234,7 +237,7 @@ class DispatchHandlerTests {
         AtomicInteger attempts = new AtomicInteger();
         RetryHandler retry = new RetryHandler(ENDPOINT, new AttemptDispatch() {
             @Override
-            public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
+            public <T> AttemptOutcome<T> attempt(InterServiceDispatchCall<T> call) {
                 if (attempts.incrementAndGet() == 1) {
                     return retryable();
                 }
@@ -259,7 +262,7 @@ class DispatchHandlerTests {
         RetryHandler retry = new RetryHandler(ENDPOINT, new AttemptGateHandler(GROUPS, List.of(secondCall),
             new AttemptDispatch() {
                 @Override
-                public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
+                public <T> AttemptOutcome<T> attempt(InterServiceDispatchCall<T> call) {
                     attempts.incrementAndGet();
                     return retryable();
                 }
@@ -284,7 +287,7 @@ class DispatchHandlerTests {
         RetryHandler retry = new RetryHandler(ENDPOINT, new AttemptGateHandler(GROUPS, List.of(secondCall),
             new AttemptDispatch() {
                 @Override
-                public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
+                public <T> AttemptOutcome<T> attempt(InterServiceDispatchCall<T> call) {
                     return retryable();
                 }
             }), duration -> { });
@@ -307,7 +310,7 @@ class DispatchHandlerTests {
         AtomicInteger attempts = new AtomicInteger();
         CircuitBreakerHandler handler = new CircuitBreakerHandler(GROUPS, breaker, new AttemptDispatch() {
             @Override
-            public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
+            public <T> AttemptOutcome<T> attempt(InterServiceDispatchCall<T> call) {
                 attempts.incrementAndGet();
                 return retryable();
             }
@@ -330,7 +333,7 @@ class DispatchHandlerTests {
         AtomicInteger attempts = new AtomicInteger();
         RetryHandler retry = new RetryHandler(ENDPOINT, new AttemptDispatch() {
             @Override
-            public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
+            public <T> AttemptOutcome<T> attempt(InterServiceDispatchCall<T> call) {
                 if (attempts.incrementAndGet() == 1) {
                     return new AttemptOutcome<>(
                         Result.err(InterServiceHttpFailure.unavailable(GROUPS, "http_error", 503)),
@@ -353,7 +356,7 @@ class DispatchHandlerTests {
         AtomicInteger attempts = new AtomicInteger();
         RetryHandler retry = new RetryHandler(ENDPOINT, new AttemptDispatch() {
             @Override
-            public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
+            public <T> AttemptOutcome<T> attempt(InterServiceDispatchCall<T> call) {
                 attempts.incrementAndGet();
                 return retryable();
             }
@@ -374,7 +377,7 @@ class DispatchHandlerTests {
         RetryHandler retry = new RetryHandler(ENDPOINT, new AttemptGateHandler(GROUPS, List.of(),
             new AttemptDispatch() {
                 @Override
-                public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
+                public <T> AttemptOutcome<T> attempt(InterServiceDispatchCall<T> call) {
                     attempts.incrementAndGet();
                     return recovered();
                 }
@@ -403,7 +406,7 @@ class DispatchHandlerTests {
         RetryHandler retry = new RetryHandler(zeroBackoff, new AttemptGateHandler(GROUPS, List.of(),
             new AttemptDispatch() {
                 @Override
-                public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
+                public <T> AttemptOutcome<T> attempt(InterServiceDispatchCall<T> call) {
                     int n = attempts.incrementAndGet();
                     if (n == 1) {
                         Thread.currentThread().interrupt();
@@ -433,7 +436,7 @@ class DispatchHandlerTests {
             DestinationResiliencePolicy.defaults().withMaxRetries(0));
         assertThrows(IllegalArgumentException.class, () -> new RetryHandler(once, new AttemptDispatch() {
             @Override
-            public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
+            public <T> AttemptOutcome<T> attempt(InterServiceDispatchCall<T> call) {
                 return recovered();
             }
         }));
@@ -462,7 +465,7 @@ class DispatchHandlerTests {
         AtomicInteger inner = new AtomicInteger();
         CircuitBreakerHandler handler = new CircuitBreakerHandler(GROUPS, breaker, new AttemptDispatch() {
             @Override
-            public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
+            public <T> AttemptOutcome<T> attempt(InterServiceDispatchCall<T> call) {
                 inner.incrementAndGet();
                 return new AttemptOutcome<>(
                     Result.err(InterServiceHttpFailure.unavailable(GROUPS, "http_error", 503)),
@@ -497,7 +500,7 @@ class DispatchHandlerTests {
         CountDownLatch finishFirst = new CountDownLatch(1);
         CircuitBreakerHandler handler = new CircuitBreakerHandler(GROUPS, breaker, new AttemptDispatch() {
             @Override
-            public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
+            public <T> AttemptOutcome<T> attempt(InterServiceDispatchCall<T> call) {
                 int n = inner.incrementAndGet();
                 if (n == 1) {
                     firstAcquired.countDown();
@@ -576,7 +579,7 @@ class DispatchHandlerTests {
         CountDownLatch finishFirst = new CountDownLatch(1);
         CircuitBreakerHandler handler = new CircuitBreakerHandler(GROUPS, breaker, new AttemptDispatch() {
             @Override
-            public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
+            public <T> AttemptOutcome<T> attempt(InterServiceDispatchCall<T> call) {
                 int n = inner.incrementAndGet();
                 if (n == 1) {
                     firstAcquired.countDown();
@@ -642,7 +645,7 @@ class DispatchHandlerTests {
         AtomicInteger inner = new AtomicInteger();
         CircuitBreakerHandler handler = new CircuitBreakerHandler(GROUPS, breaker, new AttemptDispatch() {
             @Override
-            public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
+            public <T> AttemptOutcome<T> attempt(InterServiceDispatchCall<T> call) {
                 int n = inner.incrementAndGet();
                 if (n <= 2) {
                     return new AttemptOutcome<>(
@@ -692,7 +695,7 @@ class DispatchHandlerTests {
         CountDownLatch finishProbe = new CountDownLatch(1);
         CircuitBreakerHandler handler = new CircuitBreakerHandler(GROUPS, breaker, new AttemptDispatch() {
             @Override
-            public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
+            public <T> AttemptOutcome<T> attempt(InterServiceDispatchCall<T> call) {
                 inner.incrementAndGet();
                 if (breaker.getState() == CircuitBreaker.State.HALF_OPEN) {
                     probeStarted.countDown();

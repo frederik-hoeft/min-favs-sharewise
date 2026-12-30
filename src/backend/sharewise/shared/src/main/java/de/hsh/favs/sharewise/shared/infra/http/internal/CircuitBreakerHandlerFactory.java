@@ -1,46 +1,26 @@
 package de.hsh.favs.sharewise.shared.infra.http.internal;
 
+import de.hsh.favs.sharewise.shared.infra.http.AttemptDispatch;
+import de.hsh.favs.sharewise.shared.infra.http.AttemptHandlerFactory;
+import de.hsh.favs.sharewise.shared.infra.http.DestinationBinding;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationResiliencePolicy;
 import de.hsh.favs.sharewise.shared.infra.http.HttpDestination;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import java.time.Duration;
-import java.util.Objects;
 import java.util.Optional;
-import java.util.function.Consumer;
-import java.util.function.Supplier;
 
 final class CircuitBreakerHandlerFactory implements AttemptHandlerFactory {
-    static final String ID = "breaker";
-    static final int PRIORITY = 100;
-
-    private final Consumer<Supplier<String>> onDiagnostics;
-
-    CircuitBreakerHandlerFactory() {
-        this(diagnostics -> {
-        });
-    }
-
-    CircuitBreakerHandlerFactory(Consumer<Supplier<String>> onDiagnostics) {
-        this.onDiagnostics = Objects.requireNonNull(onDiagnostics, "onDiagnostics");
-    }
-
     @Override
-    public String id() {
-        return ID;
-    }
-
-    @Override
-    public int priority() {
-        return PRIORITY;
-    }
-
-    @Override
-    public AttemptDispatch create(HttpDestination destination, Optional<AttemptDispatch> next) {
+    public AttemptDispatch create(HttpDestination destination, DestinationBinding binding,
+            Optional<AttemptDispatch> next) {
         AttemptDispatch inner = next.orElseThrow(() -> new IllegalStateException("Circuit breaker requires next"));
+        if (!(binding instanceof DestinationResources resources)) {
+            throw new IllegalStateException("Circuit breaker requires destination resources");
+        }
         CircuitBreaker breaker = CircuitBreaker.of(destination.id().name(),
             circuitBreakerConfig(destination.resilience()));
-        onDiagnostics.accept(() -> breaker.getState().toString());
+        resources.recordBreakerDiagnostics(() -> breaker.getState().toString());
         return new CircuitBreakerHandler(destination.id(), breaker, inner);
     }
 

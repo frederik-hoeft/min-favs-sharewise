@@ -1,5 +1,8 @@
 package de.hsh.favs.sharewise.shared.infra.http.internal;
 
+import de.hsh.favs.sharewise.shared.infra.http.AttemptDispatch;
+import de.hsh.favs.sharewise.shared.infra.http.AttemptOutcome;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceDispatchCall;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationId;
 import de.hsh.favs.sharewise.shared.result.Result;
@@ -31,7 +34,7 @@ final class CircuitBreakerHandler implements AttemptDispatch {
     }
 
     @Override
-    public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
+    public <T> AttemptOutcome<T> attempt(InterServiceDispatchCall<T> call) {
         long started = System.nanoTime();
         Admission admission = admit();
         if (!admission.permitted()) {

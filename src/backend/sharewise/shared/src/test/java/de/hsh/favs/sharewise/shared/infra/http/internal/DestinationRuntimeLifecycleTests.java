@@ -8,6 +8,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import de.hsh.favs.sharewise.shared.infra.http.DirectUserCredentialSource;
 import de.hsh.favs.sharewise.shared.infra.http.HttpDestination;
+import de.hsh.favs.sharewise.shared.infra.http.HttpMiddlewareTemplates;
+import de.hsh.favs.sharewise.shared.infra.http.LogicalAttemptAdapterRegistration;
+import de.hsh.favs.sharewise.shared.infra.http.MiddlewareRegistrations;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceCall;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationId;
@@ -77,8 +80,21 @@ class DestinationRuntimeLifecycleTests {
                     throw new AssertionError(value);
                 }, error -> error));
             assertEquals("local", unavailable.reason());
+            assertEquals("CLOSED", groupsRuntime.breakerDiagnosticsLabel());
         } finally {
             client.close();
+        }
+    }
+
+    @Test
+    void deliveryTemplateReportsNoBreakerDiagnostics() throws Exception {
+        DestinationRuntime runtime = new DestinationRuntime(
+            destination(new DestinationId("finance"), DestinationResiliencePolicy.defaults().withWorkers(2)),
+            trust(), unusedSigner(), List.of(), HttpMiddlewareTemplates.delivery());
+        try {
+            assertEquals("none", runtime.breakerDiagnosticsLabel());
+        } finally {
+            runtime.close();
         }
     }
 
@@ -88,10 +104,10 @@ class DestinationRuntimeLifecycleTests {
         ServiceAudienceSigner signer = unusedSigner();
         DestinationRuntime first = new DestinationRuntime(
             destination(new DestinationId("groups"), DestinationResiliencePolicy.defaults().withWorkers(2)),
-            trust, signer, List.of());
+            trust, signer, List.of(), HttpMiddlewareTemplates.authority());
         DestinationRuntime second = new DestinationRuntime(
             destination(new DestinationId("iam"), DestinationResiliencePolicy.defaults().withWorkers(4)),
-            trust, signer, List.of());
+            trust, signer, List.of(), HttpMiddlewareTemplates.authority());
         try {
             DefaultInterServiceHttpClient.closeAll(List.of(first, second));
             assertTrue(first.closed());
@@ -119,7 +135,8 @@ class DestinationRuntimeLifecycleTests {
                     if (destination.id().equals(iam)) {
                         throw new IllegalStateException("bind failed");
                     }
-                    DestinationRuntime runtime = new DestinationRuntime(destination, trust, signer, List.of());
+                    DestinationRuntime runtime = new DestinationRuntime(destination, trust, signer, List.of(),
+                        HttpMiddlewareTemplates.authority());
                     acquired.set(runtime);
                     return runtime;
                 }));
@@ -127,6 +144,20 @@ class DestinationRuntimeLifecycleTests {
         DestinationRuntime firstRuntime = acquired.get();
         assertTrue(firstRuntime.closed());
         assertTrue(firstRuntime.workerPoolShutdown());
+    }
+
+    @Test
+    void emptyAttemptRegistrationsFailAtConstruction() throws Exception {
+        MiddlewareRegistrations emptyAttempts = new MiddlewareRegistrations(
+            List.of(),
+            new LogicalAttemptAdapterRegistration(
+                HttpMiddlewareTemplates.STANDALONE, HttpMiddlewareTemplates.ADAPTER_ID, new OnceAdapterFactory()),
+            List.of());
+        IllegalStateException missing = assertThrows(IllegalStateException.class,
+            () -> new DestinationRuntime(
+                destination(new DestinationId("groups"), DestinationResiliencePolicy.defaults().withWorkers(2)),
+                trust(), unusedSigner(), List.of(), emptyAttempts));
+        assertTrue(missing.getMessage().contains("attempt"));
     }
 
     @Test

@@ -246,17 +246,17 @@ public final class InterServiceHttpsFixture implements AutoCloseable {
 
     InterServiceHttpClient client(Path trust, ServiceIdentity identity, PkixTestCertificates.Issued leaf,
             boolean delegate, Supplier<Optional<OpaqueCredential>> user, List<PreExecutionGuard> guards) {
-        return client(trust, identity, leaf, delegate, user, guards, InterServicePipeline.AUTHORITY);
+        return client(trust, identity, leaf, delegate, user, guards, HttpMiddlewareTemplates.authority());
     }
 
     InterServiceHttpClient client(Path trust, ServiceIdentity identity, PkixTestCertificates.Issued leaf,
             boolean delegate, Supplier<Optional<OpaqueCredential>> user, List<PreExecutionGuard> guards,
-            InterServicePipeline pipeline) {
+            MiddlewareRegistrations registrations) {
         HttpDestination endpoint = new HttpDestination(GROUPS, URI.create("https://localhost:" + port()),
             "urn:sharewise:api:groups", delegate, testResilience());
         return register(InterServiceHttpClients.create(List.of(endpoint), identity,
             leaf.signing(credentialCa.trust(JwtSignerPolicy.service(identity.principal())), CLOCK),
-            trust, provider(() -> user::get), CLOCK, guards, pipeline));
+            trust, provider(() -> user::get), CLOCK, guards, registrations));
     }
 
     InterServiceHttpClient deliveryClient(List<PreExecutionGuard> guards) {
@@ -272,7 +272,7 @@ public final class InterServiceHttpsFixture implements AutoCloseable {
         HttpDestination endpoint = new HttpDestination(FINANCE_DESTINATION, baseUri, FINANCE_AUDIENCE, false, policy);
         return register(InterServiceHttpClients.create(List.of(endpoint), MESSAGING_GATEWAY,
             gatewayLeaf.signing(credentialCa.trust(JwtSignerPolicy.service(MESSAGING_GATEWAY.principal())), CLOCK),
-            trustFile, CLOCK, guards, InterServicePipeline.SERVICE_DELIVERY));
+            trustFile, CLOCK, guards, HttpMiddlewareTemplates.delivery()));
     }
 
     public InterServiceHttpClient register(InterServiceHttpClient client) {

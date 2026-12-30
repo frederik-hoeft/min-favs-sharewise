@@ -3,7 +3,8 @@ package de.hsh.favs.sharewise.shared.infra.http.internal;
 import de.hsh.favs.sharewise.shared.infra.http.HttpDestination;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationResiliencePolicy;
-import de.hsh.favs.sharewise.shared.infra.http.InterServicePipeline;
+import de.hsh.favs.sharewise.shared.infra.http.LogicalDispatch;
+import de.hsh.favs.sharewise.shared.infra.http.MiddlewareRegistrations;
 import de.hsh.favs.sharewise.shared.infra.http.PreExecutionGuard;
 import de.hsh.favs.sharewise.shared.result.Result;
 import java.net.http.HttpClient;
@@ -24,7 +25,7 @@ import org.slf4j.LoggerFactory;
 /**
  * Per-destination resources and the composed dispatch pipeline.
  *
- * <p>A published factory set is composed at construction. Dispatch logs
+ * <p>Resolved registrations are composed at construction. Dispatch logs
  * {@code attempts} as the number of application attempts recorded for that
  * logical call, including classified retries and short-circuits that never
  * reach the wire; it does not count JDK-internal retries.
@@ -40,26 +41,9 @@ final class DestinationRuntime {
     private final AtomicBoolean closed = new AtomicBoolean();
 
     DestinationRuntime(HttpDestination endpoint, SSLContext trust, ServiceAudienceSigner signer,
-            List<PreExecutionGuard> guards) {
-        this(endpoint, trust, signer, guards, InterServicePipeline.AUTHORITY);
-    }
-
-    DestinationRuntime(HttpDestination endpoint, SSLContext trust, ServiceAudienceSigner signer,
-            List<PreExecutionGuard> guards, InterServicePipeline factorySet) {
-        this(endpoint, trust, signer, guards, Objects.requireNonNull(factorySet, "factorySet"), null, null);
-    }
-
-    DestinationRuntime(HttpDestination endpoint, SSLContext trust, ServiceAudienceSigner signer,
-            List<PreExecutionGuard> guards, LogicalAttemptAdapterFactory adapter,
-            List<AttemptHandlerFactory> extraAttemptHandlers) {
-        this(endpoint, trust, signer, guards, null, Objects.requireNonNull(adapter, "adapter"),
-            List.copyOf(Objects.requireNonNull(extraAttemptHandlers, "extraAttemptHandlers")));
-    }
-
-    private DestinationRuntime(HttpDestination endpoint, SSLContext trust, ServiceAudienceSigner signer,
-            List<PreExecutionGuard> guards, InterServicePipeline factorySet, LogicalAttemptAdapterFactory adapter,
-            List<AttemptHandlerFactory> extraAttemptHandlers) {
+            List<PreExecutionGuard> guards, MiddlewareRegistrations registrations) {
         this.endpoint = endpoint;
+        Objects.requireNonNull(registrations, "registrations");
         DestinationResiliencePolicy resilience = endpoint.resilience();
         AtomicInteger workerIndex = new AtomicInteger();
         ThreadFactory threads = runnable -> {
@@ -92,18 +76,10 @@ final class DestinationRuntime {
             JdkHttpExchange transport = new JdkHttpExchange(http, resilience.timeouts().request());
             ResponseProcessor responses = new ResponseProcessor();
             AtomicReference<Supplier<String>> diagnostics = new AtomicReference<>(() -> "none");
-            LogicalAttemptAdapterFactory resolvedAdapter = adapter != null
-                ? adapter
-                : DispatchRecipes.adapter(endpoint, factorySet);
-            List<AttemptHandlerFactory> wrappers = extraAttemptHandlers != null
-                ? extraAttemptHandlers
-                : DispatchRecipes.attemptWrappers(factorySet, diagnostics::set);
-            pipeline = PipelineComposer.compose(
-                endpoint,
-                DispatchRecipes.logical(),
-                resolvedAdapter,
-                DispatchRecipes.attempts(guards, preparation, transport, responses, closed, wrappers));
-            breakerDiagnostics = diagnostics.get();
+            DestinationResources resources = new DestinationResources(
+                guards, closed, preparation, transport, responses, diagnostics);
+            pipeline = PipelineComposer.compose(endpoint, resources, registrations);
+            breakerDiagnostics = resources.breakerDiagnostics();
         } catch (RuntimeException | Error failure) {
             if (http != null) {
                 try {
@@ -156,6 +132,10 @@ final class DestinationRuntime {
 
     boolean closed() {
         return closed.get();
+    }
+
+    String breakerDiagnosticsLabel() {
+        return breakerDiagnostics.get();
     }
 
     private String breakerLabel() {

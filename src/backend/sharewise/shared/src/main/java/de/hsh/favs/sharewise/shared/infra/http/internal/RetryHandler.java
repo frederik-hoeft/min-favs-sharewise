@@ -1,9 +1,13 @@
 package de.hsh.favs.sharewise.shared.infra.http.internal;
 
+import de.hsh.favs.sharewise.shared.infra.http.AttemptDispatch;
+import de.hsh.favs.sharewise.shared.infra.http.AttemptOutcome;
 import de.hsh.favs.sharewise.shared.infra.http.ReplaySafety;
 import de.hsh.favs.sharewise.shared.infra.http.HttpDestination;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceDispatchCall;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationResiliencePolicy;
+import de.hsh.favs.sharewise.shared.infra.http.LogicalDispatch;
 import de.hsh.favs.sharewise.shared.result.Result;
 import java.time.Duration;
 import java.util.Objects;
@@ -35,7 +39,7 @@ final class RetryHandler implements LogicalDispatch {
     }
 
     @Override
-    public <T> Result<T, InterServiceHttpFailure> dispatch(PreparedCall<T> call) {
+    public <T> Result<T, InterServiceHttpFailure> dispatch(InterServiceDispatchCall<T> call) {
         DestinationResiliencePolicy resilience = endpoint.resilience();
         int maxAttempts = 1 + (call.call().safety() == ReplaySafety.REPLAY_SAFE
             ? resilience.retry().maxRetries() : 0);

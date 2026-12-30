@@ -1,7 +1,10 @@
 package de.hsh.favs.sharewise.shared.infra.http.internal;
 
+import de.hsh.favs.sharewise.shared.infra.http.AttemptDispatch;
+import de.hsh.favs.sharewise.shared.infra.http.AttemptOutcome;
 import de.hsh.favs.sharewise.shared.infra.http.GuardRejection;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceCall;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceDispatchCall;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationId;
 import de.hsh.favs.sharewise.shared.infra.http.PreExecutionGuard;
@@ -25,7 +28,7 @@ final class AttemptGateHandler implements AttemptDispatch {
     }
 
     @Override
-    public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
+    public <T> AttemptOutcome<T> attempt(InterServiceDispatchCall<T> call) {
         if (interrupted()) {
             return new AttemptOutcome<>(
                 Result.err(InterServiceHttpFailure.unavailable(destination, "interrupted")),
@@ -34,11 +37,11 @@ final class AttemptGateHandler implements AttemptDispatch {
                 false);
         }
         enforceGuards(call);
-        call.recordAttempt();
+        PreparedCall.require(call).recordAttempt();
         return next.attempt(call);
     }
 
-    private void enforceGuards(PreparedCall<?> call) {
+    private void enforceGuards(InterServiceDispatchCall<?> call) {
         InterServiceCall request = call.call();
         for (PreExecutionGuard guard : guards) {
             Optional<GuardRejection> rejected =

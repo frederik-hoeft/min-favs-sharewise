@@ -1,6 +1,9 @@
 package de.hsh.favs.sharewise.shared.infra.http.internal;
 
+import de.hsh.favs.sharewise.shared.infra.http.AttemptDispatch;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceDispatchCall;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpFailure;
+import de.hsh.favs.sharewise.shared.infra.http.LogicalDispatch;
 import de.hsh.favs.sharewise.shared.result.Result;
 import java.util.Objects;
 
@@ -13,7 +16,7 @@ final class OnceHandler implements LogicalDispatch {
     }
 
     @Override
-    public <T> Result<T, InterServiceHttpFailure> dispatch(PreparedCall<T> call) {
+    public <T> Result<T, InterServiceHttpFailure> dispatch(InterServiceDispatchCall<T> call) {
         return attempts.attempt(call).result();
     }
 }

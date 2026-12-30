@@ -1,6 +1,6 @@
 # P9.2b6 - Composable inter-service HTTP middleware
 
-**Status:** H0 revised (named-client composition). Pending maintainer acceptance of D1/D2 before S1. **Scope:** [P9.2b6](../backlog.md#p92---database-ownership-and-incremental-service-extraction). **Plan:** [Implementation plan](plan.md).
+**Status:** H0 named-client D1/D2 accepted. S1–S3 under autonomous implementation. **Scope:** [P9.2b6](../backlog.md#p92---database-ownership-and-incremental-service-extraction). **Plan:** [Implementation plan](plan.md).
 
 The [inter-service HTTP client](../../../architecture/inter-service-http.md) already separates logical dispatch, attempts, signing, transport and response interpretation. The Finance Messaging Gateway (P9.6b) is a second composition of that client: its HTTPS destination is the routing gateway, which fans out to Finance shards. A destination-wide breaker that opens because one shard is unavailable would suppress healthy shards. Broker recovery, rather than immediate HTTP retries, owns redelivery.
 

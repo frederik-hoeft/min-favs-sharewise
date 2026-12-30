@@ -249,7 +249,7 @@ class ReloadingServiceJwtCompositionTests {
         HttpDestination endpoint = new HttpDestination(finance, URI.create("https://localhost:" + port()),
             "urn:sharewise:api:finance", false, InterServiceHttpsFixture.testResilience());
         InterServiceHttpClient client = InterServiceHttpClients.create(List.of(endpoint), gateway, signer, trustFile,
-            clock, List.of(), InterServicePipeline.SERVICE_DELIVERY);
+            clock, List.of(), HttpMiddlewareTemplates.delivery());
         clients.add(client);
         clock.now = NOW.plusSeconds(59);
         Result<Probe, InterServiceHttpFailure> original = client.execute(finance, InterServiceCall.get("/v1/verify"),
