@@ -278,15 +278,34 @@ class StagingIsolationSourceTests(unittest.TestCase):
         self.assertIn("/run/origin-ca/ca.pem", readme)
         self.assertIn("SHAREWISE_INFRA_CHECKOUT", readme)
         self.assertIn("/workspace/deploy/.infra/infrastructure", readme)
-        self.assertIn("--host-resolver-rules=", readme)
+        self.assertIn("docs/development/browser-access.md", readme)
+        self.assertIn("deploy/.k3d/staging/tls/ca.pem", readme)
+
+    def test_browser_access_guide_covers_local_and_staging(self) -> None:
+        guide = (ROOT / "docs" / "development" / "browser-access.md").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("--host-resolver-rules=", guide)
         self.assertIn(
             "MAP sharewise-staging.hoeft.foo 127.0.0.1,MAP sharewise-staging-grafana.hoeft.foo 127.0.0.1",
-            readme,
+            guide,
         )
-        self.assertIn("--user-data-dir=", readme)
-        self.assertIn("deploy/.k3d/staging/tls/ca.pem", readme)
-        self.assertIn("TCP-LISTEN:443", readme)
-        self.assertIn("chrome://settings/certificates", readme)
+        self.assertIn("127.0.0.1:28447", guide)
+        self.assertIn("Trusted Root", guide)
+        self.assertIn("--user-data-dir=", guide)
+        self.assertIn("brave-browser", guide)
+        self.assertIn("firefox -no-remote -profile", guide)
+        self.assertIn("chrome://settings/certificates", guide)
+        self.assertIn("deploy/.k3d/staging/tls/ca.pem", guide)
+        self.assertIn("deploy/.k3d/assets/tls/fullchain.pem", guide)
+        self.assertIn("TCP-LISTEN:443", guide)
+        self.assertIn("netsh interface portproxy add v4tov4", guide)
+        self.assertIn("excludedportrange", guide)
+        self.assertIn("machine-wide", guide)
+        self.assertIn("http://127.0.0.1:18183/", guide)
+        self.assertIn("https://localhost:28443/", guide)
+        self.assertIn("https://sharewise-staging-grafana.hoeft.foo/login", guide)
+        self.assertIn("network.dns.ipv4OnlyDomains", guide)
 
 
 class StagingRunnerGuardTests(unittest.TestCase):

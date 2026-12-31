@@ -27,7 +27,7 @@ curl -sS --connect-to 127.0.0.1:18183:host.docker.internal:18183 \
   http://127.0.0.1:18183/api/health
 ```
 
-Open `http://127.0.0.1:18183` in a browser on the Docker daemon host. Anonymous access is disabled. Print the generated admin login with `./deploy/scripts/k3d.sh grafana` (Secret `kube-prometheus-stack-grafana` keys `admin-user` and `admin-password`). Folder **ShareWise** has Cluster and workload, GitOps and rollout, Application and ingress, and Database dashboards. Empty panels are missing scrape, not a successful zero. Developer k3d has no Flux, so GitOps panels stay empty (not applicable). Staging Grafana is `https://sharewise-staging-grafana.hoeft.foo` with a separate Transport-CA leaf and Grafana authentication. Cloudflare Access is an extra control on the public hostnames when the connector is selected.
+Open `http://127.0.0.1:18183` in a browser on the Docker daemon host. Anonymous access is disabled. Print the generated admin login with `./deploy/scripts/k3d.sh grafana` (Secret `kube-prometheus-stack-grafana` keys `admin-user` and `admin-password`). Folder **ShareWise** has Cluster and workload, GitOps and rollout, Application and ingress, and Database dashboards. Empty panels are missing scrape, not a successful zero. Developer k3d has no Flux, so GitOps panels stay empty (not applicable). Staging Grafana is `https://sharewise-staging-grafana.hoeft.foo` with a separate Transport-CA leaf. Browser profiles, certificate trust and Chrome, Brave and Firefox flags are in [Browser access for local and staging clusters](../docs/development/browser-access.md).
 
 The cluster is one K3s node. A loopback registry proxy (`127.0.0.1:15000`) makes `dev.sharewise.local` images built on the host visible to the node. Packaged Traefik is the only HTTP edge: it terminates TLS, routes `/api` to the modulith and other `Host(localhost)` paths to the frontend Service. Frontend Nginx serves the static export on port 80. PostgreSQL and the backend have no host ports. Bootstrap writes a Credential Signing CA and a Transport CA per namespace; cert-manager issues leaves. The application mounts PEM files and does not call the Kubernetes API.
 
@@ -106,7 +106,7 @@ flowchart TB
 
 Developer workloads live in `sharewise`. Disposable smoke and benchmark share this cluster as `sharewise-smoke`, with their own Postgres volume, secrets, keys and the `18181`/`28445` host pair. Occupied disposable namespaces are refused. Probe workloads in `sharewise-probes` confirm that a unique image tag actually rolled. HTTP smoke from the Dev Container uses `--connect-to` on the host ports; the e2e and bench Jobs run in unpublished `sharewise-smoke-client` and talk to Traefik in-cluster. The private fixture listens on Traefik `fixturewebsecure` (`9444`) with no host port; the public origin must not serve it. The Kubernetes API is `127.0.0.1:16443` on the load balancer, mapped to kube-apiserver `:6443`, not to Traefik.
 
-Open **https://localhost:28443/** in a browser on the **Docker daemon host**. HTTP on `127.0.0.1:18180` redirects to that origin. IAM cookies are hostname-scoped, not port-scoped: developer `:28443` and disposable smoke `:28445` share one localhost cookie jar, so use a separate browser profile for each.
+Open **https://localhost:28443/** in a browser on the **Docker daemon host**. HTTP on `127.0.0.1:18180` redirects to that origin. IAM cookies are hostname-scoped, not port-scoped: developer `:28443` and disposable smoke `:28445` share one localhost cookie jar, so use a separate browser profile for each. Trust `deploy/.k3d/assets/tls/fullchain.pem` in that profile as in [Browser access for local and staging clusters](../docs/development/browser-access.md).
 
 The Dev Container cannot use `localhost` for those published ports. From there, keep Host and SNI as `localhost` and connect through the Docker host:
 
@@ -315,48 +315,7 @@ Diagnose with ordinary `kubectl --kubeconfig deploy/.k3d/staging/kubeconfig` com
 
 K3s Secrets encryption at rest is a native production concern. This local k3d rehearsal keeps cluster state on the Docker volume k3d already isolates; it does not pass `--secrets-encryption`.
 
-#### Browser access without Cloudflare
-
-The application origin stays `https://sharewise-staging.hoeft.foo` and Grafana stays `https://sharewise-staging-grafana.hoeft.foo`. Opening those URLs with `:28447` as the origin port would change the origin, so the browser must resolve both names to `127.0.0.1` on the Docker daemon host and send HTTPS to host port 443, which you forward to `28447`. Run the browser on the Docker daemon host, not inside the Dev Container. Open the `https://` URLs directly; host port `18182` is the HTTP redirect listener, not host port 80.
-
-Forward host 443 to the published HTTPS port. `socat` is one way on a Unix Docker daemon host (the machine that publishes `127.0.0.1:28447`). Run it in a second **host** terminal, not a Dev Container terminal, and leave it running until you are done with the browser:
-
-```sh
-sudo socat TCP-LISTEN:443,fork,reuseaddr,bind=127.0.0.1 TCP:127.0.0.1:28447
-```
-
-Start a dedicated Chrome profile so the resolver rules apply even when another Chrome window is already open, and so the Transport CA lives only in that profile. On Linux:
-
-```sh
-google-chrome \
-  --user-data-dir="${HOME}/.config/sharewise/chrome-staging" \
-  --host-resolver-rules="MAP sharewise-staging.hoeft.foo 127.0.0.1,MAP sharewise-staging-grafana.hoeft.foo 127.0.0.1"
-```
-
-The Chrome flags also work with `chrome.exe` and a profile directory such as `%LOCALAPPDATA%\sharewise\chrome-staging` when host 443 already forwards to `28447`. This guide documents that forward with Unix `socat`. Prefer `--host-resolver-rules` over a hosts file: these names can have public AAAA records, and a `127.0.0.1` hosts entry does not stop Chrome from using IPv6.
-
-In that Chrome profile, open `chrome://settings/certificates`, choose **Authorities**, import `deploy/.k3d/staging/tls/ca.pem` from the repository on the Docker host, and enable trust for identifying websites. That file is the cluster Transport CA, the same trust curl uses with `--cacert`. Bootstrap writes it; a replaced Transport CA needs a fresh import. Do not disable certificate verification.
-
-Then open `https://sharewise-staging.hoeft.foo/` and `https://sharewise-staging-grafana.hoeft.foo/login`. Anonymous Grafana access is off. Print the Grafana admin login (do not paste it into tickets or transcripts):
-
-```sh
-kubectl --kubeconfig deploy/.k3d/staging/kubeconfig \
-  -n monitoring get secret grafana-admin \
-  -o jsonpath='{.data.admin-user}' | base64 -d; echo
-kubectl --kubeconfig deploy/.k3d/staging/kubeconfig \
-  -n monitoring get secret grafana-admin \
-  -o jsonpath='{.data.admin-password}' | base64 -d; echo
-```
-
-Folder **ShareWise** has the same four dashboards as developer k3d. Empty panels are missing scrape.
-
-Keep this MAP profile off the public Cloudflare hostnames. It sends those names to `127.0.0.1`, so it never exercises Access or Cloudflare's certificate.
-
-#### Browser access with Cloudflare
-
-When the cloudflared Component is uncommented and the dashboard hostnames are live, use an ordinary browser profile. Public DNS already maps both Hosts; Cloudflare presents a publicly trusted certificate and Access in front of Traefik. Trust the public edge, complete the Access login, and do not import the Transport CA into that profile. Configure the tunnel and Access applications as in [Optional Cloudflare Tunnel](#optional-cloudflare-tunnel).
-
-The MAP profile remains the way to reach the origin while Access or the connector is down. Successful Access login does not prove the Transport CA path, and a healthy direct origin does not prove the tunnel.
+Browser access for both origins, with and without Cloudflare, including Chrome, Brave and Firefox on Linux and Windows, is in [Browser access for local and staging clusters](../docs/development/browser-access.md). Direct staging still needs host 443 forwarded to `28447` and the Transport CA in `deploy/.k3d/staging/tls/ca.pem`.
 
 ### Optional Cloudflare Tunnel
 
