@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockingDetails;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
@@ -17,6 +18,7 @@ import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpClient;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.ResponseContract;
 import de.hsh.favs.sharewise.shared.result.Result;
+import de.hsh.favs.sharewise.testsupport.execution.Eventually;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -25,6 +27,7 @@ import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -136,6 +139,38 @@ class GroupFactConsumerTests {
     void delaysThePermanentFailureWhenNoConfirmArrivesInTime() throws Exception {
         consumer.onMessage(message("{malformed"), channel);
         assertDelayed();
+    }
+
+    /** The consumer has a single transfer slot here, so each further transfer needs it back. */
+    @Test
+    void reusesTheTransferSlotAfterEveryOutcome() throws Exception {
+        transferEndsWith(correlation ->
+                correlation.getFuture().complete(new CorrelationData.Confirm(true, null)));
+        consumer.onMessage(message("{malformed"), mock(Channel.class));
+        doThrow(new AmqpConnectException(new IllegalStateException("down"))).when(deadLetters)
+                .send(any(String.class), any(String.class), any(Message.class), any(CorrelationData.class));
+        consumer.onMessage(message("{malformed"), mock(Channel.class));
+        CountDownLatch alarm = new CountDownLatch(1);
+        CountDownLatch cleared = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            alarm.await();
+            cleared.countDown();
+            return null;
+        }).when(deadLetters).send(any(String.class), any(String.class), any(Message.class),
+                any(CorrelationData.class));
+        consumer.onMessage(message("{malformed"), mock(Channel.class));
+        alarm.countDown();
+        assertThat(cleared.await(5, TimeUnit.SECONDS)).isTrue();
+
+        transferEndsWith(correlation ->
+                correlation.getFuture().complete(new CorrelationData.Confirm(true, null)));
+        Eventually.await("a transfer after the alarm", () -> {
+            Channel last = mock(Channel.class);
+            consumer.onMessage(message("{malformed"), last);
+            return mockingDetails(last).getInvocations().stream()
+                    .anyMatch(invocation -> invocation.getMethod().getName().equals("basicAck"));
+        });
+        assertThat(meters.counter(GroupFactConsumer.TRANSFERS_METRIC, "outcome", "confirmed").count()).isEqualTo(2);
     }
 
     /** A broker alarm blocks the publisher connection before any confirm can be awaited. */

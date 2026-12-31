@@ -282,12 +282,19 @@ Still open for D1:
 - Termination during a dead-letter transfer, which no test covers. The transfer counts towards the shutdown limit.
 - P9.6a as the target of the real consumer. Only the simulator has run through its internal port, with verified HTTPS.
 - The refresh of the offline Maven handoff for the new dependencies.
+- Low review findings, due with the deployment step: compare the configured `credential.deployment` with the certificate at startup, because a mismatch leaves the gateway ready while every delivery fails with the reason `signing`; log the cause type of failed attempts; expose the number of active consumers; check the body size before copying it; return the transfer slot if a publication cannot be submitted (possible only during shutdown); log only known problem codes.
+- Two owner questions: whether a `422` without a known problem code should be dead-lettered (P9.6b D5 says so), and the P9.6a image, which starts without `jdk.httpclient.disableRetryConnect=true` and `jdk.httpclient.enableAllMethodRetry=false`. According to a reviewer's reading of the JDK, a refused shard connection is then tried twice, contrary to P9.6a D5. The parent POM sets the first flag for tests, so they do not show it.
 
 | Check | Command | Outcome |
 | --- | --- | --- |
-| Unit, and E2E of the broker, projection, gateway and remote authority classes | `./mvnw -B -ntp -o -DtestParallelism=4 -Dit.test='FinanceMessagingGatewayE2E,Broker*E2E,*Broker*E2E,GroupProjection*E2E,*Remote*E2E,FinanceRouteAuthorizationE2E' -Dfailsafe.failIfNoSpecifiedTests=false verify` | 1,427 Unit and 50 E2E tests passed |
+| Unit at `f8576912` | `./mvnw -B -ntp -o -Punit-tests -DtestParallelism=4 clean verify` | 1,433 passed, none skipped |
+| Integration at `f8576912` | `./mvnw -B -ntp -o -Pintegration-tests -DtestParallelism=4 clean verify` | 152 passed |
+| E2E at `f8576912` | `./mvnw -B -ntp -o -Pe2e-tests -DtestParallelism=4 clean verify` | 370 passed, including 9 of `FinanceMessagingGatewayE2E` |
+| Gateway module with the later test | `./mvnw -B -ntp -o -pl hosts/finance-messaging-gateway -am -Punit-tests -Dtest='de.hsh.favs.sharewise.messaging.**' -DrequireUnitTests=false -Dsurefire.failIfNoSpecifiedTests=false clean verify` | 95 passed |
 | Gateway image | `docker build -f hosts/finance-messaging-gateway/Dockerfile .` | Built; without configuration the container exits with 1 |
 | Repository checks | `python3 -m unittest discover -s scripts/ci/tests`, `check-source-encoding.py`, `check-script-modes.py` | Passed |
+
+- **Reviews:** four pairs of independent reviewers examined `140de79b`, `6032b306`, `7adc0c17` and `f8576912`, each against `8dc0629a`. None found a Critical or High defect. The first three pairs led to the next revision. Corrected were batch splitting by the listener container, a hang after an `Error`, messages that the container could not convert, unbounded dead-letter transfers, a routing gateway test that clean builds skipped, and weak or missing tests. The fourth pair found no Medium defect in this gateway's production code. Its missing test for the transfer slots and its documentation findings are resolved after `f8576912` without changing production code, and the remaining findings are listed above.
 
 **Gate:** Focused real protocol/provider suites and k3d journey with pinned source and infrastructure revisions; record exact commands and observed delivery/commit/acknowledgment evidence. **Mandatory two-agent adversarial gate** covering the real integration changes and configuration, then human acceptance of D1 evidence and authorized reset procedure before D2.
 

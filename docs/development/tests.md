@@ -23,7 +23,7 @@ cd src/backend/sharewise
 ./mvnw -B -ntp -Pe2e-tests clean verify
 ```
 
-Unit runs that include `hosts/finance-messaging-gateway` need `verify` (or `package`) rather than `test`, because one of its tests launches the packaged Finance Routing Gateway.
+Unit runs that include `hosts/finance-messaging-gateway`, also through `-pl hosts/modulith -am`, need `verify` (or `package`) rather than `test`, because one of its tests launches the packaged Finance Routing Gateway.
 
 Select a library and its reactor dependencies with `-pl <directory> -am`; use Surefire's `-Dtest` in the owning artifact and Failsafe's `-Dit.test` at the reactor root for host-owned database suites:
 
