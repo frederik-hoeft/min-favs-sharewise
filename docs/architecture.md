@@ -69,9 +69,9 @@ The production modulith binds the published authority ports to local implementat
 
 ### Inter-service HTTP
 
-The [inter-service HTTP architecture](architecture/inter-service-http.md) provides destination-scoped authenticated HTTPS through `shared::http`. Remote adapters retain their business-facing ports and own protocol interpretation; the shared client owns credential attachment, bounded transport, and per-destination resilience. Host composition selects destinations, policies and execution guards without coupling application services to a network topology.
+The [inter-service HTTP architecture](architecture/inter-service-http.md) provides destination-scoped authenticated HTTPS through `shared::http`. Remote adapters retain their business-facing ports and own protocol interpretation; the shared client owns credential attachment, bounded transport, and per-destination resilience. Host composition registers named clients, their destinations, middleware and execution guards through Spring; remote adapters receive the appropriate qualified client. Each client owns independent destination runtimes, even when two clients address the same peer.
 
-IAM and Group use this facility for [synchronous authority verification](architecture/verified-credentials.md#synchronous-authority-verification). Each network attempt has its own response timeout, and only explicitly replay-safe operations may be retried. The production modulith uses local ports; remote transport is exercised by the [backend acceptance tests](architecture/tests.md).
+IAM and Group use this facility for [synchronous authority verification](architecture/verified-credentials.md#synchronous-authority-verification). The authority template combines per-attempt response timeouts with classified replay-safe retry and circuit accounting. The service-delivery template omits retry and breaker middleware for consumers that own recovery themselves. The production modulith uses local ports; remote transport is exercised by the [backend acceptance tests](architecture/tests.md).
 
 ## Packaging and runtime boundary
 

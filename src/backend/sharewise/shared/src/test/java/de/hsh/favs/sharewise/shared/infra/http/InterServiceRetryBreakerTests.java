@@ -79,6 +79,42 @@ class InterServiceRetryBreakerTests {
     }
 
     @Test
+    void authorityTemplateChoosesRetryOrOncePerDestination() {
+        URI base = URI.create("https://localhost:" + https.port());
+        DestinationId iam = new DestinationId("iam");
+        HttpDestination retrying = new HttpDestination(GROUPS, base, "urn:sharewise:api:groups", false, testResilience());
+        HttpDestination once = new HttpDestination(iam, base, "urn:sharewise:api:groups", false,
+            testResilience().withMaxRetries(0));
+        InterServiceClientName clientName = InterServiceClientName.of("authority");
+        InterServiceClientDefinition definition = new InterServiceClientDefinition(
+            clientName,
+            List.of(retrying, once),
+            FINANCE,
+            https.trustFile,
+            CLOCK,
+            List.of());
+        InterServiceHttpClient client = https.register(InterServiceHttpClients.create(
+            definition,
+            https.serviceLeaf.signing(https.credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
+            provider(() -> Optional::empty),
+            HttpMiddlewareTemplates.authority(clientName)));
+        https.flakyRemaining.set(1);
+        Result<Probe, InterServiceHttpFailure> recovered = client.execute(GROUPS, InterServiceCall.get("/v1/flaky"),
+            Probe.class);
+        assertEquals("true", recovered.fold(Probe::ok, failure -> { throw new AssertionError(failure); }));
+        assertEquals(2, https.hits.get());
+        https.hits.set(0);
+        https.flakyRemaining.set(1);
+        Result<Probe, InterServiceHttpFailure> single = client.execute(iam, InterServiceCall.get("/v1/flaky"),
+            Probe.class);
+        InterServiceHttpFailure.Unavailable unavailable = assertInstanceOf(
+            InterServiceHttpFailure.Unavailable.class,
+            single.fold(value -> { throw new AssertionError(value); }, failure -> failure));
+        assertEquals("http_error", unavailable.reason());
+        assertEquals(1, https.hits.get());
+    }
+
+    @Test
     void rateLimitIsUnavailableAndHostnameMismatchIsTls() {
         https.status.set(429);
         InterServiceHttpClient client = https.client(false, Optional::empty);

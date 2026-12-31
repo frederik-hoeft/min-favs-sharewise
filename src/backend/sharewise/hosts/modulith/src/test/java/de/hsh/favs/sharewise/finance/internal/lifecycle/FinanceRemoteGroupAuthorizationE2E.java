@@ -20,8 +20,7 @@ import de.hsh.favs.sharewise.identity.composition.IamClientConfiguration;
 import de.hsh.favs.sharewise.shared.composition.SharedInfrastructureConfiguration;
 import de.hsh.favs.sharewise.shared.infra.claims.SupplementaryCredentialInputs;
 import de.hsh.favs.sharewise.shared.infra.di.OperationDispatcher;
-import de.hsh.favs.sharewise.shared.infra.http.DirectUserCredentialSource;
-import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpClient;
+
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
 import de.hsh.favs.sharewise.shared.infra.security.JwtIssueRequest;
@@ -38,6 +37,7 @@ import de.hsh.favs.sharewise.testsupport.postgres.ProductionEntityScanConfigurat
 import de.hsh.favs.sharewise.testsupport.remote.RemoteAdmissionProbe;
 import de.hsh.favs.sharewise.testsupport.remote.RemoteAuthorityMaterial;
 import de.hsh.favs.sharewise.testsupport.remote.RemoteDestinationBinding;
+import de.hsh.favs.sharewise.testsupport.remote.RemoteNamedAuthorityClientConfiguration;
 import de.hsh.favs.sharewise.testsupport.security.CredentialCertificates;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -55,10 +55,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 
 /** C5: Finance archive through the production remote Groups adapter and HTTPS. */
@@ -219,7 +217,7 @@ class FinanceRemoteGroupAuthorizationE2E {
         return IntegrationTestContext.start(
                 PostgresTestDatabase.ConnectionSettings.fromEnvironment(), database -> { }, settings,
                 Map.of("groupsDestination", groupsDestination),
-                FinanceRemoteGroupsHost.class, ProductionEntityScanConfiguration.class, FinanceRemoteGroupsWiring.class);
+                FinanceRemoteGroupsHost.class, ProductionEntityScanConfiguration.class);
     }
 
     private static UUID seedOpenGroup(IntegrationTestContext groups, IntegrationTestContext finance, UUID administrator)
@@ -271,16 +269,7 @@ class FinanceRemoteGroupAuthorizationE2E {
     @EnableAutoConfiguration
     @Import({SharedInfrastructureConfiguration.class, IamClientConfiguration.class,
         GroupClientConfiguration.class, GroupRemoteAuthorizationPortConfiguration.class,
-        FinanceConfiguration.class})
+        FinanceConfiguration.class, RemoteNamedAuthorityClientConfiguration.class})
     static class FinanceRemoteGroupsHost {
-    }
-
-    @TestConfiguration(proxyBeanMethods = false)
-    static class FinanceRemoteGroupsWiring {
-        @Bean(destroyMethod = "close")
-        InterServiceHttpClient interServiceHttpClient(RemoteDestinationBinding groupsDestination,
-                ObjectProvider<DirectUserCredentialSource> userCredentials) {
-            return groupsDestination.openClient(userCredentials);
-        }
     }
 }
