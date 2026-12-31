@@ -295,17 +295,27 @@ Still open for D1:
 - **Scope:** only the local overlay and the disposable smoke namespace include the component. Staging and production need a published gateway image and AMQPS first, because the broker connection is plaintext.
 - **Gateway:** the Low findings of the previous increment are corrected, except for the cause type listed above. The host now refuses to start if the configured deployment differs from the certificate's.
 - **T16, both paths:** the smoke creates a group, joins, leaves and rejoins through the public API with real user tokens. Finance and Group Management agree after each step, and the backend's access log shows that the gateway delivered every fact as well. A pod without permission reaches neither the backend's HTTPS port nor the broker.
-- **T16, broker only:** the smoke then runs a backend image that is built without `GroupEventListener`, so that only the broker path can change Finance. A recording proxy between the gateway and the backend shows that each fact of the journey is committed once. It loses one answer after the commit, and the redelivery returns `NO_OP`; so does a duplicate message. While the receiver is gone, both facts stay in the broker, also across a broker restart, and Finance learns nothing. They commit after the receiver returns. The gateway logs no group identifiers.
-- **Certificates:** the smoke's CA replacement also covers the gateway's signing certificate and checks that the backend serves the renewed transport certificate.
+- **T16, broker only:** the smoke then runs a backend image that is built without `GroupEventListener`, so that only the broker path can change Finance. A recording proxy between the gateway and the backend shows that each fact of the journey is committed once. It loses one answer after the commit; the retry queue redelivers the fact about 30 s later and Finance answers `NO_OP`, as it does for a duplicate message. While the receiver is gone, the gateway attempts both facts and they wait in the retry queue. After a broker restart it attempts them again, and Finance still knows nothing. They commit once the receiver returns. The gateway logs no event, group or user identifiers.
+- **Certificates:** the backend serves its renewed transport certificate without a restart. The running gateway signs with its renewed certificate, and Finance accepts it. The smoke's CA replacement covers both leaves as well.
 
 | Check | Command | Outcome |
 | --- | --- | --- |
-| Unit | `./mvnw -B -ntp -o -Punit-tests -DtestParallelism=4 -pl hosts/modulith -am verify` | 1,440 passed |
-| Integration | `./mvnw -B -ntp -o -Pintegration-tests -DtestParallelism=4 clean verify` | 152 passed |
-| E2E | `./mvnw -B -ntp -o -Pe2e-tests -DtestParallelism=4 clean verify` | 370 passed |
-| k3d smoke, paired infrastructure | `./deploy/scripts/test-k3d.sh` | Passed, including T16 |
-| Deployment contracts, paired infrastructure | `python3 -m unittest discover -s deploy/tests` | 312 run, 4 skipped (no local Nginx), no failures |
+| Unit at `78778d70` | `./mvnw -B -ntp -o -Punit-tests -DtestParallelism=4 -pl hosts/modulith -am verify` | 1,440 passed |
+| Integration at `78778d70` | `./mvnw -B -ntp -o -Pintegration-tests -DtestParallelism=4 clean verify` | 152 passed |
+| E2E at `78778d70` | `./mvnw -B -ntp -o -Pe2e-tests -DtestParallelism=4 clean verify` | 370 passed |
+| Gateway module at `2fd4f24b` | the module command of the gateway increment above | 98 passed |
+| k3d smoke, clean checkouts of `2fd4f24b` and `5020815` | `./deploy/scripts/test-k3d.sh` | Passed, including T16 |
+| Deployment contracts, paired infrastructure | `python3 -m unittest discover -s deploy/tests` | 316 run, 4 skipped (no local Nginx), no failures |
 | Infrastructure | `python3 -m unittest discover -s tests` | 36 run, 1 failure: the missing staging broker Secrets |
+
+- **Reviews:** two independent reviewers examined `78778d70` with `5020815`. Neither found a Critical or High defect or a functional defect. Both found that the recorded smoke had run before the commit. They also found that the outage check did not prove a new attempt, that the lost answer could have been repeated by the HTTP client, that the renewal of the running gateway's certificate was unproven, and that Finance's admission codes were missing from the gateway's logs. All of these are corrected in `2fd4f24b`, with the smaller documentation and tooling findings. One finding needs no change: the pinned Kaniko skips unused build stages by default, so releases do not run the smoke-only build.
+
+Still open after the deployment:
+
+- The P9.3a/b [connection correction](#provider-state) still blocks the acceptance of D1 as a whole.
+- `./deploy/scripts/k3d.sh up` has not run on an existing developer namespace with the gateway. The smoke uses its own composition in a fresh namespace.
+- `InternalHttpsConfiguration` and P9.6a's `GatewayProxyConfiguration` build the same kind of TLS connector. A shared helper needs the P9.6a owner.
+- A published gateway image and AMQPS, before staging or production can include the component.
 
 **Gate:** Focused real protocol/provider suites and k3d journey with pinned source and infrastructure revisions; record exact commands and observed delivery/commit/acknowledgment evidence. **Mandatory two-agent adversarial gate** covering the real integration changes and configuration, then human acceptance of D1 evidence and authorized reset procedure before D2.
 
