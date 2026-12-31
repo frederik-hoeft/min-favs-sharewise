@@ -14,6 +14,7 @@ NAMES = (
     "sharewise.database.app-password",
     "sharewise.database.migrator-password",
 )
+MONITOR = "sharewise.database.monitor-password"
 
 
 @unittest.skipUnless(shutil.which("openssl"), "OpenSSL is required")
@@ -31,9 +32,12 @@ class GenerateAssetsTests(unittest.TestCase):
             self.assertEqual(first.returncode, 0, first.stderr)
             secret_dir = assets / "secrets"
             values = [(secret_dir / name).read_bytes() for name in NAMES]
+            monitor = (secret_dir / MONITOR).read_bytes()
             for value in values:
                 self.assertRegex(value.decode("ascii"), r"^[0-9a-f]{64}$")
+            self.assertRegex(monitor.decode("ascii"), r"^[0-9a-f]{64}$")
             self.assertEqual(len(set(values)), len(values))
+            self.assertNotIn(monitor, values)
             self.assertEqual(secret_dir.stat().st_mode & 0o777, 0o700)
             self.assertEqual((assets / "tls/privkey.pem").stat().st_mode & 0o777, 0o600)
             cert = assets / "tls/fullchain.pem"
@@ -44,7 +48,24 @@ class GenerateAssetsTests(unittest.TestCase):
             second = self.generate(assets, "localhost")
             self.assertEqual(second.returncode, 0, second.stderr)
             self.assertEqual((secret_dir / NAMES[0]).read_bytes(), values[0])
+            self.assertEqual((secret_dir / MONITOR).read_bytes(), monitor)
             self.assertEqual(cert.read_bytes(), cert_before)
+
+    def test_adds_a_monitor_password_beside_existing_core_secrets(self) -> None:
+        with tempfile.TemporaryDirectory() as dirname:
+            assets = Path(dirname)
+            first = self.generate(assets, "localhost")
+            self.assertEqual(first.returncode, 0, first.stderr)
+            secret_dir = assets / "secrets"
+            core = {name: (secret_dir / name).read_bytes() for name in NAMES}
+            (secret_dir / MONITOR).unlink()
+            second = self.generate(assets, "localhost")
+            self.assertEqual(second.returncode, 0, second.stderr)
+            for name, value in core.items():
+                self.assertEqual((secret_dir / name).read_bytes(), value)
+            added = (secret_dir / MONITOR).read_bytes()
+            self.assertRegex(added.decode("ascii"), r"^[0-9a-f]{64}$")
+            self.assertNotIn(added, core.values())
 
     def test_partial_secrets_fail_closed(self) -> None:
         with tempfile.TemporaryDirectory() as dirname:

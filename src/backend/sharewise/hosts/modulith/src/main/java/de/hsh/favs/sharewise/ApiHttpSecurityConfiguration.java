@@ -54,7 +54,12 @@ public class ApiHttpSecurityConfiguration {
         // An explicit public fallback prevents implicit login/basic-auth defaults.
         return statelessTransport(http)
             .csrf(csrf -> csrf.disable())
-            .authorizeHttpRequests(authorize -> authorize.anyRequest().permitAll())
+            .authorizeHttpRequests(authorize -> authorize
+                // The management child Tomcat still runs this fallback chain.
+                // Prometheus is mapped only on the management port.
+                .requestMatchers(PathPatternRequestMatcher.pathPattern("/actuator/prometheus")).permitAll()
+                .requestMatchers(PathPatternRequestMatcher.pathPattern("/actuator/**")).denyAll()
+                .anyRequest().permitAll())
             .build();
     }
 

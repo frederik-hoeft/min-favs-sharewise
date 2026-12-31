@@ -90,7 +90,7 @@ def connector_overlay_path(checkout: Path, *, environ: Mapping[str, str] | None 
 
 
 def secrets_path(checkout: Path, *, environ: Mapping[str, str] | None = None) -> Path:
-    return overlay_path(checkout, environ=environ) / "secrets.enc.yaml"
+    return overlay_path(checkout, environ=environ) / "secrets" / "secrets.enc.yaml"
 
 
 def age_key_path(checkout: Path) -> Path:

@@ -199,6 +199,11 @@ public final class IntegrationTestContext implements AutoCloseable {
                 }
                 properties.put(entry.getKey(), entry.getValue());
             }
+            if (webType == WebApplicationType.SERVLET) {
+                // Production binds management on 9091. Parallel servlet E2E workers
+                // each need an ephemeral management port.
+                properties.put("management.server.port", "0");
+            }
 
             ConfigurableApplicationContext context = new SpringApplicationBuilder(applicationSources)
                 .bannerMode(Banner.Mode.OFF)

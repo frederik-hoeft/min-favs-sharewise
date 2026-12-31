@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import io
 import json
 import shutil
 import sys
@@ -58,6 +59,11 @@ def write_infra(root: Path) -> Path:
         overlay = infra_root / "cluster" / "overlays" / name
         overlay.mkdir(parents=True, exist_ok=True)
         (overlay / "kustomization.yaml").write_text("kind: Kustomization\n", encoding="utf-8")
+    staging_secrets = infra_root / "cluster" / "overlays" / "staging" / "secrets"
+    staging_secrets.mkdir(parents=True, exist_ok=True)
+    (staging_secrets / "kustomization.yaml").write_text(
+        "kind: Kustomization\n", encoding="utf-8"
+    )
     flux = infra_root / "cluster" / "flux" / "staging"
     flux.mkdir(parents=True, exist_ok=True)
     (flux / "kustomization.yaml").write_text("kind: Kustomization\n", encoding="utf-8")
@@ -65,6 +71,20 @@ def write_infra(root: Path) -> Path:
     bootstrap.mkdir(parents=True, exist_ok=True)
     (bootstrap / "postgres-data.yaml").write_text(
         "kind: PersistentVolumeClaim\nmetadata:\n  name: postgres-data\n",
+        encoding="utf-8",
+    )
+    metrics = infra_root / "cluster" / "components" / "traefik-metrics"
+    metrics.mkdir(parents=True, exist_ok=True)
+    (metrics / "values.yaml").write_text(
+        "metrics:\n"
+        "  prometheus:\n"
+        "    enabled: true\n"
+        "ports:\n"
+        "  metrics:\n"
+        "    port: 9100\n"
+        "    expose:\n"
+        "      default: false\n"
+        "    protocol: TCP\n",
         encoding="utf-8",
     )
     return infra_root
@@ -156,7 +176,7 @@ class StagingPlanTests(unittest.TestCase):
             self.assertEqual(document["reset_command"], "staging-k3d.sh destroy --yes")
             self.assertEqual(
                 document["secrets"],
-                str(infra_root / "cluster" / "overlays" / "staging" / "secrets.enc.yaml"),
+                str(infra_root / "cluster" / "overlays" / "staging" / "secrets" / "secrets.enc.yaml"),
             )
             self.assertEqual(
                 document["connector_overlay"],
@@ -218,6 +238,7 @@ class StagingConfigTests(unittest.TestCase):
             self.assertNotIn("28443", text)
             self.assertNotIn("16443", text)
             self.assertNotIn("18180", text)
+            self.assertNotIn("18183", text)
             self.assertNotIn("registries:", text)
             self.assertNotIn("dev.sharewise.local", text)
             self.assertIn("updateDefaultKubeconfig: false", text)
@@ -242,7 +263,7 @@ class StagingIsolationSourceTests(unittest.TestCase):
         readme = (ROOT / "deploy" / "README.md").read_text(encoding="utf-8")
         self.assertIn("staging-k3d.sh encrypt", readme)
         self.assertIn(
-            'sops "$SHAREWISE_INFRA_CHECKOUT/cluster/overlays/staging/secrets.enc.yaml"',
+            'sops "$SHAREWISE_INFRA_CHECKOUT/cluster/overlays/staging/secrets/secrets.enc.yaml"',
             readme,
         )
         self.assertIn('SOPS_AGE_KEY_FILE="$PWD/deploy/.k3d/sops-age-staging.key"', readme)
@@ -250,15 +271,104 @@ class StagingIsolationSourceTests(unittest.TestCase):
         self.assertIn("Never copy `secrets.example.yaml` over a file that already exists", readme)
         self.assertIn('git -C "$SHAREWISE_INFRA_CHECKOUT"', readme)
         self.assertIn("docs/gitops-bootstrap.md", readme)
+        self.assertIn("sops.sha256", readme)
         self.assertNotIn("test ! -e cluster/overlays/production/secrets.enc.yaml", readme)
         self.assertIn("staging-k3d.sh bootstrap", readme)
         self.assertIn("Certificate Authority Pool", readme)
         self.assertIn("/run/origin-ca/ca.pem", readme)
         self.assertIn("SHAREWISE_INFRA_CHECKOUT", readme)
         self.assertIn("/workspace/deploy/.infra/infrastructure", readme)
+        self.assertIn("docs/development/browser-access.md", readme)
+        self.assertIn("deploy/.k3d/staging/tls/ca.pem", readme)
+
+    def test_browser_access_guide_covers_local_and_staging(self) -> None:
+        guide = (ROOT / "docs" / "development" / "browser-access.md").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("--host-resolver-rules=", guide)
+        self.assertIn(
+            "MAP sharewise-staging.hoeft.foo 127.0.0.1,MAP sharewise-staging-grafana.hoeft.foo 127.0.0.1",
+            guide,
+        )
+        self.assertIn("127.0.0.1:28447", guide)
+        self.assertIn("Trusted Root", guide)
+        self.assertIn("--user-data-dir=", guide)
+        self.assertIn("brave-browser", guide)
+        self.assertIn("firefox -no-remote -profile", guide)
+        self.assertIn("chrome://settings/certificates", guide)
+        self.assertIn("deploy/.k3d/staging/tls/ca.pem", guide)
+        self.assertIn("deploy/.k3d/assets/tls/fullchain.pem", guide)
+        self.assertIn("TCP-LISTEN:443", guide)
+        self.assertIn("netsh interface portproxy add v4tov4", guide)
+        self.assertIn("excludedportrange", guide)
+        self.assertIn("machine-wide", guide)
+        self.assertIn("http://127.0.0.1:18183/", guide)
+        self.assertIn("https://localhost:28443/", guide)
+        self.assertIn("https://sharewise-staging-grafana.hoeft.foo/login", guide)
+        self.assertIn("network.dns.ipv4OnlyDomains", guide)
 
 
 class StagingRunnerGuardTests(unittest.TestCase):
+    def test_status_reports_monitoring_independently_of_application(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "checkout"
+            (root / "deploy" / "k3d").mkdir(parents=True)
+            write_versions(root / "deploy" / "k3d")
+            write_infra(root)
+            document = plan_staging(
+                "status",
+                root,
+                versions_file=root / "deploy" / "k3d" / "versions.env",
+            )
+
+            def run(argv: list[str]) -> SimpleNamespace:
+                if "kustomization" in argv:
+                    name = argv[argv.index("kustomization") + 1]
+                    if name == "sharewise-staging":
+                        return SimpleNamespace(
+                            returncode=0, stdout="sha:app", stderr=""
+                        )
+                    return SimpleNamespace(returncode=1, stdout="", stderr="NotFound")
+                if "gitrepository" in argv:
+                    return SimpleNamespace(returncode=0, stdout="main", stderr="")
+                if "port" in argv:
+                    return SimpleNamespace(
+                        returncode=0,
+                        stdout="80/tcp -> 127.0.0.1:18182\n",
+                        stderr="",
+                    )
+                if "namespace" in argv:
+                    return SimpleNamespace(returncode=1, stdout="", stderr="NotFound")
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            stdout = io.StringIO()
+            with (
+                patch(
+                    "staging_cluster.describe_monitoring",
+                    return_value="Monitoring    not installed\n",
+                ),
+                patch("staging_cluster._kubectl", return_value="Ready\n"),
+                patch("sys.stdout", stdout),
+            ):
+                staging_cluster._status(
+                    document,
+                    {"docker": "docker", "k3d": "k3d", "kubectl": "kubectl"},
+                    run,
+                )
+            text = stdout.getvalue()
+            self.assertIn("sharewise-staging", text)
+            self.assertIn("sharewise-prereqs", text)
+            self.assertIn("sharewise-staging-secrets", text)
+            self.assertIn("sharewise-grafana-edge", text)
+            self.assertIn("sharewise-monitoring-policies", text)
+            self.assertIn("sharewise-monitoring-stack", text)
+            self.assertIn("sharewise-monitoring-config", text)
+            self.assertIn("sharewise-traefik-metrics", text)
+            self.assertIn("sharewise-grafana-annotations", text)
+            self.assertIn("sharewise-postgres-monitor-role", text)
+            self.assertIn("Monitoring    not installed", text)
+            self.assertIn("sharewise: none", text)
+
     def test_wildcard_https_publish_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / "checkout"
@@ -378,6 +488,7 @@ class StagingRunnerGuardTests(unittest.TestCase):
                 / "cluster"
                 / "overlays"
                 / "staging"
+                / "secrets"
                 / "secrets.enc.yaml"
             )
             secrets.write_text("apiVersion: v1\nkind: Secret\n", encoding="utf-8")
@@ -408,6 +519,14 @@ class StagingRunnerGuardTests(unittest.TestCase):
             self.assertTrue(any("--encrypted-regex ^(data|stringData)$" in item for item in joined))
             self.assertTrue(any(f"-e -i {secrets}" in item for item in joined))
             self.assertFalse(any(".sops.yaml" in item for item in joined))
+            digest_file = (
+                secrets.parent.parent / "postgres-monitor-role" / "sops.sha256"
+            )
+            self.assertTrue(digest_file.is_file())
+            self.assertEqual(
+                digest_file.read_text(encoding="utf-8").strip(),
+                __import__("hashlib").sha256(secrets.read_bytes()).hexdigest(),
+            )
 
     def test_encrypt_refuses_already_encrypted_ciphertext(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -418,6 +537,7 @@ class StagingRunnerGuardTests(unittest.TestCase):
                 / "cluster"
                 / "overlays"
                 / "staging"
+                / "secrets"
                 / "secrets.enc.yaml"
             )
             secrets.write_text("apiVersion: v1\nsops:\n  age: []\n", encoding="utf-8")
@@ -443,6 +563,7 @@ class StagingRunnerGuardTests(unittest.TestCase):
                 / "cluster"
                 / "overlays"
                 / "staging"
+                / "secrets"
                 / "secrets.enc.yaml"
             )
             secrets.write_text("apiVersion: v1\nkind: Secret\n", encoding="utf-8")
@@ -571,6 +692,8 @@ class StagingRunnerGuardTests(unittest.TestCase):
             joined = [" ".join(call) for call in calls]
             self.assertFalse(any("cluster/namespace" in item for item in joined))
             self.assertFalse(any("postgres-data.yaml" in item for item in joined))
+            self.assertFalse(any("HelmChartConfig" in item for item in joined))
+            self.assertFalse(any("traefik-metrics" in item for item in joined))
 
     def test_up_then_bootstrap_from_empty_state_applies_the_claim_and_cas(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

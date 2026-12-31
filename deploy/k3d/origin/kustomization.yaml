@@ -5,6 +5,7 @@ resources:
   - namespace.yaml
   - bootstrap
   - base
+  - base/pki/issuers
   - ingress.yaml
   - fixture-networkpolicy.yaml
 configMapGenerator:

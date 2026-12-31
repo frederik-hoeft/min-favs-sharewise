@@ -9,6 +9,7 @@ writes the developer kubeconfig or mutates sharewise-local-k3d.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -33,6 +34,7 @@ from pki import (  # noqa: E402
     ensure_cert_manager,
     ensure_namespace_cas,
 )
+from monitoring import describe_monitoring  # noqa: E402
 from launch import LaunchError  # noqa: E402
 from runtime import (  # noqa: E402
     ClusterError,
@@ -141,7 +143,7 @@ def run_plan(
         return
     tools = require_tool_versions(plan, environ, run)
     if command == "up":
-        _up(plan, tools, run)
+        _up(plan, tools, run, environ)
     elif command == "flux":
         ensure_flux(plan, tools, run)
     elif command == "bootstrap":
@@ -231,6 +233,7 @@ def _up(
     plan: Mapping[str, object],
     tools: Mapping[str, str],
     run: Execute,
+    environ: Mapping[str, str],
 ) -> None:
     state = Path(str(plan["state_dir"]))
     state.mkdir(parents=True, exist_ok=True)
@@ -388,6 +391,15 @@ def _encrypt_secrets(
             str(secrets),
         ],
     )
+    _refresh_monitor_role_hash(secrets)
+
+
+def _refresh_monitor_role_hash(secrets: Path) -> None:
+    digest_file = secrets.parent.parent / "postgres-monitor-role" / "sops.sha256"
+    digest_file.parent.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256(secrets.read_bytes()).hexdigest()
+    digest_file.write_text(digest + "\n", encoding="utf-8")
+    progress(f"Wrote {digest_file} for monitor-role and exporter rotation")
 
 
 def _export_transport_ca(
@@ -464,9 +476,40 @@ def _status(plan: Mapping[str, object], tools: Mapping[str, str], run: Execute) 
     else:
         sys.stdout.write("  GitRepository  (none)\n")
     if applied.returncode == 0 and applied.stdout.strip():
-        sys.stdout.write(f"  Kustomization  revision={applied.stdout.strip()}\n")
+        sys.stdout.write(
+            f"  Kustomization  sharewise-staging revision={applied.stdout.strip()}\n"
+        )
     else:
-        sys.stdout.write("  Kustomization  (none)\n")
+        sys.stdout.write("  Kustomization  sharewise-staging (none)\n")
+    for name in (
+        "sharewise-prereqs",
+        "sharewise-staging-secrets",
+        "sharewise-grafana-edge",
+        "sharewise-monitoring-policies",
+        "sharewise-monitoring-stack",
+        "sharewise-monitoring-config",
+        "sharewise-traefik-metrics",
+        "sharewise-grafana-annotations",
+        "sharewise-postgres-monitor-role",
+    ):
+        monitor = run([
+            tools["kubectl"],
+            "--kubeconfig",
+            str(plan["kubeconfig"]),
+            "-n",
+            "flux-system",
+            "get",
+            "kustomization",
+            name,
+            "-o",
+            "jsonpath={.status.lastAppliedRevision}",
+        ])
+        if monitor.returncode == 0 and monitor.stdout.strip():
+            sys.stdout.write(
+                f"  Kustomization  {name} revision={monitor.stdout.strip()}\n"
+            )
+        else:
+            sys.stdout.write(f"  Kustomization  {name} (none)\n")
     lb = f"k3d-{plan['cluster']}-serverlb"
     published = run([tools["docker"], "port", lb])
     sys.stdout.write("\nHost ports\n")
@@ -486,18 +529,20 @@ def _status(plan: Mapping[str, object], tools: Mapping[str, str], run: Execute) 
     ])
     if result.returncode != 0:
         sys.stdout.write(f"  {APPLICATION_NAMESPACE}: none\n")
-        return
-    pods = _kubectl(
-        plan, tools, run,
-        ["get", "pods", "-n", APPLICATION_NAMESPACE, "--no-headers"],
-    )
-    sys.stdout.write(f"  {APPLICATION_NAMESPACE}\n")
-    body = [line for line in pods.splitlines() if line.strip()]
-    if not body:
-        sys.stdout.write("    (no pods)\n")
-        return
-    for line in body:
-        sys.stdout.write(f"    {line}\n")
+    else:
+        pods = _kubectl(
+            plan, tools, run,
+            ["get", "pods", "-n", APPLICATION_NAMESPACE, "--no-headers"],
+        )
+        sys.stdout.write(f"  {APPLICATION_NAMESPACE}\n")
+        body = [line for line in pods.splitlines() if line.strip()]
+        if not body:
+            sys.stdout.write("    (no pods)\n")
+        else:
+            for line in body:
+                sys.stdout.write(f"    {line}\n")
+    sys.stdout.write("\n")
+    sys.stdout.write(describe_monitoring(plan, tools, run))
 
 
 def main(argv: Sequence[str] | None = None) -> int:

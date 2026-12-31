@@ -6,7 +6,7 @@ Supported operator paths from this tree are the developer k3d cluster, disposabl
 
 ## Prerequisites
 
-You need Docker Desktop and this repository opened in the Dev Container. After a rebuild that includes the pins in `deploy/k3d/versions.env`, the container has k3d, kubectl, sops, age, flux and cmctl on `PATH`. The launchers talk to the host Docker daemon; they do not run a nested daemon. `k3d.sh up`, `test-k3d.sh`, `bench-k3d.sh`, and staging `up`, `encrypt`, `flux` and `bootstrap` need `SHAREWISE_INFRA_CHECKOUT` pointing at a worktree that contains `cluster/base/kustomization.yaml`. Outside the Dev Container, export that variable yourself. `status`, `logs`, `down` and `destroy` do not need it.
+You need Docker Desktop and this repository opened in the Dev Container. After a rebuild that includes the pins in `deploy/k3d/versions.env`, the container has k3d, kubectl, sops, age, flux, helm and cmctl on `PATH`. The launchers talk to the host Docker daemon; they do not run a nested daemon. `k3d.sh up`, `test-k3d.sh`, `bench-k3d.sh`, and staging `up`, `encrypt`, `flux` and `bootstrap` need `SHAREWISE_INFRA_CHECKOUT` pointing at a worktree that contains `cluster/base/kustomization.yaml`. Outside the Dev Container, export that variable yourself. `status`, `logs`, `down` and `destroy` do not need it.
 
 ## Local k3d cluster
 
@@ -20,7 +20,14 @@ From the repository root:
 ./deploy/scripts/k3d.sh destroy --yes
 ```
 
-`up` creates or starts `sharewise-local-k3d` and the loopback image registry, builds working-tree images, and waits until the probes and modulith are Ready. After a successful rollout it removes the previous unique image tags (not `:dev`). `down` stops the cluster and the registry and keeps their volumes. `destroy --yes` deletes the cluster, the registry, recorded unique developer and disposable tags, and local database credential files under `deploy/.k3d/assets/secrets`; it keeps ingress TLS. The dedicated kubeconfig is `deploy/.k3d/kubeconfig`; the launcher does not change `~/.kube/config`.
+`up` creates or starts `sharewise-local-k3d` and the loopback image registry, builds working-tree images, and waits until the probes and modulith are Ready. It also applies packaged Traefik metrics configuration and installs the pinned kube-prometheus-stack chart into namespace `monitoring`. A monitoring install failure is printed and does not fail application readiness. After a successful rollout it removes the previous unique image tags (not `:dev`). `down` stops the cluster and the registry and keeps their volumes. `destroy --yes` deletes the cluster, the registry, recorded unique developer and disposable tags, and local database credential files under `deploy/.k3d/assets/secrets`; it keeps ingress TLS. The dedicated kubeconfig is `deploy/.k3d/kubeconfig`; the launcher does not change `~/.kube/config`. Grafana is a separate origin on the Docker-host loopback at `http://127.0.0.1:18183` (Traefik entrypoint `grafanaweb`, Host `127.0.0.1`). There is no Grafana Host on `https://localhost:28443`. From the Dev Container, keep Host `127.0.0.1` and connect through the Docker host:
+
+```sh
+curl -sS --connect-to 127.0.0.1:18183:host.docker.internal:18183 \
+  http://127.0.0.1:18183/api/health
+```
+
+Open `http://127.0.0.1:18183` in a browser on the Docker daemon host. Anonymous access is disabled. Print the generated admin login with `./deploy/scripts/k3d.sh grafana` (Secret `kube-prometheus-stack-grafana` keys `admin-user` and `admin-password`). Folder **ShareWise** has Cluster and workload, GitOps and rollout, Application and ingress, and Database dashboards. Empty panels are missing scrape, not a successful zero. Developer k3d has no Flux, so GitOps panels stay empty (not applicable). Local k3d does not load the released Discord alerting bundle. Staging Grafana is `https://sharewise-staging-grafana.hoeft.foo` with a separate Transport-CA leaf. Optional Discord alerting and image-renderer checks live in the infrastructure checkout `docs/gitops-bootstrap.md`. Browser profiles, certificate trust and Chrome, Brave and Firefox flags are in [Browser access for local and staging clusters](../docs/development/browser-access.md).
 
 The cluster is one K3s node. A loopback registry proxy (`127.0.0.1:15000`) makes `dev.sharewise.local` images built on the host visible to the node. Packaged Traefik is the only HTTP edge: it terminates TLS, routes `/api` to the modulith and other `Host(localhost)` paths to the frontend Service. Frontend Nginx serves the static export on port 80. PostgreSQL and the backend have no host ports. Bootstrap writes a Credential Signing CA and a Transport CA per namespace; cert-manager issues leaves. The application mounts PEM files and does not call the Kubernetes API.
 
@@ -28,6 +35,7 @@ The cluster is one K3s node. A loopback registry proxy (`127.0.0.1:15000`) makes
 flowchart TB
   subgraph host["Docker daemon host"]
     browser["Browser<br/>https://localhost:28443"]
+    grafanaBrowser["Browser<br/>http://127.0.0.1:18183"]
     daemon["Docker daemon"]
     registry["k3d-sharewise-local-registry<br/>127.0.0.1:15000"]
   end
@@ -36,7 +44,7 @@ flowchart TB
   subgraph cluster["k3d sharewise-local-k3d"]
     lb["serverlb"]
     kapi["K3s API :6443"]
-    traefik["Traefik<br/>web 80 / websecure 443<br/>smokeweb 9101 / smokewebsecure 9443<br/>fixturewebsecure 9444 in-cluster"]
+    traefik["Traefik<br/>web 80 / websecure 443<br/>grafanaweb 18183<br/>smokeweb 9101 / smokewebsecure 9443<br/>fixturewebsecure 9444 in-cluster"]
     cm["cert-manager"]
 
     subgraph probes["namespace sharewise-probes"]
@@ -46,9 +54,15 @@ flowchart TB
 
     subgraph dev["namespace sharewise"]
       fe["frontend static :80"]
-      be["backend :8080"]
+      be["backend :8080 / metrics :9091"]
       pg["postgres PVC"]
+      exporter["postgres-exporter :9187"]
       pki["Credential Signing CA<br/>Transport CA"]
+    end
+
+    subgraph monitoringNs["namespace monitoring"]
+      grafana["Grafana :3000"]
+      prom["Prometheus"]
     end
 
     subgraph smoke["namespace sharewise-smoke"]
@@ -65,18 +79,25 @@ flowchart TB
   end
 
   browser --> lb
+  grafanaBrowser --> lb
   curlClient --> lb
   registry -->|reads host images| daemon
-  lb -->|18180 to 80, 28443 to 443<br/>18181 to 9101, 28445 to 9443| traefik
+  lb -->|18180 to 80, 28443 to 443<br/>18183 to 18183<br/>18181 to 9101, 28445 to 9443| traefik
   lb -->|16443 to 6443| kapi
   traefik -->|Host localhost and /api| be
   traefik -->|Host localhost| fe
+  traefik -->|Host 127.0.0.1 grafanaweb| grafana
   traefik -->|smokewebsecure Host localhost /api| sbe
   traefik -->|smokewebsecure Host localhost| sfe
   traefik -.->|fixturewebsecure unpublished| fixture
   jobs -->|in-cluster 9443 and 9444| traefik
   pclient --> pserver
   be --> pg
+  exporter --> pg
+  prom -->|9091| be
+  prom -->|9187| exporter
+  prom -->|9100| traefik
+  grafana --> prom
   sbe --> spg
   cm --> pki
   cm --> spki
@@ -85,7 +106,7 @@ flowchart TB
 
 Developer workloads live in `sharewise`. Disposable smoke and benchmark share this cluster as `sharewise-smoke`, with their own Postgres volume, secrets, keys and the `18181`/`28445` host pair. Occupied disposable namespaces are refused. Probe workloads in `sharewise-probes` confirm that a unique image tag actually rolled. HTTP smoke from the Dev Container uses `--connect-to` on the host ports; the e2e and bench Jobs run in unpublished `sharewise-smoke-client` and talk to Traefik in-cluster. The private fixture listens on Traefik `fixturewebsecure` (`9444`) with no host port; the public origin must not serve it. The Kubernetes API is `127.0.0.1:16443` on the load balancer, mapped to kube-apiserver `:6443`, not to Traefik.
 
-Open **https://localhost:28443/** in a browser on the **Docker daemon host**. HTTP on `127.0.0.1:18180` redirects to that origin. IAM cookies are hostname-scoped, not port-scoped: developer `:28443` and disposable smoke `:28445` share one localhost cookie jar, so use a separate browser profile for each.
+Open **https://localhost:28443/** in a browser on the **Docker daemon host**. HTTP on `127.0.0.1:18180` redirects to that origin. IAM cookies are hostname-scoped, not port-scoped: developer `:28443` and disposable smoke `:28445` share one localhost cookie jar, so use a separate browser profile for each. Trust `deploy/.k3d/assets/tls/fullchain.pem` in that profile as in [Browser access for local and staging clusters](../docs/development/browser-access.md).
 
 The Dev Container cannot use `localhost` for those published ports. From there, keep Host and SNI as `localhost` and connect through the Docker host:
 
@@ -124,13 +145,56 @@ export KUBECONFIG="$PWD/deploy/.k3d/kubeconfig"
 kubectl exec -n sharewise statefulset/postgres -- psql -U postgres -d sharewise
 ```
 
-Prefer the `sharewise_app` role for inspection once you have its password from `secret/sharewise-db-backend`. Disposable smoke never publishes PostgreSQL on the host.
+Prefer the `sharewise_app` role for inspection once you have its password from `secret/sharewise-db-backend`. The PostgreSQL exporter uses `sharewise_monitor` from `secret/sharewise-db-monitor`; that Secret is not mounted into PostgreSQL. Local `k3d.sh up` and disposable smoke generate the monitor password, apply `sharewise-db-monitor` from that file, and run `cluster/base/initdb/20-monitor-role.sh` as the postgres superuser after the database is Ready. A failed monitor-role apply leaves PostgreSQL and the application Ready; the exporter stays down. Disposable smoke never publishes PostgreSQL on the host.
 
 ## Local staging k3d
 
 Staging rehearses the production-shaped workload graph with a **CI-released** backend `production` and frontend `static` image pair. It is a second k3d cluster, not a namespace on the developer cluster. Working-tree `k3d.sh up`, disposable smoke and the named benchmark stay on `sharewise-local-k3d`.
 
-The canonical origin is always `https://sharewise-staging.hoeft.foo`. IAM/Group issuers, Traefik Host match, the ingress certificate SAN and forwarded Host/proto/port agree with that name whether or not a Cloudflare connector is running. ShareWise cookies are host-only, so this origin has a distinct cookie jar from developer `localhost:28443`.
+The canonical origin is always `https://sharewise-staging.hoeft.foo`. IAM/Group issuers, Traefik Host match, the ingress certificate SAN and forwarded Host/proto/port agree with that name whether or not a Cloudflare connector is running. Grafana is a second origin on the same Traefik HTTPS listener, `https://sharewise-staging-grafana.hoeft.foo`, with leaf `sharewise-grafana-tls`. ShareWise cookies are host-only, so the application origin has a distinct cookie jar from developer `localhost:28443` and from Grafana.
+
+The diagram below is the local staging cluster. Direct access hits Traefik on the published host ports. The optional Cloudflare connector is an outbound tunnel to the same Traefik Service; it does not replace the origin.
+
+```mermaid
+flowchart TB
+  subgraph host["Docker daemon host"]
+    chromeDirect["Dedicated Chrome profile<br/>MAP both Hosts to 127.0.0.1<br/>host 443 to 28447"]
+    chromePublic["Ordinary browser<br/>public DNS and Access"]
+  end
+  cfEdge["Optional Cloudflare HTTPS and Access"]
+  subgraph cluster["k3d sharewise-staging-k3d"]
+    lb["serverlb<br/>18182 HTTP / 28447 HTTPS"]
+    traefik["Traefik"]
+    cf["Optional cloudflared"]
+    flux["Flux"]
+    subgraph sharewiseNs["namespace sharewise"]
+      fe["frontend"]
+      be["backend"]
+      pg["postgres PVC"]
+      exporter["postgres-exporter"]
+    end
+    subgraph monitoringNs["namespace monitoring"]
+      grafana["Grafana"]
+      prom["Prometheus"]
+    end
+  end
+  git["Infrastructure GitLab repository"]
+  chromeDirect -->|Host and SNI staging Hosts| lb
+  chromePublic --> cfEdge
+  cf <-->|Outbound tunnel| cfEdge
+  lb --> traefik
+  cf -->|Verified HTTPS| traefik
+  traefik -->|application Host /api| be
+  traefik -->|application Host| fe
+  traefik -->|Grafana Host| grafana
+  be --> pg
+  exporter --> pg
+  prom --> be
+  prom --> exporter
+  grafana --> prom
+  git --> flux
+  flux --> cluster
+```
 
 From the repository root:
 
@@ -150,26 +214,55 @@ From the repository root:
 
 A fresh bootstrap follows protected `main`. To rehearse a trusted remote feature branch instead, pass it on that same bootstrap: `./deploy/scripts/staging-k3d.sh bootstrap --infra-branch task/example`. The GitRepository apply already names that branch; Flux does not reconcile `main` first. The flag also switches an existing cluster. Re-bootstrap without the flag keeps the live selection; `--infra-branch main` returns to the default. The nested checkout is not fetched or switched. Production remains on protected `main`. Observe Ready conditions and revisions with `kubectl --kubeconfig deploy/.k3d/staging/kubeconfig -n flux-system get gitrepository,kustomization`; an older artifact revision is not acceptance of a newly selected branch. Staging and production overlays omit the claim so Flux cannot recreate a missing volume as an empty database. If signing CAs, `sharewise-ready`, or database Secrets exist without `postgres-data`, bootstrap refuses. If the claim and database Secrets or `sharewise-ready` remain but CA roots are gone, bootstrap refuses implicit root replacement; restore the CA Secrets or run `destroy --yes`. `down` stops the cluster and **keeps** `postgres-data`, CAs and Secrets. `destroy --yes` deletes the cluster and those volumes. The overlay declares the reviewed GitLab digest pair; operators replace those image refs in a reviewed infrastructure commit when promoting a release. The node pulls the images using the `gitlab-registry` pull secret. Staging commands never write `deploy/.k3d/kubeconfig` or `~/.kube/config`, and they do not start or stop `sharewise-local-k3d` or its registry. The dedicated kubeconfig is `deploy/.k3d/staging/kubeconfig`.
 
-Write a GitLab deploy-token username and password to gitignored `deploy/.k3d/flux-git` (mode 0600). Use a read-only `read_repository` token, not the registry deploy token and not cluster-admin credentials. Flux pulls `https://gitlab.gwdg.de/min-favs/infrastructure.git`. Staging already tracks `secrets.enc.yaml` and lists it in overlay `resources`; edit that ciphertext with `sops` as below. The staging overlay already includes the cloudflared Component; Flux healthChecks omit it so a missing token does not hold application Ready. Do not `destroy` unless the database should be wiped. Overlay image pins, Flux diagnosis and the standalone GitOps bootstrap runbook (`docs/gitops-bootstrap.md` in the infrastructure checkout) live in the infrastructure repository.
+Write a GitLab deploy-token username and password to gitignored `deploy/.k3d/flux-git` (mode 0600). Use a read-only `read_repository` token, not the registry deploy token and not cluster-admin credentials. Flux pulls `https://gitlab.gwdg.de/min-favs/infrastructure.git`. Staging already tracks `secrets/secrets.enc.yaml` for Flux `sharewise-staging-secrets`; edit that ciphertext with `sops` as below. The staging overlay comments the cloudflared Component out by default; uncomment it in a reviewed infrastructure commit after coordinating the public hostname. Flux healthChecks omit it so a missing token does not hold application Ready. Prune removes a previously reconciled connector when the Component is omitted. Do not `destroy` unless the database should be wiped. Overlay image pins, Flux diagnosis and the standalone GitOps bootstrap runbook (`docs/gitops-bootstrap.md` in the infrastructure checkout) live in the infrastructure repository.
 
-After bootstrap, wait for Flux and ingress TLS with ordinary tools:
+After bootstrap, inspect Flux objects, then wait for each origin on its owning Kustomization. Skip the application fence when you only need Grafana during an application failure.
 
 ```sh
 kubectl --kubeconfig deploy/.k3d/staging/kubeconfig \
   -n flux-system get gitrepository,kustomization
-kubectl --kubeconfig deploy/.k3d/staging/kubeconfig \
-  wait --for=condition=Ready certificate/sharewise-tls -n sharewise
 ```
 
-Confirm the GitRepository artifact revision, the Kustomization Ready condition, and the backend/frontend image digests. Promotion, compatible revert and Flux diagnosis are documented in the [infrastructure README](https://gitlab.gwdg.de/min-favs/infrastructure). Git revert does not undo Flyway or business writes. The `postgres-data` claim is provisioned once at bootstrap and is not part of the Flux overlay.
+Application origin TLS (`sharewise-staging` healthChecks backend, frontend, postgres and `sharewise-tls`):
+
+```sh
+kubectl --kubeconfig deploy/.k3d/staging/kubeconfig \
+  wait --for=condition=Ready kustomization/sharewise-staging -n flux-system --timeout=10m
+kubectl --kubeconfig deploy/.k3d/staging/kubeconfig \
+  wait --for=condition=Ready certificate/sharewise-tls -n sharewise --timeout=180s
+```
+
+Grafana Host TLS (`sharewise-grafana-edge`; does not wait on `sharewise-staging`):
+
+```sh
+kubectl --kubeconfig deploy/.k3d/staging/kubeconfig \
+  wait --for=condition=Ready kustomization/sharewise-grafana-edge -n flux-system --timeout=10m
+kubectl --kubeconfig deploy/.k3d/staging/kubeconfig \
+  wait --for=condition=Ready certificate/sharewise-grafana-tls -n sharewise --timeout=180s
+```
+
+A Ready Grafana leaf is origin TLS, not the Grafana process. For `/login` and ShareWise dashboards, reconcile monitoring in `dependsOn` order (independent of `sharewise-staging`) and wait until Deployment `kube-prometheus-stack-grafana` is Ready and Secret `monitoring/grafana-admin` exists. Staging lists Discord alerting, so Secret `monitoring/grafana-alerting` is also required; a missing webhook Secret fails Grafana closed, not application Ready. Empty ShareWise panels before `sharewise-monitoring-config` is Ready mean missing dashboards or PodMonitors, not a scrape failure.
+
+```sh
+flux --kubeconfig deploy/.k3d/staging/kubeconfig \
+  -n flux-system reconcile kustomization sharewise-monitoring-policies --timeout=10m
+flux --kubeconfig deploy/.k3d/staging/kubeconfig \
+  -n flux-system reconcile kustomization sharewise-monitoring-stack --timeout=10m
+flux --kubeconfig deploy/.k3d/staging/kubeconfig \
+  -n flux-system reconcile kustomization sharewise-monitoring-config --timeout=10m
+kubectl --kubeconfig deploy/.k3d/staging/kubeconfig \
+  -n monitoring rollout status deploy/kube-prometheus-stack-grafana --timeout=180s
+```
+
+Confirm the GitRepository artifact revision, the relevant Kustomization Ready conditions, and the backend/frontend image digests. Promotion, compatible revert and Flux diagnosis are documented in the [infrastructure README](https://gitlab.gwdg.de/min-favs/infrastructure). Git revert does not undo Flyway or business writes. The `postgres-data` claim is provisioned once at bootstrap and is not part of the Flux overlay.
 
 ### SOPS creation and Flux decryption
 
 Environment Secrets (GitLab pull access, database passwords and the optional tunnel token) use SOPS with age. Staging and production each have their own age key and ciphertext. The Dev Container image installs pinned `sops` and `age` from `deploy/k3d/versions.env`; rebuild the container after that pin lands. `.gitignore` only hides an **untracked** `secrets.enc.yaml`; a tracked ciphertext file is ordinary Git content. Never copy `secrets.example.yaml` over a file that already exists.
 
-First-time provisioning of an environment that has no `secrets.enc.yaml` yet: copy the example to that path, replace placeholders, then encrypt. Do not add a dockerconfigjson `auth` field; Kubernetes prefers it over username/password. Replace the GitLab username and password and the tunnel token. Replace each database password with `openssl rand -hex 32` (64 lowercase hex characters, no newline). Application and migrator passwords must differ from each other. The `sharewise-db-backend` app and migrator values must be the same bytes as the matching keys on `sharewise-db-postgres`; PostgreSQL init reads the postgres Secret and the backend mounts the backend Secret. `10-create-roles.sh` rejects invalid hex and a failed first start leaves a non-empty PVC that will not re-init. For an established `postgres-data` volume, reuse the passwords already in the cluster instead of minting new ones.
+First-time provisioning of an environment that has no `secrets.enc.yaml` yet: copy the example to that path, replace placeholders, then encrypt. Do not add a dockerconfigjson `auth` field; Kubernetes prefers it over username/password. Replace the GitLab username and password and the tunnel token. Replace each database password with `openssl rand -hex 32` (64 lowercase hex characters, no newline). Application and migrator passwords must differ from each other. The `sharewise-db-backend` app and migrator values must be the same bytes as the matching keys on `sharewise-db-postgres`; PostgreSQL init reads the postgres Secret and the backend mounts the backend Secret. `sharewise-db-monitor` holds only the exporter login password; do not copy it onto the postgres or backend Secrets. `10-create-roles.sh` rejects invalid hex and a failed first start leaves a non-empty PVC that will not re-init. Released environments apply `20-monitor-role.sh` as Job `postgres-monitor-role` after PostgreSQL is Ready, on both empty and retained volumes, because initdb never receives the monitor password; the procedure is in the infrastructure [GitOps bootstrap runbook](https://gitlab.gwdg.de/min-favs/infrastructure/-/blob/main/docs/gitops-bootstrap.md). For an established `postgres-data` volume, reuse the passwords already in the cluster instead of minting new ones.
 
-Ciphertext lives in the infrastructure Git repository (`$SHAREWISE_INFRA_CHECKOUT/cluster/overlays/<env>/secrets.enc.yaml`). Staging already tracks that file; edit it with `sops`. First-time provisioning is only for an overlay whose `secrets.enc.yaml` is **absent** (production in this tree). Use the guarded copy, placeholder-edit, encrypt and stage sequence in `docs/gitops-bootstrap.md` in the infrastructure checkout. Do not `git add` until encryption has succeeded.
+Ciphertext lives in the infrastructure Git repository (`$SHAREWISE_INFRA_CHECKOUT/cluster/overlays/<env>/secrets.enc.yaml`, staging under `overlays/staging/secrets/`). Staging already tracks that file; edit it with `sops`. First-time provisioning is only for an overlay whose ciphertext is **absent** (production in this tree). Use the guarded copy, placeholder-edit, encrypt and stage sequence in `docs/gitops-bootstrap.md` in the infrastructure checkout. Do not `git add` until encryption has succeeded.
 
 Local staging's first encrypt of a new plaintext file, if you ever recreate it, is `./deploy/scripts/staging-k3d.sh encrypt` from the application root.
 
@@ -179,18 +272,26 @@ Routine edits of tracked ciphertext use the established age key and keep the fil
 
 ```sh
 SOPS_AGE_KEY_FILE="$PWD/deploy/.k3d/sops-age-staging.key" \
-  sops "$SHAREWISE_INFRA_CHECKOUT/cluster/overlays/staging/secrets.enc.yaml"
-git -C "$SHAREWISE_INFRA_CHECKOUT" add cluster/overlays/staging/secrets.enc.yaml
-git -C "$SHAREWISE_INFRA_CHECKOUT" diff --cached -- cluster/overlays/staging/secrets.enc.yaml
+  sops "$SHAREWISE_INFRA_CHECKOUT/cluster/overlays/staging/secrets/secrets.enc.yaml"
+sha256sum "$SHAREWISE_INFRA_CHECKOUT/cluster/overlays/staging/secrets/secrets.enc.yaml" \
+  | awk '{print $1}' > "$SHAREWISE_INFRA_CHECKOUT/cluster/overlays/staging/postgres-monitor-role/sops.sha256"
+git -C "$SHAREWISE_INFRA_CHECKOUT" add \
+  cluster/overlays/staging/secrets/secrets.enc.yaml \
+  cluster/overlays/staging/postgres-monitor-role/sops.sha256
+git -C "$SHAREWISE_INFRA_CHECKOUT" diff --cached -- \
+  cluster/overlays/staging/secrets/secrets.enc.yaml \
+  cluster/overlays/staging/postgres-monitor-role/sops.sha256
 ```
 
-Verify the staged file still contains `sops:` and `ENC[` values before committing in the infrastructure repository. Do not generate a new age key for those edits. List `secrets.enc.yaml` in the overlay `resources` so Flux can decrypt it. `bootstrap` installs the age key into `flux-system` as `sops-age`.
+The hash recreates Job `postgres-monitor-role` and rolls `postgres-exporter` so GitOps password rotation updates both the database role and the running exporter environment. The canonical procedure is the infrastructure [GitOps bootstrap runbook](https://gitlab.gwdg.de/min-favs/infrastructure/-/blob/main/docs/gitops-bootstrap.md). Verify the staged ciphertext still contains `sops:` and `ENC[` values before committing in the infrastructure repository. Do not generate a new age key for those edits. Flux `sharewise-staging-secrets` lists `secrets.enc.yaml`. `bootstrap` installs the age key into `flux-system` as `sops-age`.
 
 `SOPS_AGE_KEY_FILE` overrides the default key path `deploy/.k3d/sops-age-staging.key`. Do not commit plaintext Secrets or the age private keys. A production age key and recipient belong to native rollout; `staging-k3d.sh encrypt` only encrypts a new staging plaintext file. `sharewise-origin` is a content-hashed ConfigMap, so changing the issuer literals rolls the backend. Traefik Host match and forwarded headers are separate overlay fields and must be updated with those issuers.
 
 ### Direct access and local trust
 
-Reach the origin on the Docker daemon host without changing the URL. Traefik matches Host `sharewise-staging.hoeft.foo`; HTTP on host port `18182` redirects that Host to HTTPS on port 443. The Kubernetes API is `127.0.0.1:16444`. Those ports are reserved so the developer cluster cannot bind them.
+Reach both origins on the Docker daemon host without changing the URL. Traefik matches Host `sharewise-staging.hoeft.foo` and `sharewise-staging-grafana.hoeft.foo`. HTTP on host port `18182` redirects both Hosts to HTTPS on port 443. k3d publishes that HTTPS listener as `127.0.0.1:28447`. The Kubernetes API is `127.0.0.1:16444`. Those ports are reserved so the developer cluster cannot bind them.
+
+Use the independent application and Grafana waits above before curling. Grafana TLS does not wait on `sharewise-staging`.
 
 ```sh
 curl -fsS --cacert deploy/.k3d/staging/tls/ca.pem \
@@ -204,22 +305,21 @@ From the Dev Container, use `host.docker.internal` as the connect-to target:
 curl -fsS --cacert deploy/.k3d/staging/tls/ca.pem \
   --connect-to sharewise-staging.hoeft.foo:443:host.docker.internal:28447 \
   https://sharewise-staging.hoeft.foo/api/system/v1/health
-```
-
-A browser-compatible local path is a hosts-file or resolver override to the Docker host plus forwarding port 443; the application origin stays `https://sharewise-staging.hoeft.foo`. Trust `deploy/.k3d/staging/tls/ca.pem` in that browser the same way curl uses `--cacert`. After Flux reports the staging Kustomization Ready, wait for ingress TLS:
-
-```sh
-kubectl --kubeconfig deploy/.k3d/staging/kubeconfig \
-  wait --for=condition=Ready certificate/sharewise-tls -n sharewise
+curl -fsS --cacert deploy/.k3d/staging/tls/ca.pem \
+  --connect-to sharewise-staging-grafana.hoeft.foo:443:host.docker.internal:28447 \
+  -o /dev/null -w '%{http_code} %{ssl_verify_result}\n' \
+  https://sharewise-staging-grafana.hoeft.foo/login
 ```
 
 Diagnose with ordinary `kubectl --kubeconfig deploy/.k3d/staging/kubeconfig` commands. Disposable `test-k3d.sh` still owns working-tree application smoke.
 
 K3s Secrets encryption at rest is a native production concern. This local k3d rehearsal keeps cluster state on the Docker volume k3d already isolates; it does not pass `--secrets-encryption`.
 
+Browser access for both origins, with and without Cloudflare, including Chrome, Brave and Firefox on Linux and Windows, is in [Browser access for local and staging clusters](../docs/development/browser-access.md). Direct staging still needs host 443 forwarded to `28447` and the Transport CA in `deploy/.k3d/staging/tls/ca.pem`.
+
 ### Optional Cloudflare Tunnel
 
-Cloudflare Tunnel is an additive Deployment. It does not change the application origin, issuers or ingress certificate. Flux healthChecks omit it, so a missing or failed connector does not hold application Ready. The staging overlay includes the cloudflared Component and decrypts `cloudflared-tunnel` from `secrets.enc.yaml`. The production overlay omits the Component. `cluster/overlays/cloudflared` selects the same Component without copying the application overlay.
+Cloudflare Tunnel is an additive Deployment. It does not change the application origin, issuers or ingress certificate. Flux healthChecks omit it, so a missing or failed connector does not hold application Ready. The staging overlay comments the cloudflared Component out by default and decrypts `cloudflared-tunnel` from `secrets.enc.yaml` when that document is present. Uncomment the Component in a reviewed commit after coordinating the hostname. The production overlay omits the Component. `cluster/overlays/cloudflared` selects the same Component without copying the application overlay.
 
 If generated `cloudflared-config` or `cloudflared-credentials` objects remain from an earlier staging install, delete them before Flux creates the replacement Deployment that uses Secret `cloudflared-tunnel`:
 
@@ -230,16 +330,16 @@ kubectl delete configmap cloudflared-config -n sharewise --ignore-not-found
 kubectl delete secret cloudflared-credentials -n sharewise --ignore-not-found
 ```
 
-The connector reads `TUNNEL_TOKEN` from Secret `cloudflared-tunnel` and verifies Traefik with `TUNNEL_ORIGIN_CA_POOL=/run/origin-ca/ca.pem`. Routes live in the Cloudflare dashboard, not in generated YAML. A dashboard public hostname for this connector must send HTTPS to Traefik inside the cluster, not to a Docker-host port:
+The connector reads `TUNNEL_TOKEN` from Secret `cloudflared-tunnel` and verifies Traefik with `TUNNEL_ORIGIN_CA_POOL=/run/origin-ca/ca.pem`. Routes live in the Cloudflare dashboard, not in generated YAML. Each dashboard public hostname for this connector must send HTTPS to Traefik inside the cluster, not to a Docker-host port:
 
-| Dashboard field | Value |
-| --- | --- |
-| Service URL | `https://traefik.kube-system.svc.cluster.local:443` |
-| Origin Server Name | `sharewise-staging.hoeft.foo` |
-| HTTP Host Header | `sharewise-staging.hoeft.foo` |
-| Certificate Authority Pool | `/run/origin-ca/ca.pem` |
+| Dashboard field | Application origin | Grafana origin |
+| --- | --- | --- |
+| Service URL | `https://traefik.kube-system.svc.cluster.local:443` | same |
+| Origin Server Name | `sharewise-staging.hoeft.foo` | `sharewise-staging-grafana.hoeft.foo` |
+| HTTP Host Header | same as Origin Server Name | same as Origin Server Name |
+| Certificate Authority Pool | `/run/origin-ca/ca.pem` | same |
 
-Origin Server Name must be that hostname so Traefik presents `sharewise-tls`. If it is empty, Traefik serves its default certificate and Cloudflare returns 502. Certificate Authority Pool is the in-container Transport CA path on the connector pod; leave TLS verification enabled. The Deployment also sets `TUNNEL_ORIGIN_CA_POOL` to that same path. Enable connector-side Access JWT validation and an edge Access policy covering the complete application origin. Cloudflare's public certificate is independent of the cluster origin certificate. Do not put production tunnel credentials in the staging Secret. Removing the connector leaves the direct host path and application config unchanged.
+Origin Server Name selects the Traefik leaf: `sharewise-tls` for the application Host and `sharewise-grafana-tls` for Grafana. If it is empty, Traefik serves its default certificate and Cloudflare returns 502. Certificate Authority Pool is the in-container Transport CA path on the connector pod; leave TLS verification enabled. The Deployment also sets `TUNNEL_ORIGIN_CA_POOL` to that same path. Enable connector-side Access JWT validation and a separate Access application for each hostname, with distinct audiences. Cloudflare's public certificate is independent of the cluster origin certificate. Do not put production tunnel credentials in the staging Secret. Removing the connector leaves the direct host path and application config unchanged. The GitOps bootstrap runbook in the infrastructure checkout is the complete hostname and Access sequence.
 
 ## Promotion, rollback and recovery
 
@@ -247,7 +347,7 @@ CI publishes a complete backend `production` plus frontend `static` digest pair 
 
 Failed first PostgreSQL init with placeholder passwords dirties the PVC. Destroy that cluster rather than retrying init against the leftover volume. Recreating hashed `sharewise-origin` or image digests rolls backend and frontend; postgres PVC is kept and init does not rerun.
 
-Rotating compromised staging tokens: revoke the old GitLab deploy and Cloudflare connector credentials first. Edit the tracked ciphertext with `SOPS_AGE_KEY_FILE="$PWD/deploy/.k3d/sops-age-staging.key" sops "$SHAREWISE_INFRA_CHECKOUT/cluster/overlays/staging/secrets.enc.yaml"`; `staging-k3d.sh encrypt` refuses an already-encrypted file. Merge that ciphertext so Flux replaces `gitlab-registry` and `cloudflared-tunnel`. Replace `deploy/.k3d/flux-git` and run `bootstrap` so the `flux-git` Secret in `flux-system` is rewritten. Restart `deployment/cloudflared` after a tunnel-token change. `destroy --yes` wipes Postgres, CAs and database passwords and is unrelated to token rotation. If the tunnel UUID changes, retarget DNS/cfargotunnel.com; origin TLS stays `sharewise-staging.hoeft.foo` with CA pool `/run/origin-ca/ca.pem`.
+Rotating compromised staging tokens: revoke the old GitLab deploy and Cloudflare connector credentials first. Edit the tracked ciphertext with the routine `sops` plus `sops.sha256` procedure above (any ciphertext change, including registry or tunnel tokens, must refresh that hash). `staging-k3d.sh encrypt` is first-time only and writes the hash after encryption; it refuses an already-encrypted file. Merge the ciphertext and hash so Flux replaces `gitlab-registry` and `cloudflared-tunnel` and rolls the monitor-role Job and postgres-exporter. Replace `deploy/.k3d/flux-git` and run `bootstrap` so the `flux-git` Secret in `flux-system` is rewritten. Restart `deployment/cloudflared` after a tunnel-token change. `destroy --yes` wipes Postgres, CAs and database passwords and is unrelated to token rotation. If the tunnel UUID changes, retarget DNS/cfargotunnel.com; origin TLS stays `sharewise-staging.hoeft.foo` with CA pool `/run/origin-ca/ca.pem`.
 
 ## State reset and root replacement
 

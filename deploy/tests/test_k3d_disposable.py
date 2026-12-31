@@ -14,6 +14,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 import unittest
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[2]
 K3D = ROOT / "deploy" / "k3d"
 
@@ -89,7 +91,12 @@ class OriginOverlayTests(unittest.TestCase):
         self.assertIn("sharewise-e2e-ca", e2e)
         self.assertIn("/out/result.json", bench)
         self.assertIn("# extra-env", bench)
+        origin = (K3D / "origin" / "kustomization.yaml").read_text(encoding="utf-8")
+        self.assertIn("base/pki/issuers", origin)
+        self.assertNotIn("base/pki/issuers.yaml", origin)
         traefik = (K3D / "traefik-disposable-ports.yaml").read_text(encoding="utf-8")
+        self.assertIn("grafanaweb", traefik)
+        self.assertIn("port: 18183", traefik)
         self.assertIn("fixturewebsecure", traefik)
         self.assertIn("port: 9444", traefik)
 
@@ -268,8 +275,18 @@ class CompatibilityTests(unittest.TestCase):
             )
         self.assertIn("namespace: sharewise-smoke", rendered.stdout)
         self.assertIn("smokewebsecure", rendered.stdout)
-        self.assertIn("kind: Certificate", rendered.stdout)
-        self.assertIn("iam-signing", rendered.stdout)
+        identities = {
+            (
+                document.get("kind"),
+                (document.get("metadata") or {}).get("namespace"),
+                (document.get("metadata") or {}).get("name"),
+            )
+            for document in yaml.safe_load_all(rendered.stdout)
+            if isinstance(document, dict)
+        }
+        self.assertIn(("Certificate", "sharewise-smoke", "iam-signing"), identities)
+        self.assertIn(("Issuer", "sharewise-smoke", "transport-ca"), identities)
+        self.assertIn(("Issuer", "sharewise-smoke", "credential-signing-ca"), identities)
 
 
 class BenchModuleTests(unittest.TestCase):

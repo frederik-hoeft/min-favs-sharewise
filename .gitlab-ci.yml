@@ -311,7 +311,7 @@ test-deployment-contract:
   interruptible: true
   dependencies: []
   before_script:
-    - apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 openssl git curl ca-certificates
+    - apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 python3-yaml openssl git curl ca-certificates
     - bash deploy/k3d/install-clients.sh deploy/k3d/versions.env /usr/local --kubectl-only
     - |
       for tool in python3 nginx openssl tar bash git kubectl; do

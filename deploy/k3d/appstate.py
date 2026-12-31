@@ -5,10 +5,11 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 _K3D = Path(__file__).resolve().parent
@@ -23,12 +24,190 @@ from runtime import (  # noqa: E402
     _kubectl,
     _kubectl_apply_text,
     _require_ok,
+    execute,
     inspect_namespaced,
     progress,
     reset_command,
     retire_postgres_deployment,
     wait_app_workloads,
 )
+
+MONITOR_ROLE = "sharewise_monitor"
+MONITOR_SECRET = "sharewise-db-monitor"
+MONITOR_PASSWORD_NAME = "sharewise.database.monitor-password"
+HEX_PASSWORD = re.compile(r"^[0-9a-f]{64,128}$")
+Pipe = Callable[[list[str], str], subprocess.CompletedProcess[str]]
+MONITOR_SCRIPT = Path("base") / "initdb" / "20-monitor-role.sh"
+MONITOR_SCRIPT_POD = "/tmp/20-monitor-role.sh"
+
+
+def _read_hex_password(path: Path) -> str:
+    raw = path.read_bytes()
+    if b"\n" in raw or b"\r" in raw:
+        raise ClusterError("PostgreSQL monitor password must not contain newlines")
+    try:
+        text = raw.decode("ascii")
+    except UnicodeDecodeError as error:
+        raise ClusterError("PostgreSQL monitor password must be lowercase hexadecimal") from error
+    if not HEX_PASSWORD.fullmatch(text):
+        raise ClusterError(
+            "PostgreSQL monitor password must be 64 to 128 lowercase hexadecimal characters"
+        )
+    return text
+
+
+MONITOR_ROLE_TIMEOUT_SECONDS = 90
+
+
+def _pipe_stdin(argv: list[str], body: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        argv,
+        input=body,
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=MONITOR_ROLE_TIMEOUT_SECONDS,
+    )
+
+
+def _bounded_run(run: Execute, argv: list[str]) -> subprocess.CompletedProcess[str]:
+    """Bound optional monitoring kubectl so a hung API cannot stall up/smoke."""
+    if run is execute:
+        return subprocess.run(
+            list(argv),
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=MONITOR_ROLE_TIMEOUT_SECONDS,
+        )
+    return run(argv)
+
+
+def ensure_monitor_secret(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+    namespace: str,
+    assets: Path,
+) -> bool:
+    """Apply sharewise-db-monitor from the local password file. Never mount it on postgres."""
+    password_file = assets / "secrets" / MONITOR_PASSWORD_NAME
+    if not password_file.is_file():
+        progress("Skipping sharewise-db-monitor; monitor password file is absent")
+        return False
+    try:
+        _read_hex_password(password_file)
+        kube = ["--kubeconfig", str(plan["kubeconfig"])]
+        rendered = _require_ok(
+            run([
+                tools["kubectl"], *kube, "create", "secret", "generic", MONITOR_SECRET,
+                "-n", namespace,
+                "--from-file", f"password={password_file}",
+                "--dry-run=client",
+                "-o", "yaml",
+            ]),
+            "render sharewise-db-monitor secret",
+        )
+        _kubectl_apply_text(plan, tools, run, rendered, "apply sharewise-db-monitor secret")
+    except (ClusterError, OSError):
+        progress(
+            "Skipping sharewise-db-monitor; the monitor password is invalid or the Secret could not be applied"
+        )
+        return False
+    return True
+
+
+def apply_monitor_role(
+    plan: Mapping[str, object],
+    tools: Mapping[str, str],
+    run: Execute,
+    namespace: str,
+    assets: Path,
+    *,
+    pipe: Pipe | None = None,
+) -> None:
+    """Apply 20-monitor-role.sh as the postgres superuser. Failure does not block app Ready."""
+    if isinstance(plan, Mapping) and plan.get("monitor_secret_applied") is False:
+        progress("Skipping sharewise_monitor role; monitor Secret was not applied")
+        return
+    password_file = assets / "secrets" / MONITOR_PASSWORD_NAME
+    if not password_file.is_file():
+        progress("Skipping sharewise_monitor role; monitor password file is absent")
+        return
+    try:
+        password = _read_hex_password(password_file)
+    except (ClusterError, OSError):
+        progress("Skipping sharewise_monitor role; monitor password file is invalid")
+        return
+    script = cluster_dir(Path(str(plan["checkout"]))) / MONITOR_SCRIPT
+    if not script.is_file():
+        progress("Skipping sharewise_monitor role; init script is absent")
+        return
+    kube = [
+        tools["kubectl"],
+        "--kubeconfig",
+        str(plan["kubeconfig"]),
+        "exec",
+        "-i",
+        "statefulset/postgres",
+        "-n",
+        namespace,
+        "--",
+    ]
+    sender = pipe if pipe is not None else _pipe_stdin
+    try:
+        script_text = script.read_text(encoding="utf-8")
+        installed = sender([*kube, "tee", MONITOR_SCRIPT_POD], script_text)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        progress(
+            f"sharewise_monitor role apply failed ({error}); PostgreSQL and the application stay Ready"
+        )
+        return
+    if installed.returncode != 0:
+        progress(
+            "sharewise_monitor role apply failed "
+            f"(exit {installed.returncode}); PostgreSQL and the application stay Ready"
+        )
+        return
+    try:
+        completed = sender([*kube, "sh", MONITOR_SCRIPT_POD, "--from-stdin"], password)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        progress(
+            f"sharewise_monitor role apply failed ({error}); PostgreSQL and the application stay Ready"
+        )
+        return
+    if completed.returncode != 0:
+        progress(
+            "sharewise_monitor role apply failed "
+            f"(exit {completed.returncode}); PostgreSQL and the application stay Ready"
+        )
+        return
+    try:
+        restarted = _bounded_run(
+            run,
+            [
+                tools["kubectl"],
+                "--kubeconfig",
+                str(plan["kubeconfig"]),
+                f"--request-timeout={MONITOR_ROLE_TIMEOUT_SECONDS}s",
+                "rollout",
+                "restart",
+                "deployment/postgres-exporter",
+                "-n",
+                namespace,
+            ],
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        progress(
+            f"postgres-exporter restart after monitor role apply failed ({error}); "
+            "the exporter may keep a previous password until the pod is recreated"
+        )
+        return
+    if restarted.returncode != 0:
+        progress(
+            "postgres-exporter restart after monitor role apply failed; "
+            "the exporter may keep a previous password until the pod is recreated"
+        )
 
 
 def _tls_covers_host(cert: Path, host: str) -> bool:
@@ -269,6 +448,12 @@ def _ensure_local_secrets(
     generate = checkout / "deploy" / "scripts" / "generate-assets.sh"
     _prepare_application_tls(assets, str(plan["application_host"]), generate, run)
     ensure_database_secrets(plan, tools, run, ns, assets)
+    if isinstance(plan, dict):
+        plan["monitor_secret_applied"] = ensure_monitor_secret(
+            plan, tools, run, ns, assets,
+        )
+    else:
+        ensure_monitor_secret(plan, tools, run, ns, assets)
     _apply_tls_secret(plan, tools, run, ns, assets)
 
 
@@ -306,6 +491,7 @@ def _apply_modulith(
     )
     wait_certificates(plan, tools, run, ns)
     wait_app_workloads(plan, tools, run, ns)
+    apply_monitor_role(plan, tools, run, ns, Path(str(plan["state_dir"])) / "assets")
     created = run([
         tools["kubectl"],
         "--kubeconfig",

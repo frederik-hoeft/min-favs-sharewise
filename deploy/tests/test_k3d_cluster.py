@@ -25,6 +25,7 @@ sys.modules["k3d_cluster"] = cluster
 SPEC.loader.exec_module(cluster)
 sys.path.insert(0, str(ROOT / "deploy" / "k3d"))
 import infra  # noqa: E402
+import runtime as k3d_runtime  # noqa: E402
 
 LAUNCH_MODULE = ROOT / "deploy" / "k3d" / "launch.py"
 LAUNCH_SPEC = importlib.util.spec_from_file_location("k3d_launch_cluster_tests", LAUNCH_MODULE)
@@ -74,6 +75,17 @@ class PostgresPinTests(unittest.TestCase):
         self.assertNotIn("ensure_pinned_postgres", source)
         self.assertNotIn("docker pull", source)
 
+    def test_app_ready_does_not_wait_on_the_postgres_exporter(self) -> None:
+        self.assertEqual(
+            k3d_runtime.APP_CONTROLLERS,
+            (
+                "statefulset/postgres",
+                "deployment/backend",
+                "deployment/frontend",
+            ),
+        )
+        self.assertNotIn("postgres-exporter", k3d_runtime.APP_CONTROLLERS)
+
 
 class ProbeManifestTests(unittest.TestCase):
     def test_probe_workloads_do_not_mount_the_docker_socket(self) -> None:
@@ -93,15 +105,18 @@ class StatusPortLabelTests(unittest.TestCase):
             "80/tcp -> 127.0.0.1:18180\n"
             "443/tcp -> 127.0.0.1:28443\n"
             "6443/tcp -> 127.0.0.1:16443\n"
+            "18183/tcp -> 127.0.0.1:18183\n"
             "9101/tcp -> 127.0.0.1:18181\n"
             "9443/tcp -> 127.0.0.1:28445\n",
         )
         text = "\n".join(lines)
         self.assertIn("developer HTTP", text)
         self.assertIn("developer HTTPS", text)
+        self.assertIn("Grafana", text)
         self.assertIn("Kubernetes API", text)
         self.assertIn("disposable HTTPS", text)
         self.assertIn("127.0.0.1:28443", text)
+        self.assertIn("127.0.0.1:18183", text)
         self.assertIn("127.0.0.1:28445", text)
 
 
@@ -127,6 +142,7 @@ class RegistryConfigTests(unittest.TestCase):
         self.assertIn('hostPort: "16443"', text)
         self.assertIn("127.0.0.1:18181:9101", text)
         self.assertIn("127.0.0.1:28445:9443", text)
+        self.assertIn("127.0.0.1:18183:18183", text)
         self.assertNotIn("remoteURL: \"*\"", text)
 
 

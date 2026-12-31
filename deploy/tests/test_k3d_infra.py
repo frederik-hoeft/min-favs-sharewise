@@ -118,6 +118,7 @@ class InfraCheckoutTests(unittest.TestCase):
                         {"docker": "docker", "k3d": "k3d", "kubectl": "kubectl"},
                         run,
                         Path(temp) / "docker.sock",
+                        {infra.INFRA_ENV: ""},
                     )
             self.assertIn(infra.INFRA_ENV, str(raised.exception))
             self.assertEqual(calls, [])
