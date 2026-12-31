@@ -7,8 +7,10 @@ import de.hsh.favs.sharewise.shared.infra.http.HttpDestination;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationId;
 import de.hsh.favs.sharewise.shared.infra.http.DirectUserCredentialSource;
+import de.hsh.favs.sharewise.shared.infra.http.HttpMiddlewareTemplates;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpClient;
 import de.hsh.favs.sharewise.shared.infra.http.JdkHttpClientProcessPolicy;
+import de.hsh.favs.sharewise.shared.infra.http.MiddlewareRegistrations;
 import de.hsh.favs.sharewise.shared.infra.http.JsonResponseContract;
 import de.hsh.favs.sharewise.shared.infra.http.PreExecutionGuard;
 import de.hsh.favs.sharewise.shared.infra.http.ResponseContract;
@@ -26,8 +28,8 @@ import org.springframework.beans.factory.ObjectProvider;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Destination-scoped JDK HTTPS with Service JWT, optional captured IAM proof,
- * bulkhead, classified retry and attempt-level circuit accounting.
+ * Destination-scoped JDK HTTPS with Service JWT, optional captured IAM proof
+ * and resolved {@link de.hsh.favs.sharewise.shared.infra.http.MiddlewareRegistrations}.
  */
 public final class DefaultInterServiceHttpClient implements InterServiceHttpClient {
     private static final JsonMapper JSON = StrictJson.mapper();
@@ -42,16 +44,40 @@ public final class DefaultInterServiceHttpClient implements InterServiceHttpClie
             SSLContext trust,
             ObjectProvider<DirectUserCredentialSource> userCredentials,
             List<PreExecutionGuard> guards) {
+        this(destinations, signer, trust, userCredentials, guards, HttpMiddlewareTemplates.authority());
+    }
+
+    public DefaultInterServiceHttpClient(
+            List<HttpDestination> destinations,
+            ServiceAudienceSigner signer,
+            SSLContext trust,
+            ObjectProvider<DirectUserCredentialSource> userCredentials,
+            List<PreExecutionGuard> guards,
+            MiddlewareRegistrations registrations) {
+        List<PreExecutionGuard> boundGuards = List.copyOf(Objects.requireNonNull(guards, "guards"));
+        MiddlewareRegistrations boundRegistrations = Objects.requireNonNull(registrations, "registrations");
+        this(destinations, signer, trust, userCredentials, boundGuards,
+            destination -> new DestinationRuntime(destination, trust, signer, boundGuards, boundRegistrations));
+    }
+
+    DefaultInterServiceHttpClient(
+            List<HttpDestination> destinations,
+            ServiceAudienceSigner signer,
+            SSLContext trust,
+            ObjectProvider<DirectUserCredentialSource> userCredentials,
+            List<PreExecutionGuard> guards,
+            RuntimeFactory runtimes) {
         Objects.requireNonNull(destinations, "destinations");
         Objects.requireNonNull(signer, "signer");
         Objects.requireNonNull(trust, "trust");
+        Objects.requireNonNull(runtimes, "runtimes");
         this.userCredentials = Objects.requireNonNull(userCredentials, "userCredentials");
         this.guards = List.copyOf(Objects.requireNonNull(guards, "guards"));
         JdkHttpClientProcessPolicy.require();
         Map<DestinationId, DestinationRuntime> bound = new LinkedHashMap<>();
         try {
             for (HttpDestination destination : destinations) {
-                DestinationRuntime runtime = new DestinationRuntime(destination, trust, signer, this.guards);
+                DestinationRuntime runtime = runtimes.create(destination);
                 if (bound.putIfAbsent(destination.id(), runtime) != null) {
                     runtime.close();
                     throw new IllegalStateException("Duplicate HTTP destination: " + destination.id().name());
@@ -65,6 +91,11 @@ public final class DefaultInterServiceHttpClient implements InterServiceHttpClie
             closeAll(bound.values());
             throw failure;
         }
+    }
+
+    @FunctionalInterface
+    interface RuntimeFactory {
+        DestinationRuntime create(HttpDestination destination);
     }
 
     @Override
@@ -111,7 +142,11 @@ public final class DefaultInterServiceHttpClient implements InterServiceHttpClie
         closeAll(destinations.values());
     }
 
-    private static void closeAll(Iterable<DestinationRuntime> runtimes) {
+    DestinationRuntime runtime(DestinationId destination) {
+        return destinations.get(destination);
+    }
+
+    static void closeAll(Iterable<DestinationRuntime> runtimes) {
         RuntimeException failure = null;
         for (DestinationRuntime runtime : runtimes) {
             try {

@@ -3,6 +3,7 @@ package de.hsh.favs.sharewise.shared.infra.http.internal;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import de.hsh.favs.sharewise.shared.infra.http.AttemptOutcome;
 import java.io.IOException;
 import java.net.ConnectException;
 import java.net.URI;

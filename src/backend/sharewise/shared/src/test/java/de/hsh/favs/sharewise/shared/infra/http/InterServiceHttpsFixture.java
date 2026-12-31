@@ -57,14 +57,18 @@ import org.springframework.beans.factory.ObjectProvider;
  * and {@link #close()} closes every registered client, then the server and its
  * worker pool.
  */
-final class InterServiceHttpsFixture implements AutoCloseable {
-    static final Instant NOW = Instant.parse("2026-11-20T12:00:00Z");
-    static final Clock CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
+public final class InterServiceHttpsFixture implements AutoCloseable {
+    public static final Instant NOW = Instant.parse("2026-11-20T12:00:00Z");
+    public static final Clock CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
     static final Instant CERT_NBF = Instant.parse("2026-11-01T00:00:00Z");
     static final Instant CERT_EXP = Instant.parse("2027-12-31T00:00:00Z");
-    static final ServiceIdentity FINANCE = new ServiceIdentity("finance", "finance-shard-0");
+    public static final ServiceIdentity FINANCE = new ServiceIdentity("finance", "finance-shard-0");
     static final ServiceIdentity GROUPS_SERVICE = new ServiceIdentity("groups", "groups-main");
-    static final DestinationId GROUPS = new DestinationId("groups");
+    static final ServiceIdentity MESSAGING_GATEWAY =
+        new ServiceIdentity("finance-messaging-gateway", "finance-messaging-gateway-main");
+    public static final DestinationId GROUPS = new DestinationId("groups");
+    static final DestinationId FINANCE_DESTINATION = new DestinationId("finance");
+    static final String FINANCE_AUDIENCE = "urn:sharewise:api:finance";
     static final UUID USER = UUID.fromString("12345678-1234-4123-8123-1234567890ab");
     static final String SESSION = "12345678-1234-4123-8123-1234567890ac";
     private static final JwtCredentialProfile IAM_PROFILE = new JwtCredentialProfile(
@@ -73,13 +77,13 @@ final class InterServiceHttpsFixture implements AutoCloseable {
 
     final AtomicReference<String> authorization = new AtomicReference<>();
     final AtomicReference<String> delegated = new AtomicReference<>();
-    final AtomicInteger hits = new AtomicInteger();
-    final CopyOnWriteArrayList<String> serviceTokens = new CopyOnWriteArrayList<>();
+    public final AtomicInteger hits = new AtomicInteger();
+    public final CopyOnWriteArrayList<String> serviceTokens = new CopyOnWriteArrayList<>();
     final AtomicInteger verifyHits = new AtomicInteger();
     final AtomicInteger status = new AtomicInteger(200);
-    final AtomicInteger flakyRemaining = new AtomicInteger(0);
-    final AtomicInteger problemStatus = new AtomicInteger(403);
-    final AtomicReference<byte[]> problemBody = new AtomicReference<>(
+    public final AtomicInteger flakyRemaining = new AtomicInteger(0);
+    public final AtomicInteger problemStatus = new AtomicInteger(403);
+    public final AtomicReference<byte[]> problemBody = new AtomicReference<>(
         "{\"code\":\"access_denied\"}".getBytes(StandardCharsets.UTF_8));
     final AtomicReference<String> problemContentType = new AtomicReference<>("application/problem+json");
     final AtomicReference<String> extraContentType = new AtomicReference<>();
@@ -93,9 +97,10 @@ final class InterServiceHttpsFixture implements AutoCloseable {
     final AtomicReference<String> admittedPrincipal = new AtomicReference<>();
     final AtomicReference<String> admittedUser = new AtomicReference<>();
 
-    Path trustFile;
-    PkixTestCertificates.Issued serviceLeaf;
-    PkixTestCertificates.Authority credentialCa;
+    public Path trustFile;
+    public PkixTestCertificates.Issued serviceLeaf;
+    PkixTestCertificates.Issued gatewayLeaf;
+    public PkixTestCertificates.Authority credentialCa;
     JwtCredentialCodec iamCodec;
 
     private final List<InterServiceHttpClient> clients = new CopyOnWriteArrayList<>();
@@ -109,7 +114,7 @@ final class InterServiceHttpsFixture implements AutoCloseable {
     private InterServiceHttpsFixture() {
     }
 
-    static InterServiceHttpsFixture start(Path directory) throws Exception {
+    public static InterServiceHttpsFixture start(Path directory) throws Exception {
         Objects.requireNonNull(directory, "directory");
         InterServiceHttpsFixture https = new InterServiceHttpsFixture();
         try {
@@ -132,7 +137,7 @@ final class InterServiceHttpsFixture implements AutoCloseable {
         }
     }
 
-    static DestinationResiliencePolicy testResilience() {
+    public static DestinationResiliencePolicy testResilience() {
         return DestinationResiliencePolicy.defaults()
             .withConnectTimeout(Duration.ofSeconds(2))
             .withRequestTimeout(Duration.ofSeconds(2))
@@ -202,7 +207,7 @@ final class InterServiceHttpsFixture implements AutoCloseable {
         return oversize;
     }
 
-    String verifiedServiceJwtId(String authorization) {
+    public String verifiedServiceJwtId(String authorization) {
         if (authorization == null || !authorization.startsWith("Bearer ")) {
             throw new AssertionError("retry Service JWT must be a Bearer credential");
         }
@@ -241,19 +246,41 @@ final class InterServiceHttpsFixture implements AutoCloseable {
 
     InterServiceHttpClient client(Path trust, ServiceIdentity identity, PkixTestCertificates.Issued leaf,
             boolean delegate, Supplier<Optional<OpaqueCredential>> user, List<PreExecutionGuard> guards) {
+        return client(trust, identity, leaf, delegate, user, guards, HttpMiddlewareTemplates.authority());
+    }
+
+    InterServiceHttpClient client(Path trust, ServiceIdentity identity, PkixTestCertificates.Issued leaf,
+            boolean delegate, Supplier<Optional<OpaqueCredential>> user, List<PreExecutionGuard> guards,
+            MiddlewareRegistrations registrations) {
         HttpDestination endpoint = new HttpDestination(GROUPS, URI.create("https://localhost:" + port()),
             "urn:sharewise:api:groups", delegate, testResilience());
         return register(InterServiceHttpClients.create(List.of(endpoint), identity,
             leaf.signing(credentialCa.trust(JwtSignerPolicy.service(identity.principal())), CLOCK),
-            trust, provider(() -> user::get), CLOCK, guards));
+            trust, provider(() -> user::get), CLOCK, guards, registrations));
     }
 
-    InterServiceHttpClient register(InterServiceHttpClient client) {
+    InterServiceHttpClient deliveryClient(List<PreExecutionGuard> guards) {
+        return deliveryClient(testResilience(), guards);
+    }
+
+    InterServiceHttpClient deliveryClient(DestinationResiliencePolicy policy, List<PreExecutionGuard> guards) {
+        return deliveryClient(URI.create("https://localhost:" + port()), policy, guards);
+    }
+
+    InterServiceHttpClient deliveryClient(URI baseUri, DestinationResiliencePolicy policy,
+            List<PreExecutionGuard> guards) {
+        HttpDestination endpoint = new HttpDestination(FINANCE_DESTINATION, baseUri, FINANCE_AUDIENCE, false, policy);
+        return register(InterServiceHttpClients.create(List.of(endpoint), MESSAGING_GATEWAY,
+            gatewayLeaf.signing(credentialCa.trust(JwtSignerPolicy.service(MESSAGING_GATEWAY.principal())), CLOCK),
+            trustFile, CLOCK, guards, HttpMiddlewareTemplates.delivery()));
+    }
+
+    public InterServiceHttpClient register(InterServiceHttpClient client) {
         clients.add(client);
         return client;
     }
 
-    int port() {
+    public int port() {
         return server.getAddress().getPort();
     }
 
@@ -319,19 +346,30 @@ final class InterServiceHttpsFixture implements AutoCloseable {
         credentialCa = PkixTestCertificates.ca(CERT_NBF, CERT_EXP);
         serviceLeaf = PkixTestCertificates.issue(credentialCa,
             JwtSignerName.service(FINANCE.principal(), FINANCE.deployment()), CERT_NBF, CERT_EXP);
+        gatewayLeaf = PkixTestCertificates.issue(credentialCa,
+            JwtSignerName.service(MESSAGING_GATEWAY.principal(), MESSAGING_GATEWAY.deployment()), CERT_NBF, CERT_EXP);
         PkixTestCertificates.Issued iamLeaf = PkixTestCertificates.issue(credentialCa,
             PkixTestCertificates.iamSigner("iam-main"), CERT_NBF, CERT_EXP);
         iamCodec = new JwtCredentialCodec(IAM_PROFILE,
             iamLeaf.signing(credentialCa.trust(PkixTestCertificates.iamPolicy()), CLOCK), CLOCK);
         iamVerifier = new JwtCredentialCodec(IAM_PROFILE,
             iamLeaf.verifying(credentialCa.trust(PkixTestCertificates.iamPolicy()), CLOCK), CLOCK);
-        JwtCredentialProfile inboundService = new JwtCredentialProfile(
+        JwtCredentialProfile inboundFinanceGroups = new JwtCredentialProfile(
             "service", FINANCE.issuer(), ServiceCredentialVerifier.TOKEN_TYPE, Set.of("urn:sharewise:api:groups"),
             JwtCredentialProfile.Kind.SERVICE, Set.of(), Duration.ofSeconds(60), Duration.ofSeconds(5),
             ServiceCredentialVerifier.MAX_HTTP_SERVICE_TOKEN_LENGTH);
-        inboundServices = new ServiceCredentialVerifier(List.of(new JwtCredentialCodec(inboundService,
-            new PkixJwtSignatureService(credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
-            CLOCK)));
+        JwtCredentialProfile inboundGatewayFinance = new JwtCredentialProfile(
+            "service", MESSAGING_GATEWAY.issuer(), ServiceCredentialVerifier.TOKEN_TYPE, Set.of(FINANCE_AUDIENCE),
+            JwtCredentialProfile.Kind.SERVICE, Set.of(), Duration.ofSeconds(60), Duration.ofSeconds(5),
+            ServiceCredentialVerifier.MAX_HTTP_SERVICE_TOKEN_LENGTH);
+        inboundServices = new ServiceCredentialVerifier(List.of(
+            new JwtCredentialCodec(inboundFinanceGroups,
+                new PkixJwtSignatureService(credentialCa.trust(JwtSignerPolicy.service(FINANCE.principal())), CLOCK),
+                CLOCK),
+            new JwtCredentialCodec(inboundGatewayFinance,
+                new PkixJwtSignatureService(
+                    credentialCa.trust(JwtSignerPolicy.service(MESSAGING_GATEWAY.principal())), CLOCK),
+                CLOCK)));
         SSLContext serverTls = serverContext(tls);
         server = HttpsServer.create(new InetSocketAddress("localhost", 0), 0);
         serverWorkers = Executors.newCachedThreadPool();
@@ -544,7 +582,7 @@ final class InterServiceHttpsFixture implements AutoCloseable {
         return context;
     }
 
-    static <T> ObjectProvider<T> provider(Supplier<T> supplier) {
+    public static <T> ObjectProvider<T> provider(Supplier<T> supplier) {
         return new ObjectProvider<>() {
             @Override public T getObject() { return supplier.get(); }
             @Override public T getObject(Object... args) throws BeansException { return supplier.get(); }

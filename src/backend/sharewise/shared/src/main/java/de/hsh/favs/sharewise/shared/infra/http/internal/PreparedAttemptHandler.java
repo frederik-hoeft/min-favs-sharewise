@@ -1,6 +1,9 @@
 package de.hsh.favs.sharewise.shared.infra.http.internal;
 
+import de.hsh.favs.sharewise.shared.infra.http.AttemptDispatch;
+import de.hsh.favs.sharewise.shared.infra.http.AttemptOutcome;
 import de.hsh.favs.sharewise.shared.infra.http.HttpDestination;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceDispatchCall;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpFailure;
 import de.hsh.favs.sharewise.shared.result.Result;
 import java.net.http.HttpRequest;
@@ -31,7 +34,8 @@ final class PreparedAttemptHandler implements AttemptDispatch {
     }
 
     @Override
-    public <T> AttemptOutcome<T> attempt(PreparedCall<T> call) {
+    public <T> AttemptOutcome<T> attempt(InterServiceDispatchCall<T> call) {
+        PreparedCall<T> prepared = PreparedCall.require(call);
         if (closed.get()) {
             return local("local", null);
         }
@@ -46,7 +50,7 @@ final class PreparedAttemptHandler implements AttemptDispatch {
         }
         HttpRequest request;
         try {
-            request = preparation.httpRequest(call, serviceToken);
+            request = preparation.httpRequest(prepared, serviceToken);
         } catch (RuntimeException preparationFailure) {
             return local("preparation", preparationFailure);
         }
@@ -72,7 +76,7 @@ final class PreparedAttemptHandler implements AttemptDispatch {
                 failure);
         }
         try {
-            return responses.classify(endpoint.id(), call.contract(), wire);
+            return responses.classify(endpoint.id(), prepared.contract(), wire);
         } catch (RuntimeException invalid) {
             return new AttemptOutcome<>(
                 Result.err(InterServiceHttpFailure.unavailable(endpoint.id(), "http_error", wire.status())),

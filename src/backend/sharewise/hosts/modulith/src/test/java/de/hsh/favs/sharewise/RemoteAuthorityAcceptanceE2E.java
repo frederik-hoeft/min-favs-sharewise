@@ -36,7 +36,6 @@ import de.hsh.favs.sharewise.shared.infra.claims.SupplementaryCredentialInputs;
 import de.hsh.favs.sharewise.shared.infra.di.OperationDispatcher;
 import de.hsh.favs.sharewise.shared.infra.di.OperationIngressDispatcher;
 import de.hsh.favs.sharewise.shared.infra.http.DirectUserCredentialSource;
-import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpClient;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialCodec;
 import de.hsh.favs.sharewise.shared.infra.security.JwtCredentialProfile;
 import de.hsh.favs.sharewise.shared.infra.security.JwtIssueRequest;
@@ -58,6 +57,7 @@ import de.hsh.favs.sharewise.testsupport.postgres.ProductionEntityScanConfigurat
 import de.hsh.favs.sharewise.testsupport.remote.RemoteAdmissionProbe;
 import de.hsh.favs.sharewise.testsupport.remote.RemoteAuthorityMaterial;
 import de.hsh.favs.sharewise.testsupport.remote.RemoteDestinationBinding;
+import de.hsh.favs.sharewise.testsupport.remote.RemoteNamedAuthorityClientConfiguration;
 import de.hsh.favs.sharewise.testsupport.security.CredentialCertificates;
 import jakarta.servlet.Filter;
 import java.net.URI;
@@ -293,7 +293,7 @@ class RemoteAuthorityAcceptanceE2E {
         return IntegrationTestContext.start(
                 PostgresTestDatabase.ConnectionSettings.fromEnvironment(), database -> { }, settings,
                 Map.of("groupsDestination", groupsDestination),
-                FinanceRemoteHost.class, ProductionEntityScanConfiguration.class, FinanceRemoteWiring.class);
+                FinanceRemoteHost.class, ProductionEntityScanConfiguration.class);
     }
 
     private static AuthenticationResult register(IntegrationTestContext iam, String email) {
@@ -428,7 +428,7 @@ class RemoteAuthorityAcceptanceE2E {
     @EnableAutoConfiguration
     @Import({SharedInfrastructureConfiguration.class, IamClientConfiguration.class,
         GroupClientConfiguration.class, GroupRemoteAuthorizationPortConfiguration.class,
-        FinanceConfiguration.class})
+        FinanceConfiguration.class, RemoteNamedAuthorityClientConfiguration.class})
     static class FinanceRemoteHost {
     }
 
@@ -454,6 +454,7 @@ class RemoteAuthorityAcceptanceE2E {
     }
 
     @TestConfiguration(proxyBeanMethods = false)
+    @Import(RemoteNamedAuthorityClientConfiguration.class)
     static class GroupsRemoteWiring {
         @Bean
         IamCredentialEntrySecurityContribution iamCredentialEntrySecurityContribution() {
@@ -476,21 +477,6 @@ class RemoteAuthorityAcceptanceE2E {
                 ObjectProvider<IdentityPort> identityPort,
                 RemoteAdmissionProbe groupsProbe) {
             return groupsProbe.capturing(delegate, identity, service, source, identityPort);
-        }
-
-        @Bean(destroyMethod = "close")
-        InterServiceHttpClient interServiceHttpClient(RemoteDestinationBinding iamDestination,
-                ObjectProvider<DirectUserCredentialSource> userCredentials) {
-            return iamDestination.openClient(userCredentials);
-        }
-    }
-
-    @TestConfiguration(proxyBeanMethods = false)
-    static class FinanceRemoteWiring {
-        @Bean(destroyMethod = "close")
-        InterServiceHttpClient interServiceHttpClient(RemoteDestinationBinding groupsDestination,
-                ObjectProvider<DirectUserCredentialSource> userCredentials) {
-            return groupsDestination.openClient(userCredentials);
         }
     }
 }

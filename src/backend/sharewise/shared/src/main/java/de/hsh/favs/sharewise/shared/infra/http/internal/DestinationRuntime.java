@@ -1,23 +1,24 @@
 package de.hsh.favs.sharewise.shared.infra.http.internal;
 
 import de.hsh.favs.sharewise.shared.infra.http.HttpDestination;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceClientName;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationResiliencePolicy;
+import de.hsh.favs.sharewise.shared.infra.http.LogicalDispatch;
+import de.hsh.favs.sharewise.shared.infra.http.MiddlewareRegistrations;
 import de.hsh.favs.sharewise.shared.infra.http.PreExecutionGuard;
 import de.hsh.favs.sharewise.shared.result.Result;
-import io.github.resilience4j.circuitbreaker.CircuitBreaker;
-import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import java.net.http.HttpClient;
-import java.time.Duration;
 import java.util.List;
+import java.util.Objects;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 import javax.net.ssl.SSLContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -25,46 +26,47 @@ import org.slf4j.LoggerFactory;
 /**
  * Per-destination resources and the composed dispatch pipeline.
  *
- * <p>Bulkhead, retry, attempt-breaker, request preparation, transport and
- * response processing are fixed at construction. Retry invokes a fresh inner
- * attempt. One logical-call permit is held across retries and backoff.
- * Dispatch logs {@code attempts} as the number of application attempts
- * recorded for that logical call, including classified retries and
- * short-circuits that never reach the wire; it does not count JDK-internal
- * retries.
+ * <p>Resolved registrations are composed at construction. Dispatch logs
+ * {@code attempts} as the number of application attempts recorded for that
+ * logical call, including classified retries and short-circuits that never
+ * reach the wire; it does not count JDK-internal retries.
  */
 final class DestinationRuntime {
     private static final Logger LOG = LoggerFactory.getLogger(DestinationRuntime.class);
 
     private final HttpDestination endpoint;
+    private final InterServiceClientName client;
     private final HttpClient http;
-    private final ExecutorService workers;
+    private final ThreadPoolExecutor workers;
     private final LogicalDispatch pipeline;
-    private final CircuitBreaker breaker;
+    private final Supplier<String> breakerDiagnostics;
     private final AtomicBoolean closed = new AtomicBoolean();
 
     DestinationRuntime(HttpDestination endpoint, SSLContext trust, ServiceAudienceSigner signer,
-            List<PreExecutionGuard> guards) {
+            List<PreExecutionGuard> guards, MiddlewareRegistrations registrations) {
         this.endpoint = endpoint;
+        Objects.requireNonNull(registrations, "registrations");
+        this.client = registrations.adapter().client();
         DestinationResiliencePolicy resilience = endpoint.resilience();
         AtomicInteger workerIndex = new AtomicInteger();
         ThreadFactory threads = runnable -> {
-            Thread thread = new Thread(runnable, "inter-service-" + endpoint.id().name() + "-" + workerIndex.incrementAndGet());
+            Thread thread = new Thread(runnable,
+                "inter-service-" + client.value() + "-" + endpoint.id().name() + "-" + workerIndex.incrementAndGet());
             thread.setDaemon(true);
             return thread;
         };
-        int permits = resilience.bulkhead().permits();
+        int poolSize = resilience.workers();
         ThreadPoolExecutor workers = new ThreadPoolExecutor(
-            permits,
-            permits,
+            poolSize,
+            poolSize,
             0L,
             TimeUnit.MILLISECONDS,
-            new ArrayBlockingQueue<>(permits),
+            new ArrayBlockingQueue<>(poolSize),
             threads,
             new ThreadPoolExecutor.AbortPolicy());
         HttpClient http = null;
         LogicalDispatch pipeline;
-        CircuitBreaker breaker;
+        Supplier<String> breakerDiagnostics;
         try {
             http = HttpClient.newBuilder()
                 .connectTimeout(resilience.timeouts().connect())
@@ -74,16 +76,14 @@ final class DestinationRuntime {
                 .sslContext(trust)
                 .version(HttpClient.Version.HTTP_1_1)
                 .build();
-            breaker = CircuitBreaker.of(endpoint.id().name(), circuitBreakerConfig(resilience));
-            Semaphore bulkhead = new Semaphore(resilience.bulkhead().permits(), true);
             RequestPreparation preparation = new RequestPreparation(signer, endpoint);
             JdkHttpExchange transport = new JdkHttpExchange(http, resilience.timeouts().request());
             ResponseProcessor responses = new ResponseProcessor();
-            AttemptDispatch preparedAttempt =
-                new PreparedAttemptHandler(endpoint, preparation, transport, responses, closed);
-            AttemptDispatch attempts = new CircuitBreakerHandler(endpoint.id(), breaker, preparedAttempt);
-            LogicalDispatch retry = new RetryHandler(endpoint, attempts, guards);
-            pipeline = new BulkheadHandler(endpoint.id(), bulkhead, retry);
+            AtomicReference<Supplier<String>> diagnostics = new AtomicReference<>(() -> "none");
+            DestinationResources resources = new DestinationResources(
+                registrations.adapter().client(), guards, closed, preparation, transport, responses, diagnostics);
+            pipeline = PipelineComposer.compose(endpoint, resources, registrations);
+            breakerDiagnostics = resources.breakerDiagnostics();
         } catch (RuntimeException | Error failure) {
             if (http != null) {
                 try {
@@ -99,7 +99,7 @@ final class DestinationRuntime {
         this.workers = workers;
         this.http = http;
         this.pipeline = pipeline;
-        this.breaker = breaker;
+        this.breakerDiagnostics = breakerDiagnostics;
     }
 
     HttpDestination endpoint() {
@@ -113,26 +113,37 @@ final class DestinationRuntime {
         Result<T, InterServiceHttpFailure> result = pipeline.dispatch(call);
         String outcome = outcomeLabel(result);
         if (result.isFailure()) {
-            LOG.info("inter-service destination={} outcome={} attempts={} breaker={}",
-                endpoint.id().name(), outcome, call.attempts(), breaker.getState());
+            LOG.info("inter-service client={} destination={} outcome={} attempts={} breaker={}",
+                client.value(), endpoint.id().name(), outcome, call.attempts(), breakerLabel());
         } else if (LOG.isDebugEnabled()) {
-            LOG.debug("inter-service destination={} outcome={} attempts={} breaker={}",
-                endpoint.id().name(), outcome, call.attempts(), breaker.getState());
+            LOG.debug("inter-service client={} destination={} outcome={} attempts={} breaker={}",
+                client.value(), endpoint.id().name(), outcome, call.attempts(), breakerLabel());
         }
         return result;
     }
 
-    static CircuitBreakerConfig circuitBreakerConfig(DestinationResiliencePolicy resilience) {
-        DestinationResiliencePolicy.CircuitBreakerPolicy breaker = resilience.breaker();
-        return CircuitBreakerConfig.custom()
-            .failureRateThreshold(breaker.failureRateThreshold())
-            .slidingWindowSize(breaker.slidingWindowSize())
-            .minimumNumberOfCalls(breaker.minimumCalls())
-            .waitDurationInOpenState(breaker.openWait())
-            .permittedNumberOfCallsInHalfOpenState(breaker.halfOpenCalls())
-            .slowCallRateThreshold(100.0f)
-            .slowCallDurationThreshold(Duration.ofHours(24))
-            .build();
+    int workerPoolSize() {
+        return workers.getMaximumPoolSize();
+    }
+
+    int workerQueueRemainingCapacity() {
+        return workers.getQueue().remainingCapacity();
+    }
+
+    boolean workerPoolShutdown() {
+        return workers.isShutdown();
+    }
+
+    boolean closed() {
+        return closed.get();
+    }
+
+    String breakerDiagnosticsLabel() {
+        return breakerDiagnostics.get();
+    }
+
+    private String breakerLabel() {
+        return breakerDiagnostics.get();
     }
 
     private static String outcomeLabel(Result<?, InterServiceHttpFailure> result) {
@@ -154,4 +165,5 @@ final class DestinationRuntime {
             workers.shutdownNow();
         }
     }
+
 }

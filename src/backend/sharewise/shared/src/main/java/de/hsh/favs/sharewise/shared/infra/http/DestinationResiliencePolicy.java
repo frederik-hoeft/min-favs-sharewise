@@ -4,26 +4,33 @@ import java.time.Duration;
 import java.util.Objects;
 
 /**
- * Destination-scoped timeout, retry, bulkhead and circuit-breaker policies.
+ * Destination-scoped timeout, retry, bulkhead, worker-pool and circuit-breaker
+ * policies.
  *
  * <p>Defaults are conservative starting values for a small number of authority
  * destinations, not empirically tuned: 2s connect and 5s request for fast
  * unreachable-peer detection, one extra retry with 50ms backoff, 32 logical-call
- * permits, a sliding window of 8 (minimum 4) at 50% failure, 5s open wait and
- * one half-open trial. {@code RetryPolicy.maxRetries} is additional attempts
- * after the first; zero disables retry.
+ * permits, 32 JDK worker threads, a sliding window of 8 (minimum 4) at 50%
+ * failure, 5s open wait and one half-open trial. Worker-pool size and bulkhead
+ * permits are independent; factory sets choose values that make sense together.
+ * {@code RetryPolicy.maxRetries} is additional attempts after the first; zero
+ * selects a single-attempt adapter in the authority factory set.
  */
 public record DestinationResiliencePolicy(
     TimeoutPolicy timeouts,
     RetryPolicy retry,
     BulkheadPolicy bulkhead,
-    CircuitBreakerPolicy breaker
+    CircuitBreakerPolicy breaker,
+    int workers
 ) {
     public DestinationResiliencePolicy {
         Objects.requireNonNull(timeouts, "timeouts");
         Objects.requireNonNull(retry, "retry");
         Objects.requireNonNull(bulkhead, "bulkhead");
         Objects.requireNonNull(breaker, "breaker");
+        if (workers < 1 || workers > 256) {
+            throw new IllegalArgumentException("workers must be between 1 and 256");
+        }
     }
 
     public static DestinationResiliencePolicy defaults() {
@@ -31,51 +38,59 @@ public record DestinationResiliencePolicy(
             TimeoutPolicy.conservative(),
             RetryPolicy.conservative(),
             BulkheadPolicy.conservative(),
-            CircuitBreakerPolicy.conservative());
+            CircuitBreakerPolicy.conservative(),
+            32);
     }
 
     public DestinationResiliencePolicy withRequestTimeout(Duration requestTimeout) {
         return new DestinationResiliencePolicy(
-            new TimeoutPolicy(timeouts.connect(), requestTimeout), retry, bulkhead, breaker);
+            new TimeoutPolicy(timeouts.connect(), requestTimeout), retry, bulkhead, breaker, workers);
     }
 
     public DestinationResiliencePolicy withConnectTimeout(Duration connectTimeout) {
         return new DestinationResiliencePolicy(
-            new TimeoutPolicy(connectTimeout, timeouts.request()), retry, bulkhead, breaker);
+            new TimeoutPolicy(connectTimeout, timeouts.request()), retry, bulkhead, breaker, workers);
     }
 
     public DestinationResiliencePolicy withRetryBackoff(Duration retryBackoff) {
         return new DestinationResiliencePolicy(
-            timeouts, new RetryPolicy(retry.maxRetries(), retryBackoff), bulkhead, breaker);
+            timeouts, new RetryPolicy(retry.maxRetries(), retryBackoff), bulkhead, breaker, workers);
     }
 
     public DestinationResiliencePolicy withMaxRetries(int maxRetries) {
         return new DestinationResiliencePolicy(
-            timeouts, new RetryPolicy(maxRetries, retry.backoff()), bulkhead, breaker);
+            timeouts, new RetryPolicy(maxRetries, retry.backoff()), bulkhead, breaker, workers);
     }
 
     public DestinationResiliencePolicy withBulkheadPermits(int bulkheadPermits) {
         return new DestinationResiliencePolicy(
-            timeouts, retry, new BulkheadPolicy(bulkheadPermits), breaker);
+            timeouts, retry, new BulkheadPolicy(bulkheadPermits), breaker, workers);
+    }
+
+    public DestinationResiliencePolicy withWorkers(int workers) {
+        return new DestinationResiliencePolicy(timeouts, retry, bulkhead, breaker, workers);
     }
 
     public DestinationResiliencePolicy withBreakerWait(Duration breakerWait) {
         return new DestinationResiliencePolicy(timeouts, retry, bulkhead,
             new CircuitBreakerPolicy(breaker.slidingWindowSize(), breaker.minimumCalls(),
-                breaker.failureRateThreshold(), breakerWait, breaker.halfOpenCalls()));
+                breaker.failureRateThreshold(), breakerWait, breaker.halfOpenCalls()),
+            workers);
     }
 
     public DestinationResiliencePolicy withFailureRate(float failureRateThreshold) {
         return new DestinationResiliencePolicy(timeouts, retry, bulkhead,
             new CircuitBreakerPolicy(breaker.slidingWindowSize(), breaker.minimumCalls(),
-                failureRateThreshold, breaker.openWait(), breaker.halfOpenCalls()));
+                failureRateThreshold, breaker.openWait(), breaker.halfOpenCalls()),
+            workers);
     }
 
     public DestinationResiliencePolicy withBreaker(
             int slidingWindowSize, int minimumCalls, float failureRateThreshold) {
         return new DestinationResiliencePolicy(timeouts, retry, bulkhead,
             new CircuitBreakerPolicy(slidingWindowSize, minimumCalls, failureRateThreshold,
-                breaker.openWait(), breaker.halfOpenCalls()));
+                breaker.openWait(), breaker.halfOpenCalls()),
+            workers);
     }
 
     public record TimeoutPolicy(Duration connect, Duration request) {
