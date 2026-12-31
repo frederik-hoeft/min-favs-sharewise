@@ -1,7 +1,9 @@
 package de.hsh.favs.sharewise.shared.infra.http.internal;
 
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceDispatchCall;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationId;
+import de.hsh.favs.sharewise.shared.infra.http.LogicalDispatch;
 import de.hsh.favs.sharewise.shared.result.Result;
 import java.util.Objects;
 import java.util.concurrent.Semaphore;
@@ -21,7 +23,7 @@ final class BulkheadHandler implements LogicalDispatch {
     }
 
     @Override
-    public <T> Result<T, InterServiceHttpFailure> dispatch(PreparedCall<T> call) {
+    public <T> Result<T, InterServiceHttpFailure> dispatch(InterServiceDispatchCall<T> call) {
         if (!bulkhead.tryAcquire()) {
             return Result.err(InterServiceHttpFailure.unavailable(destination, "bulkhead"));
         }

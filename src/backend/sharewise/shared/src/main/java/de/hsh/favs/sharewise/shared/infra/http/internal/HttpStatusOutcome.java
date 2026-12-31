@@ -1,5 +1,6 @@
 package de.hsh.favs.sharewise.shared.infra.http.internal;
 
+import de.hsh.favs.sharewise.shared.infra.http.AttemptOutcome;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.DestinationId;
 import de.hsh.favs.sharewise.shared.result.Result;

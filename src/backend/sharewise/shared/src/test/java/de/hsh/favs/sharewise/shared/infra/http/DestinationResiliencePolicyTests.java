@@ -16,6 +16,7 @@ class DestinationResiliencePolicyTests {
         assertEquals(1, defaults.retry().maxRetries());
         assertEquals(Duration.ofMillis(50), defaults.retry().backoff());
         assertEquals(32, defaults.bulkhead().permits());
+        assertEquals(32, defaults.workers());
         assertEquals(8, defaults.breaker().slidingWindowSize());
         assertEquals(4, defaults.breaker().minimumCalls());
         assertEquals(50.0f, defaults.breaker().failureRateThreshold());
@@ -52,6 +53,17 @@ class DestinationResiliencePolicyTests {
             () -> DestinationResiliencePolicy.defaults().withConnectTimeout(overflow));
         assertThrows(IllegalArgumentException.class,
             () -> DestinationResiliencePolicy.defaults().withBreakerWait(overflow));
+    }
+
+    @Test
+    void workerPoolSizeIsIndependentOfBulkheadPermits() {
+        DestinationResiliencePolicy tightBulkhead = DestinationResiliencePolicy.defaults().withBulkheadPermits(1);
+        assertEquals(1, tightBulkhead.bulkhead().permits());
+        assertEquals(32, tightBulkhead.workers());
+        DestinationResiliencePolicy fewWorkers = DestinationResiliencePolicy.defaults().withWorkers(4);
+        assertEquals(32, fewWorkers.bulkhead().permits());
+        assertEquals(4, fewWorkers.workers());
+        assertThrows(IllegalArgumentException.class, () -> DestinationResiliencePolicy.defaults().withWorkers(0));
     }
 
     @Test

@@ -28,6 +28,8 @@ The resulting lifetimes are independent of one another:
 - **Operation-scoped beans** are cached by Spring bean name in one `ServiceScope` instance. Multiple consumers resolving the same bean within one operation receive the same instance; other scopes receive independent instances.
 - **Prototype beans** retain Spring's prototype semantics. Creating one during an operation does not make it an operation-owned bean or enroll it in the scope's destruction callbacks.
 
+The [inter-service HTTP client](inter-service-http.md#composition-and-ownership) uses these same lifetimes. An outbound host explicitly imports the named-client composition configuration, contributes client definitions and middleware registrations as Spring beans, and receives qualified singleton clients. Independent factories can themselves be DI-managed, but only their registrations establish client membership and order. Operation-scoped authority adapters inject the appropriate client; the singleton resolves the original admitted credential lazily on the operation thread only for a delegated call when user-credential capture is configured. No child context or transport-worker operation scope is needed.
+
 ## Resolution and dispatch
 
 ```mermaid

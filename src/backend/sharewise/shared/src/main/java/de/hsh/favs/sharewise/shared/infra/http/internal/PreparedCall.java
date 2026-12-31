@@ -2,6 +2,7 @@ package de.hsh.favs.sharewise.shared.infra.http.internal;
 
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceCall;
 import de.hsh.favs.sharewise.shared.infra.http.HttpDestination;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceDispatchCall;
 import de.hsh.favs.sharewise.shared.infra.http.ResponseContract;
 import de.hsh.favs.sharewise.shared.infra.security.OpaqueCredential;
 import java.net.URI;
@@ -9,7 +10,7 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /** Logical-call inputs captured on the operation thread before dispatch. */
-final class PreparedCall<T> {
+final class PreparedCall<T> implements InterServiceDispatchCall<T> {
     private final HttpDestination endpoint;
     private final InterServiceCall call;
     private final URI target;
@@ -33,11 +34,24 @@ final class PreparedCall<T> {
         this.contract = contract;
     }
 
+    @Override
+    public HttpDestination destination() {
+        return endpoint;
+    }
+
     HttpDestination endpoint() {
         return endpoint;
     }
 
-    InterServiceCall call() {
+    static <T> PreparedCall<T> require(InterServiceDispatchCall<T> call) {
+        if (call instanceof PreparedCall<T> prepared) {
+            return prepared;
+        }
+        throw new IllegalArgumentException("dispatch call is not a prepared outbound call");
+    }
+
+    @Override
+    public InterServiceCall call() {
         return call;
     }
 
@@ -61,7 +75,8 @@ final class PreparedCall<T> {
         return attempts.incrementAndGet();
     }
 
-    int attempts() {
+    @Override
+    public int attempts() {
         return attempts.get();
     }
 
