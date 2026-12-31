@@ -1,0 +1,21 @@
+spring:
+  application:
+    name: finance-routing-gateway
+
+server:
+  port: ${sharewise.routing.public-port}
+  max-http-request-header-size: 32KB
+  shutdown: graceful
+
+management:
+  server:
+    # Keep Actuator on a dedicated child context so RouteClassificationFilter never intercepts probes/metrics.
+    port: ${sharewise.routing.management-port}
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
