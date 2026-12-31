@@ -262,6 +262,8 @@ Points to settle with the provider owners before D1 completes:
 
 The full suites on `f9fc3371` passed with `./mvnw -o -B -ntp -Pintegration-tests -DtestParallelism=4 verify` (152 tests) and `./mvnw -o -B -ntp -Pe2e-tests -DtestParallelism=4 verify` (361 tests). Later changes affect only documentation and `GroupProjectionControllerTests`, which passed again.
 
+**Decisions (2026-12-31):** dennis.block01 accepted this broker integration. The P9.3a/b owner corrects the connection problem on their branch, and it is merged here afterwards. P9.3c takes over the missing part of P9.6b Phase D (AMQP listener, credential signer and P9.2b6 client), subject to the P9.6b owner's agreement. D1 itself remains open.
+
 **Gate:** Focused real protocol/provider suites and k3d journey with pinned source and infrastructure revisions; record exact commands and observed delivery/commit/acknowledgment evidence. **Mandatory two-agent adversarial gate** covering the real integration changes and configuration, then human acceptance of D1 evidence and authorized reset procedure before D2.
 
 ### D2 - Retire local Finance ingress and verify coherent reset (execute if P9.3c owns D6)
