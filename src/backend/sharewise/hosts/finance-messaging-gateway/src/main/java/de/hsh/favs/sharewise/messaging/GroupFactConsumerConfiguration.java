@@ -79,12 +79,14 @@ class GroupFactConsumerConfiguration {
         container.setAcknowledgeMode(AcknowledgeMode.MANUAL);
         container.setConsumersPerQueue(broker.concurrency());
         container.setPrefetchCount(broker.prefetch());
+        // Otherwise a batch header would make the container split the body before the consumer runs,
+        // which bypasses the decoder and settles one delivery several times or never.
+        container.setDeBatchingEnabled(false);
         container.setMissingQueuesFatal(false);
         container.setPossibleAuthenticationFailureFatal(false);
         container.setMonitorInterval(MONITOR_INTERVAL.toMillis());
         // Let an in-flight attempt and its dead-letter transfer finish before the channel closes.
-        container.setShutdownTimeout(properties.requestTimeout().plus(broker.confirmTimeout())
-                .plusSeconds(1).toMillis());
+        container.setShutdownTimeout(properties.longestDelivery().plusSeconds(1).toMillis());
         container.setMessageListener(groupFactConsumer);
         return container;
     }

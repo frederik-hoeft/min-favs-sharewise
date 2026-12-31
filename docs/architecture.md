@@ -44,6 +44,7 @@ The Maven reactor under `src/backend/sharewise` enforces physical dependency bou
 | `test-support` | Reusable test fixtures; test-scoped only. |
 | `hosts/modulith` | Executable host, composition, common runtime configuration, combined migrations and whole-application tests. |
 | `hosts/finance-messaging-gateway` | Executable stateless host that delivers Group facts from RabbitMQ to Finance over HTTPS. It depends only on `shared`. See the [messaging architecture](architecture/messaging.md#finance-messaging-gateway). |
+| `hosts/finance-routing-gateway` | Executable stateless host that routes Finance requests to the shard of their group. It depends on no other reactor artifact. |
 
 ```mermaid
 flowchart TD
@@ -62,6 +63,8 @@ flowchart TD
     Groups --> Shared
     Finance --> Shared
     Host --> Shared
+    MG[Finance Messaging Gateway] --> Shared
+    RG[Finance Routing Gateway]
 ```
 
 Arrows denote permitted production artifact dependencies, including those available transitively, not runtime calls. Neither client library depends on its authority implementation, and Finance has no authority artifact on its own compile classpath. The host explicitly imports shared infrastructure, each business context's authority configuration, the local authority-port configurations and the API security chain. Authority configurations load issuance, persistence and HTTP; they do not bind `IdentityPort` or `GroupAuthorizationPort`. The host selects those ports separately so a later extracted host can import the remote adapters instead. The application root scans only the host's system package. Composition packages publish a host-facing `::composition` named interface, not a business integration API; business modules must not depend on it. This prevents a broad application-root scan from accidentally loading a signing authority, a repository or an unrelated listener into a consumer.

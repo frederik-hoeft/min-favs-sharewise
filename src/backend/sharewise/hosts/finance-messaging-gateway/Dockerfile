@@ -37,4 +37,4 @@ USER 10001:10001
 EXPOSE 8081
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
     CMD curl --fail --silent --show-error --max-time 5 http://127.0.0.1:8081/actuator/health/readiness > /dev/null || exit 1
-ENTRYPOINT ["java", "-Djdk.httpclient.disableRetryConnect=true", "-Djdk.httpclient.enableAllMethodRetry=false", "-jar", "/app/app.jar"]
+ENTRYPOINT ["java", "-Djdk.httpclient.disableRetryConnect=true", "-Djdk.httpclient.enableAllMethodRetry=false", "-XX:+ExitOnOutOfMemoryError", "-jar", "/app/app.jar"]

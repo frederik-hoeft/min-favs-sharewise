@@ -45,6 +45,7 @@ public final class RabbitTestBroker implements AutoCloseable {
     // HTTP/1.1 keep-alive: the management server closes idle connections after about five seconds.
     private static final HttpClient HTTP = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
         .connectTimeout(Duration.ofSeconds(5)).build();
+    private final Duration retryDelay;
     private final String vhost;
     private final String suffix;
     private final Map<String, String> passwords = new HashMap<>();
@@ -75,8 +76,9 @@ public final class RabbitTestBroker implements AutoCloseable {
         }
     }
 
-    private RabbitTestBroker(Settings settings) {
+    private RabbitTestBroker(Settings settings, Duration retryDelay) {
         this.settings = settings;
+        this.retryDelay = retryDelay;
         this.suffix = UUID.randomUUID().toString().substring(0, 8);
         this.vhost = "sharewise-test-" + suffix;
     }
@@ -91,11 +93,11 @@ public final class RabbitTestBroker implements AutoCloseable {
      * queues when not {@code null}.
      */
     public static RabbitTestBroker create(Duration retryDelay) {
-        RabbitTestBroker broker = new RabbitTestBroker(Settings.fromEnvironment());
+        RabbitTestBroker broker = new RabbitTestBroker(Settings.fromEnvironment(), retryDelay);
         try {
             broker.awaitReady();
             broker.topology = topology();
-            broker.provision(broker.topology, retryDelay);
+            broker.provision(broker.topology);
             return broker;
         } catch (RuntimeException e) {
             try {
@@ -224,6 +226,37 @@ public final class RabbitTestBroker implements AutoCloseable {
         request("DELETE", "/api/queues/" + encode(vhost) + "/" + encode(queue), null);
     }
 
+    /** Declares a deleted queue of the production topology again, with its bindings. */
+    public void restoreQueue(String queue) {
+        for (JsonNode declared : topology.get("queues")) {
+            if (declared.get("name").asString().equals(queue)) {
+                declareQueue(declared);
+            }
+        }
+        for (JsonNode binding : topology.get("bindings")) {
+            if (binding.get("destination").asString().equals(queue)) {
+                bind(binding);
+            }
+        }
+    }
+
+    private void declareQueue(JsonNode queue) {
+        ObjectNode arguments = ((ObjectNode) queue.get("arguments")).deepCopy();
+        if (retryDelay != null && arguments.has("x-message-ttl")) {
+            arguments.put("x-message-ttl", retryDelay.toMillis());
+        }
+        ObjectNode body = JSON.createObjectNode();
+        body.put("durable", true);
+        body.put("auto_delete", false);
+        body.set("arguments", arguments);
+        request("PUT", "/api/queues/" + encode(vhost) + "/" + encode(queue.get("name").asString()), body);
+    }
+
+    private void bind(JsonNode binding) {
+        bind(binding.get("source").asString(), binding.get("destination").asString(),
+            binding.get("routing_key").asString());
+    }
+
     private JsonNode identity(String name) {
         for (JsonNode identity : topology.get("identities")) {
             if (identity.get("name").asString().equals(name)) {
@@ -317,7 +350,7 @@ public final class RabbitTestBroker implements AutoCloseable {
         }
     }
 
-    private void provision(JsonNode topology, Duration retryDelay) {
+    private void provision(JsonNode topology) {
         String v = encode(vhost);
         request("PUT", "/api/vhosts/" + v, JSON.createObjectNode());
         for (JsonNode exchange : topology.get("exchanges")) {
@@ -329,21 +362,10 @@ public final class RabbitTestBroker implements AutoCloseable {
             request("PUT", "/api/exchanges/" + v + "/" + encode(exchange.get("name").asString()), body);
         }
         for (JsonNode queue : topology.get("queues")) {
-            ObjectNode arguments = ((ObjectNode) queue.get("arguments")).deepCopy();
-            if (retryDelay != null && arguments.has("x-message-ttl")) {
-                arguments.put("x-message-ttl", retryDelay.toMillis());
-            }
-            ObjectNode body = JSON.createObjectNode();
-            body.put("durable", true);
-            body.put("auto_delete", false);
-            body.set("arguments", arguments);
-            request("PUT", "/api/queues/" + v + "/" + encode(queue.get("name").asString()), body);
+            declareQueue(queue);
         }
         for (JsonNode binding : topology.get("bindings")) {
-            ObjectNode body = JSON.createObjectNode();
-            body.put("routing_key", binding.get("routing_key").asString());
-            request("POST", "/api/bindings/" + v + "/e/" + encode(binding.get("source").asString())
-                + "/q/" + encode(binding.get("destination").asString()), body);
+            bind(binding);
         }
         for (JsonNode identity : topology.get("identities")) {
             String name = identity.get("name").asString();

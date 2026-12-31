@@ -135,7 +135,7 @@ When P9.3a delivers its contract, a thin Spring AMQP listener maps each delivery
 ### D8 - Transport security, observability and conventions
 
 - Outbound HTTPS verifies chain and host name against a configured transport CA; there is no plaintext option. AMQP without TLS requires an explicit local flag.
-- Actuator on a separate management port exposes liveness, readiness and bounded metrics: deliveries and latency by `event_type`, `decision` and `http_status_class`, and decode failures. `groupId`, `userId` and `eventId` are never tags; credentials and full payloads are never logged.
+- Actuator on a separate management port exposes liveness, readiness and bounded metrics: deliveries and latency by `event_type`, `decision` and `http_status_class`, deliveries also by a bounded `reason`, decode failures and unexpected failures. `groupId`, `userId` and `eventId` are never tags; credentials and full payloads are never logged.
 - Java sources use explicit local and loop variable types (no `var`).
 
 ## Invariants

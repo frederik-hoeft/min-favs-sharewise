@@ -23,7 +23,9 @@ import org.springframework.amqp.rabbit.listener.api.ChannelAwareMessageListener;
  * <p>A correlated Finance outcome acks. A permanent failure is transferred to
  * {@code sharewise.dead-letter} by a confirmed, mandatory publication and only then acked. Every
  * other failure, including an unconfirmed transfer, nacks without requeue, so the broker delays
- * the message through its retry queue (INV-4, INV-7). Logs never contain message identifiers.
+ * the message through its retry queue (INV-4, INV-7). That includes unexpected exceptions and
+ * errors: they never escape, because the container would neither settle the delivery nor survive an
+ * error. Logs never contain message identifiers.
  */
 final class GroupFactConsumer implements ChannelAwareMessageListener {
 
@@ -31,8 +33,11 @@ final class GroupFactConsumer implements ChannelAwareMessageListener {
     static final String DEAD_LETTER_EXCHANGE = "sharewise.dead-letter";
     static final String ORIGINAL_USER_HEADER = "x-original-user-id";
     static final String TRANSFERS_METRIC = "sharewise.messaging.dead.letter.transfers";
+    static final String UNEXPECTED_METRIC = "sharewise.messaging.unexpected.failures";
 
     private static final Logger LOG = LoggerFactory.getLogger(GroupFactConsumer.class);
+    private static final int LOGGED_CAUSES = 4;
+    private static final int LOGGED_FRAMES = 12;
 
     private final ProjectionDeliveryService deliveries;
     private final RabbitTemplate deadLetters;
@@ -54,14 +59,10 @@ final class GroupFactConsumer implements ChannelAwareMessageListener {
         try {
             settled = settled(message);
         } catch (Exception | Error unexpected) {
-            // Manual acknowledgment: the container would neither ack nor nack an escaped failure.
-            LOG.error("Unexpected {} while delivering a Group fact; retrying later",
-                    unexpected.getClass().getName());
-            channel.basicNack(tag, false, false);
-            if (unexpected instanceof Error error) {
-                throw error;
-            }
-            return;
+            LOG.error("Unexpected failure while delivering a Group fact; retrying later: {}",
+                    withoutMessages(unexpected));
+            meters.counter(UNEXPECTED_METRIC).increment();
+            settled = false;
         }
         if (settled) {
             channel.basicAck(tag, false);
@@ -81,6 +82,21 @@ final class GroupFactConsumer implements ChannelAwareMessageListener {
                 yield transferred;
             }
         };
+    }
+
+    /** Types and locations of the failure and its causes; their messages may quote the fact. */
+    private static String withoutMessages(Throwable failure) {
+        StringBuilder description = new StringBuilder();
+        Throwable current = failure;
+        for (int depth = 0; current != null && depth < LOGGED_CAUSES; depth++) {
+            description.append(depth == 0 ? "" : " caused by ").append(current.getClass().getName());
+            StackTraceElement[] frames = current.getStackTrace();
+            for (int index = 0; index < Math.min(frames.length, LOGGED_FRAMES); index++) {
+                description.append(" at ").append(frames[index]);
+            }
+            current = current.getCause();
+        }
+        return description.toString();
     }
 
     static IncomingGroupMessage incoming(Message message) {

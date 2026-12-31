@@ -1,7 +1,6 @@
 package de.hsh.favs.sharewise.messaging;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
@@ -20,8 +19,10 @@ import de.hsh.favs.sharewise.shared.result.Result;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Optional;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.springframework.amqp.AmqpConnectException;
 import org.springframework.amqp.core.Message;
@@ -30,6 +31,8 @@ import org.springframework.amqp.core.MessageProperties;
 import org.springframework.amqp.core.ReturnedMessage;
 import org.springframework.amqp.rabbit.connection.CorrelationData;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
 /** How each delivery decision settles the original message (D5, D7, INV-3, INV-7). */
 class GroupFactConsumerTests {
@@ -132,16 +135,31 @@ class GroupFactConsumerTests {
     }
 
     @Test
-    void delaysAnUnexpectedFailureAndReportsAnError() throws Exception {
+    @ExtendWith(OutputCaptureExtension.class)
+    void delaysUnexpectedExceptionsAndErrorsWithoutLettingThemEscape(CapturedOutput output) throws Exception {
         when(http.execute(any(), any(), any(ResponseContract.class))).thenThrow(new IllegalStateException("bug"));
         consumer.onMessage(message(VALID), channel);
         assertDelayed();
 
         Channel second = mock(Channel.class);
-        when(http.execute(any(), any(), any(ResponseContract.class))).thenThrow(new LinkageError("bug"));
-        assertThatThrownBy(() -> consumer.onMessage(message(VALID), second)).isInstanceOf(LinkageError.class);
+        when(http.execute(any(), any(), any(ResponseContract.class))).thenThrow(new LinkageError("quoted " + GROUP_ID));
+        consumer.onMessage(message(VALID), second);
         verify(second).basicNack(TAG, false, false);
         verifyNoMoreInteractions(second);
+        assertThat(meters.counter(GroupFactConsumer.UNEXPECTED_METRIC).count()).isEqualTo(2);
+        assertThat(output.getAll()).contains("java.lang.LinkageError at ").doesNotContain(GROUP_ID);
+    }
+
+    @Test
+    void countsRejectionsByTheirExactStatus() throws Exception {
+        financeAnswers(Result.err(new InterServiceHttpFailure.Unavailable(FinanceProjectionHttpClient.DESTINATION,
+                "unauthorized", Optional.of(401), Optional.of("remote_text"))));
+
+        consumer.onMessage(message(VALID), channel);
+
+        assertDelayed();
+        assertThat(meters.get("sharewise.messaging.deliveries").tag("reason", "http_401").counter().count())
+                .isEqualTo(1);
     }
 
     private void assertDelayed() throws Exception {

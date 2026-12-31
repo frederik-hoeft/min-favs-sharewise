@@ -269,7 +269,7 @@ The full suites on `f9fc3371` passed with `./mvnw -o -B -ntp -Pintegration-tests
 - **HTTP and credentials:** the gateway calls Finance through the P9.2b6 client with the service-delivery template and signs with its own reloading PKIX signer. Its own HTTP client, the plaintext option, the switch that disabled authentication and the stub credential port are gone.
 - **Decoder:** it now requires a content type, rejects all three Java type headers and runs the broker's golden Group vectors.
 - **End-to-end:** `FinanceMessagingGatewayE2E` runs the packaged gateway as its own process against real RabbitMQ, PostgreSQL and the modulith's production security chain over HTTPS. One modulith has no local Finance listener, so only the broker path can change its Finance state. Covered are creation, join, leave and rejoin, a lost response, an unavailable group beside a healthy one, a malformed fact with a refused transfer, a lost broker connection, both paths together and termination during a delivery. Group commands use a fixture identity instead of a user token.
-- **Limits chosen for P9.6b OQ-7:** 8 concurrent deliveries, prefetch 1, 2 s to connect and 10 s for each attempt. They are provisional until P9.4e measures them.
+- **Limits chosen for P9.6b OQ-7:** 8 concurrent deliveries, prefetch 1, 2 s to connect and 13 s for each attempt, which exceeds P9.6a's own connect and read limits. They are provisional until P9.4e measures them.
 - **Reactor check:** `test_backend_reactor.py` did not know the two gateway hosts and already failed at `7a200caf`; it now covers both.
 
 Still open for D1:
@@ -277,6 +277,7 @@ Still open for D1:
 - Deployment in the paired infrastructure: workload, signing Certificate, NetworkPolicies, the backend's HTTPS listener and its inbound verifier, then the k3d journey for T16.
 - AMQPS. Tests cover the gateway's certificate and host name checks, but no overlay offers a TLS listener.
 - The P9.3a/b connection correction.
+- The 30 s retry delay (P9.3a OQ-3), which the P9.6b plan wanted confirmed before Phase D. The implementation uses the broker's delay as it is.
 - P9.6a as the target of the real consumer. Only the simulator has run through its internal port, with verified HTTPS.
 - The refresh of the offline Maven handoff for the new dependencies.
 

@@ -75,6 +75,21 @@
             <artifactId>spring-boot-starter-webmvc-test</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- Reactor order only: P96bRoutingGatewayIntegrationTests launches the packaged routing
+             gateway as a process. The POM artifact adds neither its classes nor its dependencies. -->
+        <dependency>
+            <groupId>de.hsh.favs</groupId>
+            <artifactId>sharewise-finance-routing-gateway</artifactId>
+            <version>${project.version}</version>
+            <type>pom</type>
+            <scope>test</scope>
+            <exclusions>
+                <exclusion>
+                    <groupId>*</groupId>
+                    <artifactId>*</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
     </dependencies>
 
     <build>

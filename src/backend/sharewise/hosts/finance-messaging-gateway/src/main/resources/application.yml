@@ -2,7 +2,7 @@ spring:
   application:
     name: finance-messaging-gateway
   lifecycle:
-    # Must exceed one HTTP attempt plus one dead-letter confirmation.
+    # MessagingGatewayProperties limits one HTTP attempt plus one dead-letter confirmation to 28 s.
     timeout-per-shutdown-phase: 30s
 
 server:

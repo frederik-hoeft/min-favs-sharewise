@@ -50,7 +50,7 @@ public final class ProjectionDeliveryService {
                         safeType, invalid.reason());
                 recordDecodeFailure(safeType, invalid.reason());
                 DeliveryDecision decision = new DeliveryDecision.DeadLetter(null, invalid.reason());
-                recordDelivery(safeType, "dead_letter", "none", System.nanoTime() - startNanos);
+                recordDelivery(safeType, decision, System.nanoTime() - startNanos);
                 return decision;
             }
             case DecodeResult.Decoded decoded -> fact = decoded.fact();
@@ -75,8 +75,7 @@ public final class ProjectionDeliveryService {
         };
         recordDelivery(
                 fact.logicalType(),
-                decisionTag(decision),
-                statusClassTag(decision),
+                decision,
                 System.nanoTime() - startNanos);
         return decision;
     }
@@ -89,11 +88,14 @@ public final class ProjectionDeliveryService {
                 .increment();
     }
 
-    private void recordDelivery(String eventType, String decision, String statusClass, long durationNanos) {
+    private void recordDelivery(String eventType, DeliveryDecision outcome, long durationNanos) {
+        String decision = decisionTag(outcome);
+        String statusClass = statusClassTag(outcome);
         Counter.builder("sharewise.messaging.deliveries")
                 .tag("event_type", eventType)
                 .tag("decision", decision)
                 .tag("http_status_class", statusClass)
+                .tag("reason", reasonTag(outcome))
                 .register(meterRegistry)
                 .increment();
         Timer.builder("sharewise.messaging.delivery.duration")
@@ -110,6 +112,19 @@ public final class ProjectionDeliveryService {
             case DeliveryDecision.RetryTransient ignored -> "retry_transient";
             case DeliveryDecision.DeadLetter ignored -> "dead_letter";
         };
+    }
+
+    /** The exact status of a rejection, otherwise this gateway's own reason; never a remote text. */
+    private static String reasonTag(DeliveryDecision decision) {
+        return switch (decision) {
+            case DeliveryDecision.Acknowledge ignored -> "none";
+            case DeliveryDecision.RetryTransient retry -> reasonTag(retry.httpStatus(), retry.reason());
+            case DeliveryDecision.DeadLetter deadLetter -> reasonTag(deadLetter.httpStatus(), deadLetter.reason());
+        };
+    }
+
+    private static String reasonTag(Integer status, String reason) {
+        return status == null || status < 300 ? reason : "http_" + status;
     }
 
     private static String statusClassTag(DeliveryDecision decision) {

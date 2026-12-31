@@ -29,7 +29,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -74,9 +73,7 @@ class P96bRoutingGatewayIntegrationTests {
         Path gatewayJar = Path.of(reactorRoot)
                 .resolve("hosts/finance-routing-gateway/target/sharewise-finance-routing-gateway-0.0.1-SNAPSHOT.jar")
                 .normalize();
-        Assumptions.assumeTrue(
-                Files.isRegularFile(gatewayJar),
-                "Skipping P96B-T07: P9.6a JAR not packaged at " + gatewayJar);
+        assertThat(gatewayJar).as("the reactor must package the routing gateway first").isRegularFile();
 
         AtomicInteger shardAHits = new AtomicInteger(0);
         AtomicInteger shardBHits = new AtomicInteger(0);

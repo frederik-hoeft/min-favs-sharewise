@@ -32,6 +32,7 @@ class BackendReactorTests(unittest.TestCase):
             "hosts/finance-messaging-gateway": {"shared"},
         }
         parent = pom(BACKEND / "pom.xml")
+        launched = {}
         self.assertEqual(set(expected), {node.text for node in parent.findall("m:modules/m:module", NS)})
         for module, dependencies in expected.items():
             with self.subTest(module=module):
@@ -46,8 +47,8 @@ class BackendReactorTests(unittest.TestCase):
                         self.assertEqual("test", dep.findtext("m:scope", namespaces=NS))
                     elif dep.findtext("m:type", namespaces=NS) == "pom":
                         # Reactor order for a test that launches the packaged host; nothing joins the classpath.
-                        self.assertEqual(("hosts/modulith", "sharewise-finance-messaging-gateway", "test"),
-                                         (module, artifact, dep.findtext("m:scope", namespaces=NS)))
+                        launched[module] = artifact
+                        self.assertEqual("test", dep.findtext("m:scope", namespaces=NS))
                         self.assertEqual("*", dep.findtext("m:exclusions/m:exclusion/m:artifactId", namespaces=NS))
                     else:
                         self.assertEqual("compile", dep.findtext("m:scope", default="compile", namespaces=NS))
@@ -57,6 +58,8 @@ class BackendReactorTests(unittest.TestCase):
                            for p in descriptor.findall("m:build/m:plugins/m:plugin", NS)}
                 self.assertEqual(module.startswith("hosts/"), "spring-boot-maven-plugin" in plugins)
                 self.assertEqual(module == "hosts/modulith", "maven-failsafe-plugin" in plugins)
+        self.assertEqual({"hosts/modulith": "sharewise-finance-messaging-gateway",
+                          "hosts/finance-messaging-gateway": "sharewise-finance-routing-gateway"}, launched)
 
     def test_full_test_suites_fail_closed_except_the_fixture_only_module(self):
         parent = pom(BACKEND / "pom.xml")

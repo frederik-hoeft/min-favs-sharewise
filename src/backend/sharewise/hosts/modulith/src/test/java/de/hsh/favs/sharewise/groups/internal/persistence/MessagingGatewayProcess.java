@@ -29,13 +29,15 @@ final class MessagingGatewayProcess implements AutoCloseable {
     private static final String BROKER_IDENTITY = "finance-messaging-gateway";
     private static final Duration START_TIMEOUT = Duration.ofSeconds(60);
 
+    private final ProcessBuilder command;
     private final Process process;
     private final Path log;
     private final int managementPort;
     private final HttpClient http = HttpClient.newHttpClient();
 
-    private MessagingGatewayProcess(Process process, Path log, int managementPort) {
-        this.process = process;
+    private MessagingGatewayProcess(ProcessBuilder command, Path log, int managementPort) throws IOException {
+        this.command = command;
+        this.process = command.start();
         this.log = log;
         this.managementPort = managementPort;
     }
@@ -69,27 +71,39 @@ final class MessagingGatewayProcess implements AutoCloseable {
             prefix + "broker.password=" + broker.password(BROKER_IDENTITY),
             prefix + "broker.allow-plaintext=true"));
         Path log = directory.resolve("gateway.log");
-        Process process = new ProcessBuilder(
+        MessagingGatewayProcess gateway = new MessagingGatewayProcess(new ProcessBuilder(
             Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-Xmx256m",
             "-Djdk.httpclient.disableRetryConnect=true", "-Djdk.httpclient.enableAllMethodRetry=false",
             "-jar", jar.toString(), "--spring.config.additional-location=" + configuration.toUri())
-            .redirectErrorStream(true).redirectOutput(log.toFile()).start();
-        MessagingGatewayProcess gateway = new MessagingGatewayProcess(process, log, managementPort);
+            .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(log.toFile())), log, managementPort);
         try {
             Eventually.await("gateway readiness", START_TIMEOUT, gateway::ready);
             return gateway;
         } catch (AssertionError failure) {
-            process.destroyForcibly();
+            gateway.process.destroyForcibly();
             throw new AssertionError(failure.getMessage() + "\n" + gateway.log(), failure);
         }
     }
 
+    /** Starts the closed gateway again with the same settings, without waiting until it consumes. */
+    MessagingGatewayProcess restart() throws IOException {
+        return new MessagingGatewayProcess(command, log, managementPort);
+    }
+
     boolean ready() throws Exception {
+        return healthy("readiness");
+    }
+
+    boolean live() throws Exception {
+        return healthy("liveness");
+    }
+
+    private boolean healthy(String probe) throws Exception {
         if (!process.isAlive()) {
             throw new AssertionError("gateway exited with " + process.exitValue());
         }
         try {
-            return get("/actuator/health/readiness").statusCode() == 200;
+            return get("/actuator/health/" + probe).statusCode() == 200;
         } catch (IOException notListening) {
             return false;
         }

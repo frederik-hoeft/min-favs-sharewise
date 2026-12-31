@@ -144,6 +144,7 @@ class FinanceMessagingGatewayTlsAndMetricsTests {
                 .contains("\"event_type\"")
                 .contains("\"decision\"")
                 .contains("\"http_status_class\"")
+                .contains("\"reason\"")
                 .doesNotContain("groupId")
                 .doesNotContain("userId")
                 .doesNotContain("eventId")

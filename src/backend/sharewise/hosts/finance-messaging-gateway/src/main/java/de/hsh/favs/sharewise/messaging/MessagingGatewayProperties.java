@@ -11,7 +11,9 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  *
  * @param financeBaseUrl HTTPS origin of the Finance projection target, without a path
  * @param transportTrustAnchorFile PEM file with the CA that issued the target's TLS certificate
- * @param requestTimeout limit of one HTTP attempt, from connecting to the complete response body
+ * @param requestTimeout limit of one HTTP attempt, from connecting to the complete response body.
+ *     The default exceeds P9.6a's connect and read limits (2 s and 10 s), so its classified
+ *     {@code 504} arrives before this gateway gives up.
  */
 @ConfigurationProperties("sharewise.messaging-gateway")
 public record MessagingGatewayProperties(
@@ -23,6 +25,9 @@ public record MessagingGatewayProperties(
         Credential credential,
         Broker broker) {
 
+    /** Leaves a margin within {@code spring.lifecycle.timeout-per-shutdown-phase} (30 s). */
+    private static final Duration LONGEST_DELIVERY = Duration.ofSeconds(28);
+
     public MessagingGatewayProperties {
         if (managementPort <= 0 || managementPort > 65535) {
             throw new IllegalArgumentException("managementPort must be between 1 and 65535: " + managementPort);
@@ -30,9 +35,18 @@ public record MessagingGatewayProperties(
         requireHttpsOrigin(financeBaseUrl);
         require(transportTrustAnchorFile, "transportTrustAnchorFile");
         connectTimeout = positive(connectTimeout, Duration.ofSeconds(2), "connectTimeout");
-        requestTimeout = positive(requestTimeout, Duration.ofSeconds(10), "requestTimeout");
+        requestTimeout = positive(requestTimeout, Duration.ofSeconds(13), "requestTimeout");
         require(credential, "credential");
         require(broker, "broker");
+        if (requestTimeout.plus(broker.confirmTimeout()).compareTo(LONGEST_DELIVERY) > 0) {
+            throw new IllegalArgumentException("requestTimeout and broker.confirmTimeout must not exceed "
+                    + LONGEST_DELIVERY + " together, so that a shutdown can finish deliveries in progress");
+        }
+    }
+
+    /** One HTTP attempt followed by one dead-letter confirmation. */
+    Duration longestDelivery() {
+        return requestTimeout.plus(broker.confirmTimeout());
     }
 
     /**

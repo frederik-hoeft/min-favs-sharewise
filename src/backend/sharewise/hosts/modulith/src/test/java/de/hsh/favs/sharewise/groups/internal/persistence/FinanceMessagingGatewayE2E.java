@@ -61,6 +61,7 @@ import java.util.Base64;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -98,6 +99,8 @@ class FinanceMessagingGatewayE2E {
     private static final String RETRY = QUEUE + ".retry";
     private static final String DEAD_LETTERS = QUEUE + ".dead-letter";
     private static final String GATEWAY = "finance-messaging-gateway";
+    /** The gateway's default concurrency. */
+    private static final int DELIVERY_SLOTS = 8;
 
     @TempDir
     static Path directory;
@@ -169,8 +172,40 @@ class FinanceMessagingGatewayE2E {
     }
 
     /**
+     * More hanging facts than delivery slots delay other groups, but every retry goes to the end of
+     * the queue, so the others still get their turn.
+     */
+    @Test
+    void hangingGroupsDelayOthersWithoutStoppingThem() throws Exception {
+        FinanceFaults faults = deployment.faults();
+        List<UUID> hanging = new ArrayList<>();
+        for (int index = 0; index < 2 * DELIVERY_SLOTS; index++) {
+            hanging.add(UUID.fromString(String.format(Locale.ROOT, "0190a2b4-0000-7000-8000-0000000a%04x", index)));
+        }
+        faults.hanging.addAll(hanging);
+        for (UUID group : hanging) {
+            publish(creation(group));
+        }
+        await("every slot occupied", () -> faults.refused.stream().filter(hanging::contains).count()
+            >= DELIVERY_SLOTS);
+
+        UUID healthy = UUID.fromString("0190a2b4-0000-7000-8000-0000000b0001");
+        publish(creation(healthy));
+        awaitOpenRoot(deployment.modulith(), healthy);
+        for (UUID group : hanging) {
+            assertTrue(FinanceTestFixture.root(deployment.modulith(), group).isEmpty());
+        }
+
+        faults.hanging.clear();
+        for (UUID group : hanging) {
+            awaitOpenRoot(deployment.modulith(), group);
+        }
+    }
+
+    /**
      * A malformed fact ends in the dead-letter queue. While that transfer is refused, the original
-     * stays in the delayed retry cycle instead of being lost.
+     * stays in the delayed retry cycle instead of being lost. Its batch header must not make the
+     * listener container split the body before the gateway sees it.
      */
     @Test
     void aMalformedFactIsDeadLetteredOnceTheTransferIsConfirmed() throws Exception {
@@ -179,7 +214,8 @@ class FinanceMessagingGatewayE2E {
         byte[] body = "{malformed".getBytes(StandardCharsets.UTF_8);
         broker.revokeWrite(GATEWAY);
         int before = deployment.gateway().deliveries("dead_letter");
-        publish(new Fact(GroupFactWire.GROUP_CREATED, messageId, body));
+        publish(broker, new Fact(GroupFactWire.GROUP_CREATED, messageId, body),
+            Map.of("springBatchFormat", "lengthHeader4"));
         await("two attempts to transfer", () -> deployment.gateway().deliveries("dead_letter") >= before + 2);
         assertEquals(0, broker.depth(DEAD_LETTERS));
 
@@ -231,14 +267,29 @@ class FinanceMessagingGatewayE2E {
                 && overlap.broker().depth(RETRY) == 0 && overlap.gateway().deliveries("acknowledge") >= 3);
             assertEquals(0, overlap.broker().depth(DEAD_LETTERS));
 
+            // The queue is empty after the gateway stopped, so the NO_OP was acknowledged as well.
+            UUID lost = UUID.fromString("0190a2b4-0000-7000-8000-00000000f002");
+            overlap.faults().loseNextResponse.add(lost);
+            publish(overlap.broker(), creation(lost), Map.of());
+            assertEquals(List.of("COMMITTED", "NO_OP"), overlap.faults().awaitOutcomes(lost, 2));
+
             // Termination while Finance's answer is under way still settles that delivery.
             UUID inFlight = UUID.fromString("0190a2b4-0000-7000-8000-00000000f001");
             overlap.faults().answerSlowly.add(inFlight);
-            publish(overlap.broker(), creation(inFlight));
+            publish(overlap.broker(), creation(inFlight), Map.of());
             overlap.faults().awaitOutcomes(inFlight, 1);
             overlap.gateway().close();
             assertEquals(0, overlap.broker().depth(QUEUE) + overlap.broker().depth(RETRY));
             assertEquals(List.of("COMMITTED"), overlap.faults().awaitOutcomes(inFlight, 1));
+
+            // A gateway without its queue stays alive, reports that it is not ready and recovers.
+            overlap.broker().deleteQueue(QUEUE);
+            try (MessagingGatewayProcess restarted = overlap.gateway().restart()) {
+                await("live gateway", Duration.ofSeconds(60), restarted::live);
+                assertFalse(restarted.ready());
+                overlap.broker().restoreQueue(QUEUE);
+                await("subscription", restarted::ready);
+            }
         }
     }
 
@@ -253,16 +304,16 @@ class FinanceMessagingGatewayE2E {
 
     /** Publishes as the Groups publisher, without a Groups transaction. */
     private static void publish(Fact fact) throws Exception {
-        publish(deployment.broker(), fact);
+        publish(deployment.broker(), fact, Map.of());
     }
 
-    private static void publish(RabbitTestBroker broker, Fact fact) throws Exception {
+    private static void publish(RabbitTestBroker broker, Fact fact, Map<String, Object> headers) throws Exception {
         try (Connection connection = broker.connectionFactory("groups-publisher").newConnection();
              Channel channel = connection.createChannel()) {
             channel.confirmSelect();
             channel.basicPublish("sharewise.groups.events", fact.type(), true, new AMQP.BasicProperties.Builder()
                 .type(fact.type()).messageId(fact.messageId()).contentType("application/json").deliveryMode(2)
-                .appId("sharewise-groups").userId(broker.user("groups-publisher")).build(), fact.body());
+                .appId("sharewise-groups").headers(headers).userId(broker.user("groups-publisher")).build(), fact.body());
             channel.waitForConfirmsOrDie(5_000);
         }
     }
@@ -354,9 +405,11 @@ class FinanceMessagingGatewayE2E {
 
     /** Observes the projection routes and interferes with chosen groups in front of the security chain. */
     static final class FinanceFaults implements Filter {
+        private static final Duration AFTER_TIMEOUT = MessagingGatewayProcess.REQUEST_TIMEOUT.plusSeconds(1);
         private final Set<UUID> loseNextResponse = ConcurrentHashMap.newKeySet();
         private final Set<UUID> answerSlowly = ConcurrentHashMap.newKeySet();
         private final Set<UUID> unavailable = ConcurrentHashMap.newKeySet();
+        private final Set<UUID> hanging = ConcurrentHashMap.newKeySet();
         private final Map<UUID, List<String>> outcomes = new ConcurrentHashMap<>();
         private final List<UUID> refused = new CopyOnWriteArrayList<>();
 
@@ -365,8 +418,11 @@ class FinanceMessagingGatewayE2E {
                 throws IOException, ServletException {
             UUID group = UUID.fromString(((HttpServletRequest) request).getRequestURI().split("/")[5]);
             HttpServletResponse http = (HttpServletResponse) response;
-            if (unavailable.contains(group)) {
+            if (unavailable.contains(group) || hanging.contains(group)) {
                 refused.add(group);
+                if (hanging.contains(group)) {
+                    pause(AFTER_TIMEOUT);
+                }
                 http.setStatus(503);
                 return;
             }
@@ -375,16 +431,20 @@ class FinanceMessagingGatewayE2E {
             String body = new String(observed.getContentAsByteArray(), StandardCharsets.UTF_8);
             outcomes.computeIfAbsent(group, ignored -> new CopyOnWriteArrayList<>())
                 .add(observed.getStatus() == 200 ? JsonPath.read(body, "$.outcome") : observed.getStatus() + body);
-            Duration delay = loseNextResponse.remove(group) ? MessagingGatewayProcess.REQUEST_TIMEOUT.plusSeconds(1)
+            Duration delay = loseNextResponse.remove(group) ? AFTER_TIMEOUT
                 : answerSlowly.contains(group) ? Duration.ofSeconds(1) : Duration.ZERO;
             if (delay.isPositive()) {
-                try {
-                    Thread.sleep(delay);
-                } catch (InterruptedException interrupted) {
-                    Thread.currentThread().interrupt();
-                }
+                pause(delay);
             }
             observed.copyBodyToResponse();
+        }
+
+        private static void pause(Duration duration) {
+            try {
+                Thread.sleep(duration);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
         }
 
         long refusals(UUID group) {
