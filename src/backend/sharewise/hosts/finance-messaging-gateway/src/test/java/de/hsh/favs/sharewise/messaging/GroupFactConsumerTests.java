@@ -20,6 +20,7 @@ import de.hsh.favs.sharewise.shared.result.Result;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -55,7 +56,7 @@ class GroupFactConsumerTests {
     private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
     private final GroupFactConsumer consumer = new GroupFactConsumer(
             new ProjectionDeliveryService(new StrictGroupFactDecoder(), new FinanceProjectionHttpClient(http), meters),
-            deadLetters, publisher, Duration.ofMillis(200), meters);
+            deadLetters, publisher, 1, Duration.ofMillis(200), meters);
 
     @AfterEach
     void stopPublisher() {
@@ -108,7 +109,7 @@ class GroupFactConsumerTests {
         assertThat(properties.getDeliveryMode()).isEqualTo(MessageDeliveryMode.PERSISTENT);
         assertThat(properties.getUserId()).isNull();
         assertThat(properties.getHeaders()).containsEntry("x-original-user-id", "groups-publisher")
-                .containsEntry("x-custom", "kept").doesNotContainKey("x-empty");
+                .containsEntry("x-custom", "kept").doesNotContainKeys("x-empty", "CC");
         assertThat(meters.counter(GroupFactConsumer.TRANSFERS_METRIC, "outcome", "confirmed").count()).isEqualTo(1);
     }
 
@@ -148,8 +149,14 @@ class GroupFactConsumerTests {
                 any(CorrelationData.class));
 
         assertTimeoutPreemptively(Duration.ofSeconds(5), () -> consumer.onMessage(message("{malformed"), channel));
-
         assertDelayed();
+
+        // The blocked publication still holds the only transfer, so a retry adds no second one.
+        Channel second = mock(Channel.class);
+        consumer.onMessage(message("{malformed"), second);
+        verify(second).basicNack(TAG, false, false);
+        verify(deadLetters).send(any(String.class), any(String.class), any(Message.class),
+                any(CorrelationData.class));
     }
 
     @Test
@@ -215,6 +222,7 @@ class GroupFactConsumerTests {
         properties.setReceivedUserId("groups-publisher");
         properties.setHeader("x-custom", "kept");
         properties.setHeader("x-empty", null);
+        properties.setHeader("CC", List.of("elsewhere"));
         return new Message(body.getBytes(StandardCharsets.UTF_8), properties);
     }
 }

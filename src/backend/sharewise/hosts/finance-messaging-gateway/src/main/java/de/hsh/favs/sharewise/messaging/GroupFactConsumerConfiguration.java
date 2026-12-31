@@ -24,11 +24,13 @@ class GroupFactConsumerConfiguration {
     private static final Duration MONITOR_INTERVAL = Duration.ofSeconds(5);
 
     /**
-     * Runs deliveries, dead-letter publications and publisher confirms. The client's default pool is sized by the CPU count,
-     * which would cap the configured concurrency in small containers and let waiting transfers
-     * starve the confirms they wait for. The channels bound the number of tasks.
+     * Runs deliveries, dead-letter publications and publisher confirms. The client's default pool
+     * is sized by the CPU count, which would cap the configured concurrency in small containers and
+     * let waiting transfers starve the confirms they wait for. The consumer channels and the limit
+     * on transfers bound the number of tasks. Destruction follows the listener container's own
+     * graceful stop, so it only interrupts publications that a broker alarm still blocks.
      */
-    @Bean(destroyMethod = "close")
+    @Bean(destroyMethod = "shutdownNow")
     ExecutorService groupFactExecutor() {
         return Executors.newVirtualThreadPerTaskExecutor();
     }
@@ -71,7 +73,7 @@ class GroupFactConsumerConfiguration {
         deadLetters.setUsePublisherConnection(true);
         deadLetters.setReturnsCallback(returned -> { });
         return new GroupFactConsumer(deliveries, deadLetters, groupFactExecutor,
-                properties.broker().confirmTimeout(), meterRegistry);
+                properties.broker().concurrency(), properties.broker().confirmTimeout(), meterRegistry);
     }
 
     /** The bean name determines the {@code groupFactConsumer} entry of the readiness group. */

@@ -6,7 +6,7 @@ import org.springframework.amqp.core.MessageProperties;
 import org.springframework.amqp.rabbit.support.DefaultMessagePropertiesConverter;
 
 /**
- * Passes on what the producer sent, so that the decoder judges every message.
+ * Lets the decoder judge every message by the properties of its contract.
  *
  * <p>The default converter throws on an unknown delivery mode before the listener runs, which
  * closes the channel and requeues the message at once. It also reports a missing content type as

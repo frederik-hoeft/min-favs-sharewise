@@ -6,9 +6,11 @@ import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -45,14 +47,16 @@ final class GroupFactConsumer implements ChannelAwareMessageListener {
     private final ProjectionDeliveryService deliveries;
     private final RabbitTemplate deadLetters;
     private final Executor publisher;
+    private final Semaphore transfers;
     private final Duration confirmTimeout;
     private final MeterRegistry meters;
 
     GroupFactConsumer(ProjectionDeliveryService deliveries, RabbitTemplate deadLetters, Executor publisher,
-            Duration confirmTimeout, MeterRegistry meters) {
+            int maxTransfers, Duration confirmTimeout, MeterRegistry meters) {
         this.deliveries = Objects.requireNonNull(deliveries, "deliveries");
         this.deadLetters = Objects.requireNonNull(deadLetters, "deadLetters");
         this.publisher = Objects.requireNonNull(publisher, "publisher");
+        this.transfers = new Semaphore(maxTransfers);
         this.confirmTimeout = Objects.requireNonNull(confirmTimeout, "confirmTimeout");
         this.meters = Objects.requireNonNull(meters, "meters");
     }
@@ -113,14 +117,19 @@ final class GroupFactConsumer implements ChannelAwareMessageListener {
     /**
      * Confirmed transfer that keeps message ID, type, app ID, content type, headers and body (INV-3).
      * The timeout also covers opening the channel and publishing, which block while a broker alarm
-     * stops the publisher connection. A transfer that completes later leaves a duplicate dead letter.
+     * stops the publisher connection. A transfer that completes later leaves a duplicate dead letter;
+     * publications that are still blocked count against the limit, so retries cannot pile them up.
      */
     private boolean transfer(Message message) {
+        if (!transfers.tryAcquire()) {
+            LOG.warn("Dead-letter transfers are blocked; retrying later");
+            return false;
+        }
         CorrelationData correlation = new CorrelationData();
         try {
             Message copy = new Message(message.getBody(), transferProperties(message.getMessageProperties()));
             CorrelationData.Confirm confirm = CompletableFuture
-                    .runAsync(() -> deadLetters.send(DEAD_LETTER_EXCHANGE, QUEUE, copy, correlation), publisher)
+                    .runAsync(() -> publish(copy, correlation), publisher)
                     .thenCompose(ignored -> correlation.getFuture())
                     .get(confirmTimeout.toMillis(), TimeUnit.MILLISECONDS);
             if (confirm.ack() && correlation.getReturned() == null) {
@@ -136,6 +145,14 @@ final class GroupFactConsumer implements ChannelAwareMessageListener {
         return false;
     }
 
+    private void publish(Message copy, CorrelationData correlation) {
+        try {
+            deadLetters.send(DEAD_LETTER_EXCHANGE, QUEUE, copy, correlation);
+        } finally {
+            transfers.release();
+        }
+    }
+
     private static MessageProperties transferProperties(MessageProperties original) {
         MessageProperties properties = new MessageProperties();
         properties.setType(original.getType());
@@ -145,6 +162,8 @@ final class GroupFactConsumer implements ChannelAwareMessageListener {
         properties.setDeliveryMode(MessageDeliveryMode.PERSISTENT);
         Map<String, Object> headers = new HashMap<>(original.getHeaders());
         headers.values().removeIf(Objects::isNull);
+        // RabbitMQ would also route the copy to the keys in these headers.
+        headers.keySet().removeAll(Set.of("CC", "BCC"));
         headers.forEach(properties::setHeader);
         // RabbitMQ refuses a user_id other than the publishing connection's own.
         if (original.getReceivedUserId() != null) {

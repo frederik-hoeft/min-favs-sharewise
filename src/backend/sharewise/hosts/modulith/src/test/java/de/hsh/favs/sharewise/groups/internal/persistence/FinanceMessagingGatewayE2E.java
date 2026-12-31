@@ -67,6 +67,8 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
@@ -270,14 +272,37 @@ class FinanceMessagingGatewayE2E {
         }
     }
 
-    /** The broker drops every connection of the gateway, which then subscribes again by itself. */
+    /** The broker drops every connection during deliveries; the gateway subscribes again by itself. */
     @Test
     void consumptionResumesAfterTheBrokerConnectionIsLost() throws Exception {
+        FinanceFaults faults = deployment.faults();
+        awaitListedGatewayConnection(deployment.broker());
+        // Finance commits while the connection is lost, so the attempt cannot be acknowledged.
+        UUID unacknowledged = UUID.fromString("0190a2b4-0000-7000-8000-00000000e001");
+        CountDownLatch disconnected = new CountDownLatch(1);
+        faults.answerAfter.put(unacknowledged, disconnected);
+        List<UUID> hanging = new ArrayList<>();
+        for (int index = 0; index < DELIVERY_SLOTS - 1; index++) {
+            hanging.add(UUID.fromString(String.format(Locale.ROOT, "0190a2b4-0000-7000-8000-0000000c%04x", index)));
+        }
+        faults.hanging.addAll(hanging);
+        publish(creation(unacknowledged));
+        for (UUID group : hanging) {
+            publish(creation(group));
+        }
+        faults.awaitOutcomes(unacknowledged, 1);
         closeGatewayConnections(deployment.broker());
-        UUID group = UUID.fromString("0190a2b4-0000-7000-8000-00000000e001");
-        publish(creation(group));
-        awaitOpenRoot(deployment.modulith(), group);
+        disconnected.countDown();
+        faults.hanging.clear();
+
+        UUID next = UUID.fromString("0190a2b4-0000-7000-8000-00000000e002");
+        publish(creation(next));
+        awaitOpenRoot(deployment.modulith(), next);
         await("ready again", deployment.gateway()::ready);
+        assertEquals(List.of("COMMITTED", "NO_OP"), faults.awaitOutcomes(unacknowledged, 2));
+        for (UUID group : hanging) {
+            awaitOpenRoot(deployment.modulith(), group);
+        }
     }
 
     /** P9.3c D6: while both paths run, every fact arrives twice and Finance applies it once. */
@@ -364,19 +389,27 @@ class FinanceMessagingGatewayE2E {
         }
     }
 
+    /** The management API lists a new connection only after its next statistics interval. */
+    private static void awaitListedGatewayConnection(RabbitTestBroker broker) {
+        await("listed gateway connection", () -> !JsonPath.<List<String>>read(
+            gatewayConnections(broker, "GET").body(), "$[*].name").isEmpty());
+    }
+
     private static void closeGatewayConnections(RabbitTestBroker broker) throws Exception {
+        assertEquals(204, gatewayConnections(broker, "DELETE").statusCode());
+    }
+
+    private static HttpResponse<String> gatewayConnections(RabbitTestBroker broker, String method)
+            throws Exception {
         RabbitTestBroker.Settings settings = RabbitTestBroker.Settings.fromEnvironment();
         String api = "http://" + settings.host() + ":" + settings.managementPort() + "/api/connections/username/"
             + broker.user(GATEWAY);
         String authorization = "Basic " + Base64.getEncoder().encodeToString(
             (settings.adminUser() + ":" + settings.adminPassword()).getBytes(StandardCharsets.UTF_8));
         try (HttpClient client = HttpClient.newHttpClient()) {
-            // The management API lists a new connection only after its next statistics interval.
-            await("listed gateway connection", () -> !JsonPath.<List<String>>read(client.send(
-                HttpRequest.newBuilder(URI.create(api)).header("Authorization", authorization).build(),
-                HttpResponse.BodyHandlers.ofString()).body(), "$[*].name").isEmpty());
-            assertEquals(204, client.send(HttpRequest.newBuilder(URI.create(api)).DELETE()
-                .header("Authorization", authorization).build(), HttpResponse.BodyHandlers.discarding()).statusCode());
+            return client.send(HttpRequest.newBuilder(URI.create(api))
+                .method(method, HttpRequest.BodyPublishers.noBody()).header("Authorization", authorization).build(),
+                HttpResponse.BodyHandlers.ofString());
         }
     }
 
@@ -455,6 +488,7 @@ class FinanceMessagingGatewayE2E {
         private final Set<UUID> loseNextResponse = ConcurrentHashMap.newKeySet();
         private final Set<UUID> answerSlowly = ConcurrentHashMap.newKeySet();
         private final Set<UUID> unavailable = ConcurrentHashMap.newKeySet();
+        private final Map<UUID, CountDownLatch> answerAfter = new ConcurrentHashMap<>();
         private final Set<UUID> hanging = ConcurrentHashMap.newKeySet();
         private final Map<UUID, List<String>> outcomes = new ConcurrentHashMap<>();
         private final AtomicInteger hangingNow = new AtomicInteger();
@@ -482,6 +516,15 @@ class FinanceMessagingGatewayE2E {
             String body = new String(observed.getContentAsByteArray(), StandardCharsets.UTF_8);
             outcomes.computeIfAbsent(group, ignored -> new CopyOnWriteArrayList<>())
                 .add(observed.getStatus() == 200 ? JsonPath.read(body, "$.outcome") : observed.getStatus() + body);
+            CountDownLatch release = answerAfter.remove(group);
+            if (release != null) {
+                try {
+                    // Beyond the request timeout the attempt is lost as well, and redelivered.
+                    release.await(AFTER_TIMEOUT.toSeconds(), TimeUnit.SECONDS);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            }
             Duration delay = loseNextResponse.remove(group) ? AFTER_TIMEOUT
                 : answerSlowly.contains(group) ? Duration.ofSeconds(1) : Duration.ZERO;
             if (delay.isPositive()) {

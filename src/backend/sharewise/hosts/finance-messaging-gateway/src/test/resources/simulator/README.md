@@ -31,7 +31,7 @@ See `sample-group-facts.jsonl` for examples of all three event types.
 --input <file>             JSON-lines input file (defaults to stdin)
 --concurrency <N>          Parallel replay workers (default 1)
 --connect-timeout-ms <ms>  HTTP connect timeout in ms (default 2000)
---read-timeout-ms <ms>     HTTP read timeout in ms (default 10000)
+--request-timeout-ms <ms>  Limit of one HTTP attempt in ms (default 13000)
 --fail-on-non-ack          Exit 1 if any message results in RETRY or DLQ
 ```
 

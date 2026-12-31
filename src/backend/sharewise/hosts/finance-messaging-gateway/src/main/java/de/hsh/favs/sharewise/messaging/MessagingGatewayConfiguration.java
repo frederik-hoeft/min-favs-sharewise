@@ -70,7 +70,9 @@ public class MessagingGatewayConfiguration {
         DestinationResiliencePolicy limits = DestinationResiliencePolicy.defaults()
                 .withConnectTimeout(connectTimeout)
                 .withRequestTimeout(requestTimeout)
-                .withBulkheadPermits(concurrency)
+                // The caller bounds its concurrency. Attempts that outlive a lost broker connection
+                // must not take the permits of the deliveries received after reconnecting.
+                .withBulkheadPermits(2 * concurrency)
                 .withWorkers(Math.max(32, 2 * concurrency));
         HttpDestination finance = new HttpDestination(FinanceProjectionHttpClient.DESTINATION,
                 financeBaseUrl, FinanceProjectionHttpClient.AUDIENCE, false, limits);

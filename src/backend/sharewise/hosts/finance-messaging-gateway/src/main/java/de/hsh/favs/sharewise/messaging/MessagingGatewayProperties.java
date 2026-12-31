@@ -103,8 +103,8 @@ public record MessagingGatewayProperties(
             require(username, "broker.username");
             require(password, "broker.password");
             concurrency = bounded(concurrency, 8, 64, "broker.concurrency");
-            connectionTimeout = positive(connectionTimeout, Duration.ofSeconds(5), "broker.connectionTimeout");
-            confirmTimeout = positive(confirmTimeout, Duration.ofSeconds(10), "broker.confirmTimeout");
+            connectionTimeout = brokerLimit(connectionTimeout, Duration.ofSeconds(5), "broker.connectionTimeout");
+            confirmTimeout = brokerLimit(confirmTimeout, Duration.ofSeconds(10), "broker.confirmTimeout");
         }
 
         /** Omits the password. */
@@ -135,6 +135,15 @@ public record MessagingGatewayProperties(
         Duration effective = value == null ? fallback : value;
         if (effective.isZero() || effective.isNegative()) {
             throw new IllegalArgumentException(name + " must be positive: " + effective);
+        }
+        return effective;
+    }
+
+    /** The RabbitMQ client takes milliseconds and treats zero as unlimited. */
+    private static Duration brokerLimit(Duration value, Duration fallback, String name) {
+        Duration effective = value == null ? fallback : value;
+        if (effective.toMillis() < 1 || effective.compareTo(Duration.ofMinutes(1)) > 0) {
+            throw new IllegalArgumentException(name + " must be between 1 ms and 1 minute: " + effective);
         }
         return effective;
     }

@@ -118,13 +118,13 @@ Recovery guarantees (aligned with P9.3a's proposed topology, [OQ-2](#open-questi
 - `finance.group-projection` and `finance.group-projection.dead-letter` have no TTL and no length limit; outstanding events are never expired or discarded automatically, and retry frequency is bounded by the fixed 30 s delay.
 - The signer holds only the Messaging Gateway's own Service Principal credential (`finance-messaging-gateway`).
 
-### D6 - CLI simulator before RabbitMQ is available
+### D6 - CLI simulator without RabbitMQ
 
 A small command-line runner lives **only in the module's test sources**, so it is physically absent from the production JAR and image. It reads JSON lines that represent AMQP messages (`type`, `messageId`, `body`) from a file or standard input, passes each through the real `ProjectionDeliveryService` to `--target-url`, and prints one line per message with the decision, HTTP status, reason and elapsed time. `--concurrency N` replays in parallel; `--fail-on-non-ack` sets a non-zero exit code. Together with P9.6a and two mock shards, it demonstrates healthy-shard progress during a shard outage before P9.3a lands.
 
 ### D7 - AMQP listener
 
-When P9.3a delivers its contract, a thin Spring AMQP listener maps each delivery to `IncomingGroupMessage` and executes the decision:
+A thin Spring AMQP listener maps each delivery to `IncomingGroupMessage` and executes the decision:
 
 - Manual acknowledgment, bounded prefetch and bounded listener concurrency (configurable), so fast-failing shard B deliveries do not starve shard A deliveries.
 - Consumes from `finance.group-projection` and uses a separate publishing channel for confirmed dead-letter transfers to `sharewise.dead-letter` (routing key `finance.group-projection`), per D5.

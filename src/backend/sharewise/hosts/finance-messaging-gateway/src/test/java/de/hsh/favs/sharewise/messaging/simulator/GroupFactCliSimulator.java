@@ -51,7 +51,7 @@ public final class GroupFactCliSimulator {
             Path inputPath,
             int concurrency,
             Duration connectTimeout,
-            Duration readTimeout,
+            Duration requestTimeout,
             Path transportTrustAnchor,
             MessagingGatewayProperties.Credential credential,
             boolean failOnNonAck) {
@@ -90,7 +90,7 @@ public final class GroupFactCliSimulator {
 
         try (InterServiceHttpClient transport = MessagingGatewayConfiguration.transport(options.targetUrl(),
                 options.transportTrustAnchor(), options.credential(), options.connectTimeout(),
-                options.readTimeout(), options.concurrency())) {
+                options.requestTimeout(), options.concurrency())) {
             return replay(options, lines, transport, stdout, stderr);
         } catch (IllegalArgumentException | IllegalStateException ex) {
             stderr.println("error: " + ex.getMessage());
@@ -343,7 +343,7 @@ public final class GroupFactCliSimulator {
         Path inputPath = null;
         int concurrency = 1;
         Duration connectTimeout = Duration.ofSeconds(2);
-        Duration readTimeout = Duration.ofSeconds(10);
+        Duration requestTimeout = Duration.ofSeconds(13);
         Path transportTrustAnchor = null;
         Path credentialTrustAnchor = null;
         Path signingCertificate = null;
@@ -358,8 +358,8 @@ public final class GroupFactCliSimulator {
                 case "--concurrency" -> concurrency = parsePositiveInt(nextValue(args, ++i, "--concurrency"), "--concurrency");
                 case "--connect-timeout-ms" -> connectTimeout = Duration.ofMillis(
                         parsePositiveInt(nextValue(args, ++i, "--connect-timeout-ms"), "--connect-timeout-ms"));
-                case "--read-timeout-ms" -> readTimeout = Duration.ofMillis(
-                        parsePositiveInt(nextValue(args, ++i, "--read-timeout-ms"), "--read-timeout-ms"));
+                case "--request-timeout-ms" -> requestTimeout = Duration.ofMillis(
+                        parsePositiveInt(nextValue(args, ++i, "--request-timeout-ms"), "--request-timeout-ms"));
                 case "--transport-trust-anchor" -> transportTrustAnchor = Path.of(nextValue(args, ++i, arg));
                 case "--credential-trust-anchor" -> credentialTrustAnchor = Path.of(nextValue(args, ++i, arg));
                 case "--signing-certificate" -> signingCertificate = Path.of(nextValue(args, ++i, arg));
@@ -380,7 +380,7 @@ public final class GroupFactCliSimulator {
                 inputPath,
                 concurrency,
                 connectTimeout,
-                readTimeout,
+                requestTimeout,
                 transportTrustAnchor,
                 new MessagingGatewayProperties.Credential(
                         null, credentialTrustAnchor, signingCertificate, signingKey),
@@ -408,7 +408,7 @@ public final class GroupFactCliSimulator {
 
     private static void printUsage(PrintStream err) {
         err.println("Usage: GroupFactCliSimulator --target-url <URI> [--input <file>] [--concurrency <N>] "
-                + "[--connect-timeout-ms <ms>] [--read-timeout-ms <ms>] [--fail-on-non-ack] "
+                + "[--connect-timeout-ms <ms>] [--request-timeout-ms <ms>] [--fail-on-non-ack] "
                 + "--transport-trust-anchor <pem> --credential-trust-anchor <pem> "
                 + "--signing-certificate <pem> --signing-key <pem>");
     }

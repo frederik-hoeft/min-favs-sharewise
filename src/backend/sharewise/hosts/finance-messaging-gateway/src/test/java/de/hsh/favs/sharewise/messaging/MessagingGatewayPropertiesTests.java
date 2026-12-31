@@ -76,6 +76,7 @@ class MessagingGatewayPropertiesTests {
             "finance-base-url=http://finance.internal:8080", "finance-base-url=https://finance.internal/base",
             "finance-base-url=https://user@finance.internal", "management-port=0", "request-timeout=0s",
             "request-timeout=19s", "broker.confirm-timeout=16s",
+            "broker.confirm-timeout=500us", "broker.connection-timeout=500us", "broker.connection-timeout=61s",
             "broker.allow-plaintext=true", "broker.concurrency=0", "broker.concurrency=65"})
     void rejectsUnsafeOrInvalidSettings(String override) {
         runner.withPropertyValues(COMPLETE.toArray(String[]::new)).withPropertyValues(PREFIX + override)
