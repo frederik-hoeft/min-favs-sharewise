@@ -1,0 +1,128 @@
+package de.hsh.favs.sharewise.messaging;
+
+import com.rabbitmq.client.Channel;
+import io.micrometer.core.instrument.MeterRegistry;
+import java.time.Duration;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.TimeUnit;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.amqp.core.Message;
+import org.springframework.amqp.core.MessageDeliveryMode;
+import org.springframework.amqp.core.MessageProperties;
+import org.springframework.amqp.rabbit.connection.CorrelationData;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.amqp.rabbit.listener.api.ChannelAwareMessageListener;
+
+/**
+ * Consumes Group facts from {@code finance.group-projection} and settles each delivery according
+ * to {@link ProjectionDeliveryService} (D5, D7).
+ *
+ * <p>A correlated Finance outcome acks. A permanent failure is transferred to
+ * {@code sharewise.dead-letter} by a confirmed, mandatory publication and only then acked. Every
+ * other failure, including an unconfirmed transfer, nacks without requeue, so the broker delays
+ * the message through its retry queue (INV-4, INV-7). Logs never contain message identifiers.
+ */
+final class GroupFactConsumer implements ChannelAwareMessageListener {
+
+    static final String QUEUE = "finance.group-projection";
+    static final String DEAD_LETTER_EXCHANGE = "sharewise.dead-letter";
+    static final String ORIGINAL_USER_HEADER = "x-original-user-id";
+    static final String TRANSFERS_METRIC = "sharewise.messaging.dead.letter.transfers";
+
+    private static final Logger LOG = LoggerFactory.getLogger(GroupFactConsumer.class);
+
+    private final ProjectionDeliveryService deliveries;
+    private final RabbitTemplate deadLetters;
+    private final Duration confirmTimeout;
+    private final MeterRegistry meters;
+
+    GroupFactConsumer(ProjectionDeliveryService deliveries, RabbitTemplate deadLetters, Duration confirmTimeout,
+            MeterRegistry meters) {
+        this.deliveries = Objects.requireNonNull(deliveries, "deliveries");
+        this.deadLetters = Objects.requireNonNull(deadLetters, "deadLetters");
+        this.confirmTimeout = Objects.requireNonNull(confirmTimeout, "confirmTimeout");
+        this.meters = Objects.requireNonNull(meters, "meters");
+    }
+
+    @Override
+    public void onMessage(Message message, Channel channel) throws Exception {
+        long tag = message.getMessageProperties().getDeliveryTag();
+        boolean settled;
+        try {
+            settled = settled(message);
+        } catch (Exception | Error unexpected) {
+            // Manual acknowledgment: the container would neither ack nor nack an escaped failure.
+            LOG.error("Unexpected {} while delivering a Group fact; retrying later",
+                    unexpected.getClass().getName());
+            channel.basicNack(tag, false, false);
+            if (unexpected instanceof Error error) {
+                throw error;
+            }
+            return;
+        }
+        if (settled) {
+            channel.basicAck(tag, false);
+        } else {
+            channel.basicNack(tag, false, false);
+        }
+    }
+
+    /** Whether Finance or the dead-letter queue now owns the fact. */
+    private boolean settled(Message message) {
+        return switch (deliveries.deliver(incoming(message))) {
+            case DeliveryDecision.Acknowledge ignored -> true;
+            case DeliveryDecision.RetryTransient ignored -> false;
+            case DeliveryDecision.DeadLetter ignored -> {
+                boolean transferred = transfer(message);
+                meters.counter(TRANSFERS_METRIC, "outcome", transferred ? "confirmed" : "failed").increment();
+                yield transferred;
+            }
+        };
+    }
+
+    static IncomingGroupMessage incoming(Message message) {
+        MessageProperties properties = message.getMessageProperties();
+        return new IncomingGroupMessage(properties.getType(), properties.getMessageId(), properties.getContentType(),
+                properties.getAppId(), properties.getReceivedUserId(), properties.getHeaders(), message.getBody());
+    }
+
+    /** Confirmed transfer that keeps message ID, type, app ID, content type, headers and body (INV-3). */
+    private boolean transfer(Message message) {
+        CorrelationData correlation = new CorrelationData();
+        try {
+            deadLetters.send(DEAD_LETTER_EXCHANGE, QUEUE, new Message(message.getBody(),
+                    transferProperties(message.getMessageProperties())), correlation);
+            CorrelationData.Confirm confirm =
+                    correlation.getFuture().get(confirmTimeout.toMillis(), TimeUnit.MILLISECONDS);
+            if (confirm.ack() && correlation.getReturned() == null) {
+                return true;
+            }
+            LOG.warn("Dead-letter transfer was refused or unroutable; retrying later");
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        } catch (Exception failure) {
+            LOG.warn("Dead-letter transfer failed with {}; retrying later", failure.getClass().getName());
+        }
+        return false;
+    }
+
+    private static MessageProperties transferProperties(MessageProperties original) {
+        MessageProperties properties = new MessageProperties();
+        properties.setType(original.getType());
+        properties.setMessageId(original.getMessageId());
+        properties.setAppId(original.getAppId());
+        properties.setContentType(original.getContentType());
+        properties.setDeliveryMode(MessageDeliveryMode.PERSISTENT);
+        Map<String, Object> headers = new HashMap<>(original.getHeaders());
+        headers.values().removeIf(Objects::isNull);
+        headers.forEach(properties::setHeader);
+        // RabbitMQ refuses a user_id other than the publishing connection's own.
+        if (original.getReceivedUserId() != null) {
+            properties.setHeader(ORIGINAL_USER_HEADER, original.getReceivedUserId());
+        }
+        return properties;
+    }
+}

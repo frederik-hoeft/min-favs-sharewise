@@ -1,6 +1,9 @@
 spring:
   application:
     name: finance-messaging-gateway
+  lifecycle:
+    # Must exceed one HTTP attempt plus one dead-letter confirmation.
+    timeout-per-shutdown-phase: 30s
 
 server:
   port: ${sharewise.messaging-gateway.management-port}
@@ -11,6 +14,9 @@ management:
     health:
       probes:
         enabled: true
+      group:
+        readiness:
+          include: readinessState,groupFactConsumer
   endpoints:
     web:
       exposure:

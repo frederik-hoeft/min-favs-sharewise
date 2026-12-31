@@ -214,8 +214,8 @@ The providers reach `main` through their own merge requests. Until then Phase D 
 | --- | --- | --- | --- |
 | P9.3a/b broker publication and topology | `task/p9.3-declarative-broker` at `a8d6e6c9` | Group fact externalization, wire codecs, golden vectors, `finance.group-projection` with its retry and dead-letter queues, broker identity `finance-messaging-gateway` | Plan approval (its H0), deployed smoke with the local Groups listener disabled |
 | P9.3a broker infrastructure | infrastructure `task/p9.3-rabbitmq-broker` at `6e397fb` | Broker component and overlays | Encrypted staging Secrets; merge to `main` |
-| P9.2b6 shared client | `task/p9.2b6-http-middleware` at `eb02e16b` | Named clients and the service-delivery handler set | Maintainer H1 |
-| P9.6b Messaging Gateway | `task/p9.6-finance-gateways` at `7a200caf` | Decoder, delivery classification, HTTP client, Dockerfile, test-only simulator | Its Phase D: AMQP listener, credential signer and P9.2b6 client. Nothing consumes `finance.group-projection` |
+| P9.2b6 shared client | `task/p9.2b6-http-middleware` at `767a88e3` | Named clients and the service-delivery handler set | Maintainer H1 |
+| P9.6b Messaging Gateway | `task/p9.6-finance-gateways` at `7a200caf` | Decoder, delivery classification, HTTP client, Dockerfile, test-only simulator | Its Phase D, implemented here in the [gateway record](#d1---real-integration-and-broker-only-evidence-execute-if-p93c-owns-d6); deployment |
 
 D1 can therefore start with the broker integration, but T16 and D2 need a gateway that consumes from RabbitMQ. The local Finance listener stays until then.
 
@@ -230,7 +230,6 @@ Points to settle with the provider owners before D1 completes:
 - **Transport (P9.3a/b, P9.2b5):** the staging and production overlays use plaintext AMQP, and the client settings offer no SSL bundle. The foundation requires AMQPS there. Do not promote the broker to an exposed environment before that.
 - **Broker file copies (P9.3a/b):** the infrastructure component cites application revision `fa0bfb74`, which does not exist in the application repository, and no test compares the copies.
 - **Documentation (P9.3a/b):** the introduction of `messaging.md` and `docs/stack/overview.md` still call broker externalization planned, and `deployment.md` does not mention RabbitMQ.
-- **Gateway decoder (P9.6b):** at `7a200caf` it accepts a missing content type and the headers `__ContentTypeId__` and `__KeyTypeId__`, which the broker codec rejects, and it does not run the golden vectors.
 - **Unused setting (P9.3a/b):** `sharewise.events.externalized-resubmission.batch-size` is validated but never read.
 - **Retirement rule (P9.3a/b):** its D6 states that "disable, drain to zero, then delete" also answers this task's OQ-3. The agreed Finance cutover is the coherent reset in D6 of this specification, which P9.3a/b INV-8 already permits.
 - **Queue growth:** every overlay enables publication, but `finance.group-projection` has no consumer, length limit or expiry. Messages accumulate until the gateway runs. The D6 reset must include this queue.
@@ -262,7 +261,30 @@ Points to settle with the provider owners before D1 completes:
 
 The full suites on `f9fc3371` passed with `./mvnw -o -B -ntp -Pintegration-tests -DtestParallelism=4 verify` (152 tests) and `./mvnw -o -B -ntp -Pe2e-tests -DtestParallelism=4 verify` (361 tests). Later changes affect only documentation and `GroupProjectionControllerTests`, which passed again.
 
-**Decisions (2026-12-31):** dennis.block01 accepted this broker integration. The P9.3a/b owner corrects the connection problem on their branch, and it is merged here afterwards. P9.3c takes over the missing part of P9.6b Phase D (AMQP listener, credential signer and P9.2b6 client), subject to the P9.6b owner's agreement. D1 itself remains open.
+**Decisions (2026-12-31):** dennis.block01 accepted this broker integration. The P9.3a/b owner corrects the connection problem on their branch, and it is merged here afterwards. P9.3c takes over the missing part of P9.6b Phase D (AMQP listener, credential signer and P9.2b6 client), and the P9.6b owner agreed. D1 itself remains open.
+
+**D1 record, Messaging Gateway (2026-12-31):** the candidate merges `767a88e3` (P9.2b6) and `7a200caf` (P9.6a/b) and implements the missing part of P9.6b Phase D in `hosts/finance-messaging-gateway`. It covers local evidence only: no environment deploys the gateway yet, so T16 stays open.
+
+- **Consumer:** `GroupFactConsumer` settles each delivery manually according to the P9.6b classification. The host declares no topology. It is ready only while subscribed and stays alive otherwise.
+- **HTTP and credentials:** the gateway calls Finance through the P9.2b6 client with the service-delivery template and signs with its own reloading PKIX signer. Its own HTTP client, the plaintext option, the switch that disabled authentication and the stub credential port are gone.
+- **Decoder:** it now requires a content type, rejects all three Java type headers and runs the broker's golden Group vectors.
+- **End-to-end:** `FinanceMessagingGatewayE2E` runs the packaged gateway as its own process against real RabbitMQ, PostgreSQL and the modulith's production security chain over HTTPS. One modulith has no local Finance listener, so only the broker path can change its Finance state. Covered are creation, join, leave and rejoin, a lost response, an unavailable group beside a healthy one, a malformed fact with a refused transfer, a lost broker connection, both paths together and termination during a delivery. Group commands use a fixture identity instead of a user token.
+- **Limits chosen for P9.6b OQ-7:** 8 concurrent deliveries, prefetch 1, 2 s to connect and 10 s for each attempt. They are provisional until P9.4e measures them.
+- **Reactor check:** `test_backend_reactor.py` did not know the two gateway hosts and already failed at `7a200caf`; it now covers both.
+
+Still open for D1:
+
+- Deployment in the paired infrastructure: workload, signing Certificate, NetworkPolicies, the backend's HTTPS listener and its inbound verifier, then the k3d journey for T16.
+- AMQPS. Tests cover the gateway's certificate and host name checks, but no overlay offers a TLS listener.
+- The P9.3a/b connection correction.
+- P9.6a as the target of the real consumer. Only the simulator has run through its internal port, with verified HTTPS.
+- The refresh of the offline Maven handoff for the new dependencies.
+
+| Check | Command | Outcome |
+| --- | --- | --- |
+| Unit, and E2E of the broker, projection, gateway and remote authority classes | `./mvnw -B -ntp -o -DtestParallelism=4 -Dit.test='FinanceMessagingGatewayE2E,Broker*E2E,*Broker*E2E,GroupProjection*E2E,*Remote*E2E,FinanceRouteAuthorizationE2E' -Dfailsafe.failIfNoSpecifiedTests=false verify` | 1,427 Unit and 50 E2E tests passed |
+| Gateway image | `docker build -f hosts/finance-messaging-gateway/Dockerfile .` | Built; without configuration the container exits with 1 |
+| Repository checks | `python3 -m unittest discover -s scripts/ci/tests`, `check-source-encoding.py`, `check-script-modes.py` | Passed |
 
 **Gate:** Focused real protocol/provider suites and k3d journey with pinned source and infrastructure revisions; record exact commands and observed delivery/commit/acknowledgment evidence. **Mandatory two-agent adversarial gate** covering the real integration changes and configuration, then human acceptance of D1 evidence and authorized reset procedure before D2.
 

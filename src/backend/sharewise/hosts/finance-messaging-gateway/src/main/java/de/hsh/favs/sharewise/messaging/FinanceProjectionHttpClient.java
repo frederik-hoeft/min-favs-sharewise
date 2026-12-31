@@ -1,336 +1,136 @@
 package de.hsh.favs.sharewise.messaging;
 
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.StringWriter;
-import java.net.ConnectException;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.net.http.HttpTimeoutException;
-import java.nio.ByteBuffer;
-import java.nio.charset.CharacterCodingException;
-import java.nio.charset.CharsetDecoder;
-import java.nio.charset.CodingErrorAction;
-import java.nio.charset.StandardCharsets;
-import java.time.Duration;
-import java.util.LinkedHashMap;
-import java.util.Map;
+import de.hsh.favs.sharewise.shared.infra.http.CompletedHttpResponse;
+import de.hsh.favs.sharewise.shared.infra.http.DestinationId;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceCall;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceCallAuth;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpClient;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpFailure;
+import de.hsh.favs.sharewise.shared.infra.http.JsonResponseContract;
+import de.hsh.favs.sharewise.shared.infra.http.ResponseContract;
+import de.hsh.favs.sharewise.shared.result.Result;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
-import java.util.function.Supplier;
 import java.util.regex.Pattern;
-import javax.net.ssl.SSLException;
-import tools.jackson.core.JacksonException;
-import tools.jackson.core.JsonGenerator;
-import tools.jackson.core.JsonParser;
-import tools.jackson.core.JsonToken;
-import tools.jackson.core.ObjectReadContext;
-import tools.jackson.core.ObjectWriteContext;
-import tools.jackson.core.StreamReadFeature;
-import tools.jackson.core.json.JsonFactory;
 
 /**
- * JDK {@link HttpClient} adapter sending decoded Group facts to the single configured Finance
- * projection target (either the modulith or P9.6a's internal port) per D3 and D4.
- * No shard awareness, no circuit breaker, no redirects and no automatic retries.
+ * Sends decoded Group facts to the single configured Finance projection target, either the
+ * modulith or P9.6a's internal port (D3, D4).
+ *
+ * <p>The shared client supplies verified HTTPS, the gateway's own Service JWT, bounded timeouts
+ * and exactly one attempt. This adapter owns the routes, the bodies and the correlation of a
+ * success with the submitted fact. It has no shard awareness and no circuit breaker.
  */
 public final class FinanceProjectionHttpClient {
 
-    public static final String PROJECTION_PATH_PREFIX = "/api/finance/v1/groups/";
-    public static final String PROJECTION_INTERNAL_EVENTS_SEGMENT = "/internal/events/";
-    public static final String OUTCOME_COMMITTED = "COMMITTED";
-    public static final String OUTCOME_NO_OP = "NO_OP";
+    public static final DestinationId DESTINATION = new DestinationId("finance-projection");
+    /** Audience of the Finance API's Service JWTs (P9.3c OQ-5). */
+    public static final String AUDIENCE = "urn:sharewise:api:finance";
 
-    private static final int MAX_SUCCESS_BODY_BYTES = 4096;
-    private static final int MAX_ERROR_BODY_BYTES = 8192;
-    private static final Set<String> SUCCESS_FIELDS = Set.of("eventId", "groupId", "outcome");
+    private static final Set<String> OUTCOMES = Set.of("COMMITTED", "NO_OP");
+    /** Problem codes reach logs, so anything that does not look like a code is dropped. */
     private static final Pattern SAFE_PROBLEM_CODE = Pattern.compile("^[a-z0-9_.-]{1,64}$");
 
-    private static final JsonFactory JSON_FACTORY = JsonFactory.builder()
-            .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
-            .build();
+    private final InterServiceHttpClient http;
 
-    private final URI normalizedBaseUri;
-    private final Duration readTimeout;
-    private final ServiceCredentialProvider credentialProvider;
-    private final Supplier<HttpClient> httpClientSupplier;
-
-    public FinanceProjectionHttpClient(
-            URI financeBaseUri,
-            Duration connectTimeout,
-            Duration readTimeout,
-            boolean allowPlaintextTarget,
-            ServiceCredentialProvider credentialProvider) {
-        this(
-                financeBaseUri,
-                readTimeout,
-                allowPlaintextTarget,
-                credentialProvider,
-                buildDefaultHttpClient(connectTimeout));
-    }
-
-    public FinanceProjectionHttpClient(
-            URI financeBaseUri,
-            Duration readTimeout,
-            boolean allowPlaintextTarget,
-            ServiceCredentialProvider credentialProvider,
-            HttpClient httpClient) {
-        this(
-                financeBaseUri,
-                readTimeout,
-                allowPlaintextTarget,
-                credentialProvider,
-                () -> Objects.requireNonNull(httpClient, "httpClient"));
-        Objects.requireNonNull(httpClient, "httpClient");
-    }
-
-    public FinanceProjectionHttpClient(
-            URI financeBaseUri,
-            Duration readTimeout,
-            boolean allowPlaintextTarget,
-            ServiceCredentialProvider credentialProvider,
-            Supplier<HttpClient> httpClientSupplier) {
-        this.normalizedBaseUri = validateAndNormalizeBaseUri(financeBaseUri, allowPlaintextTarget);
-        if (readTimeout == null || readTimeout.isZero() || readTimeout.isNegative()) {
-            throw new IllegalArgumentException("readTimeout must be positive: " + readTimeout);
-        }
-        this.readTimeout = readTimeout;
-        this.credentialProvider = Objects.requireNonNull(credentialProvider, "credentialProvider");
-        this.httpClientSupplier = Objects.requireNonNull(httpClientSupplier, "httpClientSupplier");
-    }
-
-    private static HttpClient buildDefaultHttpClient(Duration connectTimeout) {
-        if (connectTimeout == null || connectTimeout.isZero() || connectTimeout.isNegative()) {
-            throw new IllegalArgumentException("connectTimeout must be positive: " + connectTimeout);
-        }
-        return HttpClient.newBuilder()
-                .version(HttpClient.Version.HTTP_1_1)
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .connectTimeout(connectTimeout)
-                .build();
-    }
-
-    static URI validateAndNormalizeBaseUri(URI baseUri, boolean allowPlaintextTarget) {
-        if (baseUri == null) {
-            throw new IllegalArgumentException("financeBaseUri must not be null");
-        }
-        String scheme = baseUri.getScheme();
-        if (scheme == null || (!"https".equals(scheme) && !"http".equals(scheme))) {
-            throw new IllegalArgumentException("financeBaseUri scheme must be https (or http when plaintext is allowed): " + baseUri);
-        }
-        if ("http".equals(scheme) && !allowPlaintextTarget) {
-            throw new IllegalArgumentException(
-                    "financeBaseUri uses plaintext http while allowPlaintextTarget is false");
-        }
-        if (baseUri.getHost() == null || baseUri.getHost().isBlank()) {
-            throw new IllegalArgumentException("financeBaseUri must include a host: " + baseUri);
-        }
-        if (baseUri.getRawUserInfo() != null) {
-            throw new IllegalArgumentException("financeBaseUri must not include userinfo");
-        }
-        if (baseUri.getRawQuery() != null || baseUri.getRawFragment() != null) {
-            throw new IllegalArgumentException("financeBaseUri must not include query or fragment");
-        }
-        String text = baseUri.toString();
-        while (text.endsWith("/")) {
-            text = text.substring(0, text.length() - 1);
-        }
-        return URI.create(text);
+    public FinanceProjectionHttpClient(InterServiceHttpClient http) {
+        this.http = Objects.requireNonNull(http, "http");
+        http.requireDestination(DESTINATION);
     }
 
     public ProjectionAttemptResult send(GroupFact fact) {
         Objects.requireNonNull(fact, "fact");
-
-        String token = credentialProvider.bearerToken();
-        if (token == null || token.isBlank()) {
-            return new ProjectionAttemptResult.TransportFailure("missing_service_credential");
-        }
-
-        String requestBody = serializeFact(fact);
-        URI targetUri = URI.create(
-                normalizedBaseUri.toString()
-                        + PROJECTION_PATH_PREFIX
-                        + fact.groupId()
-                        + PROJECTION_INTERNAL_EVENTS_SEGMENT
-                        + fact.projectionSubPath());
-
-        HttpRequest request = HttpRequest.newBuilder(targetUri)
-                .timeout(readTimeout)
-                .header("Content-Type", "application/json")
-                .header("Accept", "application/json")
-                .header("Authorization", "Bearer " + token)
-                .POST(HttpRequest.BodyPublishers.ofString(requestBody, StandardCharsets.UTF_8))
-                .build();
-
-        HttpResponse<InputStream> response;
-        try {
-            response = httpClientSupplier.get().send(request, HttpResponse.BodyHandlers.ofInputStream());
-        } catch (HttpTimeoutException ex) {
-            return new ProjectionAttemptResult.TransportFailure("timeout");
-        } catch (SSLException ex) {
-            return new ProjectionAttemptResult.TransportFailure("tls_failure");
-        } catch (ConnectException ex) {
-            return new ProjectionAttemptResult.TransportFailure("connect_failure");
-        } catch (IOException ex) {
-            return new ProjectionAttemptResult.TransportFailure("io_failure");
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            return new ProjectionAttemptResult.TransportFailure("interrupted");
-        }
-
-        int status = response.statusCode();
-        int readLimit = status == 200 ? MAX_SUCCESS_BODY_BYTES : MAX_ERROR_BODY_BYTES;
-        byte[] responseBytes;
-        try (InputStream bodyStream = response.body()) {
-            responseBytes = bodyStream == null ? new byte[0] : bodyStream.readNBytes(readLimit + 1);
-        } catch (IOException ex) {
-            return new ProjectionAttemptResult.TransportFailure("response_read_failure");
-        }
-
-        if (status == 200) {
-            if (responseBytes.length > MAX_SUCCESS_BODY_BYTES) {
-                return new ProjectionAttemptResult.InvalidSuccessResponse(status, "oversized_success_body");
-            }
-            return parseAndCorrelateSuccess(fact, status, responseBytes);
-        }
-        if (status >= 200 && status < 300) {
-            return new ProjectionAttemptResult.InvalidSuccessResponse(status, "unexpected_2xx_status");
-        }
-
-        String problemCode = extractProblemCode(responseBytes, MAX_ERROR_BODY_BYTES);
-        return new ProjectionAttemptResult.HttpRejected(status, problemCode);
+        String path = "/api/finance/v1/groups/" + fact.groupId() + "/internal/events/" + fact.projectionSubPath();
+        InterServiceCall call = InterServiceCall.post(path, body(fact), InterServiceCallAuth.SERVICE_ONLY);
+        Result<ProjectionOutcome, InterServiceHttpFailure> result =
+                http.execute(DESTINATION, call, new CorrelatedOutcome(fact));
+        return switch (result) {
+            case Result.Ok<ProjectionOutcome, InterServiceHttpFailure>(ProjectionOutcome outcome) ->
+                    new ProjectionAttemptResult.Succeeded(200, outcome.outcome());
+            case Result.Err<ProjectionOutcome, InterServiceHttpFailure>(InterServiceHttpFailure failure) ->
+                    failed(failure);
+        };
     }
 
-    private ProjectionAttemptResult parseAndCorrelateSuccess(GroupFact fact, int status, byte[] responseBytes) {
-        if (responseBytes.length == 0) {
-            return new ProjectionAttemptResult.InvalidSuccessResponse(status, "empty_success_body");
-        }
-        String jsonText = decodeStrictUtf8(responseBytes);
-        if (jsonText == null) {
-            return new ProjectionAttemptResult.InvalidSuccessResponse(status, "invalid_success_utf8");
-        }
-
-        Map<String, String> fields = new LinkedHashMap<>();
-        try (JsonParser parser = JSON_FACTORY.createParser(ObjectReadContext.empty(), jsonText)) {
-            if (parser.nextToken() != JsonToken.START_OBJECT) {
-                return new ProjectionAttemptResult.InvalidSuccessResponse(status, "malformed_success_body");
+    private static ProjectionAttemptResult failed(InterServiceHttpFailure failure) {
+        return switch (failure) {
+            case InterServiceHttpFailure.Denied denied ->
+                    new ProjectionAttemptResult.HttpRejected(denied.status(), safeCode(denied.problemCode()));
+            case InterServiceHttpFailure.Unavailable unavailable -> {
+                if (unavailable.status().isEmpty()) {
+                    yield new ProjectionAttemptResult.TransportFailure(unavailable.reason());
+                }
+                int status = unavailable.status().get();
+                yield status >= 200 && status < 300
+                        ? new ProjectionAttemptResult.InvalidSuccessResponse(status, unavailable.reason())
+                        : new ProjectionAttemptResult.HttpRejected(status, safeCode(unavailable.problemCode()));
             }
-            while (true) {
-                JsonToken token = parser.nextToken();
-                if (token == JsonToken.END_OBJECT) {
-                    break;
-                }
-                if (token != JsonToken.PROPERTY_NAME) {
-                    return new ProjectionAttemptResult.InvalidSuccessResponse(status, "malformed_success_body");
-                }
-                String fieldName = parser.currentName();
-                if (!SUCCESS_FIELDS.contains(fieldName)) {
-                    return new ProjectionAttemptResult.InvalidSuccessResponse(status, "unknown_success_property");
-                }
-                if (fields.containsKey(fieldName)) {
-                    return new ProjectionAttemptResult.InvalidSuccessResponse(status, "duplicate_success_property");
-                }
-                if (parser.nextToken() != JsonToken.VALUE_STRING) {
-                    return new ProjectionAttemptResult.InvalidSuccessResponse(status, "invalid_success_field_type");
-                }
-                fields.put(fieldName, parser.getString());
-            }
-            if (parser.nextToken() != null) {
-                return new ProjectionAttemptResult.InvalidSuccessResponse(status, "trailing_success_content");
-            }
-        } catch (JacksonException ex) {
-            return new ProjectionAttemptResult.InvalidSuccessResponse(status, "malformed_success_body");
-        }
-
-        String eventId = fields.get("eventId");
-        String groupId = fields.get("groupId");
-        String outcome = fields.get("outcome");
-        if (eventId == null || groupId == null || outcome == null) {
-            return new ProjectionAttemptResult.InvalidSuccessResponse(status, "missing_success_field");
-        }
-        if (!fact.eventId().equals(eventId)) {
-            return new ProjectionAttemptResult.InvalidSuccessResponse(status, "event_id_mismatch");
-        }
-        if (!fact.groupId().equals(groupId)) {
-            return new ProjectionAttemptResult.InvalidSuccessResponse(status, "group_id_mismatch");
-        }
-        if (!OUTCOME_COMMITTED.equals(outcome) && !OUTCOME_NO_OP.equals(outcome)) {
-            return new ProjectionAttemptResult.InvalidSuccessResponse(status, "unknown_outcome");
-        }
-        return new ProjectionAttemptResult.Succeeded(status, outcome);
+        };
     }
 
-    private String extractProblemCode(byte[] responseBytes, int maxBytes) {
-        if (responseBytes.length == 0 || responseBytes.length > maxBytes) {
-            return null;
-        }
-        String jsonText = decodeStrictUtf8(responseBytes);
-        if (jsonText == null) {
-            return null;
-        }
-        try (JsonParser parser = JSON_FACTORY.createParser(ObjectReadContext.empty(), jsonText)) {
-            if (parser.nextToken() != JsonToken.START_OBJECT) {
-                return null;
-            }
-            while (true) {
-                JsonToken token = parser.nextToken();
-                if (token == JsonToken.END_OBJECT || token == null) {
-                    return null;
-                }
-                if (token != JsonToken.PROPERTY_NAME) {
-                    return null;
-                }
-                String fieldName = parser.currentName();
-                JsonToken valueToken = parser.nextToken();
-                if ("code".equals(fieldName)) {
-                    if (valueToken != JsonToken.VALUE_STRING) {
-                        return null;
-                    }
-                    String code = parser.getString();
-                    return code != null && SAFE_PROBLEM_CODE.matcher(code).matches() ? code : null;
-                }
-                parser.skipChildren();
-            }
-        } catch (JacksonException ex) {
-            return null;
-        }
+    private static String safeCode(Optional<String> problemCode) {
+        return problemCode.filter(code -> SAFE_PROBLEM_CODE.matcher(code).matches()).orElse(null);
     }
 
-    private static String decodeStrictUtf8(byte[] bytes) {
-        try {
-            CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
-                    .onMalformedInput(CodingErrorAction.REPORT)
-                    .onUnmappableCharacter(CodingErrorAction.REPORT);
-            return decoder.decode(ByteBuffer.wrap(bytes)).toString();
-        } catch (CharacterCodingException ex) {
-            return null;
-        }
+    private static Object body(GroupFact fact) {
+        String occurredAt = fact.occurredAt().toString();
+        return switch (fact) {
+            case GroupFact.GroupCreatedFact created ->
+                    new GroupCreatedBody(created.eventId(), created.groupId(), occurredAt);
+            case GroupFact.MemberAddedFact added ->
+                    new MembershipBody(added.eventId(), added.groupId(), added.userId(),
+                            added.membershipRevision(), occurredAt);
+            case GroupFact.MemberRemovedFact removed ->
+                    new MembershipBody(removed.eventId(), removed.groupId(), removed.userId(),
+                            removed.membershipRevision(), occurredAt);
+        };
     }
 
-    private static String serializeFact(GroupFact fact) {
-        StringWriter writer = new StringWriter(256);
-        try (JsonGenerator generator = JSON_FACTORY.createGenerator(ObjectWriteContext.empty(), writer)) {
-            generator.writeStartObject();
-            generator.writeStringProperty("eventId", fact.eventId());
-            generator.writeStringProperty("groupId", fact.groupId());
-            switch (fact) {
-                case GroupFact.GroupCreatedFact ignored -> {
-                    // No additional fields.
-                }
-                case GroupFact.MemberAddedFact added -> {
-                    generator.writeStringProperty("userId", added.userId());
-                    generator.writeNumberProperty("membershipRevision", added.membershipRevision());
-                }
-                case GroupFact.MemberRemovedFact removed -> {
-                    generator.writeStringProperty("userId", removed.userId());
-                    generator.writeNumberProperty("membershipRevision", removed.membershipRevision());
-                }
+    record GroupCreatedBody(String eventId, String groupId, String occurredAt) {
+    }
+
+    record MembershipBody(String eventId, String groupId, String userId, long membershipRevision,
+            String occurredAt) {
+    }
+
+    record ProjectionOutcome(String eventId, String groupId, String outcome) {
+    }
+
+    /** Accepts only a {@code 200} that names the submitted fact and a known outcome (INV-2). */
+    private record CorrelatedOutcome(GroupFact fact) implements ResponseContract<ProjectionOutcome> {
+
+        private static final JsonResponseContract<ProjectionOutcome> JSON =
+                JsonResponseContract.of(ProjectionOutcome.class);
+
+        @Override
+        public Result<ProjectionOutcome, String> readSuccess(CompletedHttpResponse response) {
+            if (response.status() != 200) {
+                return Result.err("unexpected_2xx_status");
             }
-            generator.writeStringProperty("occurredAt", fact.occurredAt().toString());
-            generator.writeEndObject();
+            return switch (JSON.readSuccess(response)) {
+                case Result.Ok<ProjectionOutcome, String>(ProjectionOutcome outcome) -> correlate(outcome);
+                case Result.Err<ProjectionOutcome, String> ignored -> Result.err("invalid_success_body");
+            };
         }
-        return writer.toString();
+
+        private Result<ProjectionOutcome, String> correlate(ProjectionOutcome outcome) {
+            if (!fact.eventId().equals(outcome.eventId())) {
+                return Result.err("event_id_mismatch");
+            }
+            if (!fact.groupId().equals(outcome.groupId())) {
+                return Result.err("group_id_mismatch");
+            }
+            if (outcome.outcome() == null || !OUTCOMES.contains(outcome.outcome())) {
+                return Result.err("unknown_outcome");
+            }
+            return Result.ok(outcome);
+        }
+
+        @Override
+        public Optional<InterServiceHttpFailure.Denied> denial(
+                DestinationId destination, int status, Optional<String> problemCode) {
+            return Optional.empty();
+        }
     }
 }

@@ -121,6 +121,21 @@
             <artifactId>spring-boot-starter-data-jpa-test</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- Reactor order only: FinanceMessagingGatewayE2E launches the packaged gateway as its own
+             process. The POM artifact adds neither its classes nor its dependencies. -->
+        <dependency>
+            <groupId>de.hsh.favs</groupId>
+            <artifactId>sharewise-finance-messaging-gateway</artifactId>
+            <version>${project.version}</version>
+            <type>pom</type>
+            <scope>test</scope>
+            <exclusions>
+                <exclusion>
+                    <groupId>*</groupId>
+                    <artifactId>*</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-webmvc-test</artifactId>

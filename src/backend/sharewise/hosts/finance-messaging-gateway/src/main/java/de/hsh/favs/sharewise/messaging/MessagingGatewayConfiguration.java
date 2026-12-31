@@ -1,43 +1,53 @@
 package de.hsh.favs.sharewise.messaging;
 
+import de.hsh.favs.sharewise.shared.infra.http.DestinationResiliencePolicy;
+import de.hsh.favs.sharewise.shared.infra.http.HttpDestination;
+import de.hsh.favs.sharewise.shared.infra.http.HttpMiddlewareTemplates;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceClientName;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpClient;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpClients;
+import de.hsh.favs.sharewise.shared.infra.security.JwtSignatureService;
+import de.hsh.favs.sharewise.shared.infra.security.JwtSignerPolicy;
+import de.hsh.favs.sharewise.shared.infra.security.PkixCertificates;
+import de.hsh.favs.sharewise.shared.infra.security.PkixTrust;
+import de.hsh.favs.sharewise.shared.infra.security.ReloadingJwtSigner;
+import de.hsh.favs.sharewise.shared.infra.security.ServiceIdentity;
 import io.micrometer.core.instrument.MeterRegistry;
-import java.net.http.HttpClient;
-import java.util.Objects;
-import java.util.concurrent.atomic.AtomicReference;
-import javax.net.ssl.SSLParameters;
-import org.springframework.beans.factory.ObjectProvider;
+import java.net.URI;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Duration;
+import java.util.List;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
-import org.springframework.boot.ssl.SslBundle;
-import org.springframework.boot.ssl.SslBundles;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * Wires the transport-neutral delivery core with fail-closed TLS (Spring Boot SSL bundle reload),
- * fail-closed Service Principal credential requirement, and bounded Micrometer metrics (D1, D8, INV-6).
+ * Wires the transport-neutral delivery core with the shared inter-service HTTPS client and the
+ * gateway's reloading Service JWT signer (D1, D8, INV-6). Missing or invalid trust anchors or
+ * signing material fail startup.
  */
-@Configuration
+@Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(MessagingGatewayProperties.class)
 public class MessagingGatewayConfiguration {
+
+    static final String PRINCIPAL = "finance-messaging-gateway";
+    private static final Duration SIGNER_REFRESH = Duration.ofMinutes(2);
 
     @Bean
     StrictGroupFactDecoder strictGroupFactDecoder() {
         return new StrictGroupFactDecoder();
     }
 
+    @Bean(destroyMethod = "close")
+    InterServiceHttpClient financeProjectionTransport(MessagingGatewayProperties properties) {
+        return transport(properties.financeBaseUrl(), properties.transportTrustAnchorFile(), properties.credential(),
+                properties.connectTimeout(), properties.requestTimeout(), properties.broker().concurrency());
+    }
+
     @Bean
-    FinanceProjectionHttpClient financeProjectionHttpClient(
-            MessagingGatewayProperties properties,
-            SslBundles sslBundles,
-            ObjectProvider<ServiceCredentialProvider> credentialProviderBean) {
-        ServiceCredentialProvider credentialProvider = resolveCredentialProvider(properties, credentialProviderBean);
-        AtomicReference<HttpClient> clientRef = createReloadableHttpClient(properties, sslBundles);
-        return new FinanceProjectionHttpClient(
-                properties.financeBaseUrl(),
-                properties.readTimeout(),
-                properties.allowPlaintextTarget(),
-                credentialProvider,
-                clientRef::get);
+    FinanceProjectionHttpClient financeProjectionHttpClient(InterServiceHttpClient financeProjectionTransport) {
+        return new FinanceProjectionHttpClient(financeProjectionTransport);
     }
 
     @Bean
@@ -48,65 +58,24 @@ public class MessagingGatewayConfiguration {
         return new ProjectionDeliveryService(decoder, httpClient, meterRegistry);
     }
 
-    static ServiceCredentialProvider resolveCredentialProvider(
-            MessagingGatewayProperties properties,
-            ObjectProvider<ServiceCredentialProvider> credentialProviderBean) {
-        ServiceCredentialProvider configured = credentialProviderBean.getIfUnique();
-        if (configured != null) {
-            return configured;
-        }
-        if (Boolean.TRUE.equals(properties.authEnabled())) {
-            throw new IllegalStateException(
-                    "A ServiceCredentialProvider bean must be configured when "
-                            + "sharewise.messaging-gateway.auth-enabled is true.");
-        }
-        return () -> null;
-    }
-
-    static AtomicReference<HttpClient> createReloadableHttpClient(
-            MessagingGatewayProperties properties,
-            SslBundles sslBundles) {
-        Objects.requireNonNull(properties, "properties");
-        Objects.requireNonNull(sslBundles, "sslBundles");
-
-        String bundleName = properties.tls().outboundSslBundle();
-        if (bundleName == null) {
-            if (!properties.allowPlaintextTarget()) {
-                throw new IllegalStateException(
-                        "sharewise.messaging-gateway.tls.outbound-ssl-bundle must be configured when "
-                                + "sharewise.messaging-gateway.allow-plaintext-target is false.");
-            }
-            return new AtomicReference<>(buildHttpClient(properties, null));
-        }
-
-        SslBundle initialBundle = requireTrustBundle(bundleName, sslBundles.getBundle(bundleName));
-        AtomicReference<HttpClient> clientRef = new AtomicReference<>(buildHttpClient(properties, initialBundle));
-        sslBundles.addBundleUpdateHandler(bundleName, updatedBundle -> {
-            SslBundle validated = requireTrustBundle(bundleName, updatedBundle);
-            clientRef.set(buildHttpClient(properties, validated));
-        });
-        return clientRef;
-    }
-
-    private static SslBundle requireTrustBundle(String bundleName, SslBundle bundle) {
-        if (bundle.getStores() == null || bundle.getStores().getTrustStore() == null) {
-            throw new IllegalStateException(
-                    "Outbound SSL bundle '" + bundleName + "' must configure trust store material.");
-        }
-        return bundle;
-    }
-
-    private static HttpClient buildHttpClient(MessagingGatewayProperties properties, SslBundle sslBundle) {
-        HttpClient.Builder builder = HttpClient.newBuilder()
-                .version(HttpClient.Version.HTTP_1_1)
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .connectTimeout(properties.connectTimeout());
-        if (sslBundle != null) {
-            SSLParameters sslParameters = new SSLParameters();
-            sslParameters.setEndpointIdentificationAlgorithm("HTTPS");
-            builder.sslContext(sslBundle.createSslContext());
-            builder.sslParameters(sslParameters);
-        }
-        return builder.build();
+    /** One attempt per delivery without a breaker: RabbitMQ owns the retries (D3, INV-1). */
+    public static InterServiceHttpClient transport(URI financeBaseUrl, Path transportTrustAnchor,
+            MessagingGatewayProperties.Credential credential, Duration connectTimeout, Duration requestTimeout,
+            int concurrency) {
+        Clock clock = Clock.systemUTC();
+        PkixTrust trust = new PkixTrust(PkixCertificates.readPem(credential.trustAnchorFile()),
+                JwtSignerPolicy.service(PRINCIPAL));
+        JwtSignatureService signer = new ReloadingJwtSigner(trust, credential.signingCertificateFile(),
+                credential.signingKeyFile(), SIGNER_REFRESH, clock);
+        DestinationResiliencePolicy limits = DestinationResiliencePolicy.defaults()
+                .withConnectTimeout(connectTimeout)
+                .withRequestTimeout(requestTimeout)
+                .withBulkheadPermits(concurrency)
+                .withWorkers(Math.max(32, 2 * concurrency));
+        HttpDestination finance = new HttpDestination(FinanceProjectionHttpClient.DESTINATION,
+                financeBaseUrl, FinanceProjectionHttpClient.AUDIENCE, false, limits);
+        return InterServiceHttpClients.create(List.of(finance), new ServiceIdentity(PRINCIPAL, credential.deployment()),
+                signer, transportTrustAnchor, clock, List.of(),
+                HttpMiddlewareTemplates.delivery(InterServiceClientName.of("finance-projection")));
     }
 }

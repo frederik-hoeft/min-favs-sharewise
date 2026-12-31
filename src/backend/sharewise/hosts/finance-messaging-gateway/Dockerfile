@@ -10,7 +10,7 @@ COPY groups-client ./groups-client
 COPY groups ./groups
 COPY finance ./finance
 COPY hosts ./hosts
-RUN mvn -B -ntp -pl hosts/finance-messaging-gateway -Punit-tests -DskipUnitTests=true clean package \
+RUN mvn -B -ntp -pl hosts/finance-messaging-gateway -am -Punit-tests -DskipUnitTests=true clean package \
     && cp hosts/finance-messaging-gateway/target/sharewise-finance-messaging-gateway-0.0.1-SNAPSHOT.jar /build/app.jar
 
 # Debian 13 provides a JRE-only package through its security repository.
@@ -33,8 +33,8 @@ LABEL org.opencontainers.image.title="ShareWise Finance Messaging Gateway" \
 COPY --from=builder --chown=10001:10001 /build/app.jar /app/app.jar
 USER 10001:10001
 # Management port (probes and bounded metrics).
-# No CLI simulator, stub credential provider, fixtures or secrets are baked into this image.
+# No CLI simulator, fixtures or secrets are baked into this image.
 EXPOSE 8081
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
     CMD curl --fail --silent --show-error --max-time 5 http://127.0.0.1:8081/actuator/health/readiness > /dev/null || exit 1
-ENTRYPOINT ["java", "-jar", "/app/app.jar"]
+ENTRYPOINT ["java", "-Djdk.httpclient.disableRetryConnect=true", "-Djdk.httpclient.enableAllMethodRetry=false", "-jar", "/app/app.jar"]

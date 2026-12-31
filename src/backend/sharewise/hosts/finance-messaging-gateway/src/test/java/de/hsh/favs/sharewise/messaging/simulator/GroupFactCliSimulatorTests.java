@@ -3,23 +3,21 @@ package de.hsh.favs.sharewise.messaging.simulator;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.sun.net.httpserver.HttpExchange;
-import com.sun.net.httpserver.HttpServer;
+import de.hsh.favs.sharewise.messaging.GatewayTestMaterial;
+import de.hsh.favs.sharewise.messaging.MockFinance;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.io.PrintStream;
-import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -29,47 +27,39 @@ import org.junit.jupiter.api.io.TempDir;
  */
 class GroupFactCliSimulatorTests {
 
-    private static final Pattern EVENT_ID_PATTERN = Pattern.compile("\"eventId\"\\s*:\\s*\"([^\"]+)\"");
-    private static final Pattern GROUP_ID_PATTERN = Pattern.compile("\"groupId\"\\s*:\\s*\"([^\"]+)\"");
+    @TempDir
+    static Path directory;
+    private static GatewayTestMaterial material;
 
-    private HttpServer server;
-    private String baseUrl;
+    private MockFinance server;
     private final AtomicInteger statusCode = new AtomicInteger(200);
 
+    @BeforeAll
+    static void provision() throws Exception {
+        material = GatewayTestMaterial.provision(directory);
+    }
+
     @BeforeEach
-    void setUp() throws IOException {
+    void setUp() throws Exception {
         statusCode.set(200);
-        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        server.createContext("/", this::handle);
-        server.start();
-        baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
+        server = MockFinance.start(material.https(), this::handle);
     }
 
     @AfterEach
     void tearDown() {
-        if (server != null) {
-            server.stop(0);
-        }
+        server.close();
     }
 
     private void handle(HttpExchange exchange) throws IOException {
-        String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
-        Matcher eventMatcher = EVENT_ID_PATTERN.matcher(body);
-        Matcher groupMatcher = GROUP_ID_PATTERN.matcher(body);
-        String eventId = eventMatcher.find() ? eventMatcher.group(1) : "";
-        String groupId = groupMatcher.find() ? groupMatcher.group(1) : "";
-        String response;
         if (statusCode.get() == 200) {
-            response = "{\"eventId\":\"" + eventId + "\",\"groupId\":\"" + groupId + "\",\"outcome\":\"COMMITTED\"}";
+            MockFinance.commit(exchange);
         } else {
-            response = "{\"status\":" + statusCode.get() + ",\"code\":\"finance_shard_unavailable\"}";
+            MockFinance.problem(exchange, statusCode.get(), "finance_shard_unavailable");
         }
-        byte[] out = response.getBytes(StandardCharsets.UTF_8);
-        exchange.getResponseHeaders().set("Content-Type", "application/json");
-        exchange.sendResponseHeaders(statusCode.get(), out.length);
-        try (OutputStream stream = exchange.getResponseBody()) {
-            stream.write(out);
-        }
+    }
+
+    private String[] arguments(String... further) {
+        return material.simulatorArguments(server.baseUrl(), further);
     }
 
     @Test
@@ -83,13 +73,7 @@ class GroupFactCliSimulatorTests {
         ByteArrayOutputStream outBytes = new ByteArrayOutputStream();
         ByteArrayOutputStream errBytes = new ByteArrayOutputStream();
         int exitCode = GroupFactCliSimulator.run(
-                new String[] {
-                        "--target-url", baseUrl,
-                        "--allow-plaintext",
-                        "--concurrency", "3",
-                        "--input", inputFile.toString(),
-                        "--fail-on-non-ack"
-                },
+                arguments("--concurrency", "3", "--input", inputFile.toString(), "--fail-on-non-ack"),
                 new ByteArrayInputStream(new byte[0]),
                 new PrintStream(outBytes, true, StandardCharsets.UTF_8),
                 new PrintStream(errBytes, true, StandardCharsets.UTF_8));
@@ -98,7 +82,7 @@ class GroupFactCliSimulatorTests {
         assertThat(exitCode).isZero();
         assertThat(errBytes.toString(StandardCharsets.UTF_8)).isEmpty();
         assertThat(output).contains("summary total=3 ack=3 retry=0 dlq=0");
-        assertThat(output).doesNotContain("simulator-stub-service-jwt");
+        assertThat(output).doesNotContain("eyJ");
         assertThat(output).doesNotContain("01936f8a-7b1c-7d2e-8f3a-0123456789a1");
     }
 
@@ -114,11 +98,7 @@ class GroupFactCliSimulatorTests {
         ByteArrayOutputStream outBytes = new ByteArrayOutputStream();
         ByteArrayOutputStream errBytes = new ByteArrayOutputStream();
         int exitCode = GroupFactCliSimulator.run(
-                new String[] {
-                        "--target-url", baseUrl,
-                        "--allow-plaintext",
-                        "--fail-on-non-ack"
-                },
+                arguments("--fail-on-non-ack"),
                 new ByteArrayInputStream(jsonLines.getBytes(StandardCharsets.UTF_8)),
                 new PrintStream(outBytes, true, StandardCharsets.UTF_8),
                 new PrintStream(errBytes, true, StandardCharsets.UTF_8));

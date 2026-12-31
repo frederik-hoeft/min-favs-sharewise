@@ -11,10 +11,41 @@
     <artifactId>sharewise-finance-messaging-gateway</artifactId>
     <name>ShareWise Finance Messaging Gateway</name>
 
-    <!-- Intentionally zero internal reactor dependencies: sharewise-shared transitively
-         pulls Spring Security, JPA and jOOQ, which do not belong on this stateless gateway.
-         spring-boot-starter-amqp follows in Phase D. -->
+    <!-- Shared infrastructure supplies the Service JWT signer and the inter-service HTTPS client
+         (P9.3c OQ-5). This stateless host has neither a database nor HTTP ingress besides its
+         management port, so the persistence, event registry and web security parts stay out. -->
     <dependencies>
+        <dependency>
+            <groupId>de.hsh.favs</groupId>
+            <artifactId>sharewise-shared</artifactId>
+            <version>${project.version}</version>
+            <exclusions>
+                <exclusion>
+                    <groupId>org.springframework.boot</groupId>
+                    <artifactId>spring-boot-starter-security</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.springframework</groupId>
+                    <artifactId>spring-orm</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>jakarta.persistence</groupId>
+                    <artifactId>jakarta.persistence-api</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.jooq</groupId>
+                    <artifactId>jooq</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.springframework.modulith</groupId>
+                    <artifactId>spring-modulith-events-api</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.springframework.modulith</groupId>
+                    <artifactId>spring-modulith-events-core</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-webmvc</artifactId>
@@ -26,6 +57,18 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-jackson</artifactId>
+        </dependency>
+        <!-- Spring AMQP without Boot's Rabbit auto-configuration, as in the modulith: only the
+             configured connection factory exists. -->
+        <dependency>
+            <groupId>org.springframework.amqp</groupId>
+            <artifactId>spring-rabbit</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>de.hsh.favs</groupId>
+            <artifactId>sharewise-test-support</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -39,6 +82,10 @@
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
+                <configuration>
+                    <!-- JDK 25 MultiExchange captures these at class load; see JdkHttpClientProcessPolicy. -->
+                    <jvmArguments>-Djdk.httpclient.disableRetryConnect=true -Djdk.httpclient.enableAllMethodRetry=false</jvmArguments>
+                </configuration>
             </plugin>
         </plugins>
     </build>

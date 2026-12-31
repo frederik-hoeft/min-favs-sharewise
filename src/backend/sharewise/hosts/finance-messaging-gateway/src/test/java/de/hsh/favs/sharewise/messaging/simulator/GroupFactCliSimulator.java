@@ -3,8 +3,11 @@ package de.hsh.favs.sharewise.messaging.simulator;
 import de.hsh.favs.sharewise.messaging.DeliveryDecision;
 import de.hsh.favs.sharewise.messaging.FinanceProjectionHttpClient;
 import de.hsh.favs.sharewise.messaging.IncomingGroupMessage;
+import de.hsh.favs.sharewise.messaging.MessagingGatewayConfiguration;
+import de.hsh.favs.sharewise.messaging.MessagingGatewayProperties;
 import de.hsh.favs.sharewise.messaging.ProjectionDeliveryService;
 import de.hsh.favs.sharewise.messaging.StrictGroupFactDecoder;
+import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpClient;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
@@ -42,7 +45,6 @@ import tools.jackson.core.json.JsonFactory;
 public final class GroupFactCliSimulator {
 
     private static final JsonFactory JSON_FACTORY = JsonFactory.builder().build();
-    private static final String DEFAULT_STUB_TOKEN = "simulator-stub-service-jwt";
 
     private record CliOptions(
             URI targetUrl,
@@ -50,8 +52,8 @@ public final class GroupFactCliSimulator {
             int concurrency,
             Duration connectTimeout,
             Duration readTimeout,
-            boolean allowPlaintext,
-            String bearerToken,
+            Path transportTrustAnchor,
+            MessagingGatewayProperties.Credential credential,
             boolean failOnNonAck) {
     }
 
@@ -86,20 +88,20 @@ public final class GroupFactCliSimulator {
             return 2;
         }
 
-        FinanceProjectionHttpClient httpClient;
-        try {
-            httpClient = new FinanceProjectionHttpClient(
-                    options.targetUrl(),
-                    options.connectTimeout(),
-                    options.readTimeout(),
-                    options.allowPlaintext(),
-                    options::bearerToken);
-        } catch (IllegalArgumentException ex) {
+        try (InterServiceHttpClient transport = MessagingGatewayConfiguration.transport(options.targetUrl(),
+                options.transportTrustAnchor(), options.credential(), options.connectTimeout(),
+                options.readTimeout(), options.concurrency())) {
+            return replay(options, lines, transport, stdout, stderr);
+        } catch (IllegalArgumentException | IllegalStateException ex) {
             stderr.println("error: " + ex.getMessage());
             return 2;
         }
+    }
 
-        ProjectionDeliveryService service = new ProjectionDeliveryService(new StrictGroupFactDecoder(), httpClient);
+    private static int replay(CliOptions options, List<String> lines, InterServiceHttpClient transport,
+            PrintStream stdout, PrintStream stderr) {
+        ProjectionDeliveryService service = new ProjectionDeliveryService(
+                new StrictGroupFactDecoder(), new FinanceProjectionHttpClient(transport));
         AtomicInteger ackCount = new AtomicInteger(0);
         AtomicInteger retryCount = new AtomicInteger(0);
         AtomicInteger dlqCount = new AtomicInteger(0);
@@ -342,8 +344,10 @@ public final class GroupFactCliSimulator {
         int concurrency = 1;
         Duration connectTimeout = Duration.ofSeconds(2);
         Duration readTimeout = Duration.ofSeconds(10);
-        boolean allowPlaintext = false;
-        String bearerToken = DEFAULT_STUB_TOKEN;
+        Path transportTrustAnchor = null;
+        Path credentialTrustAnchor = null;
+        Path signingCertificate = null;
+        Path signingKey = null;
         boolean failOnNonAck = false;
 
         for (int i = 0; i < args.length; i++) {
@@ -356,8 +360,10 @@ public final class GroupFactCliSimulator {
                         parsePositiveInt(nextValue(args, ++i, "--connect-timeout-ms"), "--connect-timeout-ms"));
                 case "--read-timeout-ms" -> readTimeout = Duration.ofMillis(
                         parsePositiveInt(nextValue(args, ++i, "--read-timeout-ms"), "--read-timeout-ms"));
-                case "--allow-plaintext" -> allowPlaintext = true;
-                case "--bearer-token" -> bearerToken = nextValue(args, ++i, "--bearer-token");
+                case "--transport-trust-anchor" -> transportTrustAnchor = Path.of(nextValue(args, ++i, arg));
+                case "--credential-trust-anchor" -> credentialTrustAnchor = Path.of(nextValue(args, ++i, arg));
+                case "--signing-certificate" -> signingCertificate = Path.of(nextValue(args, ++i, arg));
+                case "--signing-key" -> signingKey = Path.of(nextValue(args, ++i, arg));
                 case "--fail-on-non-ack" -> failOnNonAck = true;
                 default -> throw new IllegalArgumentException("Unknown argument: " + arg);
             }
@@ -366,14 +372,18 @@ public final class GroupFactCliSimulator {
         if (targetUrl == null) {
             throw new IllegalArgumentException("--target-url is required");
         }
+        if (transportTrustAnchor == null) {
+            throw new IllegalArgumentException("--transport-trust-anchor is required");
+        }
         return new CliOptions(
                 targetUrl,
                 inputPath,
                 concurrency,
                 connectTimeout,
                 readTimeout,
-                allowPlaintext,
-                bearerToken,
+                transportTrustAnchor,
+                new MessagingGatewayProperties.Credential(
+                        null, credentialTrustAnchor, signingCertificate, signingKey),
                 failOnNonAck);
     }
 
@@ -398,7 +408,8 @@ public final class GroupFactCliSimulator {
 
     private static void printUsage(PrintStream err) {
         err.println("Usage: GroupFactCliSimulator --target-url <URI> [--input <file>] [--concurrency <N>] "
-                + "[--connect-timeout-ms <ms>] [--read-timeout-ms <ms>] [--allow-plaintext] "
-                + "[--bearer-token <jwt>] [--fail-on-non-ack]");
+                + "[--connect-timeout-ms <ms>] [--read-timeout-ms <ms>] [--fail-on-non-ack] "
+                + "--transport-trust-anchor <pem> --credential-trust-anchor <pem> "
+                + "--signing-certificate <pem> --signing-key <pem>");
     }
 }

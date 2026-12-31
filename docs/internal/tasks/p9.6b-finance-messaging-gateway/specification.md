@@ -1,6 +1,6 @@
 # P9.6b - Finance Messaging Gateway
 
-**Status:** Approved at H0 (2026-12-25). **Scope:** [P9.6b](../backlog.md#p96---group-wise-finance-sharding). **Plan:** [Implementation plan](plan.md). **Sibling task:** [P9.6a Finance Routing Gateway](../p9.6a-finance-routing-gateway/specification.md).
+**Status:** Approved at H0 (2026-12-25). Phase D follows P9.3c OQ-5, which replaces the zero-reactor-dependency decision of H0 (see [D1](#d1---stateless-host-with-a-transport-neutral-core)). **Scope:** [P9.6b](../backlog.md#p96---group-wise-finance-sharding). **Plan:** [Implementation plan](plan.md). **Sibling task:** [P9.6a Finance Routing Gateway](../p9.6a-finance-routing-gateway/specification.md).
 
 The [Phase 9 foundation](../../integration/phase-9-foundation.md#finance-partitioning-and-unified-ingress) keeps Finance shards and RabbitMQ decoupled: Finance exposes private HTTP projection operations instead of consuming AMQP, and RabbitMQ holds one logical Finance subscription without partition knowledge. P9.6b supplies the stateless **Finance Messaging Gateway**. It consumes Group facts over AMQP, translates them into typed private HTTP requests, accepts only explicitly correlated committed or no-op outcomes, and drives acknowledgment, delayed retry and dead-letter isolation.
 
@@ -20,7 +20,7 @@ Three neighboring tasks define interfaces that P9.6b needs for production integr
 | --- | --- | --- |
 | RabbitMQ topology, message properties, retry and dead-letter conventions | P9.3a (proposed on `task/p9.3ab-broker-publication-spec`) | Wire contract, queue and dead-lettering rules aligned in D2, D5 and D7; listener attaches in Phase D |
 | Private Finance projection routes, DTOs and admission policy | P9.3c (proposed on `task/p9.3c-finance-projection-ingress`) | Paths, outcomes and error mapping aligned in D4 and D5; isolated in one HTTP client |
-| Service Principal JWT signing (`finance-messaging-gateway`) | P9.2b1 / P9.2b4 | `ServiceCredentialProvider` port; test-only stub |
+| Service Principal JWT signing (`finance-messaging-gateway`) | P9.2b1 / P9.2b4 | Shared `ReloadingJwtSigner` with mounted signing files |
 
 The core depends on none of them, so P9.6b can be built and verified now against mock HTTP servers and P9.6a, and connected to each dependency as it merges.
 
@@ -28,7 +28,7 @@ The core depends on none of them, so P9.6b can be built and verified now against
 
 ### D1 - Stateless host with a transport-neutral core
 
-P9.6b is a new executable reactor host, `src/backend/sharewise/hosts/finance-messaging-gateway`, packaged as a standalone OCI image. It has no database, no volume, no business modules, no partition map and **no internal reactor dependencies** (it does not depend on `shared`, which transitively pulls Spring Security, JPA and jOOQ). The canonical RFC 9562 UUIDv7 check is a small local pure-Java helper matching P9.6a's rule.
+P9.6b is a new executable reactor host, `src/backend/sharewise/hosts/finance-messaging-gateway`, packaged as a standalone OCI image. It has no database, no volume, no business modules, no partition map. Its only reactor dependency is `shared`, for the PKIX Service JWT signer and the inter-service HTTPS client that P9.3c OQ-5 requires; the web security, persistence and event registry parts of `shared` are excluded in the module's POM. The canonical RFC 9562 UUIDv7 check is a small local pure-Java helper matching P9.6a's rule.
 
 ```mermaid
 flowchart LR
@@ -36,7 +36,7 @@ flowchart LR
     CLI["CLI simulator (test sources only)"] --> Core
     Core --> Decode["StrictGroupFactDecoder"]
     Core --> Forward["FinanceProjectionHttpClient"]
-    Forward --> Auth["ServiceCredentialProvider"]
+    Forward --> Auth["Shared InterServiceHttpClient and ReloadingJwtSigner"]
     Forward -->|"private HTTPS + Service JWT"| Target["Modulith, later P9.6a internal port"]
 ```
 
@@ -93,7 +93,7 @@ The request body carries the fact's fields. A success is `200 OK` (`Cache-Contro
 }
 ```
 
-`COMMITTED` means Finance wrote state; `NO_OP` means the fact was already reflected (duplicate or older revision). The client acknowledges only when `eventId` and `groupId` match the submitted fact and `outcome` is one of these values. Anything else, including an unexpected `2xx` body, is `RetryTransient`. The client attaches `Authorization: Bearer <service JWT>` from `ServiceCredentialProvider` for the logical Service Principal `finance-messaging-gateway` and the Finance API audience, never user credentials or attestations, and never logs token material.
+`COMMITTED` means Finance wrote state; `NO_OP` means the fact was already reflected (duplicate or older revision). The client acknowledges only when `eventId` and `groupId` match the submitted fact and `outcome` is one of these values. Anything else, including an unexpected `2xx` body, is `RetryTransient`. The shared client attaches `Authorization: Bearer <service JWT>` for the logical Service Principal `finance-messaging-gateway` and the Finance API audience, never user credentials or attestations, and never logs token material.
 
 ### D5 - Outcome classification and recovery
 
@@ -116,7 +116,7 @@ Recovery guarantees (aligned with P9.3a's proposed topology, [OQ-2](#open-questi
 - **Permanent failure (`DeadLetter`):** The consumer publishes the message mandatory and confirmed to `sharewise.dead-letter` with routing key `finance.group-projection` on a **separate publishing channel**, so a publishing error cannot requeue other in-flight deliveries. The transfer keeps `message_id`, `type`, `app_id`, `content_type` and the body bytes; it drops `user_id` (RabbitMQ rejects a foreign value) and records the original value in the header `x-original-user-id`. Only after the broker confirms the transfer does the consumer `basicAck` the original delivery. If the transfer is not confirmed, the consumer calls `basicNack(requeue=false)` so the message enters delayed retry instead of remaining unacknowledged.
 - Failures are never requeued immediately onto `finance.group-projection`.
 - `finance.group-projection` and `finance.group-projection.dead-letter` have no TTL and no length limit; outstanding events are never expired or discarded automatically, and retry frequency is bounded by the fixed 30 s delay.
-- `ServiceCredentialProvider` supplies only the Messaging Gateway's own Service Principal credential (`finance-messaging-gateway`).
+- The signer holds only the Messaging Gateway's own Service Principal credential (`finance-messaging-gateway`).
 
 ### D6 - CLI simulator before RabbitMQ is available
 
@@ -134,7 +134,7 @@ When P9.3a delivers its contract, a thin Spring AMQP listener maps each delivery
 
 ### D8 - Transport security, observability and conventions
 
-- Outbound HTTPS uses a Spring Boot SSL bundle with chain and hostname verification; plaintext only with an explicit local/test flag.
+- Outbound HTTPS verifies chain and host name against a configured transport CA; there is no plaintext option. AMQP without TLS requires an explicit local flag.
 - Actuator on a separate management port exposes liveness, readiness and bounded metrics: deliveries and latency by `event_type`, `decision` and `http_status_class`, and decode failures. `groupId`, `userId` and `eventId` are never tags; credentials and full payloads are never logged.
 - Java sources use explicit local and loop variable types (no `var`).
 
@@ -145,7 +145,7 @@ When P9.3a delivers its contract, a thin Spring AMQP listener maps each delivery
 - **INV-3 (Identity preservation):** Retries keep original properties and body unchanged. Dead-letter transfers keep `message_id`, `type`, `app_id`, `content_type` and body bytes unchanged, drop `user_id` and record the original value in header `x-original-user-id`.
 - **INV-4 (No abandonment):** No retry limit discards a `RetryTransient` event.
 - **INV-5 (Explicit decoding):** Dispatch only on the explicit logical type, with strict field validation.
-- **INV-6 (Image hygiene):** The CLI simulator and stub credential provider are not in the production artifact.
+- **INV-6 (Image hygiene):** The CLI simulator and test credentials are not in the production artifact.
 - **INV-7 (Safe transfer):** With RabbitMQ, the original delivery is acknowledged only after a correlated success or a broker-confirmed transfer to `sharewise.dead-letter`. Transient failures and unconfirmed dead-letter transfers call `basicNack(requeue=false)` to enter delayed retry.
 
 ## Acceptance criteria and test cases
@@ -160,7 +160,7 @@ When P9.3a delivers its contract, a thin Spring AMQP listener maps each delivery
 | P96B-T06 | Mock returns `400` (`validation_failed`) or `422`, or P9.6a returns `invalid_routing_path`. | Deliver. | `DeadLetter` with original `message_id`, `type`, `app_id`, `content_type` and body bytes. | Component |
 | P96B-T07 | CLI simulator → P9.6a → mock shards A (healthy) and B (down or slow). | Replay a mixed batch concurrently. | A's messages `ACK` continuously; B's messages `RETRY` quickly once B's breaker opens; no global blocking. | Integration (local) |
 | P96B-T08 | Real RabbitMQ with the P9.3a topology (`finance.group-projection`, `.retry`, `.dead-letter`), P9.6a and Finance (modulith first). | Publish facts; stop shard B; drop one response after commit; send one malformed message; fail one dead-letter publish; restore B. | A acknowledges throughout; B's facts enter `finance.group-projection.retry` via `basicNack(requeue=false)` and acknowledge after 30 s recovery; the lost-response redelivery returns `NO_OP` and acknowledges; the malformed message reaches `finance.group-projection.dead-letter` with `user_id` dropped and `x-original-user-id` set; the failed dead-letter transfer calls `basicNack(requeue=false)` into retry. | Integration / E2E |
-| P96B-T09 | Production artifact. | Inspect classes; start with the production profile. | No simulator or stub provider; startup fails without a configured credential provider when authentication is enabled; bounded metric tags; no secrets in logs. | Unit / packaging |
+| P96B-T09 | Production artifact. | Inspect classes; start with the production profile. | No simulator or test credentials; startup fails without signing material; bounded metric tags; no secrets in logs. | Unit / packaging |
 
 ## Open questions
 
@@ -168,7 +168,7 @@ When P9.3a delivers its contract, a thin Spring AMQP listener maps each delivery
 - **OQ-2 - Retry and dead-letter topology (aligned with proposed P9.3a; retry delay confirmation pending).** Confirmed: subscription queue `finance.group-projection`, broker dead-lettering to `finance.group-projection.retry` (30 s fixed TTL, `x-delivery-limit=-1` on `finance.group-projection`), confirmed dead-letter publishing to `sharewise.dead-letter` (routing key `finance.group-projection`) on a separate channel with `user_id` moved to `x-original-user-id`, `basicNack(requeue=false)` if transfer fails, and operator replay from `.dead-letter` via `sharewise.redeliver`. Confirm P9.3a's OQ-3 that the fixed 30 s delay fits shard outage expectations.
 - **OQ-3 - Finance projection contract (aligned with proposed P9.3c on `task/p9.3c-finance-projection-ingress`).** Confirmed: the three paths in D4, `200 OK` (`Cache-Control: no-store`) with `eventId`, `groupId` and `outcome` (`COMMITTED` or `NO_OP`), and `400 validation_failed` for permanent input failures.
 - **OQ-4 - `404` classification (aligned with proposed P9.3c).** Confirmed: valid facts never yield `404`, `409` or `422` in Finance, so treating `404` as a recoverable misconfiguration is safe.
-- **OQ-5 - Service credential (owner: P9.2b1, aligned with proposed P9.3c).** P9.3c admits only the logical Service Principal `finance-messaging-gateway` with the Finance API audience. Align `ServiceCredentialProvider` with the merged P9.2b1 signer, token lifetime and renewal.
+- **OQ-5 - Service credential (owner: P9.2b1, aligned with proposed P9.3c).** P9.3c admits only the logical Service Principal `finance-messaging-gateway` with the Finance API audience. The shared signer and client supply token lifetime and renewal.
 - **OQ-6 - Group IDs are UUIDv7 (approved at H0, shared with P9.6a OQ-2).** Production `groups.groups.id` uses `DEFAULT uuidv7()` and no SQL migrations seed non-v7 group IDs. Tests bypassing the gateways may continue using synthetic non-v7 IDs; tests sending traffic through P9.6a or P9.6b must use UUIDv7 group IDs.
 - **OQ-7 - Delivery limits (owner: task owner, refined in P9.4e).** Maximum body size is aligned at 4 KiB with P9.3a. Confirm initial prefetch, listener concurrency and connect and read timeouts.
 

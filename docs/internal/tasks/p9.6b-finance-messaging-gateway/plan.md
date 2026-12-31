@@ -68,8 +68,10 @@
 
 **Prerequisites:** P9.3a topology and answers to OQ-1/OQ-2, P9.3c routes (OQ-3), P9.2b1 signer (OQ-5).
 
-- [ ] Align the decoder with P9.3a's message properties and the HTTP client with P9.3c's contract; replace the stub with the P9.2b1 credential provider.
-- [ ] Spring AMQP listener per D7: manual acknowledgment, bounded prefetch and concurrency, P9.3a's retry and dead-letter mechanism, AMQPS, startup queue check.
+P9.3c owns the joint integration (its D6) and implements this phase on `task/p9.3c-broker-integration`, with the agreement of the P9.6b owner (2026-12-31). P9.3c OQ-5 replaces the first H0 decision: the gateway depends on `shared` for the signer and the P9.2b6 client.
+
+- [x] Align the decoder with P9.3a's message properties and the HTTP client with P9.3c's contract; replace the stub with the P9.2b1 signer and the P9.2b6 client.
+- [x] Spring AMQP listener per D7: manual acknowledgment, bounded prefetch and concurrency, P9.3a's retry and dead-letter mechanism, AMQPS, startup queue check.
 - [ ] P96B-T08 against real RabbitMQ, first targeting the modulith, then P9.6a by configuration only.
 - [ ] Refresh and revalidate the offline Maven handoff for the new descriptors; confirm CI collects the new module's test reports.
 

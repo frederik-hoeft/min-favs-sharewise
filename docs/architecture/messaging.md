@@ -72,7 +72,7 @@ Deployments with RabbitMQ (`sharewise.messaging.broker.enabled=true`) additional
 - **Wire format.** One AMQP message per fact: `type` is the logical type (also the routing key), `message_id` the `eventId`, and the body is strict UTF-8 JSON decoded by one codec per type (`identity::events-wire`, `groups::events-wire`). Shared golden vectors in `test-support` define valid and invalid messages for every consumer.
 - **Topology.** `deploy/rabbitmq/topology.json` declares the producer exchanges, the subscription queues `groups.iam-user-projection` and `finance.group-projection` with their `.retry` (30 s delay) and `.dead-letter` queues, and least-privilege identities. Deployments provision it declaratively: `deploy/rabbitmq/broker.py render` turns it and the password Secrets into a definitions file that RabbitMQ imports on every boot. `broker.py apply` provisions the same topology through the management API where no definitions import is configured (manual repair, development); `check` verifies it. No application declares topology.
 - **Groups consumer.** `IamUserBrokerConsumer` reads `groups.iam-user-projection` with its own identity and acknowledges only after the projection returned. Malformed messages move to the dead-letter queue with a confirmed transfer; any other failure is rejected into the delayed retry path. The local listener `groups.iam-user-projection.v1` remains enabled until its retirement (`sharewise.groups.iam-user-projection.local-listener.enabled`).
-- **Finance.** No consumer reads `finance.group-projection` yet, so its messages accumulate. The local listeners above remain Finance's delivery path.
+- **Finance.** The [Finance Messaging Gateway](#finance-messaging-gateway) consumes `finance.group-projection` and delivers each fact to Finance's private HTTP routes. No environment deploys it yet, so messages accumulate there and the local listeners above remain Finance's delivery path.
 
 ### Operating the broker path
 
@@ -84,6 +84,22 @@ Deployments with RabbitMQ (`sharewise.messaging.broker.enabled=true`) additional
 | Retire the local IAM listener | Disable it with `sharewise.groups.iam-user-projection.local-listener.enabled=false` on all but one instance, wait until `select count(*) from messaging.event_publication where listener_id = 'groups.iam-user-projection.v1'` is 0, then disable it everywhere and delete the class. An instance with the listener disabled cannot complete these rows itself. |
 
 The deployment component lives in the [infrastructure repository](https://gitlab.gwdg.de/min-favs/infrastructure) (`cluster/components/broker`): an init container of the RabbitMQ pod renders the definitions, RabbitMQ imports them on boot, and the backend only connects as an AMQP client. A changed password takes effect after `kubectl rollout restart statefulset/rabbitmq` and then `deployment/backend`; rotate only together with both restarts, because an unplanned broker restart would otherwise switch the broker to the new passwords while the running backend still uses the old ones. The import creates missing objects and updates users, permissions and vhosts, but it leaves existing exchanges and queues unchanged and never deletes anything: a changed queue argument or a removed queue or binding needs an operator (delete and recreate the queue after draining it, or use a policy).
+
+### Finance Messaging Gateway
+
+`hosts/finance-messaging-gateway` is a stateless host between RabbitMQ and Finance. For each message it decodes the fact strictly, sends one `POST` to the matching Finance projection route and settles the message by the outcome:
+
+| Outcome | Settlement |
+| --- | --- |
+| `200` that names the same event and group with `COMMITTED` or `NO_OP` | Acknowledge |
+| Malformed message, `400 validation_failed`, `400 invalid_routing_path` or `422` | Confirmed transfer to `finance.group-projection.dead-letter`, then acknowledge |
+| Anything else, including timeouts, `401`, `403`, `404`, `5xx`, uncorrelated responses and an unconfirmed transfer | Reject without requeue; the message returns after the retry queue's delay, without a limit on attempts |
+
+An attempt may have committed although its response was lost. The redelivery then returns `NO_OP`. The gateway uses the shared [inter-service HTTP](inter-service-http.md) client with its service-delivery template: verified HTTPS, a Service JWT of `finance-messaging-gateway`, one attempt and no circuit breaker. RabbitMQ alone schedules retries, so an unavailable group does not stop the others.
+
+Settings are under `sharewise.messaging-gateway`. `finance-base-url` is an HTTPS origin; `transport-trust-anchor-file` and the three files under `credential` hold the trust and signing material. The gateway fails to start without them. The signer reloads renewed certificates, while the transport trust anchor is read once at startup. The broker connection needs either `broker.ssl-bundle` for AMQPS or an explicit `broker.allow-plaintext=true`. `broker.concurrency` (default 8) limits simultaneous deliveries, and `request-timeout` (default 10 s) limits each attempt.
+
+The process stays alive while the broker, its queue or its credentials are unavailable, but reports readiness only while it is subscribed. On shutdown it finishes deliveries in progress. Logs and metric tags contain event types, decisions and reasons, never event, group or user identifiers.
 
 ## Verification
 

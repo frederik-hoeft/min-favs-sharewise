@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import de.hsh.favs.sharewise.messaging.GatewayTestMaterial;
+import de.hsh.favs.sharewise.testsupport.security.HttpsTestMaterial;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -67,6 +69,7 @@ class P96bRoutingGatewayIntegrationTests {
     @Test
     void p96bT07HealthyShardAcknowledgesWhileFailingShardOpensBreakerAndRetriesFast(@TempDir Path tempDir)
             throws Exception {
+        GatewayTestMaterial material = GatewayTestMaterial.provision(tempDir);
         String reactorRoot = System.getProperty("sharewise.reactor.root", "../..");
         Path gatewayJar = Path.of(reactorRoot)
                 .resolve("hosts/finance-routing-gateway/target/sharewise-finance-routing-gateway-0.0.1-SNAPSHOT.jar")
@@ -96,7 +99,8 @@ class P96bRoutingGatewayIntegrationTests {
                 internalPort,
                 managementPort,
                 "http://127.0.0.1:" + shardA.getAddress().getPort(),
-                "http://127.0.0.1:" + shardB.getAddress().getPort()), StandardCharsets.UTF_8);
+                "http://127.0.0.1:" + shardB.getAddress().getPort(),
+                material.https().keystore()), StandardCharsets.UTF_8);
 
         String javaBin = Path.of(System.getProperty("java.home"), "bin", "java").toString();
         Path logFile = tempDir.resolve("gateway.log");
@@ -128,12 +132,8 @@ class P96bRoutingGatewayIntegrationTests {
         ByteArrayOutputStream outBytes = new ByteArrayOutputStream();
         ByteArrayOutputStream errBytes = new ByteArrayOutputStream();
         int exitCode = GroupFactCliSimulator.run(
-                new String[] {
-                        "--target-url", "http://127.0.0.1:" + internalPort,
-                        "--allow-plaintext",
-                        "--concurrency", "2",
-                        "--fail-on-non-ack"
-                },
+                material.simulatorArguments(URI.create("https://localhost:" + internalPort),
+                        "--concurrency", "2", "--fail-on-non-ack"),
                 new ByteArrayInputStream(String.join("\n", jsonLines).getBytes(StandardCharsets.UTF_8)),
                 new PrintStream(outBytes, true, StandardCharsets.UTF_8),
                 new PrintStream(errBytes, true, StandardCharsets.UTF_8));
@@ -226,14 +226,26 @@ class P96bRoutingGatewayIntegrationTests {
             int internalPort,
             int managementPort,
             String shardAUri,
-            String shardBUri) {
+            String shardBUri,
+            Path internalKeystore) {
         StringBuilder yaml = new StringBuilder();
+        yaml.append("spring:\n")
+                .append("  ssl:\n")
+                .append("    bundle:\n")
+                .append("      jks:\n")
+                .append("        internal:\n")
+                .append("          keystore:\n")
+                .append("            location: ").append(internalKeystore.toUri()).append('\n')
+                .append("            password: ").append(HttpsTestMaterial.KEYSTORE_PASSWORD).append('\n')
+                .append("            type: PKCS12\n");
         yaml.append("sharewise:\n")
                 .append("  routing:\n")
                 .append("    public-port: ").append(publicPort).append('\n')
                 .append("    internal-port: ").append(internalPort).append('\n')
                 .append("    management-port: ").append(managementPort).append('\n')
                 .append("    allow-plaintext-upstreams: true\n")
+                .append("    tls:\n")
+                .append("      internal-ssl-bundle: internal\n")
                 .append("    shards:\n")
                 .append("      shard-a:\n")
                 .append("        base-uri: ").append(shardAUri).append('\n')

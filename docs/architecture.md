@@ -43,6 +43,7 @@ The Maven reactor under `src/backend/sharewise` enforces physical dependency bou
 | `finance` | Financial operations, persistence and inbound adapters. |
 | `test-support` | Reusable test fixtures; test-scoped only. |
 | `hosts/modulith` | Executable host, composition, common runtime configuration, combined migrations and whole-application tests. |
+| `hosts/finance-messaging-gateway` | Executable stateless host that delivers Group facts from RabbitMQ to Finance over HTTPS. It depends only on `shared`. See the [messaging architecture](architecture/messaging.md#finance-messaging-gateway). |
 
 ```mermaid
 flowchart TD

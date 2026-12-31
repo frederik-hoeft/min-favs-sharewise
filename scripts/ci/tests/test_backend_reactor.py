@@ -28,6 +28,8 @@ class BackendReactorTests(unittest.TestCase):
             "groups": {"shared", "iam-client", "groups-client"},
             "finance": {"shared", "iam-client", "groups-client"},
             "hosts/modulith": {"shared", "iam-client", "iam", "groups-client", "groups", "finance"},
+            "hosts/finance-routing-gateway": set(),
+            "hosts/finance-messaging-gateway": {"shared"},
         }
         parent = pom(BACKEND / "pom.xml")
         self.assertEqual(set(expected), {node.text for node in parent.findall("m:modules/m:module", NS)})
@@ -42,13 +44,18 @@ class BackendReactorTests(unittest.TestCase):
                     artifact = dep.findtext("m:artifactId", namespaces=NS)
                     if artifact == "sharewise-test-support":
                         self.assertEqual("test", dep.findtext("m:scope", namespaces=NS))
+                    elif dep.findtext("m:type", namespaces=NS) == "pom":
+                        # Reactor order for a test that launches the packaged host; nothing joins the classpath.
+                        self.assertEqual(("hosts/modulith", "sharewise-finance-messaging-gateway", "test"),
+                                         (module, artifact, dep.findtext("m:scope", namespaces=NS)))
+                        self.assertEqual("*", dep.findtext("m:exclusions/m:exclusion/m:artifactId", namespaces=NS))
                     else:
                         self.assertEqual("compile", dep.findtext("m:scope", default="compile", namespaces=NS))
                         actual.add(artifact.removeprefix("sharewise-"))
                 self.assertEqual(dependencies, actual)
                 plugins = {p.findtext("m:artifactId", namespaces=NS)
                            for p in descriptor.findall("m:build/m:plugins/m:plugin", NS)}
-                self.assertEqual(module == "hosts/modulith", "spring-boot-maven-plugin" in plugins)
+                self.assertEqual(module.startswith("hosts/"), "spring-boot-maven-plugin" in plugins)
                 self.assertEqual(module == "hosts/modulith", "maven-failsafe-plugin" in plugins)
 
     def test_full_test_suites_fail_closed_except_the_fixture_only_module(self):

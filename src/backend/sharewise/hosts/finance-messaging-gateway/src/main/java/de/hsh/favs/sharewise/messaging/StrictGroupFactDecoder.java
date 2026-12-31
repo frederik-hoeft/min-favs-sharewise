@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -20,7 +21,7 @@ import tools.jackson.core.json.JsonFactory;
 
 /**
  * Strict, non-polymorphic decoder for AMQP Group fact messages (D2, INV-5).
- * Enforces explicit logical type dispatch, rejects {@code __TypeId__} headers, caps body size
+ * Enforces explicit logical type dispatch, requires {@code application/json}, rejects Java type headers, caps body size
  * at 4 KiB, enforces strict UTF-8, rejects unknown/duplicate properties and scalar coercion,
  * and validates canonical UUIDs (UUIDv7 for {@code groupId}) and lossless positive 64-bit
  * integer {@code membershipRevision}.
@@ -29,7 +30,9 @@ public final class StrictGroupFactDecoder {
 
     public static final int MAX_BODY_BYTES = 4096;
     private static final String EXPECTED_CONTENT_TYPE = "application/json";
-    private static final String FORBIDDEN_TYPE_HEADER = "__TypeId__";
+    /** Headers with which Spring AMQP converters select Java types, in lower case. */
+    private static final Set<String> FORBIDDEN_TYPE_HEADERS = Set.of(
+            "__typeid__", "__contenttypeid__", "__keytypeid__");
 
     private static final Set<String> GROUP_CREATED_FIELDS = Set.of("eventId", "groupId", "occurredAt");
     private static final Set<String> MEMBERSHIP_FIELDS = Set.of(
@@ -47,11 +50,11 @@ public final class StrictGroupFactDecoder {
             return new DecodeResult.Invalid("null_message");
         }
         for (String headerName : message.headers().keySet()) {
-            if (headerName != null && FORBIDDEN_TYPE_HEADER.equalsIgnoreCase(headerName)) {
+            if (headerName != null && FORBIDDEN_TYPE_HEADERS.contains(headerName.toLowerCase(Locale.ROOT))) {
                 return new DecodeResult.Invalid("forbidden_type_header");
             }
         }
-        if (message.contentType() != null && !EXPECTED_CONTENT_TYPE.equals(message.contentType())) {
+        if (!EXPECTED_CONTENT_TYPE.equals(message.contentType())) {
             return new DecodeResult.Invalid("unsupported_content_type");
         }
         String logicalType = message.type();

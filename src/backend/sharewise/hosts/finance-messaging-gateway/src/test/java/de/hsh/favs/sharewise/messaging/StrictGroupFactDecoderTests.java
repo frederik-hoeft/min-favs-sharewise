@@ -2,12 +2,15 @@ package de.hsh.favs.sharewise.messaging;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import de.hsh.favs.sharewise.testsupport.messaging.GoldenFactVectors;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /**
@@ -241,5 +244,35 @@ class StrictGroupFactDecoderTests {
                 .doesNotContain("broker-user-secret")
                 .doesNotContain("x-secret")
                 .doesNotContain(EVENT_ID);
+    }
+
+    static List<GoldenFactVectors.Vector> groupVectors() {
+        return GoldenFactVectors.forOwner("groups");
+    }
+
+    /** The producer's shared vectors (P9.3a D2): both sides accept and reject the same messages. */
+    @ParameterizedTest
+    @MethodSource("groupVectors")
+    void agreesWithTheBrokersGoldenVectors(GoldenFactVectors.Vector vector) {
+        Map<String, Object> headers = new HashMap<>();
+        vector.headers().forEach(name -> headers.put(name, "value"));
+        DecodeResult result = decoder.decode(new IncomingGroupMessage(vector.type(), vector.messageId(),
+                vector.contentType(), "sharewise-groups", "publisher-1", headers, vector.body()));
+        assertThat(result instanceof DecodeResult.Decoded).as(result.toString()).isEqualTo(vector.valid());
+    }
+
+    @Test
+    void rejectsAMissingContentTypeAndEveryJavaTypeHeader() {
+        String json = "{\"eventId\":\"" + EVENT_ID + "\",\"groupId\":\"" + GROUP_ID_V7
+                + "\",\"occurredAt\":\"" + OCCURRED_AT + "\"}";
+        byte[] body = json.getBytes(StandardCharsets.UTF_8);
+        assertThat(decoder.decode(new IncomingGroupMessage(GroupFact.TYPE_GROUP_CREATED_V1, EVENT_ID, null,
+                "sharewise-groups", "publisher-1", Map.of(), body)))
+                .isEqualTo(new DecodeResult.Invalid("unsupported_content_type"));
+        for (String header : List.of("__TypeId__", "__ContentTypeId__", "__KeyTypeId__")) {
+            assertThat(decoder.decode(new IncomingGroupMessage(GroupFact.TYPE_GROUP_CREATED_V1, EVENT_ID,
+                    "application/json", "sharewise-groups", "publisher-1", Map.of(header, "x"), body)))
+                    .isEqualTo(new DecodeResult.Invalid("forbidden_type_header"));
+        }
     }
 }
