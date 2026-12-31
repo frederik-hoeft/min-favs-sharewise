@@ -27,7 +27,6 @@ from launch import APPLICATION_HOST, DISPOSABLE_HTTPS_PORT, DISPOSABLE_IAM_ISSUE
 from pki import (  # noqa: E402
     CERTIFICATE_NAMES,
     MOUNTED_LEAVES,
-    SIGNING_CERTIFICATE_NAMES,
     assert_hostname_verified_https,
     replace_namespace_cas,
     wait_reissued_leaves,
@@ -71,9 +70,24 @@ def pki_checks(plan: dict[str, object], tools: dict[str, str], ca: Path) -> dict
     disposable_ca = _configmap_pem(plan, tools, "credential-signing-ca")
     if developer_ca == disposable_ca:
         raise ClusterError("Disposable Credential Signing CA matches the developer CA")
-    serial_before = _wait_leaf_serials_stable(plan, tools, CERTIFICATE_NAMES)
     backend_before = _backend_container_identity(plan, tools)
-    for name in CERTIFICATE_NAMES:
+    renew_leaves(plan, tools, CERTIFICATE_NAMES)
+    _wait_mounted_leaves_match_secrets(plan, tools)
+    _wait_served_transport_leaf(plan, tools)
+    wait_issued_iam_leaf(plan, tools, "iam-signing")
+    _transport_https_fixture(plan, tools)
+    return backend_before
+
+
+def renew_leaves(plan: dict[str, object], tools: dict[str, str], names: Sequence[str]) -> None:
+    """Make cert-manager reissue leaves by shortening their lifetime for a moment."""
+    serial_before = _wait_leaf_serials_stable(plan, tools, names)
+    lifetimes = {}
+    for name in names:
+        spec = json.loads(_kubectl(
+            plan, tools, execute, ["get", "certificate", name, "-n", DISPOSABLE_NAMESPACE, "-o", "json"]))["spec"]
+        lifetimes[name] = {key: spec.get(key) for key in ("duration", "renewBefore")}
+    for name in names:
         _kubectl(
             plan, tools, execute,
             ["patch", "certificate", name, "-n", DISPOSABLE_NAMESPACE, "--type", "merge",
@@ -81,26 +95,18 @@ def pki_checks(plan: dict[str, object], tools: dict[str, str], ca: Path) -> dict
         )
     deadline = time.monotonic() + 180
     while time.monotonic() < deadline:
-        if all(_leaf_serial(plan, tools, name) != serial_before[name] for name in CERTIFICATE_NAMES):
+        if all(_leaf_serial(plan, tools, name) != serial_before[name] for name in names):
             break
         time.sleep(2)
     else:
         raise ClusterError("Leaves did not renew after cert-manager duration patch")
-    for name in CERTIFICATE_NAMES:
-        lifetime = {"duration": "168h", "renewBefore": "48h"}
-        if name not in SIGNING_CERTIFICATE_NAMES:
-            lifetime = {"duration": "720h", "renewBefore": "240h"}
+    for name, lifetime in lifetimes.items():
         _kubectl(
             plan, tools, execute,
             ["patch", "certificate", name, "-n", DISPOSABLE_NAMESPACE, "--type", "merge",
              "-p", json.dumps({"spec": lifetime})],
         )
-    wait_reissued_leaves(plan, tools, execute, DISPOSABLE_NAMESPACE, previous_serials=serial_before)
-    _wait_mounted_leaves_match_secrets(plan, tools)
-    _wait_served_transport_leaf(plan, tools)
-    wait_issued_iam_leaf(plan, tools, "iam-signing")
-    _transport_https_fixture(plan, tools)
-    return backend_before
+    wait_reissued_leaves(plan, tools, execute, DISPOSABLE_NAMESPACE, previous_serials=serial_before, names=names)
 
 
 def _wait_leaf_serials_stable(

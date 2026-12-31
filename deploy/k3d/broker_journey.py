@@ -3,17 +3,18 @@
 First the deployed workloads run unchanged, with Finance's local Group listener still active. Then
 the backend is replaced by a build without that listener, so Finance can only learn a fact from the
 broker path. In that phase a recording proxy between the gateway and the backend shows every outcome,
-loses one answer after its commit and disappears for a while.
+loses one answer after its commit, sees a renewed signing certificate and disappears for a while.
 """
 
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import re
 import secrets
-import subprocess
+import ssl
 import sys
 import tempfile
 import time
@@ -32,10 +33,11 @@ from disposable import (  # noqa: E402
     kubectl_exec,
     overlay_dir,
 )
-from pki_lifecycle import _edge_mutate, _edge_request  # noqa: E402
+from pki_lifecycle import _edge_mutate, _edge_request, renew_leaves  # noqa: E402
 from runtime import ClusterError, _kubectl, execute, invoke, progress  # noqa: E402
 
 GATEWAY = "finance-messaging-gateway"
+SIGNING_LEAF = "finance-messaging-gateway-signing"
 PROXY = "finance-fault-proxy"
 QUEUE = "finance.group-projection"
 RETRY = f"{QUEUE}.retry"
@@ -63,6 +65,8 @@ class Attempt:
     fact: str
     outcome: str | None
     lost: bool
+    at: float = 0
+    signer: str | None = None
 
 
 @dataclass
@@ -81,18 +85,23 @@ def parse_attempts(log: str) -> list[Attempt]:
         record = json.loads(line)
         fact = json.loads(record["fact"])
         attempts.append(Attempt(fact["eventId"], fact["groupId"], record["path"].rpartition("/")[2],
-                                record["fact"], record["outcome"], record["lost"]))
+                                record["fact"], record["outcome"], record["lost"], record["at"], record["signer"]))
     return attempts
 
 
 def require_lost_answer_repeated(attempts: Sequence[Attempt], group: str) -> Attempt:
-    """The fact whose answer was lost had committed, and its redelivery changed nothing."""
+    """The fact whose answer was lost had committed, and the broker's redelivery changed nothing."""
     lost = [attempt for attempt in attempts if attempt.lost]
     if len(lost) != 1 or lost[0].group != group:
         raise ClusterError(f"Expected one lost answer for group {group}, got {lost}")
-    outcomes = [attempt.outcome for attempt in attempts if attempt.event == lost[0].event]
+    deliveries = [attempt for attempt in attempts if attempt.event == lost[0].event]
+    outcomes = [attempt.outcome for attempt in deliveries]
     if outcomes != ["COMMITTED", "NO_OP"]:
         raise ClusterError(f"The fact with the lost answer was settled as {outcomes}")
+    waited = deliveries[1].at - deliveries[0].at
+    # A resend by the HTTP client would follow at once, without the retry queue.
+    if waited < RETRY_DELAY - 1:
+        raise ClusterError(f"The lost answer was repeated after {waited:.1f} s, not by the retry queue")
     return lost[0]
 
 
@@ -126,6 +135,8 @@ class Journey:
         self.plan = plan
         self.tools = tools
         self.sql = sql
+        # Every event, group and user of the journey, none of which may appear in the gateway's log.
+        self.identifiers: set[str] = set()
 
     def kubectl(self, *args: str) -> str:
         return _kubectl(self.plan, self.tools, execute, [*args, "-n", DISPOSABLE_NAMESPACE])
@@ -149,6 +160,7 @@ class Journey:
             raise ClusterError(f"Registration failed (HTTP {status})")
         payload = token.split(".")[1]
         claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+        self.identifiers.add(claims["sub"])
         return Account(claims["sub"], token)
 
     def call(self, account: Account, method: str, path: str, expected: int,
@@ -159,7 +171,9 @@ class Journey:
         return body or {}
 
     def create_group(self, owner: Account, name: str) -> str:
-        return str(self.call(owner, "POST", "/groups", 201, {"name": name})["id"])
+        group = str(self.call(owner, "POST", "/groups", 201, {"name": name})["id"])
+        self.identifiers.add(group)
+        return group
 
     # Databases
 
@@ -224,7 +238,27 @@ class Journey:
     # Workloads and logs
 
     def attempts(self) -> list[Attempt]:
-        return parse_attempts(self.kubectl("logs", f"deployment/{PROXY}", "--tail=-1"))
+        attempts = parse_attempts(self.kubectl("logs", f"deployment/{PROXY}", "--tail=-1"))
+        self.identifiers.update(attempt.event for attempt in attempts)
+        return attempts
+
+    def gateway_log(self) -> str:
+        return self.kubectl("logs", f"deployment/{GATEWAY}", "--tail=-1")
+
+    def unreachable_receiver_attempts(self) -> int:
+        """Deliveries that the running gateway returned to the broker because nobody answered."""
+        return self.gateway_log().count("decision=retry_transient reason=transport")
+
+    def gateway_container(self) -> str:
+        return self.kubectl("get", "pods", "-l", f"app.kubernetes.io/name={GATEWAY}", "-o",
+                            "jsonpath={.items[*].status.containerStatuses[0].containerID}")
+
+    def signing_leaf(self) -> str:
+        """Fingerprint of the gateway's current signing certificate, as the proxy reports it."""
+        pem = base64.b64decode(self.kubectl(
+            "get", "secret", SIGNING_LEAF, "-o", "jsonpath={.data.tls\\.crt}")).decode("ascii")
+        leaf = pem[:pem.index("-----END CERTIFICATE-----")] + "-----END CERTIFICATE-----\n"
+        return hashlib.sha256(ssl.PEM_cert_to_DER_cert(leaf)).hexdigest()
 
     def rolled_out(self, name: str) -> None:
         self.kubectl("rollout", "status", f"deployment/{name}", "--timeout=300s")
@@ -259,7 +293,7 @@ def membership_journey(system: Journey, name: str) -> str:
 JOURNEY_ROUTES = sorted(["group-created", "member-added", "member-added", "member-removed", "member-added"])
 
 
-def overlapping_paths(system: Journey) -> list[str]:
+def overlapping_paths(system: Journey) -> None:
     """Both paths deliver every fact; the backend's access log shows the gateway's share."""
     group = membership_journey(system, "Broker journey, both paths")
 
@@ -271,10 +305,55 @@ def overlapping_paths(system: Journey) -> list[str]:
     system.await_settled()
     for host, port in (("backend", 8443), ("rabbitmq", 5672)):
         system.require_unreachable(host, port)
-    return [group]
 
 
-def broker_only(system: Journey) -> list[str]:
+def renewed_signer(system: Journey, owner: Account) -> None:
+    """The running gateway signs with its renewed certificate, and Finance accepts that."""
+    container, before = system.gateway_container(), system.signing_leaf()
+    renew_leaves(system.plan, system.tools, (SIGNING_LEAF,))
+
+    def delivered() -> bool:
+        group = system.create_group(owner, "Broker journey, renewed signer")
+        system.await_projection(group, {owner: (True, 1)})
+        signers = {attempt.signer for attempt in system.attempts() if attempt.group == group}
+        current = system.signing_leaf()
+        assert current != before and signers == {current}, f"signed by {signers}, issued {current}, before {before}"
+        return True
+    # The kubelet updates mounted Secrets within about a minute and the gateway reads them later.
+    eventually("a fact signed with the renewed certificate", delivered, timeout=240,
+               pause=lambda _: time.sleep(10))
+    if system.gateway_container() != container:
+        raise ClusterError("The gateway restarted instead of reloading its certificate")
+    system.await_settled()
+
+
+def unavailable_receiver(system: Journey, owner: Account) -> None:
+    """Facts wait in the retry queue, are attempted again and commit once the receiver returns."""
+    refused = system.unreachable_receiver_attempts()
+    system.kubectl("scale", f"deployment/{PROXY}", "--replicas=0")
+    _wait_pods_gone(system.plan, system.tools, execute, DISPOSABLE_NAMESPACE, f"app.kubernetes.io/name={PROXY}", 60)
+    group = system.create_group(owner, "Broker journey, unavailable receiver")
+
+    def attempted_and_waiting(since: int) -> Callable[[], bool]:
+        def probe() -> bool:
+            depths, attempts = system.depths(), system.unreachable_receiver_attempts() - since
+            assert attempts >= 2 and (depths[QUEUE], depths[RETRY]) == (0, 2), f"{attempts} attempts, {depths}"
+            return True
+        return probe
+    eventually("both facts to be attempted and wait for a retry", attempted_and_waiting(refused))
+    system.kubectl("rollout", "restart", "statefulset/rabbitmq")
+    system.kubectl("rollout", "status", "statefulset/rabbitmq", "--timeout=300s")
+    # Counted after the restart, so these attempts prove that the facts survived it.
+    eventually("both facts to be attempted again after the broker restart",
+               attempted_and_waiting(system.unreachable_receiver_attempts()), timeout=2 * RETRY_DELAY + 60)
+    if system.finance(group) != Projection():
+        raise ClusterError("Finance learned a fact although the broker path was interrupted")
+    system.kubectl("scale", f"deployment/{PROXY}", "--replicas=1")
+    system.await_projection(group, {owner: (True, 1)}, timeout=RETRY_DELAY + 120)
+    system.await_settled()
+
+
+def broker_only(system: Journey) -> None:
     """Without a local listener, every projected fact is evidence for the broker path."""
     group = membership_journey(system, "Broker journey, broker only")
     system.await_settled()
@@ -303,25 +382,10 @@ def broker_only(system: Journey) -> list[str]:
     system.await_settled()
     system.await_projection(interrupted, {owner: (True, 1)})
 
+    progress("Renewing the gateway's signing certificate while it runs")
+    renewed_signer(system, owner)
     progress("Holding facts in the broker while their receiver is unavailable")
-    system.kubectl("scale", f"deployment/{PROXY}", "--replicas=0")
-    _wait_pods_gone(system.plan, system.tools, execute, DISPOSABLE_NAMESPACE, f"app.kubernetes.io/name={PROXY}", 60)
-    waiting = system.create_group(owner, "Broker journey, unavailable receiver")
-
-    def held() -> bool:
-        return system.undelivered() == 2
-    eventually("both facts to wait in the broker", held)
-    system.kubectl("rollout", "restart", "statefulset/rabbitmq")
-    system.kubectl("rollout", "status", "statefulset/rabbitmq", "--timeout=300s")
-    # Beyond one retry cycle, so the facts were attempted again after the restart.
-    time.sleep(RETRY_DELAY + 5)
-    eventually("both facts to survive the broker restart", held, timeout=30)
-    if system.finance(waiting) != Projection():
-        raise ClusterError("Finance learned a fact although the broker path was interrupted")
-    system.kubectl("scale", f"deployment/{PROXY}", "--replicas=1")
-    system.await_projection(waiting, {owner: (True, 1)}, timeout=RETRY_DELAY + 120)
-    system.await_settled()
-    return [group, interrupted, waiting]
+    unavailable_receiver(system, owner)
 
 
 def build_without_local_listener(system: Journey, tag: str) -> str:
@@ -341,8 +405,8 @@ def broker_journey_checks(plan: dict[str, object], tools: dict[str, str], ca: Pa
     The backend keeps the build without the listener afterwards, and the gateway the proxy as target.
     """
     system = Journey(plan, tools, sql)
-    groups = overlapping_paths(system)
-    logs = [system.kubectl("logs", f"deployment/{GATEWAY}", "--tail=-1")]
+    overlapping_paths(system)
+    logs = [system.gateway_log()]
 
     progress("Replacing the backend by a build without Finance's local Group listener")
     image = build_without_local_listener(system, tag)
@@ -355,9 +419,8 @@ def broker_journey_checks(plan: dict[str, object], tools: dict[str, str], ca: Pa
     system.rolled_out("backend")
     system.rolled_out(GATEWAY)
     wait_origin_health(ca)
-    groups += broker_only(system)
-    logs.append(system.kubectl("logs", f"deployment/{GATEWAY}", "--tail=-1"))
-    if not all("reason=transport" in log for log in logs[1:]):
-        raise ClusterError("The gateway did not report its failed attempts")
-    if any(group in log for group in groups for log in logs):
-        raise ClusterError("The gateway logged a group identifier")
+    broker_only(system)
+    system.attempts()
+    logs.append(system.gateway_log())
+    if any(identifier in log for identifier in system.identifiers for log in logs):
+        raise ClusterError("The gateway logged an event, group or user identifier")

@@ -222,6 +222,8 @@ class ProjectionDeliveryComponentTests {
     @ValueSource(ints = {401, 403, 404, 429, 500, 502, 503, 504})
     void p96bT05RetriesExactlyOnceForTransientAndConfigErrors(int problemStatus) {
         String code = switch (problemStatus) {
+            case 401 -> "invalid_credential";
+            case 403 -> "access_denied";
             case 404 -> "route_not_found";
             case 503 -> "finance_shard_unavailable";
             case 504 -> "finance_shard_timeout";
@@ -229,8 +231,7 @@ class ProjectionDeliveryComponentTests {
         };
         // An unknown code never reaches the logs or the decision.
         String reason = switch (problemStatus) {
-            case 404, 503, 504 -> code;
-            case 401, 403 -> "auth_or_config_error";
+            case 401, 403, 404, 503, 504 -> code;
             default -> "http_" + problemStatus;
         };
         answerProblem(problemStatus, code);
@@ -238,6 +239,14 @@ class ProjectionDeliveryComponentTests {
         assertThat(service.deliver(validCreatedMessage()))
                 .isEqualTo(new DeliveryDecision.RetryTransient(problemStatus, reason));
         assertThat(recorded).hasSize(1);
+    }
+
+    @Test
+    void anUnknownCodeOfARefusedCredentialIsReplaced() throws IOException {
+        answerProblem(401, "error_401");
+
+        assertThat(service.deliver(validCreatedMessage()))
+                .isEqualTo(new DeliveryDecision.RetryTransient(401, "auth_or_config_error"));
     }
 
     @Test

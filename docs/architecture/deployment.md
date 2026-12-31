@@ -1,6 +1,6 @@
 # Deployment topology
 
-ShareWise's supported application runtime is Kubernetes. One workload graph packages a static frontend, the Spring Boot modular monolith and a single PostgreSQL instance behind packaged Traefik. Developer, staging and intended production profiles share that graph and differ by image source, reconciler, credentials and access path. Disposable smoke and benchmark share the developer cluster as a separate namespace. Deployment packaging does not change bounded-context ownership or introduce a distributed business-service boundary.
+ShareWise's supported application runtime is Kubernetes. One workload graph packages a static frontend, the Spring Boot modular monolith, a single PostgreSQL instance and a RabbitMQ broker behind packaged Traefik. The developer and disposable deployments add the [Finance Messaging Gateway](messaging.md#finance-messaging-gateway). Developer, staging and intended production profiles share that graph and differ by image source, reconciler, credentials and access path. Disposable smoke and benchmark share the developer cluster as a separate namespace. Deployment packaging does not change bounded-context ownership or introduce a distributed business-service boundary.
 
 Operator commands, ports, certificates and recovery procedures live in the [deployment guide](../../deploy/README.md). Cluster manifests, overlay composition, SOPS creation rules and Flux objects live in the [infrastructure repository](https://gitlab.gwdg.de/min-favs/infrastructure). Local tooling consumes a gitignored nested checkout named by `SHAREWISE_INFRA_CHECKOUT` and does not twin-maintain those manifests. Native university K3s bootstrap and production cutover remain a [separate rollout task](../internal/tasks/p9.1c-production/plan.md#deferred-task---p91c-university-rollout-original-c1).
 
@@ -19,6 +19,8 @@ flowchart TB
         fe["Static frontend"]
         api["Modulith"]
         db[("PostgreSQL PVC")]
+        mq["RabbitMQ"]
+        gw["Finance Messaging Gateway, k3d on a developer's machine only"]
         ca["cert-manager"]
         flux["Flux on staging; intended on production"]
     end
@@ -32,6 +34,9 @@ flowchart TB
     traefik --> fe
     traefik -->|/api| api
     api --> db
+    api -->|Publishes facts| mq
+    mq -->|Group facts| gw
+    gw -->|Verified HTTPS| api
     ca -->|Signing leaves| api
     ca -->|Origin TLS on staging and production| traefik
     git -->|Approved state| flux
@@ -49,7 +54,7 @@ Default-deny NetworkPolicy keeps PostgreSQL and the backend private. Traefik in 
 
 Callers inside the namespace that authenticate with a Service JWT must verify the backend and encrypt the credential. With `sharewise.internal-https.port` the backend therefore opens a second listener that serves TLS from the Spring SSL bundle named by `sharewise.internal-https.ssl-bundle`. The infrastructure component `cluster/components/messaging-gateway` sets port 8443 and mounts the `transport-backend` leaf, which the Transport CA issues for the Service names of the backend. A renewed leaf is served without a restart. Clients verify it with the public `transport-ca` ConfigMap.
 
-Both listeners share one application, one security chain and one [header budget](../stack/security.md#http-header-budgets); the port is no authorization. Traefik and the health probes use plaintext port 8080, and no IngressRoute refers to 8443. Without the property the backend listens on 8080 only, as in staging and production.
+Both listeners share one application, one security chain and one [header budget](../stack/security.md#http-header-budgets); the port is no authorization. No proxy strips forwarding headers in front of 8443, so a workload that may connect to it is trusted not to send them. Traefik and the health probes use plaintext port 8080, and no IngressRoute refers to 8443. Without the property the backend listens on 8080 only, as in staging and production.
 
 ## Profiles
 

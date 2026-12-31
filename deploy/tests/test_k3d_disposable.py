@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import json
 import os
 from pathlib import Path
 import shutil
@@ -738,6 +739,45 @@ class KubectlRetryTests(unittest.TestCase):
             )
         self.assertEqual(calls["n"], 1)
         self.assertIn("timed out waiting for the condition", str(raised.exception))
+
+
+class LeafRenewalTests(unittest.TestCase):
+    def test_renewal_restores_the_lifetimes_it_found(self) -> None:
+        serials = {"a": "1", "b": "1"}
+        patches: list[tuple[str, dict[str, str]]] = []
+
+        def kubectl(_plan, _tools, _run, args):
+            name = args[2]
+            if args[0] == "get":
+                return json.dumps({"spec": {"duration": f"{name}-duration", "renewBefore": f"{name}-before"}})
+            patches.append((name, json.loads(args[-1])["spec"]))
+            serials[name] = "2"
+            return ""
+
+        with patch.object(pki_lifecycle, "_kubectl", kubectl), \
+                patch.object(pki_lifecycle, "_wait_leaf_serials_stable", return_value=dict(serials)), \
+                patch.object(pki_lifecycle, "_leaf_serial", lambda _p, _t, name: serials[name]), \
+                patch.object(pki_lifecycle, "wait_reissued_leaves") as reissued:
+            pki_lifecycle.renew_leaves({}, {}, ("a", "b"))
+        self.assertEqual([(name, {"duration": f"{name}-duration", "renewBefore": f"{name}-before"})
+                          for name in ("a", "b")], patches[2:])
+        self.assertEqual({"previous_serials": {"a": "1", "b": "1"}, "names": ("a", "b")}, reissued.call_args.kwargs)
+
+    def test_the_backend_must_serve_the_renewed_leaf(self) -> None:
+        clock = SimpleNamespace(now=0.0)
+
+        def pause(_delay):
+            clock.now += 3
+
+        with patch.object(pki_lifecycle, "_kubectl", return_value="pem"), \
+                patch.object(pki_lifecycle, "_leaf_serial", return_value="serial=NEW"), \
+                patch.object(pki_lifecycle, "_serial", side_effect=lambda _: (
+                    "serial=NEW" if clock.now >= 3 else "serial=OLD")):
+            pki_lifecycle._wait_served_transport_leaf({}, {}, timeout=6, pause=pause, clock=lambda: clock.now)
+            self.assertEqual(3, clock.now)
+            clock.now = -100.0
+            with self.assertRaises(pki_lifecycle.ClusterError):
+                pki_lifecycle._wait_served_transport_leaf({}, {}, timeout=6, pause=pause, clock=lambda: clock.now)
 
 
 class LeafSerialStabilityTests(unittest.TestCase):

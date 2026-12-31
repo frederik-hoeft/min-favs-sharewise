@@ -23,7 +23,7 @@ if str(_K3D) not in sys.path:
 
 from appstate import require_developer_tls  # noqa: E402
 from brokerstate import ensure_broker_secrets  # noqa: E402
-from infra import cluster_dir, describe_identity, resolve_infra_checkout  # noqa: E402
+from infra import cluster_dir, describe_identity, resolve_infra_checkout, workload_components  # noqa: E402
 from launch import (  # noqa: E402
     DISPOSABLE_CLIENT_NAMESPACE,
     DISPOSABLE_NAMESPACE,
@@ -295,11 +295,8 @@ def _render_overlay(checkout: Path, dest: Path, tag: str) -> Path:
     infra = cluster_dir(checkout)
     shutil.copytree(infra / "base", dest / "base")
     shutil.copytree(infra / "bootstrap", dest / "bootstrap")
-    for name in ("broker", "messaging-gateway"):
-        component = infra / "components" / name
-        if not (component / "kustomization.yaml").is_file():
-            raise ClusterError(f"Missing component at {component}. Update the infrastructure checkout.")
-        shutil.copytree(component, dest / "components" / name)
+    for component in workload_components(infra):
+        shutil.copytree(component, dest / "components" / component.name)
     kustomization = dest / "kustomization.yaml"
     text = kustomization.read_text(encoding="utf-8")
     text = text.replace("newTag: dev", f"newTag: {tag}")
@@ -369,6 +366,7 @@ def deploy(
 ) -> str:
     """Create a fresh disposable stack. Returns the image tag applied."""
     compatible_checkout(Path(str(plan["checkout"])))
+    progress(f"Using application {describe_identity(Path(str(plan['checkout'])))}")
     progress(
         "Using infrastructure "
         + describe_identity(resolve_infra_checkout(Path(str(plan["checkout"]))))

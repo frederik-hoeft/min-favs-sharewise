@@ -29,12 +29,13 @@ public final class FinanceProjectionHttpClient {
     public static final String AUDIENCE = "urn:sharewise:api:finance";
 
     private static final Set<String> OUTCOMES = Set.of("COMMITTED", "NO_OP");
-    /** The codes of Finance and P9.6a. Codes reach logs, so any other remote text is dropped. */
+    /** The codes of Finance, its admission and P9.6a. Codes reach logs, so any other remote text is dropped. */
     private static final Set<String> PROBLEM_CODES = Set.of(ApiProblems.CODE_VALIDATION_FAILED,
             ApiProblems.CODE_MALFORMED_REQUEST, ApiProblems.CODE_METHOD_NOT_ALLOWED,
             ApiProblems.CODE_UNSUPPORTED_MEDIA_TYPE, ApiProblems.CODE_NOT_FOUND, ApiProblems.CODE_INTERNAL_ERROR,
-            "authentication_required", "invalid_routing_path", "route_not_found", "finance_shard_bad_gateway",
-            "finance_shard_overloaded", "finance_shard_timeout", "finance_shard_unavailable");
+            "authentication_required", "invalid_credential", "access_denied", "invalid_routing_path",
+            "route_not_found", "finance_shard_bad_gateway", "finance_shard_overloaded", "finance_shard_timeout",
+            "finance_shard_unavailable");
 
     private final InterServiceHttpClient http;
 

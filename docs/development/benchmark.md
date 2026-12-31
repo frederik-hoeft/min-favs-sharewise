@@ -26,7 +26,7 @@ SHAREWISE_BENCH_WARMUP_SECONDS=5 SHAREWISE_BENCH_DURATION_SECONDS=15 ./deploy/sc
 
 Check out the revision you want to measure and run this tree's `bench-k3d.sh` with a compatible infrastructure checkout named by `SHAREWISE_INFRA_CHECKOUT`. Keep both checkouts unchanged through image build, disposable deploy and the measured window so the recorded identities describe the system that ran. The client Job, disposable manifests and application images all come from that same application checkout. To compare revisions, check out each application revision and run its own tooling against the corresponding infrastructure revision. The report records the application Git revision, the infrastructure Git revision, and whether each worktree was dirty.
 
-The disposable origin uses `https://localhost:28445` on host ports `18181`/`28445`. See the [local k3d cluster](../../deploy/README.md#local-k3d-cluster) notes for status, logs and occupancy.
+The disposable origin uses `https://localhost:28445` on host ports `18181`/`28445`. See the [local k3d cluster](../../deploy/README.md#local-k3d-cluster) notes for status, logs and occupancy. The deployment includes RabbitMQ and the Finance Messaging Gateway, which delivers every Group fact to Finance in addition to the local listener. Compare a report only with reports of the same composition.
 
 Daemon-free tests under `deploy/tests/test_bench_*.py` cover accounting, assignment and mix in the deployment-contract CI job. They do not start the live cluster.
 

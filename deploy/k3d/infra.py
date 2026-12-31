@@ -67,6 +67,15 @@ def cluster_dir(app_root: Path, *, environ: Mapping[str, str] | None = None) -> 
     return resolve_infra_checkout(app_root, environ=environ) / "cluster"
 
 
+def workload_components(cluster: Path) -> list[Path]:
+    """The components that the k3d workloads need; an older infrastructure checkout lacks some."""
+    components = [cluster / "components" / name for name in ("broker", "messaging-gateway")]
+    for component in components:
+        if not (component / "kustomization.yaml").is_file():
+            raise LaunchError(f"Missing component at {component}. Update the infrastructure checkout.")
+    return components
+
+
 def infra_identity(path: Path) -> tuple[str, str]:
     """Return HEAD and the porcelain worktree status of the infrastructure checkout."""
     path = path.resolve()

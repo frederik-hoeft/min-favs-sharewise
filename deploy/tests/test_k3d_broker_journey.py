@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import http.client
 import http.server
@@ -33,8 +34,8 @@ GROUP = "018f8706-7b6e-7acc-9061-c3e78a1be410"
 PATH = f"/api/finance/v1/groups/{GROUP}/internal/events/group-created"
 
 
-def attempt(event: str, outcome: str, lost: bool = False, group: str = GROUP) -> Attempt:
-    return Attempt(event, group, "group-created", "{}", outcome, lost)
+def attempt(event: str, outcome: str, lost: bool = False, group: str = GROUP, at: float = 0) -> Attempt:
+    return Attempt(event, group, "group-created", "{}", outcome, lost, at)
 
 
 class EvidenceTests(unittest.TestCase):
@@ -42,10 +43,11 @@ class EvidenceTests(unittest.TestCase):
         other = attempt("e2", "COMMITTED")
         lost = attempt("e1", "COMMITTED", lost=True)
         self.assertEqual(lost, broker_journey.require_lost_answer_repeated(
-            [lost, other, attempt("e1", "NO_OP")], GROUP))
-        for attempts in ([other], [lost, other], [lost, attempt("e1", "COMMITTED")],
-                         [attempt("e1", "NO_OP", lost=True), attempt("e1", "NO_OP")],
-                         [attempt("e1", "COMMITTED", lost=True, group="elsewhere"), attempt("e1", "NO_OP")]):
+            [lost, other, attempt("e1", "NO_OP", at=30)], GROUP))
+        for attempts in ([other], [lost, other], [lost, attempt("e1", "COMMITTED", at=30)],
+                         [lost, attempt("e1", "NO_OP", at=1)],
+                         [attempt("e1", "NO_OP", lost=True), attempt("e1", "NO_OP", at=30)],
+                         [attempt("e1", "COMMITTED", lost=True, group="elsewhere"), attempt("e1", "NO_OP", at=30)]):
             with self.subTest(attempts=attempts), self.assertRaises(ClusterError):
                 broker_journey.require_lost_answer_repeated(attempts, GROUP)
 
@@ -75,6 +77,22 @@ class EvidenceTests(unittest.TestCase):
                 (observed, ["u1"], 4)):
             with self.subTest(projection=projection, members=members), self.assertRaises(ClusterError):
                 self.journey(projection, members, revision).await_projection(GROUP, expected, timeout=0)
+
+    def test_an_unavailable_receiver_needs_new_attempts_and_facts_in_the_retry_queue(self) -> None:
+        waiting = {broker_journey.QUEUE: 0, broker_journey.RETRY: 2, broker_journey.DEAD_LETTERS: 0}
+        unconsumed = {broker_journey.QUEUE: 2, broker_journey.RETRY: 0, broker_journey.DEAD_LETTERS: 0}
+        # Attempts seen before the outage, during it, after the restart, and at the next retry.
+        for counts, depths, passes in (((1, 3, 3, 5), waiting, True), ((1, 3, 3, 3), waiting, False),
+                                       ((1, 1), waiting, False), ((1, 3, 3, 5), unconsumed, False)):
+            journey = Journey({}, {}, lambda _: json.dumps({"root": None, "actors": None}))
+            remaining = list(counts)
+            with self.subTest(counts=counts, depths=depths), patch.multiple(
+                    journey, create=True, kubectl=lambda *_: "", create_group=lambda *_: GROUP, depths=lambda: depths,
+                    unreachable_receiver_attempts=lambda: remaining.pop(0), await_projection=lambda *_, **__: None,
+                    await_settled=lambda: None), patch.object(broker_journey, "_wait_pods_gone"), \
+                    patch.object(broker_journey, "eventually", lambda _, probe, **__: probe()):
+                with contextlib.nullcontext() if passes else self.assertRaises(AssertionError):
+                    broker_journey.unavailable_receiver(journey, Account("u1", ""))
 
     def test_settled_requires_empty_queues_and_no_dead_letter(self) -> None:
         for main, retry, dead, settled in ((0, 0, 0, True), (1, 0, 0, False), (0, 1, 0, False), (0, 0, 1, False)):
@@ -144,7 +162,7 @@ class FaultProxyTests(unittest.TestCase):
         finally:
             connection.close()
 
-    def test_forwards_unchanged_and_loses_only_the_chosen_answer_after_the_commit(self) -> None:
+    def test_forwards_the_request_and_loses_only_the_chosen_answer_after_the_commit(self) -> None:
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
             self.assertEqual((200, '{"outcome":"COMMITTED"}'), self.post())
@@ -162,10 +180,24 @@ class FaultProxyTests(unittest.TestCase):
                          [(item.outcome, item.lost) for item in attempts])
         self.assertEqual(("e1", GROUP, "group-created"), (attempts[0].event, attempts[0].group, attempts[0].route))
         self.assertNotIn("secret", output.getvalue())
+        self.assertIsNone(attempts[0].signer)
+        self.assertLessEqual(attempts[0].at, attempts[3].at)
+
+    def test_names_the_signing_certificate_of_a_credential(self) -> None:
+        pem = self.certificate.read_text()
+        der = ssl.PEM_cert_to_DER_cert(pem)
+        header = base64.urlsafe_b64encode(json.dumps({"x5c": [base64.b64encode(der).decode()]}).encode()).decode()
+        journey = Journey({}, {}, lambda _: "")
+        # The Secret may hold the chain; the leaf comes first.
+        chain = base64.b64encode((pem + pem.replace("A", "B")).encode()).decode()
+        with patch.object(journey, "kubectl", lambda *_: chain):
+            self.assertEqual(journey.signing_leaf(), proxy.signer(f"Bearer {header.rstrip('=')}.claims.signature"))
+        for other in (None, "", "Bearer secret", "Bearer e30.claims.signature"):
+            self.assertIsNone(proxy.signer(other))
 
 
 class WiringTests(unittest.TestCase):
-    def test_the_duplicate_is_published_without_the_password_in_any_argument(self) -> None:
+    def test_the_duplicate_is_published_without_the_password_in_the_kubectl_arguments(self) -> None:
         calls: list[tuple[tuple[str, ...], str | None]] = []
         journey = Journey({}, {}, lambda _: "")
         journey.kubectl = lambda *_: "cGFzc3dvcmQ="  # type: ignore[method-assign]
