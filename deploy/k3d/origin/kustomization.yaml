@@ -7,9 +7,11 @@ resources:
   - base
   - ingress.yaml
   - fixture-networkpolicy.yaml
-# P9.3a: RabbitMQ and the backend's broker wiring, copied from the infrastructure checkout.
+# RabbitMQ with the backend's broker wiring, and the Finance Messaging Gateway with the backend's
+# internal HTTPS port, copied from the infrastructure checkout.
 components:
   - components/broker
+  - components/messaging-gateway
 configMapGenerator:
   - name: sharewise-origin
     literals:
@@ -20,6 +22,8 @@ generatorOptions:
   disableNameSuffixHash: true
 images:
   - name: dev.sharewise.local/backend
+    newTag: dev
+  - name: dev.sharewise.local/finance-messaging-gateway
     newTag: dev
   - name: dev.sharewise.local/frontend
     newTag: dev

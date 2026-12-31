@@ -163,14 +163,7 @@ Suggested commit: `P9.3c-C: Keep projection ingress private across deployment ov
 - **Limits:** The staging, production and fixture routes are verified as rendered manifests only. Application CI has no infrastructure checkout, so the comparison of both repositories runs only locally. The smoke open since H0 first ran in this phase, not on the unchanged baseline.
 - **Rollout order:** Reconcile the infrastructure exclusion before promoting a backend image with these routes or enabling `sharewise.service.inbound`. No overlay enables it yet, so the deployed routes admit nobody.
 
-Prerequisites for the gateway's internal path, for the D6 owner with P9.2b5 and P9.4a:
-
-| Need | Current state |
-| --- | --- |
-| NetworkPolicy that admits the gateway pods to the backend's internal port | `backend-from-traefik` admits only Traefik, on port 8080. Add a separate policy that selects the gateway's pod label; leave the Traefik policy unchanged. |
-| Verified HTTPS to the backend | The backend listens on plaintext 8080 only. The `transport-backend` leaf exists with the names `backend`, `backend.sharewise.svc` and `backend.sharewise.svc.cluster.local`, but no workload serves it. The gateway needs the `transport-ca` certificate. |
-| Gateway signing identity | No overlay contains the Certificate; `deploy/k3d/origin/gateway-signing.yaml` shows its shape and is used only by the smoke. |
-| Finance receiver | Set `SHAREWISE_SERVICE_INBOUND_ENABLED`, `_AUDIENCE`, `_PRINCIPALS` and `_TRUST_ANCHOR_FILE` as in `deploy/k3d/private_ingress.py`; the trust anchor is already mounted at `/run/iam/public/ca.pem`. |
+This phase left four prerequisites for the gateway's internal path to the D6 owner: a NetworkPolicy, verified HTTPS on the backend, the gateway's signing identity and the backend's inbound verifier. The gateway deployment in [D1](#d1---real-integration-and-broker-only-evidence-execute-if-p93c-owns-d6) provides them.
 
 ## H1 - Aggregate acceptance of A to C
 
@@ -232,8 +225,7 @@ Points to settle with the provider owners before D1 completes:
 - **Documentation (P9.3a/b):** the introduction of `messaging.md` and `docs/stack/overview.md` still call broker externalization planned, and `deployment.md` does not mention RabbitMQ.
 - **Unused setting (P9.3a/b):** `sharewise.events.externalized-resubmission.batch-size` is validated but never read.
 - **Retirement rule (P9.3a/b):** its D6 states that "disable, drain to zero, then delete" also answers this task's OQ-3. The agreed Finance cutover is the coherent reset in D6 of this specification, which P9.3a/b INV-8 already permits.
-- **Queue growth:** every overlay enables publication, but `finance.group-projection` has no consumer, length limit or expiry. Messages accumulate until the gateway runs. The D6 reset must include this queue.
-- **Broker reachability:** the `rabbitmq-from-backend` NetworkPolicy admits only the backend on port 5672. The gateway needs its own rule.
+- **Queue growth:** every overlay enables publication, but only the local overlay and the smoke run the gateway. In staging and production, `finance.group-projection` therefore has no consumer, and it has no length limit or expiry either. The D6 reset must include this queue.
 - **Staging Secrets:** staging has no encrypted `sharewise-broker-admin` and `sharewise-broker-identities`. New backend pods mount the latter, so the infrastructure candidate must not reach staging before an operator adds both. The infrastructure test `test_staging_provides_every_secret_its_workloads_reference` fails for this reason, on the provider branch as well.
 
 ### D1 - Real integration and broker-only evidence (execute if P9.3c owns D6)
@@ -274,7 +266,6 @@ The full suites on `f9fc3371` passed with `./mvnw -o -B -ntp -Pintegration-tests
 
 Still open for D1:
 
-- Deployment in the paired infrastructure: workload with a termination grace period clearly above 30 s, signing Certificate, NetworkPolicies, the backend's HTTPS listener and its inbound verifier, then the k3d journey for T16.
 - AMQPS. Tests cover the gateway's certificate and host name checks up to the first protocol bytes, but not a complete session, and no overlay offers a TLS listener.
 - The P9.3a/b connection correction. Its owner also needs to know that `IamUserBrokerConsumer` leaves batch splitting enabled, rethrows an `Error` and cannot handle an unknown delivery mode, all of which this gateway corrects for itself. A shared implementation of the confirmed transfer would remove the duplication.
 - The 30 s retry delay (P9.3a OQ-3), which the P9.6b plan wanted confirmed before Phase D. The implementation uses the broker's delay as it is.
@@ -282,7 +273,7 @@ Still open for D1:
 - Termination during a dead-letter transfer, which no test covers. The transfer counts towards the shutdown limit.
 - P9.6a as the target of the real consumer. Only the simulator has run through its internal port, with verified HTTPS.
 - The refresh of the offline Maven handoff for the new dependencies.
-- Low review findings, due with the deployment step: compare the configured `credential.deployment` with the certificate at startup, because a mismatch leaves the gateway ready while every delivery fails with the reason `signing`; log the cause type of failed attempts; expose the number of active consumers; check the body size before copying it; return the transfer slot if a publication cannot be submitted (possible only during shutdown); log only known problem codes.
+- The cause type of failed attempts in the gateway's log. The shared P9.2b6 client reduces a failure to `transport` before the gateway sees it, so this needs its owner.
 - Two owner questions: whether a `422` without a known problem code should be dead-lettered (P9.6b D5 says so), and the P9.6a image, which starts without `jdk.httpclient.disableRetryConnect=true` and `jdk.httpclient.enableAllMethodRetry=false`. According to a reviewer's reading of the JDK, a refused shard connection is then tried twice, contrary to P9.6a D5. The parent POM sets the first flag for tests, so they do not show it.
 
 | Check | Command | Outcome |
@@ -296,6 +287,25 @@ Still open for D1:
 
 - **Reviews:** four pairs of independent reviewers examined `140de79b`, `6032b306`, `7adc0c17` and `f8576912`, each against `8dc0629a`. None found a Critical or High defect. The first three pairs led to the next revision. Corrected were batch splitting by the listener container, a hang after an `Error`, messages that the container could not convert, unbounded dead-letter transfers, a routing gateway test that clean builds skipped, and weak or missing tests. The fourth pair found no Medium defect in this gateway's production code. Its missing test for the transfer slots and its documentation findings are resolved after `f8576912` without changing production code, and the remaining findings are listed above.
 - **Acceptance:** the maintainer accepted the gateway increment at `3da4a0d3` on 2026-12-31. D1 stays open for the points listed above.
+
+**D1 record, gateway deployment (2026-12-31):** the candidate builds on `f0617b22` and is paired with infrastructure `5020815` on `6fa48ee`. It deploys the gateway and provides the k3d evidence for T16.
+
+- **Backend:** an optional second connector serves HTTPS on port 8443 with the reloading `transport-backend` certificate. Port 8080 stays for Traefik and the probes. Without the setting there is no second port.
+- **Infrastructure:** the component `cluster/components/messaging-gateway` holds the workload with a termination grace period of 45 s, its signing Certificate, both NetworkPolicies, the backend's HTTPS port and its inbound verifier for the gateway's principal.
+- **Scope:** only the local overlay and the disposable smoke namespace include the component. Staging and production need a published gateway image and AMQPS first, because the broker connection is plaintext.
+- **Gateway:** the Low findings of the previous increment are corrected, except for the cause type listed above. The host now refuses to start if the configured deployment differs from the certificate's.
+- **T16, both paths:** the smoke creates a group, joins, leaves and rejoins through the public API with real user tokens. Finance and Group Management agree after each step, and the backend's access log shows that the gateway delivered every fact as well. A pod without permission reaches neither the backend's HTTPS port nor the broker.
+- **T16, broker only:** the smoke then runs a backend image that is built without `GroupEventListener`, so that only the broker path can change Finance. A recording proxy between the gateway and the backend shows that each fact of the journey is committed once. It loses one answer after the commit, and the redelivery returns `NO_OP`; so does a duplicate message. While the receiver is gone, both facts stay in the broker, also across a broker restart, and Finance learns nothing. They commit after the receiver returns. The gateway logs no group identifiers.
+- **Certificates:** the smoke's CA replacement also covers the gateway's signing certificate and checks that the backend serves the renewed transport certificate.
+
+| Check | Command | Outcome |
+| --- | --- | --- |
+| Unit | `./mvnw -B -ntp -o -Punit-tests -DtestParallelism=4 -pl hosts/modulith -am verify` | 1,440 passed |
+| Integration | `./mvnw -B -ntp -o -Pintegration-tests -DtestParallelism=4 clean verify` | 152 passed |
+| E2E | `./mvnw -B -ntp -o -Pe2e-tests -DtestParallelism=4 clean verify` | 370 passed |
+| k3d smoke, paired infrastructure | `./deploy/scripts/test-k3d.sh` | Passed, including T16 |
+| Deployment contracts, paired infrastructure | `python3 -m unittest discover -s deploy/tests` | 312 run, 4 skipped (no local Nginx), no failures |
+| Infrastructure | `python3 -m unittest discover -s tests` | 36 run, 1 failure: the missing staging broker Secrets |
 
 **Gate:** Focused real protocol/provider suites and k3d journey with pinned source and infrastructure revisions; record exact commands and observed delivery/commit/acknowledgment evidence. **Mandatory two-agent adversarial gate** covering the real integration changes and configuration, then human acceptance of D1 evidence and authorized reset procedure before D2.
 

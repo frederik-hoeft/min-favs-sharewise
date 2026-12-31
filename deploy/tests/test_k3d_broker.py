@@ -126,14 +126,15 @@ class EnsureBrokerSecretsTests(unittest.TestCase):
         self.assertNotEqual("x", identities["topology-check"])
         self.assertEqual([], cluster.restarted, "nothing runs yet, nothing to restart")
 
-    def test_regenerated_secrets_restart_the_broker_and_then_the_backend(self) -> None:
+    def test_regenerated_secrets_restart_the_broker_and_then_its_clients(self) -> None:
         cluster = FakeCluster({("secret", "sharewise-broker-admin"): {"password": "a"},
                                ("secret", "sharewise-broker-identities"): {"topology-check": "x"},
-                               ("statefulset", "rabbitmq"): {}, ("deployment", "backend"): {}})
+                               ("statefulset", "rabbitmq"): {}, ("deployment", "backend"): {},
+                               ("deployment", "finance-messaging-gateway"): {}})
         self.ensure(cluster)
 
-        self.assertEqual(["statefulset/rabbitmq", "waited:statefulset/rabbitmq", "deployment/backend"],
-                         cluster.restarted)
+        self.assertEqual(["statefulset/rabbitmq", "waited:statefulset/rabbitmq", "deployment/backend",
+                          "deployment/finance-messaging-gateway"], cluster.restarted)
 
     def test_fully_missing_identities_restart_the_broker_and_then_the_backend(self) -> None:
         # Deleting the whole identity Secret while broker and backend run (P3 of the PR review).

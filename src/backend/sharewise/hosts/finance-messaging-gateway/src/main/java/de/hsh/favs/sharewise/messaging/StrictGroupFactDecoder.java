@@ -65,11 +65,10 @@ public final class StrictGroupFactDecoder {
             return new DecodeResult.Invalid("unknown_event_type");
         }
 
-        byte[] rawBody = message.body();
-        if (rawBody.length == 0) {
+        if (message.bodyLength() == 0) {
             return new DecodeResult.Invalid("empty_body");
         }
-        if (rawBody.length > MAX_BODY_BYTES) {
+        if (message.bodyLength() > MAX_BODY_BYTES) {
             return new DecodeResult.Invalid("oversized_body");
         }
 
@@ -78,7 +77,7 @@ public final class StrictGroupFactDecoder {
             CharsetDecoder utf8Decoder = StandardCharsets.UTF_8.newDecoder()
                     .onMalformedInput(CodingErrorAction.REPORT)
                     .onUnmappableCharacter(CodingErrorAction.REPORT);
-            jsonText = utf8Decoder.decode(ByteBuffer.wrap(rawBody)).toString();
+            jsonText = utf8Decoder.decode(ByteBuffer.wrap(message.body())).toString();
         } catch (CharacterCodingException ex) {
             return new DecodeResult.Invalid("invalid_utf8");
         }

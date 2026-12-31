@@ -22,9 +22,8 @@ _K3D = Path(__file__).resolve().parent
 if str(_K3D) not in sys.path:
     sys.path.insert(0, str(_K3D))
 
-from disposable import DISPOSABLE_NAMESPACE, kubectl_exec, overlay_dir  # noqa: E402
+from disposable import DISPOSABLE_NAMESPACE, kubectl_exec  # noqa: E402
 from launch import DISPOSABLE_IAM_ISSUER  # noqa: E402
-from pki import wait_reissued_leaves  # noqa: E402
 from runtime import ClusterError, _kubectl, execute  # noqa: E402
 
 GATEWAY_PRINCIPAL = "finance-messaging-gateway"
@@ -33,12 +32,8 @@ GATEWAY_CERTIFICATE = "finance-messaging-gateway-signing"
 FINANCE_AUDIENCE = "urn:sharewise:api:finance"
 GROUPS_AUDIENCE = "urn:sharewise:api:groups"
 
-# The Finance receiver as a broker-backed modulith configures it, plus an unbuffered access log.
-RECEIVER_ENVIRONMENT = (
-    "SHAREWISE_SERVICE_INBOUND_ENABLED=true",
-    f"SHAREWISE_SERVICE_INBOUND_AUDIENCE={FINANCE_AUDIENCE}",
-    f"SHAREWISE_SERVICE_INBOUND_PRINCIPALS={GATEWAY_PRINCIPAL}",
-    "SHAREWISE_SERVICE_INBOUND_TRUST_ANCHOR_FILE=/run/iam/public/ca.pem",
+# An unbuffered access log, which the workload does not write by default.
+ACCESS_LOG_ENVIRONMENT = (
     "SERVER_TOMCAT_ACCESSLOG_ENABLED=true",
     "SERVER_TOMCAT_ACCESSLOG_DIRECTORY=/tmp/access",
     "SERVER_TOMCAT_ACCESSLOG_ROTATE=false",
@@ -158,16 +153,13 @@ def exercise(edge: Callable[[str, str, str | None, dict[str, object] | None], in
 
 def private_ingress_checks(plan: dict[str, object], tools: dict[str, str], ca: Path, *,
                            curl_https: Curl, wait_origin_health: Callable[[Path], None]) -> None:
-    """Enable the projection receiver on the disposable backend, then exercise the edge and the backend.
+    """Enable the access log on the disposable backend, then exercise the edge and the backend.
 
-    The backend keeps the receiver configuration afterwards. Direct requests use its loopback, so they
-    establish admission and commit, not that another pod can reach the backend.
+    The backend keeps the access log afterwards. Direct requests use its loopback, so they establish
+    admission and commit; the broker journey covers the path from the gateway's pod.
     """
-    manifest = overlay_dir(plan, str(plan["image_tag"])) / "gateway-signing.yaml"
-    _kubectl(plan, tools, execute, ["apply", "-f", str(manifest)])
-    wait_reissued_leaves(plan, tools, execute, DISPOSABLE_NAMESPACE, names=(GATEWAY_CERTIFICATE,))
     _kubectl(plan, tools, execute,
-             ["set", "env", "deployment/backend", "-n", DISPOSABLE_NAMESPACE, *RECEIVER_ENVIRONMENT])
+             ["set", "env", "deployment/backend", "-n", DISPOSABLE_NAMESPACE, *ACCESS_LOG_ENVIRONMENT])
     _kubectl(plan, tools, execute,
              ["rollout", "status", "deployment/backend", "-n", DISPOSABLE_NAMESPACE, "--timeout=300s"])
     secret = json.loads(_kubectl(

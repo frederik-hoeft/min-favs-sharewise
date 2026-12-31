@@ -25,6 +25,7 @@ from cluster import ClusterError, execute  # noqa: E402
 from disposable import DISPOSABLE_NAMESPACE  # noqa: E402
 from launch import APPLICATION_HOST, DISPOSABLE_HTTPS_PORT, DISPOSABLE_IAM_ISSUER  # noqa: E402
 from pki import (  # noqa: E402
+    CERTIFICATE_NAMES,
     MOUNTED_LEAVES,
     SIGNING_CERTIFICATE_NAMES,
     assert_hostname_verified_https,
@@ -70,9 +71,9 @@ def pki_checks(plan: dict[str, object], tools: dict[str, str], ca: Path) -> dict
     disposable_ca = _configmap_pem(plan, tools, "credential-signing-ca")
     if developer_ca == disposable_ca:
         raise ClusterError("Disposable Credential Signing CA matches the developer CA")
-    serial_before = _wait_leaf_serials_stable(plan, tools, SIGNING_CERTIFICATE_NAMES)
+    serial_before = _wait_leaf_serials_stable(plan, tools, CERTIFICATE_NAMES)
     backend_before = _backend_container_identity(plan, tools)
-    for name in SIGNING_CERTIFICATE_NAMES:
+    for name in CERTIFICATE_NAMES:
         _kubectl(
             plan, tools, execute,
             ["patch", "certificate", name, "-n", DISPOSABLE_NAMESPACE, "--type", "merge",
@@ -80,20 +81,23 @@ def pki_checks(plan: dict[str, object], tools: dict[str, str], ca: Path) -> dict
         )
     deadline = time.monotonic() + 180
     while time.monotonic() < deadline:
-        if all(_leaf_serial(plan, tools, name) != serial_before[name] for name in SIGNING_CERTIFICATE_NAMES):
+        if all(_leaf_serial(plan, tools, name) != serial_before[name] for name in CERTIFICATE_NAMES):
             break
         time.sleep(2)
     else:
-        raise ClusterError("Signing leaves did not renew after cert-manager duration patch")
-    for name in SIGNING_CERTIFICATE_NAMES:
+        raise ClusterError("Leaves did not renew after cert-manager duration patch")
+    for name in CERTIFICATE_NAMES:
+        lifetime = {"duration": "168h", "renewBefore": "48h"}
+        if name not in SIGNING_CERTIFICATE_NAMES:
+            lifetime = {"duration": "720h", "renewBefore": "240h"}
         _kubectl(
             plan, tools, execute,
             ["patch", "certificate", name, "-n", DISPOSABLE_NAMESPACE, "--type", "merge",
-             "-p", '{"spec":{"duration":"168h","renewBefore":"48h"}}'],
+             "-p", json.dumps({"spec": lifetime})],
         )
-    wait_reissued_leaves(plan, tools, execute, DISPOSABLE_NAMESPACE, previous_serials=serial_before,
-                         names=SIGNING_CERTIFICATE_NAMES)
+    wait_reissued_leaves(plan, tools, execute, DISPOSABLE_NAMESPACE, previous_serials=serial_before)
     _wait_mounted_leaves_match_secrets(plan, tools)
+    _wait_served_transport_leaf(plan, tools)
     wait_issued_iam_leaf(plan, tools, "iam-signing")
     _transport_https_fixture(plan, tools)
     return backend_before
@@ -152,18 +156,47 @@ def _wait_mounted_leaves_match_secrets(
     raise ClusterError(f"Timed out waiting for backend mounts to match Secrets: {last}")
 
 
+def _wait_served_transport_leaf(
+    plan: dict[str, object],
+    tools: dict[str, str],
+    *,
+    timeout: float = 180,
+    pause: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> None:
+    """The running backend must serve the renewed leaf on its internal HTTPS port."""
+    deadline = clock() + timeout
+    while True:
+        served = _serial(_kubectl(
+            plan, tools, execute,
+            ["exec", "deploy/backend", "-c", "backend", "-n", DISPOSABLE_NAMESPACE, "--",
+             # Only the presented certificate matters here; clients verify it in the broker journey.
+             "curl", "-q", "--silent", "--insecure", "--max-time", "10", "--output", "/dev/null",
+             "--write-out", "%{certs}", "https://127.0.0.1:8443/api/system/v1/health"],
+        ).encode("utf-8"))
+        secret = _leaf_serial(plan, tools, "transport-backend")
+        if served == secret:
+            return
+        if clock() >= deadline:
+            raise ClusterError(f"Backend still serves transport leaf {served} instead of {secret}")
+        pause(3)
+
+
+def _serial(pem: bytes) -> str:
+    decoded = subprocess.run(
+        ["openssl", "x509", "-noout", "-serial"], input=pem, check=False, capture_output=True,
+    )
+    if decoded.returncode != 0:
+        raise ClusterError("Expected a PEM certificate")
+    return decoded.stdout.decode("ascii").strip()
+
+
 def _leaf_serial(plan: dict[str, object], tools: dict[str, str], secret: str) -> str:
     leaf_b64 = _kubectl(
         plan, tools, execute,
         ["get", "secret", secret, "-n", DISPOSABLE_NAMESPACE, "-o", "jsonpath={.data.tls\\.crt}"],
     )
-    decoded = subprocess.run(
-        ["openssl", "x509", "-noout", "-serial"],
-        input=base64.b64decode(leaf_b64),
-        check=True,
-        capture_output=True,
-    )
-    return decoded.stdout.decode("ascii").strip()
+    return _serial(base64.b64decode(leaf_b64))
 
 
 def _mounted_leaf_serial(plan: dict[str, object], tools: dict[str, str], path: str) -> str:
@@ -171,13 +204,7 @@ def _mounted_leaf_serial(plan: dict[str, object], tools: dict[str, str], path: s
         plan, tools, execute,
         ["exec", "deploy/backend", "-c", "backend", "-n", DISPOSABLE_NAMESPACE, "--", "cat", path],
     )
-    decoded = subprocess.run(
-        ["openssl", "x509", "-noout", "-serial"],
-        input=pem.encode("utf-8"),
-        check=True,
-        capture_output=True,
-    )
-    return decoded.stdout.decode("ascii").strip()
+    return _serial(pem.encode("utf-8"))
 
 
 def _secret_pem(plan: dict[str, object], tools: dict[str, str], secret: str, key: str) -> str:
@@ -407,11 +434,14 @@ def pki_replacement_checks(
     _jwt_unexpired(old_token, "Pre-replacement IAM JWT")
     _jwt_unexpired(fresh_attestation, "Pre-replacement Group attestation")
     replace_namespace_cas(plan, tools, execute, DISPOSABLE_NAMESPACE)
-    _kubectl(plan, tools, execute, ["rollout", "restart", "deployment/backend", "-n", DISPOSABLE_NAMESPACE])
-    _kubectl(
-        plan, tools, execute,
-        ["rollout", "status", "deployment/backend", "-n", DISPOSABLE_NAMESPACE, "--timeout=180s"],
-    )
+    # Both read trust anchors only at startup.
+    for workload in ("deployment/backend", "deployment/finance-messaging-gateway"):
+        _kubectl(plan, tools, execute, ["rollout", "restart", workload, "-n", DISPOSABLE_NAMESPACE])
+    for workload in ("deployment/backend", "deployment/finance-messaging-gateway"):
+        _kubectl(
+            plan, tools, execute,
+            ["rollout", "status", workload, "-n", DISPOSABLE_NAMESPACE, "--timeout=180s"],
+        )
     new_credential = _configmap_pem(plan, tools, "credential-signing-ca")
     if new_credential == old_credential:
         raise ClusterError("Credential Signing CA was not replaced")

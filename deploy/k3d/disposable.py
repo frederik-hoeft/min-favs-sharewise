@@ -37,6 +37,7 @@ from runtime import (  # noqa: E402
     Execute,
     _kubectl,
     _require_ok,
+    disposable_image_refs,
     execute,
     inspect_namespaced,
     invoke,
@@ -45,7 +46,6 @@ from runtime import (  # noqa: E402
     require_docker_socket,
     require_tool_versions,
     retire_postgres_deployment,
-    unique_image_refs,
     wait_app_workloads,
 )
 
@@ -295,12 +295,11 @@ def _render_overlay(checkout: Path, dest: Path, tag: str) -> Path:
     infra = cluster_dir(checkout)
     shutil.copytree(infra / "base", dest / "base")
     shutil.copytree(infra / "bootstrap", dest / "bootstrap")
-    broker = infra / "components" / "broker"
-    if not (broker / "kustomization.yaml").is_file():
-        raise ClusterError(
-            f"Missing broker component at {broker}. Update the infrastructure checkout (P9.3a)."
-        )
-    shutil.copytree(broker, dest / "components" / "broker")
+    for name in ("broker", "messaging-gateway"):
+        component = infra / "components" / name
+        if not (component / "kustomization.yaml").is_file():
+            raise ClusterError(f"Missing component at {component}. Update the infrastructure checkout.")
+        shutil.copytree(component, dest / "components" / name)
     kustomization = dest / "kustomization.yaml"
     text = kustomization.read_text(encoding="utf-8")
     text = text.replace("newTag: dev", f"newTag: {tag}")
@@ -489,13 +488,7 @@ def teardown(
             )
     tag = str(plan.get("image_tag") or "")
     if tag:
-        registry = IMAGE_REGISTRY
-        extra = (
-            f"{registry}/backend:{tag}-fixture",
-            f"{registry}/frontend-e2e:{tag}",
-            f"{registry}/bench-client:{tag}",
-        )
-        remove_image_tags(tools, run, unique_image_refs(plan, tag, extra=extra))
+        remove_image_tags(tools, run, disposable_image_refs(plan, tag))
 
 
 def kubectl_exec(
@@ -513,6 +506,8 @@ def kubectl_exec(
         "--kubeconfig",
         str(plan["kubeconfig"]),
         "exec",
+        # Without kubectl's own notes, such as the container it chose by default.
+        "--quiet",
         *(["-i"] if input_body is not None else []),
         target,
         "-n",

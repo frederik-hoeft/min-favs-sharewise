@@ -117,6 +117,7 @@ LAUNCHER_IMAGE_NAMES = (
     "probe-server",
     "probe-client",
     "backend",
+    "finance-messaging-gateway",
     "frontend",
 )
 POSTGRES_CONTROLLER = "statefulset/postgres"
@@ -125,6 +126,8 @@ APP_CONTROLLERS = (
     # P9.3a: the broker imports its definitions on boot before it becomes Ready.
     "statefulset/rabbitmq",
     "deployment/backend",
+    # Ready only once it is subscribed to its queue.
+    "deployment/finance-messaging-gateway",
     "deployment/frontend",
 )
 
@@ -156,6 +159,17 @@ def unique_image_refs(
         if not ref.endswith("-staged"):
             expanded.append(f"{ref}-staged")
     return expanded
+
+
+def disposable_image_refs(plan: Mapping[str, object], tag: str) -> list[str]:
+    """Every image that a disposable run may have built, with those of its later steps."""
+    registry = str(plan.get("image_registry", "dev.sharewise.local"))
+    return unique_image_refs(plan, tag, extra=(
+        f"{registry}/backend:{tag}-fixture",
+        f"{registry}/backend:{tag}-broker-only",
+        f"{registry}/frontend-e2e:{tag}",
+        f"{registry}/bench-client:{tag}",
+    ))
 
 
 def remove_image_tags(

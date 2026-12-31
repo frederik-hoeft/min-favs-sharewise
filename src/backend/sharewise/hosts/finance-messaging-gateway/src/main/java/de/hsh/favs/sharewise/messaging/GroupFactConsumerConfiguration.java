@@ -1,6 +1,7 @@
 package de.hsh.favs.sharewise.messaging;
 
 import com.rabbitmq.client.ConnectionFactory;
+import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Duration;
 import java.util.concurrent.ExecutorService;
@@ -19,6 +20,8 @@ import org.springframework.context.annotation.Configuration;
  */
 @Configuration(proxyBeanMethods = false)
 class GroupFactConsumerConfiguration {
+
+    static final String CONSUMERS_METRIC = "sharewise.messaging.consumers";
 
     /** How soon lost consumers are noticed and subscribed again. */
     private static final Duration MONITOR_INTERVAL = Duration.ofSeconds(5);
@@ -79,7 +82,8 @@ class GroupFactConsumerConfiguration {
     /** The bean name determines the {@code groupFactConsumer} entry of the readiness group. */
     @Bean
     GroupFactListenerContainer groupFactConsumerHealthIndicator(CachingConnectionFactory groupFactConnectionFactory,
-            GroupFactConsumer groupFactConsumer, MessagingGatewayProperties properties) {
+            GroupFactConsumer groupFactConsumer, MessagingGatewayProperties properties,
+            MeterRegistry meterRegistry) {
         MessagingGatewayProperties.Broker broker = properties.broker();
         GroupFactListenerContainer container = new GroupFactListenerContainer(groupFactConnectionFactory);
         container.setQueueNames(GroupFactConsumer.QUEUE);
@@ -96,6 +100,9 @@ class GroupFactConsumerConfiguration {
         // Let an in-flight attempt and its dead-letter transfer finish before the channel closes.
         container.setShutdownTimeout(properties.longestDelivery().plusSeconds(1).toMillis());
         container.setMessageListener(groupFactConsumer);
+        // Readiness needs only one consumer, so fewer than the configured concurrency show up here.
+        Gauge.builder(CONSUMERS_METRIC, container, GroupFactListenerContainer::subscribedConsumers)
+                .register(meterRegistry);
         return container;
     }
 }

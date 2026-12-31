@@ -1,6 +1,7 @@
 package de.hsh.favs.sharewise.messaging;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.sun.net.httpserver.HttpExchange;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpClient;
@@ -138,6 +139,10 @@ class FinanceMessagingGatewayTlsAndMetricsTests {
         HttpResponse<String> readiness = getManagement("/actuator/health/readiness");
         assertThat(readiness.statusCode()).isEqualTo(503);
 
+        HttpResponse<String> consumers = getManagement("/actuator/metrics/sharewise.messaging.consumers");
+        assertThat(consumers.statusCode()).isEqualTo(200);
+        assertThat(consumers.body()).contains("\"value\":0.0");
+
         HttpResponse<String> deliveries = getManagement("/actuator/metrics/sharewise.messaging.deliveries");
         assertThat(deliveries.statusCode()).isEqualTo(200);
         assertThat(deliveries.body())
@@ -189,6 +194,19 @@ class FinanceMessagingGatewayTlsAndMetricsTests {
                     assertThat(context.getStartupFailure())
                             .hasStackTraceContaining("JWT signing material is unavailable");
                 });
+    }
+
+    @Test
+    void refusesADeploymentThatTheSigningCertificateDoesNotName() {
+        MessagingGatewayProperties.Credential certified = material.credential();
+        MessagingGatewayProperties.Credential other = new MessagingGatewayProperties.Credential(
+                "finance-messaging-gateway-other", certified.trustAnchorFile(), certified.signingCertificateFile(),
+                certified.signingKeyFile());
+        assertThatThrownBy(() -> MessagingGatewayConfiguration.transport(finance.baseUrl(),
+                material.https().transportAnchor(), other, Duration.ofSeconds(2), Duration.ofSeconds(5), 1))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("finance-messaging-gateway-other")
+                .hasMessageContaining("'finance-messaging-gateway-main'");
     }
 
     private HttpResponse<String> getManagement(String path) throws Exception {

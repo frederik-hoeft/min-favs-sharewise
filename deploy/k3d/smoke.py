@@ -18,6 +18,7 @@ _K3D = Path(__file__).resolve().parent
 if str(_K3D) not in sys.path:
     sys.path.insert(0, str(_K3D))
 
+from broker_journey import broker_journey_checks  # noqa: E402
 from cluster import ClusterError, execute, progress  # noqa: E402
 from runtime import _kubectl  # noqa: E402
 from disposable import (  # noqa: E402
@@ -525,6 +526,12 @@ def main(argv: list[str] | None = None) -> int:
         # Reconfigures the backend, so it follows every check of the default workload.
         progress("Checking that the public origin keeps projection routes private")
         private_ingress_checks(document, tools, ca, curl_https=curl_https, wait_origin_health=_wait_origin_health)
+        progress("Delivering Group facts to Finance through RabbitMQ and the Messaging Gateway")
+        broker_journey_checks(
+            document, tools, ca, tag=tag,
+            sql=lambda statement: postgres_sql(document, tools, "sharewise_app", APP_SECRET, statement),
+            wait_origin_health=_wait_origin_health,
+        )
         apply_fixture(document, environ=environ, tag=tag)
         fixture = curl_https(
             f"{DISPOSABLE_IAM_ISSUER}/api/smoke/v1/effects",

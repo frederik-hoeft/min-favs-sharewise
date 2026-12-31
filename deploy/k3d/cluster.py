@@ -40,6 +40,7 @@ from runtime import (  # noqa: E402
     _kubectl,
     _require_ok,
     _write_private_text,
+    disposable_image_refs,
     execute,
     inspect_namespaced,
     invoke,
@@ -409,14 +410,8 @@ def _gc_recorded_image_tags(
     runs = state / "runs"
     if runs.is_dir():
         tags.extend(path.name for path in runs.iterdir() if path.is_dir())
-    registry = str(plan.get("image_registry", "dev.sharewise.local"))
     for tag in tags:
-        extra = (
-            f"{registry}/backend:{tag}-fixture",
-            f"{registry}/frontend-e2e:{tag}",
-            f"{registry}/bench-client:{tag}",
-        )
-        remove_image_tags(tools, run, unique_image_refs(plan, tag, extra=extra))
+        remove_image_tags(tools, run, disposable_image_refs(plan, tag))
     last = _last_build_id_path(state)
     if last.exists():
         last.unlink()

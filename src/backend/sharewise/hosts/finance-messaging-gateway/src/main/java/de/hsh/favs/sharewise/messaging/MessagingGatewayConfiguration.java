@@ -67,6 +67,7 @@ public class MessagingGatewayConfiguration {
                 JwtSignerPolicy.service(PRINCIPAL));
         JwtSignatureService signer = new ReloadingJwtSigner(trust, credential.signingCertificateFile(),
                 credential.signingKeyFile(), SIGNER_REFRESH, clock);
+        requireCertifiedDeployment(credential);
         DestinationResiliencePolicy limits = DestinationResiliencePolicy.defaults()
                 .withConnectTimeout(connectTimeout)
                 .withRequestTimeout(requestTimeout)
@@ -79,5 +80,15 @@ public class MessagingGatewayConfiguration {
         return InterServiceHttpClients.create(List.of(finance), new ServiceIdentity(PRINCIPAL, credential.deployment()),
                 signer, transportTrustAnchor, clock, List.of(),
                 HttpMiddlewareTemplates.delivery(InterServiceClientName.of("finance-projection")));
+    }
+
+    /** Otherwise the gateway would become ready although it cannot sign a single request. */
+    private static void requireCertifiedDeployment(MessagingGatewayProperties.Credential credential) {
+        String certified = PkixCertificates.signerName(
+                PkixCertificates.readPem(credential.signingCertificateFile()).getFirst()).deployment();
+        if (!certified.equals(credential.deployment())) {
+            throw new IllegalStateException("credential.deployment is '" + credential.deployment()
+                    + "', but the signing certificate names '" + certified + "'");
+        }
     }
 }

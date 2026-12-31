@@ -34,6 +34,11 @@ public record IncomingGroupMessage(
         return body.clone();
     }
 
+    /** Size of the body, without copying it. */
+    public int bodyLength() {
+        return body.length;
+    }
+
     @Override
     public boolean equals(Object other) {
         if (this == other) {

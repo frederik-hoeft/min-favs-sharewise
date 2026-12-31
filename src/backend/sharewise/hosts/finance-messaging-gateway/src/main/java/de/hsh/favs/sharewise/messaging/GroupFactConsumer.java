@@ -121,15 +121,14 @@ final class GroupFactConsumer implements ChannelAwareMessageListener {
      * publications that are still blocked count against the limit, so retries cannot pile them up.
      */
     private boolean transfer(Message message) {
+        Message copy = new Message(message.getBody(), transferProperties(message.getMessageProperties()));
+        CorrelationData correlation = new CorrelationData();
         if (!transfers.tryAcquire()) {
             LOG.warn("Dead-letter transfers are blocked; retrying later");
             return false;
         }
-        CorrelationData correlation = new CorrelationData();
         try {
-            Message copy = new Message(message.getBody(), transferProperties(message.getMessageProperties()));
-            CorrelationData.Confirm confirm = CompletableFuture
-                    .runAsync(() -> publish(copy, correlation), publisher)
+            CorrelationData.Confirm confirm = submit(copy, correlation)
                     .thenCompose(ignored -> correlation.getFuture())
                     .get(confirmTimeout.toMillis(), TimeUnit.MILLISECONDS);
             if (confirm.ack() && correlation.getReturned() == null) {
@@ -143,6 +142,16 @@ final class GroupFactConsumer implements ChannelAwareMessageListener {
             LOG.warn("Dead-letter transfer failed with {}; retrying later", cause.getClass().getName());
         }
         return false;
+    }
+
+    /** The publication returns the transfer slot, unless it could not even be submitted. */
+    private CompletableFuture<Void> submit(Message copy, CorrelationData correlation) {
+        try {
+            return CompletableFuture.runAsync(() -> publish(copy, correlation), publisher);
+        } catch (RuntimeException rejected) {
+            transfers.release();
+            throw rejected;
+        }
     }
 
     private void publish(Message copy, CorrelationData correlation) {

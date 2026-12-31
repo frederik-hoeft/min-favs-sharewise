@@ -29,6 +29,11 @@ final class GroupFactListenerContainer extends DirectMessageListenerContainer im
         super.executeListener(channel, data);
     }
 
+    /** Approximate number of subscribed consumers; read without the lock, which reconnecting holds. */
+    int subscribedConsumers() {
+        return consumers.size();
+    }
+
     /** Up while at least one consumer is subscribed; the lock is held while (re)connecting. */
     @Override
     public Health health() {

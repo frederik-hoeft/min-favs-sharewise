@@ -4,4 +4,5 @@
 probe-server  deploy/k3d/probes/server/Dockerfile  deploy/k3d/probes/server
 probe-client  deploy/k3d/probes/client/Dockerfile  deploy/k3d/probes/client
 backend  src/backend/sharewise/Dockerfile  src/backend/sharewise  production
+finance-messaging-gateway  src/backend/sharewise/hosts/finance-messaging-gateway/Dockerfile  src/backend/sharewise
 frontend  src/frontend/Dockerfile  src/frontend  static

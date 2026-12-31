@@ -1,0 +1,123 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: finance-fault-proxy
+spec:
+  secretName: finance-fault-proxy
+  duration: 168h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    encoding: PKCS8
+    rotationPolicy: Always
+  issuerRef:
+    name: transport-ca
+    kind: Issuer
+    group: cert-manager.io
+  commonName: finance-fault-proxy
+  dnsNames:
+    - finance-fault-proxy
+  usages:
+    - server auth
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: finance-fault-proxy
+spec:
+  selector:
+    app.kubernetes.io/name: finance-fault-proxy
+  ports:
+    - port: 8443
+      targetPort: 8443
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: finance-fault-proxy
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: finance-fault-proxy
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: finance-fault-proxy
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 1
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+      containers:
+        - name: proxy
+          # The image that the broker component already uses.
+          image: python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
+          imagePullPolicy: IfNotPresent
+          command: ["python3", "-u", "/opt/proxy/proxy.py", "https://backend:8443"]
+          readinessProbe:
+            tcpSocket:
+              port: 8443
+            periodSeconds: 1
+          volumeMounts:
+            - name: script
+              mountPath: /opt/proxy
+              readOnly: true
+            - name: tls
+              mountPath: /run/tls
+              readOnly: true
+            - name: trust
+              mountPath: /run/trust
+              readOnly: true
+      volumes:
+        - name: script
+          configMap:
+            name: finance-fault-proxy
+        - name: tls
+          secret:
+            secretName: finance-fault-proxy
+            defaultMode: 0440
+        - name: trust
+          configMap:
+            name: transport-ca
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: finance-fault-proxy-from-gateway
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: finance-fault-proxy
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: finance-messaging-gateway
+      ports:
+        - protocol: TCP
+          port: 8443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: backend-from-finance-fault-proxy
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: backend
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: finance-fault-proxy
+      ports:
+        - protocol: TCP
+          port: 8443

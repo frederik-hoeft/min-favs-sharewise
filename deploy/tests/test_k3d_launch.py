@@ -98,7 +98,7 @@ class ImageListTests(unittest.TestCase):
         listed = launch.parse_images(ROOT / "deploy/k3d/images.txt")
         self.assertEqual(
             [image.name for image in listed],
-            ["probe-server", "probe-client", "backend", "frontend"],
+            ["probe-server", "probe-client", "backend", "finance-messaging-gateway", "frontend"],
         )
         backend = [image for image in listed if image.name == "backend"][0]
         self.assertEqual(backend.target, "production")
@@ -227,7 +227,7 @@ class PlanTests(unittest.TestCase):
         names = [image["name"] for image in document["images"]]
         self.assertEqual(
             names,
-            ["probe-server", "probe-client", "backend", "frontend"],
+            ["probe-server", "probe-client", "backend", "finance-messaging-gateway", "frontend"],
         )
         self.assertEqual(
             document["images"][0]["reference"],

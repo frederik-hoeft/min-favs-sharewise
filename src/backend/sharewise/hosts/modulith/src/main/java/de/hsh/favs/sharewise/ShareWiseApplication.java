@@ -19,7 +19,7 @@ import org.springframework.context.annotation.Import;
     IamLocalIdentityPortConfiguration.class, GroupAuthorityConfiguration.class,
     GroupLocalAuthorizationPortConfiguration.class, FinanceConfiguration.class,
     BrokerPublicationCompositionConfiguration.class,
-    ApiHttpSecurityConfiguration.class})
+    ApiHttpSecurityConfiguration.class, InternalHttpsConfiguration.class})
 public class ShareWiseApplication {
 
     public static void main(String[] args) {

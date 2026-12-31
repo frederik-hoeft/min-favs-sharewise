@@ -232,9 +232,10 @@ class CompatibilityTests(unittest.TestCase):
             (bootstrap / "postgres-data.yaml").write_text(
                 "kind: PersistentVolumeClaim\n", encoding="utf-8",
             )
-            broker = infra_base.parent / "components" / "broker"
-            broker.mkdir(parents=True)
-            (broker / "kustomization.yaml").write_text("kind: Component\n", encoding="utf-8")
+            for name in ("broker", "messaging-gateway"):
+                component = infra_base.parent / "components" / name
+                component.mkdir(parents=True)
+                (component / "kustomization.yaml").write_text("kind: Component\n", encoding="utf-8")
             dest = Path(temp) / "origin"
             with patch.dict(os.environ, {infra.INFRA_ENV: str(infra_root)}):
                 disposable._render_overlay(app, dest, "smoke-test")
@@ -246,7 +247,8 @@ class CompatibilityTests(unittest.TestCase):
             self.assertNotIn("postgres-init", text)
             self.assertTrue((dest / "bootstrap" / "postgres-data.yaml").is_file())
             self.assertTrue((dest / "components" / "broker" / "kustomization.yaml").is_file())
-            self.assertIn("\n  - components/broker\n", text)
+            self.assertIn("\n  - components/broker\n  - components/messaging-gateway\n", text)
+            self.assertTrue((dest / "components" / "messaging-gateway" / "kustomization.yaml").is_file())
             self.assertIn("fixture-networkpolicy.yaml", text)
             self.assertNotIn("../../cluster/base/", text)
             self.assertIn("newTag: smoke-test", text)
@@ -280,6 +282,8 @@ class CompatibilityTests(unittest.TestCase):
         self.assertIn("definitions.import_backend = local_filesystem", rendered.stdout)
         self.assertIn("- render\n", rendered.stdout)
         self.assertNotIn("name: broker-topology", rendered.stdout)
+        self.assertIn("image: dev.sharewise.local/finance-messaging-gateway:smoke-test", rendered.stdout)
+        self.assertNotIn("finance-fault-proxy", rendered.stdout, "applied only during the broker journey")
 
 
 class BenchModuleTests(unittest.TestCase):

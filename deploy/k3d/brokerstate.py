@@ -4,12 +4,13 @@ The infrastructure component ``cluster/components/broker`` expects two Secrets:
 
 * ``sharewise-broker-admin``: the RabbitMQ administrator password.
 * ``sharewise-broker-identities``: one password per broker identity, named as in
-  ``deploy/rabbitmq/topology.json``; the backend projects its own three from this Secret.
+  ``deploy/rabbitmq/topology.json``; the backend projects its own three from this Secret and
+  the Finance Messaging Gateway its one.
 
 The RabbitMQ pod renders both into the definitions file it imports on every boot
 (``broker.py render``), so a missing or incomplete Secret can be regenerated safely. Only a
-new RabbitMQ pod imports new passwords, and only a new backend pod reads its new ones, so a
-regeneration restarts the running broker and backend.
+new RabbitMQ pod imports new passwords, and only new client pods read their new ones, so a
+regeneration restarts the running broker, backend and gateway.
 
 Staging and production receive these Secrets encrypted from the infrastructure repository.
 """
@@ -69,8 +70,8 @@ def ensure_broker_secrets(
         regenerated = True
     if not regenerated:
         return
-    # The broker imports passwords only on boot, the backend reads its own only on start.
-    # Broker first and until it is Ready, so the backend reconnects with the new passwords.
+    # The broker imports passwords only on boot, its clients read their own only on start.
+    # Broker first and until it is Ready, so the clients reconnect with the new passwords.
     if inspect_namespaced(plan, tools, run, "statefulset", "rabbitmq", namespace):
         _restart(plan, tools, run, namespace, "statefulset/rabbitmq")
         _require_ok(
@@ -78,8 +79,9 @@ def ensure_broker_secrets(
                                                 "--timeout=300s"]),
             "wait for the broker after regenerating broker Secrets",
         )
-    if inspect_namespaced(plan, tools, run, "deployment", "backend", namespace):
-        _restart(plan, tools, run, namespace, "deployment/backend")
+    for client in ("backend", "finance-messaging-gateway"):
+        if inspect_namespaced(plan, tools, run, "deployment", client, namespace):
+            _restart(plan, tools, run, namespace, f"deployment/{client}")
 
 
 def _restart(

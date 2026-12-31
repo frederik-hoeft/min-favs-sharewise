@@ -40,6 +40,7 @@ CERTIFICATE_NAMES = (
     "groups-signing",
     "finance-service-signing",
     "groups-service-signing",
+    "finance-messaging-gateway-signing",
     "transport-backend",
 )
 SIGNING_CERTIFICATE_NAMES = tuple(name for name in CERTIFICATE_NAMES if name != "transport-backend")

@@ -227,10 +227,16 @@ class ProjectionDeliveryComponentTests {
             case 504 -> "finance_shard_timeout";
             default -> "error_" + problemStatus;
         };
+        // An unknown code never reaches the logs or the decision.
+        String reason = switch (problemStatus) {
+            case 404, 503, 504 -> code;
+            case 401, 403 -> "auth_or_config_error";
+            default -> "http_" + problemStatus;
+        };
         answerProblem(problemStatus, code);
 
         assertThat(service.deliver(validCreatedMessage()))
-                .isEqualTo(new DeliveryDecision.RetryTransient(problemStatus, code));
+                .isEqualTo(new DeliveryDecision.RetryTransient(problemStatus, reason));
         assertThat(recorded).hasSize(1);
     }
 
@@ -287,7 +293,7 @@ class ProjectionDeliveryComponentTests {
 
         answerProblem(422, "unprocessable");
         assertThat(service.deliver(original))
-                .isEqualTo(new DeliveryDecision.DeadLetter(422, "unprocessable"));
+                .isEqualTo(new DeliveryDecision.DeadLetter(422, "unprocessable_entity"));
 
         assertThat(original.messageId()).isEqualTo(EVENT_ID);
         assertThat(original.type()).isEqualTo(GroupFact.TYPE_MEMBER_ADDED_V1);

@@ -8,11 +8,11 @@ import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpClient;
 import de.hsh.favs.sharewise.shared.infra.http.InterServiceHttpFailure;
 import de.hsh.favs.sharewise.shared.infra.http.JsonResponseContract;
 import de.hsh.favs.sharewise.shared.infra.http.ResponseContract;
+import de.hsh.favs.sharewise.shared.infra.web.ApiProblems;
 import de.hsh.favs.sharewise.shared.result.Result;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.regex.Pattern;
 
 /**
  * Sends decoded Group facts to the single configured Finance projection target, either the
@@ -29,8 +29,12 @@ public final class FinanceProjectionHttpClient {
     public static final String AUDIENCE = "urn:sharewise:api:finance";
 
     private static final Set<String> OUTCOMES = Set.of("COMMITTED", "NO_OP");
-    /** Problem codes reach logs, so anything that does not look like a code is dropped. */
-    private static final Pattern SAFE_PROBLEM_CODE = Pattern.compile("^[a-z0-9_.-]{1,64}$");
+    /** The codes of Finance and P9.6a. Codes reach logs, so any other remote text is dropped. */
+    private static final Set<String> PROBLEM_CODES = Set.of(ApiProblems.CODE_VALIDATION_FAILED,
+            ApiProblems.CODE_MALFORMED_REQUEST, ApiProblems.CODE_METHOD_NOT_ALLOWED,
+            ApiProblems.CODE_UNSUPPORTED_MEDIA_TYPE, ApiProblems.CODE_NOT_FOUND, ApiProblems.CODE_INTERNAL_ERROR,
+            "authentication_required", "invalid_routing_path", "route_not_found", "finance_shard_bad_gateway",
+            "finance_shard_overloaded", "finance_shard_timeout", "finance_shard_unavailable");
 
     private final InterServiceHttpClient http;
 
@@ -56,7 +60,7 @@ public final class FinanceProjectionHttpClient {
     private static ProjectionAttemptResult failed(InterServiceHttpFailure failure) {
         return switch (failure) {
             case InterServiceHttpFailure.Denied denied ->
-                    new ProjectionAttemptResult.HttpRejected(denied.status(), safeCode(denied.problemCode()));
+                    new ProjectionAttemptResult.HttpRejected(denied.status(), knownCode(denied.problemCode()));
             case InterServiceHttpFailure.Unavailable unavailable -> {
                 if (unavailable.status().isEmpty()) {
                     yield new ProjectionAttemptResult.TransportFailure(unavailable.reason());
@@ -64,13 +68,13 @@ public final class FinanceProjectionHttpClient {
                 int status = unavailable.status().get();
                 yield status >= 200 && status < 300
                         ? new ProjectionAttemptResult.InvalidSuccessResponse(status, unavailable.reason())
-                        : new ProjectionAttemptResult.HttpRejected(status, safeCode(unavailable.problemCode()));
+                        : new ProjectionAttemptResult.HttpRejected(status, knownCode(unavailable.problemCode()));
             }
         };
     }
 
-    private static String safeCode(Optional<String> problemCode) {
-        return problemCode.filter(code -> SAFE_PROBLEM_CODE.matcher(code).matches()).orElse(null);
+    private static String knownCode(Optional<String> problemCode) {
+        return problemCode.filter(PROBLEM_CODES::contains).orElse(null);
     }
 
     private static Object body(GroupFact fact) {

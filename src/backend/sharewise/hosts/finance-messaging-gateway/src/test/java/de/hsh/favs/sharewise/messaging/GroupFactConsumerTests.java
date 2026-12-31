@@ -25,9 +25,12 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -171,6 +174,31 @@ class GroupFactConsumerTests {
                     .anyMatch(invocation -> invocation.getMethod().getName().equals("basicAck"));
         });
         assertThat(meters.counter(GroupFactConsumer.TRANSFERS_METRIC, "outcome", "confirmed").count()).isEqualTo(2);
+    }
+
+    /** During shutdown the publisher refuses work; the original must still be settled. */
+    @Test
+    void delaysThePermanentFailureAndKeepsTheTransferSlotWhenThePublisherRefuses() throws Exception {
+        AtomicBoolean refuses = new AtomicBoolean(true);
+        Executor refusingOnce = task -> {
+            if (refuses.getAndSet(false)) {
+                throw new RejectedExecutionException("shut down");
+            }
+            task.run();
+        };
+        GroupFactConsumer stopping = new GroupFactConsumer(new ProjectionDeliveryService(
+                new StrictGroupFactDecoder(), new FinanceProjectionHttpClient(http), meters),
+                deadLetters, refusingOnce, 1, Duration.ofMillis(200), meters);
+        transferEndsWith(correlation ->
+                correlation.getFuture().complete(new CorrelationData.Confirm(true, null)));
+
+        stopping.onMessage(message("{malformed"), channel);
+        assertDelayed();
+        verifyNoInteractions(deadLetters);
+
+        Channel second = mock(Channel.class);
+        stopping.onMessage(message("{malformed"), second);
+        verify(second).basicAck(TAG, false);
     }
 
     /** A broker alarm blocks the publisher connection before any confirm can be awaited. */

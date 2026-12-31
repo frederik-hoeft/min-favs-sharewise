@@ -839,6 +839,13 @@ class UniqueTagGcTests(unittest.TestCase):
         self.assertNotIn("dev.sharewise.local/postgres:oldbuild", refs)
         self.assertIn("dev.sharewise.local/backend:oldbuild-staged", refs)
 
+    def test_a_disposable_run_names_the_images_of_its_later_steps(self) -> None:
+        refs = cluster.disposable_image_refs({}, "smoke-1")
+        for image in ("backend:smoke-1", "finance-messaging-gateway:smoke-1-staged", "backend:smoke-1-fixture",
+                      "backend:smoke-1-broker-only", "frontend-e2e:smoke-1", "bench-client:smoke-1"):
+            self.assertIn(f"dev.sharewise.local/{image}", refs)
+        self.assertEqual(cluster.disposable_image_refs({}, "dev"), [])
+
 
 class ModuleSplitTests(unittest.TestCase):
     def test_lifecycle_runtime_and_appstate_are_separate_modules(self) -> None:

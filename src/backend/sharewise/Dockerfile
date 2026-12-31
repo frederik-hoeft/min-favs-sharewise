@@ -61,5 +61,19 @@ COPY --from=authorization-smoke-fixture --chown=10001:10001 /build/authorization
 COPY --from=authorization-smoke-fixture --chown=10001:10001 /build/bc/ /app/bc/
 ENTRYPOINT ["java", "-Djdk.httpclient.disableRetryConnect=true", "-Djdk.httpclient.enableAllMethodRetry=false", "-Dloader.path=/app/authorization-smoke.jar,/app/bc", "-Dloader.main=sharewise.deploymentfixture.AuthorizationSmokeApplication", "-cp", "/app/app.jar", "org.springframework.boot.loader.launch.PropertiesLauncher"]
 
+# Only the disposable smoke uses this build: Finance without its in-process Group listener, so
+# that a projected fact can only have arrived through the broker (P93C-T16).
+FROM builder AS broker-only-build
+RUN rm finance/src/main/java/de/hsh/favs/sharewise/finance/internal/events/GroupEventListener.java \
+    && mvn -B -ntp -o -pl hosts/modulith -am -Punit-tests -Dmaven.test.skip=true clean package \
+    && cp hosts/modulith/target/sharewise-0.0.1-SNAPSHOT.jar /build/app.jar \
+    && (cd /tmp && jar xf /build/app.jar BOOT-INF/lib/sharewise-finance-0.0.1-SNAPSHOT.jar) \
+    && jar tf /tmp/BOOT-INF/lib/sharewise-finance-0.0.1-SNAPSHOT.jar > /tmp/finance-entries \
+    && grep -q '/events/GroupProjectionController.class$' /tmp/finance-entries \
+    && ! grep -q '/events/GroupEventListener' /tmp/finance-entries
+
+FROM runtime AS broker-only-smoke
+COPY --from=broker-only-build --chown=10001:10001 /build/app.jar /app/app.jar
+
 # The normal/default image never copies the fixture jar or overrides its entrypoint.
 FROM runtime AS production

@@ -46,7 +46,9 @@ flowchart TB
 
     subgraph dev["namespace sharewise"]
       fe["frontend static :80"]
-      be["backend :8080"]
+      be["backend :8080, internal HTTPS :8443"]
+      mq["RabbitMQ"]
+      mg["Finance Messaging Gateway"]
       pg["postgres PVC"]
       pki["Credential Signing CA<br/>Transport CA"]
     end
@@ -54,6 +56,7 @@ flowchart TB
     subgraph smoke["namespace sharewise-smoke"]
       sfe["frontend"]
       sbe["backend"]
+      smq["RabbitMQ and Finance Messaging Gateway"]
       spg["own postgres PVC"]
       spki["independent CAs"]
       fixture["backend-fixture"]
@@ -77,6 +80,10 @@ flowchart TB
   jobs -->|in-cluster 9443 and 9444| traefik
   pclient --> pserver
   be --> pg
+  be --> mq
+  mg --> mq
+  mg -->|HTTPS| be
+  sbe <--> smq
   sbe --> spg
   cm --> pki
   cm --> spki
@@ -327,7 +334,7 @@ The rotation constraints above apply separately to each authority. See [distribu
 
 Launch decisions for the local cluster live in [`deploy/k3d/launch.py`](k3d/launch.py). The profile fixes the cluster name, host ports, IAM issuer and kubeconfig path. Generated TLS material is `deploy/.k3d/assets/tls/`. Database passwords and application secrets are Kubernetes Secrets in the workload namespace. The Docker socket is mounted only on the local registry proxy so the node can pull images built on the host daemon; application workloads do not mount it.
 
-**Broker (P9.3a/b).** Every environment runs RabbitMQ from the infrastructure component `cluster/components/broker`. `k3d.sh up` and the disposable smoke namespace create its two Secrets with random passwords (`deploy/k3d/brokerstate.py`): `sharewise-broker-admin` (administrator) and `sharewise-broker-identities` (one password per broker identity; the backend projects its three from this Secret). The broker owns its topology: an init container of the RabbitMQ pod renders `deploy/rabbitmq/topology.json` and both Secrets into a definitions file (`broker.py render`, passwords only as hashes, in memory), which RabbitMQ imports on every boot. A lost or incomplete Secret is therefore regenerated safely; a running broker and backend are then restarted so they pick up the new values. The backend is a plain AMQP client without an init container; while the broker is not ready yet, its publications fail and are resubmitted. `k3d.sh up` waits for `statefulset/rabbitmq` as well. The [messaging architecture](../docs/architecture/messaging.md#broker-path) describes the broker path and its operation.
+**Broker (P9.3a/b).** Every environment runs RabbitMQ from the infrastructure component `cluster/components/broker`. `k3d.sh up` and the disposable smoke namespace create its two Secrets with random passwords (`deploy/k3d/brokerstate.py`): `sharewise-broker-admin` (administrator) and `sharewise-broker-identities` (one password per broker identity; the backend projects its three from this Secret). The broker owns its topology: an init container of the RabbitMQ pod renders `deploy/rabbitmq/topology.json` and both Secrets into a definitions file (`broker.py render`, passwords only as hashes, in memory), which RabbitMQ imports on every boot. A lost or incomplete Secret is therefore regenerated safely; a running broker, backend and Finance Messaging Gateway are then restarted so they pick up the new values. The backend is a plain AMQP client without an init container; while the broker is not ready yet, its publications fail and are resubmitted. `k3d.sh up` waits for `statefulset/rabbitmq` as well, and for `deployment/finance-messaging-gateway`, which is ready only once it consumes its queue. The [messaging architecture](../docs/architecture/messaging.md#broker-path) describes the broker path and its operation.
 
 The Docker socket confers extensive control of the host and is appropriate only for trusted local development and acceptance. A Dev Container and the Docker host share the daemon, **not** a network namespace: open the published HTTPS URL from the daemon-host browser.
 
@@ -339,7 +346,7 @@ Upgrade the database and application as a coordinated release. Stop application 
 
 ## Disposable end-to-end acceptance
 
-Local smoke is `./deploy/scripts/test-k3d.sh`, described under [Local k3d cluster](#local-k3d-cluster). It exercises IAM, Groups and Finance through `https://localhost:28445`, proves with a certified Messaging Gateway credential that the public origin forwards no [private route](../docs/architecture/deployment.md#workload-graph) to the backend, then runs the private in-cluster authorization fixture. On success it removes the disposable namespaces and that run's unique image tags; on failure it keeps the namespaces. `--keep` retains them for inspection. `--browser` is not supported on k3d.
+Local smoke is `./deploy/scripts/test-k3d.sh`, described under [Local k3d cluster](#local-k3d-cluster). It exercises IAM, Groups and Finance through `https://localhost:28445`, proves with a certified Messaging Gateway credential that the public origin forwards no [private route](../docs/architecture/deployment.md#workload-graph) to the backend, follows Group facts to Finance through RabbitMQ and the Finance Messaging Gateway, then runs the private in-cluster authorization fixture. On success it removes the disposable namespaces and that run's unique image tags; on failure it keeps the namespaces. `--keep` retains them for inspection. `--browser` is not supported on k3d.
 
 For independent production-image composition and static-route smoke checks, use `./scripts/test-images.sh`. Focused static/integration tests run with `python3 -m unittest discover -s tests -p 'test_*.py' -v` (Nginx is needed for the static Nginx tests; kubectl is needed for overlay renders). Overlay topology contracts live in infrastructure CI. With `SHAREWISE_INFRA_CHECKOUT` set, the application tests also require that its overlays exclude private routes with the same rule as the disposable origin; application CI has no checkout and skips that comparison. Major implementation phases must satisfy the [local smoke gate](../docs/development/ai-development-workflow.md#6-perform-local-deployment-smoke-and-manual-acceptance) before merge.
 

@@ -1,0 +1,12 @@
+# Applied at runtime by broker_journey.py; not part of the disposable workload graph.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: sharewise-smoke
+resources:
+  - proxy.yaml
+configMapGenerator:
+  - name: finance-fault-proxy
+    files:
+      - proxy.py
+generatorOptions:
+  disableNameSuffixHash: true
