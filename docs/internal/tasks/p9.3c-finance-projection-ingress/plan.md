@@ -295,6 +295,7 @@ Still open for D1:
 | Repository checks | `python3 -m unittest discover -s scripts/ci/tests`, `check-source-encoding.py`, `check-script-modes.py` | Passed |
 
 - **Reviews:** four pairs of independent reviewers examined `140de79b`, `6032b306`, `7adc0c17` and `f8576912`, each against `8dc0629a`. None found a Critical or High defect. The first three pairs led to the next revision. Corrected were batch splitting by the listener container, a hang after an `Error`, messages that the container could not convert, unbounded dead-letter transfers, a routing gateway test that clean builds skipped, and weak or missing tests. The fourth pair found no Medium defect in this gateway's production code. Its missing test for the transfer slots and its documentation findings are resolved after `f8576912` without changing production code, and the remaining findings are listed above.
+- **Acceptance:** the maintainer accepted the gateway increment at `3da4a0d3` on 2026-12-31. D1 stays open for the points listed above.
 
 **Gate:** Focused real protocol/provider suites and k3d journey with pinned source and infrastructure revisions; record exact commands and observed delivery/commit/acknowledgment evidence. **Mandatory two-agent adversarial gate** covering the real integration changes and configuration, then human acceptance of D1 evidence and authorized reset procedure before D2.
 
