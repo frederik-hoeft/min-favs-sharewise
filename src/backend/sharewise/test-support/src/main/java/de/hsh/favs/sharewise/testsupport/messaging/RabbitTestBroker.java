@@ -257,6 +257,27 @@ public final class RabbitTestBroker implements AutoCloseable {
             binding.get("routing_key").asString());
     }
 
+    /** Changes the broker's password of an identity, so its known password is refused. */
+    public void refuseLogin(String identity) {
+        putUser(identity(identity), UUID.randomUUID().toString());
+    }
+
+    /** Accepts the known password of an identity again. */
+    public void acceptLogin(String identity) {
+        putUser(identity(identity), password(identity));
+    }
+
+    private void putUser(JsonNode identity, String password) {
+        List<String> tags = new ArrayList<>();
+        for (JsonNode tag : identity.get("tags")) {
+            tags.add(tag.asString());
+        }
+        ObjectNode user = JSON.createObjectNode();
+        user.put("password", password);
+        user.put("tags", String.join(",", tags));
+        request("PUT", "/api/users/" + encode(user(identity.get("name").asString())), user);
+    }
+
     private JsonNode identity(String name) {
         for (JsonNode identity : topology.get("identities")) {
             if (identity.get("name").asString().equals(name)) {
@@ -370,14 +391,7 @@ public final class RabbitTestBroker implements AutoCloseable {
         for (JsonNode identity : topology.get("identities")) {
             String name = identity.get("name").asString();
             String password = UUID.randomUUID().toString();
-            List<String> tags = new ArrayList<>();
-            for (JsonNode tag : identity.get("tags")) {
-                tags.add(tag.asString());
-            }
-            ObjectNode user = JSON.createObjectNode();
-            user.put("password", password);
-            user.put("tags", String.join(",", tags));
-            request("PUT", "/api/users/" + encode(user(name)), user);
+            putUser(identity, password);
             users.add(user(name));
             passwords.put(name, password);
             ObjectNode permissions = JSON.createObjectNode();

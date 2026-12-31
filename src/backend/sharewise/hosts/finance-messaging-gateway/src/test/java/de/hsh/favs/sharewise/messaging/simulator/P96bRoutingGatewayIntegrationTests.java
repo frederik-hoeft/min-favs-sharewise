@@ -35,8 +35,9 @@ import org.junit.jupiter.api.io.TempDir;
 /**
  * End-to-end local integration test for P96B-T07:
  * {@code GroupFactCliSimulator -> ProjectionDeliveryService -> P9.6a internal port -> mock shards A & B}.
- * Launches the packaged {@code hosts/finance-routing-gateway} JAR as an external process so this
- * module keeps zero Maven dependencies on {@code finance-routing-gateway}.
+ * Launches the packaged {@code hosts/finance-routing-gateway} JAR as an external process. The
+ * module's POM dependency only makes the reactor package that JAR first, so this test needs the
+ * Maven phase {@code package} or later.
  */
 class P96bRoutingGatewayIntegrationTests {
 

@@ -6,6 +6,9 @@ import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -41,13 +44,15 @@ final class GroupFactConsumer implements ChannelAwareMessageListener {
 
     private final ProjectionDeliveryService deliveries;
     private final RabbitTemplate deadLetters;
+    private final Executor publisher;
     private final Duration confirmTimeout;
     private final MeterRegistry meters;
 
-    GroupFactConsumer(ProjectionDeliveryService deliveries, RabbitTemplate deadLetters, Duration confirmTimeout,
-            MeterRegistry meters) {
+    GroupFactConsumer(ProjectionDeliveryService deliveries, RabbitTemplate deadLetters, Executor publisher,
+            Duration confirmTimeout, MeterRegistry meters) {
         this.deliveries = Objects.requireNonNull(deliveries, "deliveries");
         this.deadLetters = Objects.requireNonNull(deadLetters, "deadLetters");
+        this.publisher = Objects.requireNonNull(publisher, "publisher");
         this.confirmTimeout = Objects.requireNonNull(confirmTimeout, "confirmTimeout");
         this.meters = Objects.requireNonNull(meters, "meters");
     }
@@ -105,14 +110,19 @@ final class GroupFactConsumer implements ChannelAwareMessageListener {
                 properties.getAppId(), properties.getReceivedUserId(), properties.getHeaders(), message.getBody());
     }
 
-    /** Confirmed transfer that keeps message ID, type, app ID, content type, headers and body (INV-3). */
+    /**
+     * Confirmed transfer that keeps message ID, type, app ID, content type, headers and body (INV-3).
+     * The timeout also covers opening the channel and publishing, which block while a broker alarm
+     * stops the publisher connection. A transfer that completes later leaves a duplicate dead letter.
+     */
     private boolean transfer(Message message) {
         CorrelationData correlation = new CorrelationData();
         try {
-            deadLetters.send(DEAD_LETTER_EXCHANGE, QUEUE, new Message(message.getBody(),
-                    transferProperties(message.getMessageProperties())), correlation);
-            CorrelationData.Confirm confirm =
-                    correlation.getFuture().get(confirmTimeout.toMillis(), TimeUnit.MILLISECONDS);
+            Message copy = new Message(message.getBody(), transferProperties(message.getMessageProperties()));
+            CorrelationData.Confirm confirm = CompletableFuture
+                    .runAsync(() -> deadLetters.send(DEAD_LETTER_EXCHANGE, QUEUE, copy, correlation), publisher)
+                    .thenCompose(ignored -> correlation.getFuture())
+                    .get(confirmTimeout.toMillis(), TimeUnit.MILLISECONDS);
             if (confirm.ack() && correlation.getReturned() == null) {
                 return true;
             }
@@ -120,7 +130,8 @@ final class GroupFactConsumer implements ChannelAwareMessageListener {
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
         } catch (Exception failure) {
-            LOG.warn("Dead-letter transfer failed with {}; retrying later", failure.getClass().getName());
+            Throwable cause = failure instanceof ExecutionException ? failure.getCause() : failure;
+            LOG.warn("Dead-letter transfer failed with {}; retrying later", cause.getClass().getName());
         }
         return false;
     }

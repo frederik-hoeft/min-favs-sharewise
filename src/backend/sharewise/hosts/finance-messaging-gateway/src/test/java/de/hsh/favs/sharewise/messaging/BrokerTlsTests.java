@@ -80,7 +80,7 @@ class BrokerTlsTests {
                 URI.create("https://localhost"), trust.transportAnchor(), null, null,
                 new MessagingGatewayProperties.Credential(null, Path.of("a"), Path.of("b"), Path.of("c")),
                 new MessagingGatewayProperties.Broker("localhost", port, null, "user", "password", "broker", false,
-                        null, null, null, null));
+                        null, null, null));
         return new GroupFactConsumerConfiguration().groupFactConnectionFactory(properties, bundles, threads);
     }
 }

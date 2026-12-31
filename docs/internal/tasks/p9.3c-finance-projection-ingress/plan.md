@@ -275,8 +275,8 @@ The full suites on `f9fc3371` passed with `./mvnw -o -B -ntp -Pintegration-tests
 Still open for D1:
 
 - Deployment in the paired infrastructure: workload, signing Certificate, NetworkPolicies, the backend's HTTPS listener and its inbound verifier, then the k3d journey for T16.
-- AMQPS. Tests cover the gateway's certificate and host name checks, but no overlay offers a TLS listener.
-- The P9.3a/b connection correction.
+- AMQPS. Tests cover the gateway's certificate and host name checks up to the first protocol bytes, but not a complete session, and no overlay offers a TLS listener.
+- The P9.3a/b connection correction. Its owner also needs to know that `IamUserBrokerConsumer` leaves batch splitting enabled, rethrows an `Error` and cannot handle an unknown delivery mode, all of which this gateway corrects for itself. A shared implementation of the confirmed transfer would remove the duplication.
 - The 30 s retry delay (P9.3a OQ-3), which the P9.6b plan wanted confirmed before Phase D. The implementation uses the broker's delay as it is.
 - P9.6a as the target of the real consumer. Only the simulator has run through its internal port, with verified HTTPS.
 - The refresh of the offline Maven handoff for the new dependencies.

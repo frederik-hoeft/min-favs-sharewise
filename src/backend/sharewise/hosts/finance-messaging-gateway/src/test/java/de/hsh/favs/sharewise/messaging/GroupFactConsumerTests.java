@@ -1,6 +1,7 @@
 package de.hsh.favs.sharewise.messaging;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
@@ -20,7 +21,11 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.function.Consumer;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -45,11 +50,17 @@ class GroupFactConsumerTests {
 
     private final InterServiceHttpClient http = mock(InterServiceHttpClient.class);
     private final RabbitTemplate deadLetters = mock(RabbitTemplate.class);
+    private final ExecutorService publisher = Executors.newVirtualThreadPerTaskExecutor();
     private final Channel channel = mock(Channel.class);
     private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
     private final GroupFactConsumer consumer = new GroupFactConsumer(
             new ProjectionDeliveryService(new StrictGroupFactDecoder(), new FinanceProjectionHttpClient(http), meters),
-            deadLetters, Duration.ofMillis(200), meters);
+            deadLetters, publisher, Duration.ofMillis(200), meters);
+
+    @AfterEach
+    void stopPublisher() {
+        publisher.shutdownNow();
+    }
 
     @Test
     void acknowledgesACorrelatedOutcome() throws Exception {
@@ -123,6 +134,21 @@ class GroupFactConsumerTests {
     @Test
     void delaysThePermanentFailureWhenNoConfirmArrivesInTime() throws Exception {
         consumer.onMessage(message("{malformed"), channel);
+        assertDelayed();
+    }
+
+    /** A broker alarm blocks the publisher connection before any confirm can be awaited. */
+    @Test
+    void delaysThePermanentFailureWhenPublishingBlocks() throws Exception {
+        CountDownLatch never = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            never.await();
+            return null;
+        }).when(deadLetters).send(any(String.class), any(String.class), any(Message.class),
+                any(CorrelationData.class));
+
+        assertTimeoutPreemptively(Duration.ofSeconds(5), () -> consumer.onMessage(message("{malformed"), channel));
+
         assertDelayed();
     }
 

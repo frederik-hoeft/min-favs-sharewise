@@ -55,7 +55,6 @@ class MessagingGatewayPropertiesTests {
             assertThat(props.broker().port()).isEqualTo(5671);
             assertThat(props.broker().virtualHost()).isEqualTo("sharewise");
             assertThat(props.broker().concurrency()).isEqualTo(8);
-            assertThat(props.broker().prefetch()).isEqualTo(1);
             assertThat(props.toString()).doesNotContain("broker-secret");
         });
     }
@@ -77,7 +76,7 @@ class MessagingGatewayPropertiesTests {
             "finance-base-url=http://finance.internal:8080", "finance-base-url=https://finance.internal/base",
             "finance-base-url=https://user@finance.internal", "management-port=0", "request-timeout=0s",
             "request-timeout=19s", "broker.confirm-timeout=16s",
-            "broker.allow-plaintext=true", "broker.concurrency=0", "broker.concurrency=65", "broker.prefetch=0"})
+            "broker.allow-plaintext=true", "broker.concurrency=0", "broker.concurrency=65"})
     void rejectsUnsafeOrInvalidSettings(String override) {
         runner.withPropertyValues(COMPLETE.toArray(String[]::new)).withPropertyValues(PREFIX + override)
                 .run(context -> assertThat(context).hasFailed());

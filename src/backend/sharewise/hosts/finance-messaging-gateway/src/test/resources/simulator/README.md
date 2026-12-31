@@ -40,7 +40,7 @@ See `sample-group-facts.jsonl` for examples of all three event types.
 From `src/backend/sharewise`:
 
 ```bash
-./mvnw -B -ntp -o -pl hosts/finance-messaging-gateway -Punit-tests test-compile dependency:build-classpath \
+./mvnw -B -ntp -pl hosts/finance-messaging-gateway -am -Punit-tests test-compile dependency:build-classpath \
   -Dmdep.includeScope=test -Dmdep.outputFile=target/test-cp.txt
 java -Djdk.httpclient.disableRetryConnect=true -cp "hosts/finance-messaging-gateway/target/test-classes:hosts/finance-messaging-gateway/target/classes:$(cat hosts/finance-messaging-gateway/target/test-cp.txt)" \
   de.hsh.favs.sharewise.messaging.simulator.GroupFactCliSimulator \

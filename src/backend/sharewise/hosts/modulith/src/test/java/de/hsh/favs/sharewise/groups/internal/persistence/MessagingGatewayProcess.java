@@ -42,12 +42,17 @@ final class MessagingGatewayProcess implements AutoCloseable {
         this.managementPort = managementPort;
     }
 
-    /** Starts the gateway and waits until it consumes from the broker. */
-    static MessagingGatewayProcess start(Path directory, RabbitTestBroker broker, URI finance,
-            HttpsTestMaterial https, CredentialCertificates.Authority credentialCa) throws Exception {
+    static Path jar() {
         Path jar = Path.of(System.getProperty("sharewise.reactor.root"), "hosts/finance-messaging-gateway/target",
             "sharewise-finance-messaging-gateway-0.0.1-SNAPSHOT.jar");
         assertTrue(Files.isRegularFile(jar), () -> "the reactor must package the gateway first: " + jar);
+        return jar;
+    }
+
+    /** Starts the gateway and waits until it consumes from the broker. */
+    static MessagingGatewayProcess start(Path directory, RabbitTestBroker broker, URI finance,
+            HttpsTestMaterial https, CredentialCertificates.Authority credentialCa) throws Exception {
+        Path jar = jar();
         CredentialCertificates.Issued signer = CredentialCertificates.issue(credentialCa, JwtSignerName.service(
             "finance-messaging-gateway", "finance-messaging-gateway-main"), https.notBefore(), https.notAfter());
         int managementPort = freePort();

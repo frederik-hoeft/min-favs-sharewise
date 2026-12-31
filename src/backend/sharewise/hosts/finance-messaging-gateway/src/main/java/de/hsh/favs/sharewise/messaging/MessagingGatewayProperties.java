@@ -44,7 +44,7 @@ public record MessagingGatewayProperties(
         }
     }
 
-    /** One HTTP attempt followed by one dead-letter confirmation. */
+    /** One HTTP attempt followed by one dead-letter transfer. */
     Duration longestDelivery() {
         return requestTimeout.plus(broker.confirmTimeout());
     }
@@ -74,7 +74,7 @@ public record MessagingGatewayProperties(
      * @param sslBundle Spring Boot SSL bundle with the broker's CA; selects AMQPS
      * @param allowPlaintext permits AMQP without TLS, for local use only
      * @param concurrency deliveries processed at the same time, each on its own channel
-     * @param prefetch unacknowledged deliveries per channel
+     * @param confirmTimeout limit of one dead-letter transfer, including its publisher channel
      */
     public record Broker(
             String host,
@@ -85,7 +85,6 @@ public record MessagingGatewayProperties(
             String sslBundle,
             boolean allowPlaintext,
             Integer concurrency,
-            Integer prefetch,
             Duration connectionTimeout,
             Duration confirmTimeout) {
 
@@ -104,7 +103,6 @@ public record MessagingGatewayProperties(
             require(username, "broker.username");
             require(password, "broker.password");
             concurrency = bounded(concurrency, 8, 64, "broker.concurrency");
-            prefetch = bounded(prefetch, 1, 100, "broker.prefetch");
             connectionTimeout = positive(connectionTimeout, Duration.ofSeconds(5), "broker.connectionTimeout");
             confirmTimeout = positive(confirmTimeout, Duration.ofSeconds(10), "broker.confirmTimeout");
         }

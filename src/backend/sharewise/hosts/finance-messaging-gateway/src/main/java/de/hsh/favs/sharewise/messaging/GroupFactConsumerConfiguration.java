@@ -24,7 +24,7 @@ class GroupFactConsumerConfiguration {
     private static final Duration MONITOR_INTERVAL = Duration.ofSeconds(5);
 
     /**
-     * Runs deliveries and publisher confirms. The client's default pool is sized by the CPU count,
+     * Runs deliveries, dead-letter publications and publisher confirms. The client's default pool is sized by the CPU count,
      * which would cap the configured concurrency in small containers and let waiting transfers
      * starve the confirms they wait for. The channels bound the number of tasks.
      */
@@ -44,7 +44,11 @@ class GroupFactConsumerConfiguration {
             client.useSslProtocol(sslBundles.getBundle(broker.sslBundle()).createSslContext());
             client.enableHostnameVerification();
         }
+        // The client's defaults (10 s and 10 min) would outlast every configured limit.
+        client.setHandshakeTimeout((int) broker.connectionTimeout().toMillis());
+        client.setChannelRpcTimeout((int) broker.confirmTimeout().toMillis());
         CachingConnectionFactory factory = new CachingConnectionFactory(client);
+        factory.setCloseTimeout((int) broker.connectionTimeout().toMillis());
         factory.setHost(broker.host());
         factory.setPort(broker.port());
         factory.setVirtualHost(broker.virtualHost());
@@ -60,13 +64,14 @@ class GroupFactConsumerConfiguration {
     @Bean
     GroupFactConsumer groupFactConsumer(ProjectionDeliveryService deliveries,
             CachingConnectionFactory groupFactConnectionFactory, MessagingGatewayProperties properties,
-            MeterRegistry meterRegistry) {
+            ExecutorService groupFactExecutor, MeterRegistry meterRegistry) {
         RabbitTemplate deadLetters = new RabbitTemplate(groupFactConnectionFactory);
         deadLetters.setMandatory(true);
         // A publisher blocked by a broker alarm must not stall this consumer's acknowledgments.
         deadLetters.setUsePublisherConnection(true);
         deadLetters.setReturnsCallback(returned -> { });
-        return new GroupFactConsumer(deliveries, deadLetters, properties.broker().confirmTimeout(), meterRegistry);
+        return new GroupFactConsumer(deliveries, deadLetters, groupFactExecutor,
+                properties.broker().confirmTimeout(), meterRegistry);
     }
 
     /** The bean name determines the {@code groupFactConsumer} entry of the readiness group. */
@@ -78,7 +83,8 @@ class GroupFactConsumerConfiguration {
         container.setQueueNames(GroupFactConsumer.QUEUE);
         container.setAcknowledgeMode(AcknowledgeMode.MANUAL);
         container.setConsumersPerQueue(broker.concurrency());
-        container.setPrefetchCount(broker.prefetch());
+        container.setPrefetchCount(1);
+        container.setMessagePropertiesConverter(new GroupFactPropertiesConverter());
         // Otherwise a batch header would make the container split the body before the consumer runs,
         // which bypasses the decoder and settles one delivery several times or never.
         container.setDeBatchingEnabled(false);

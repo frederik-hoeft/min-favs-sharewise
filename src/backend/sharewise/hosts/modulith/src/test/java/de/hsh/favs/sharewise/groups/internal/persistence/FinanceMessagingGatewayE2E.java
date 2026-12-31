@@ -67,6 +67,9 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.jar.JarEntry;
+import java.util.jar.JarFile;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
@@ -186,8 +189,7 @@ class FinanceMessagingGatewayE2E {
         for (UUID group : hanging) {
             publish(creation(group));
         }
-        await("every slot occupied", () -> faults.refused.stream().filter(hanging::contains).count()
-            >= DELIVERY_SLOTS);
+        await("every slot occupied at the same time", () -> faults.mostHangingAtOnce.get() >= DELIVERY_SLOTS);
 
         UUID healthy = UUID.fromString("0190a2b4-0000-7000-8000-0000000b0001");
         publish(creation(healthy));
@@ -214,8 +216,9 @@ class FinanceMessagingGatewayE2E {
         byte[] body = "{malformed".getBytes(StandardCharsets.UTF_8);
         broker.revokeWrite(GATEWAY);
         int before = deployment.gateway().deliveries("dead_letter");
-        publish(broker, new Fact(GroupFactWire.GROUP_CREATED, messageId, body),
-            Map.of("springBatchFormat", "lengthHeader4"));
+        Fact malformed = new Fact(GroupFactWire.GROUP_CREATED, messageId, body);
+        publish(broker, malformed, properties(broker, malformed)
+            .headers(Map.of("springBatchFormat", "lengthHeader4")).build());
         await("two attempts to transfer", () -> deployment.gateway().deliveries("dead_letter") >= before + 2);
         assertEquals(0, broker.depth(DEAD_LETTERS));
 
@@ -237,6 +240,34 @@ class FinanceMessagingGatewayE2E {
         }
         await("nothing left to retry", () -> broker.depth(QUEUE) + broker.depth(RETRY) == 0);
         assertFalse(deployment.gateway().log().contains(messageId), "logs never contain message identifiers");
+    }
+
+    /** Properties that Spring AMQP itself cannot represent still reach the decoder unchanged. */
+    @Test
+    void aFactWithUnusualBrokerPropertiesIsDeadLetteredUnchanged() throws Exception {
+        RabbitTestBroker broker = deployment.broker();
+        Fact fact = creation(UUID.fromString("0190a2b4-0000-7000-8000-00000000d002"));
+        publish(broker, fact, properties(broker, fact).contentType(null).deliveryMode(7).build());
+
+        await("dead-lettered fact", () -> broker.depth(DEAD_LETTERS) == 1);
+        try (Connection connection = broker.connectionFactory("sharewise-operator").newConnection();
+             Channel channel = connection.createChannel()) {
+            GetResponse transferred = channel.basicGet(DEAD_LETTERS, true);
+            assertArrayEquals(fact.body(), transferred.getBody());
+            assertNull(transferred.getProps().getContentType());
+        }
+    }
+
+    /** The image must not gain persistence or web security through {@code sharewise-shared} (D1). */
+    @Test
+    void thePackagedGatewayHasNeitherPersistenceNorWebSecurity() throws Exception {
+        try (JarFile jar = new JarFile(MessagingGatewayProcess.jar().toFile())) {
+            List<String> forbidden = jar.stream().map(JarEntry::getName)
+                .filter(name -> name.matches("BOOT-INF/lib/(jooq|postgresql|hibernate-core|HikariCP|flyway"
+                    + "|jakarta\\.persistence|spring-(jdbc|orm|data|modulith-events)|spring-security-(web|config))[-.].*"))
+                .toList();
+            assertEquals(List.of(), forbidden);
+        }
     }
 
     /** The broker drops every connection of the gateway, which then subscribes again by itself. */
@@ -270,22 +301,28 @@ class FinanceMessagingGatewayE2E {
             // The queue is empty after the gateway stopped, so the NO_OP was acknowledged as well.
             UUID lost = UUID.fromString("0190a2b4-0000-7000-8000-00000000f002");
             overlap.faults().loseNextResponse.add(lost);
-            publish(overlap.broker(), creation(lost), Map.of());
+            publish(overlap.broker(), creation(lost));
             assertEquals(List.of("COMMITTED", "NO_OP"), overlap.faults().awaitOutcomes(lost, 2));
 
             // Termination while Finance's answer is under way still settles that delivery.
             UUID inFlight = UUID.fromString("0190a2b4-0000-7000-8000-00000000f001");
             overlap.faults().answerSlowly.add(inFlight);
-            publish(overlap.broker(), creation(inFlight), Map.of());
+            publish(overlap.broker(), creation(inFlight));
             overlap.faults().awaitOutcomes(inFlight, 1);
             overlap.gateway().close();
             assertEquals(0, overlap.broker().depth(QUEUE) + overlap.broker().depth(RETRY));
             assertEquals(List.of("COMMITTED"), overlap.faults().awaitOutcomes(inFlight, 1));
 
-            // A gateway without its queue stays alive, reports that it is not ready and recovers.
+            // Without valid credentials, and then without its queue, a gateway stays alive, reports
+            // that it is not ready and recovers.
+            overlap.broker().refuseLogin(GATEWAY);
             overlap.broker().deleteQueue(QUEUE);
             try (MessagingGatewayProcess restarted = overlap.gateway().restart()) {
                 await("live gateway", Duration.ofSeconds(60), restarted::live);
+                await("refused login", () -> restarted.log().contains("ACCESS_REFUSED"));
+                assertFalse(restarted.ready());
+                overlap.broker().acceptLogin(GATEWAY);
+                await("missing queue", () -> restarted.log().contains("no queue '" + QUEUE + "'"));
                 assertFalse(restarted.ready());
                 overlap.broker().restoreQueue(QUEUE);
                 await("subscription", restarted::ready);
@@ -304,16 +341,25 @@ class FinanceMessagingGatewayE2E {
 
     /** Publishes as the Groups publisher, without a Groups transaction. */
     private static void publish(Fact fact) throws Exception {
-        publish(deployment.broker(), fact, Map.of());
+        publish(deployment.broker(), fact);
     }
 
-    private static void publish(RabbitTestBroker broker, Fact fact, Map<String, Object> headers) throws Exception {
+    private static void publish(RabbitTestBroker broker, Fact fact) throws Exception {
+        publish(broker, fact, properties(broker, fact).build());
+    }
+
+    private static AMQP.BasicProperties.Builder properties(RabbitTestBroker broker, Fact fact) {
+        return new AMQP.BasicProperties.Builder().type(fact.type()).messageId(fact.messageId())
+            .contentType("application/json").deliveryMode(2).appId("sharewise-groups")
+            .userId(broker.user("groups-publisher"));
+    }
+
+    private static void publish(RabbitTestBroker broker, Fact fact, AMQP.BasicProperties properties)
+            throws Exception {
         try (Connection connection = broker.connectionFactory("groups-publisher").newConnection();
              Channel channel = connection.createChannel()) {
             channel.confirmSelect();
-            channel.basicPublish("sharewise.groups.events", fact.type(), true, new AMQP.BasicProperties.Builder()
-                .type(fact.type()).messageId(fact.messageId()).contentType("application/json").deliveryMode(2)
-                .appId("sharewise-groups").headers(headers).userId(broker.user("groups-publisher")).build(), fact.body());
+            channel.basicPublish("sharewise.groups.events", fact.type(), true, properties, fact.body());
             channel.waitForConfirmsOrDie(5_000);
         }
     }
@@ -411,6 +457,8 @@ class FinanceMessagingGatewayE2E {
         private final Set<UUID> unavailable = ConcurrentHashMap.newKeySet();
         private final Set<UUID> hanging = ConcurrentHashMap.newKeySet();
         private final Map<UUID, List<String>> outcomes = new ConcurrentHashMap<>();
+        private final AtomicInteger hangingNow = new AtomicInteger();
+        private final AtomicInteger mostHangingAtOnce = new AtomicInteger();
         private final List<UUID> refused = new CopyOnWriteArrayList<>();
 
         @Override
@@ -421,7 +469,10 @@ class FinanceMessagingGatewayE2E {
             if (unavailable.contains(group) || hanging.contains(group)) {
                 refused.add(group);
                 if (hanging.contains(group)) {
-                    pause(AFTER_TIMEOUT);
+                    mostHangingAtOnce.accumulateAndGet(hangingNow.incrementAndGet(), Math::max);
+                    // Ends with the gateway's own timeout, so waiting requests equal occupied slots.
+                    pause(MessagingGatewayProcess.REQUEST_TIMEOUT);
+                    hangingNow.decrementAndGet();
                 }
                 http.setStatus(503);
                 return;
