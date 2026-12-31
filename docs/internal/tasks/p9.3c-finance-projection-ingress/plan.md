@@ -311,10 +311,11 @@ Still open for D1:
 - **Second reviews:** two fresh reviewers examined `f4ea1c41` with `5020815`. Neither found a Critical, High or Medium defect. Their Low findings are corrected in `686585e5` and `3356dca`, which change only the k3d tooling, tests and documentation, so no third round was run. One remains: the gateway compares its deployment with the certificate only at startup, so a later certificate for another deployment would fail every delivery until it is corrected.
 - **Acceptance:** dennis.block01 accepted the gateway deployment on 2026-12-31. D1 stays open for the points below.
 
+- **Developer cluster (2026-12-31):** the maintainer ran `./deploy/scripts/k3d.sh up` at `20da85b2` with infrastructure `3356dca` on an existing developer namespace. The database volume was kept, and all five pods became ready without a new restart. The gateway's 8 consumers are subscribed, and all queues, including the dead-letter queues, are empty. RabbitMQ was new in this namespace, so the run does not show how the gateway handles an existing backlog.
+
 Still open after the deployment:
 
 - The P9.3a/b [connection correction](#provider-state) still blocks the acceptance of D1 as a whole.
-- `./deploy/scripts/k3d.sh up` has not run on an existing developer namespace with the gateway. The smoke uses its own composition in a fresh namespace.
 - `InternalHttpsConfiguration` and P9.6a's `GatewayProxyConfiguration` build the same kind of TLS connector. A shared helper needs the P9.6a owner.
 - A published gateway image and AMQPS, before staging or production can include the component.
 
