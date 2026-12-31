@@ -22,6 +22,6 @@ The [architecture overview](../architecture-overview.md) describes the system as
 
 ## Runtime packaging
 
-- [Deployment topology](deployment.md): Shared Kubernetes workload graph, parallel monitoring plane, developer/staging/production profiles, GitOps ownership and the pending native host gate.
+- [Deployment topology](deployment.md): Shared Kubernetes workload graph, parallel monitoring plane (dashboards and optional Grafana Discord alerting), developer/staging/production profiles, GitOps ownership and the pending native host gate.
 
 Back to [documentation index](../README.md).

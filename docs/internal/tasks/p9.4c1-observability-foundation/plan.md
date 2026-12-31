@@ -1,6 +1,6 @@
 # P9.4c1 - Implementation plan
 
-**Status:** approved. Autonomous A–E authorized 2026-12-27. H1 accepted 2026-12-30 after live staging testing. F, H2, G and H3 remain human gates. H1 authorized reconciling steady-state topology and access docs; G still closes after H2.
+**Status:** approved. Autonomous A–E authorized 2026-12-27. H1 accepted 2026-12-30 after live staging testing. Human authorized G documentation reconciliation 2026-12-31. F (T09/T10 and Access denial), H2 and H3 remain.
 
 **Contract:** [Specification and acceptance cases](specification.md).
 
@@ -206,7 +206,7 @@ Human-requested during H1 review. Developer Grafana is `http://127.0.0.1:18183` 
 
 Do not attempt to validate released-image staging with substituted local images, mock Flux, unverified TLS or an unavailable credential. If human-controlled prerequisites are absent, stop here; prior local phase evidence does not establish staging acceptance. Record authorization, release identity and candidate revisions before F.
 
-**H1 accepted (2026-12-30).** Human reported live staging (application origin, Grafana Host, Prometheus scrape, postgres-exporter/`pg_up`, monitor-role Job, and browser access with and without cloudflared) as working, and authorized documenting that topology. Documentation increment: application `4e237b55` (predecessor `2184ffca`); infrastructure `3dfd162` (predecessor `5296a02`). Dual adversarial reviews of the docs (documentation skill and writing examples) iterated until both reviewers reported no unresolved High/Medium on the topology, Flux independence, Chrome MAP/CA/443 path, and native skip-application Grafana path. Live rehearsal may follow a trusted remote branch such as `staging/public-testing` with the cloudflared Component uncommented; the overlay default on the task branch keeps that Component commented. The executor does not push. F (T09/T10 fault injection, Access denial, live annotation POST, gotk revision join) and H2 remain. G remains the post-H2 full documentation close.
+**H1 accepted (2026-12-30).** Human reported live staging (application origin, Grafana Host, Prometheus scrape, postgres-exporter/`pg_up`, monitor-role Job, and browser access with and without cloudflared) as working, and authorized documenting that topology. Documentation increment: application `4e237b55` (predecessor `2184ffca`); infrastructure `3dfd162` (predecessor `5296a02`). Dual adversarial reviews of the docs (documentation skill and writing examples) iterated until both reviewers reported no unresolved High/Medium on the topology, Flux independence, Chrome MAP/CA/443 path, and native skip-application Grafana path. Live rehearsal may follow a trusted remote branch such as `staging/public-testing` with the cloudflared Component uncommented; the overlay default on the task branch keeps that Component commented. The executor does not push. F remaining work is T09/T10 fault injection and Access denial. H2 remains. G is authorized independently of H2.
 
 ## F - Real integrated failure/recovery and operational acceptance
 
@@ -221,7 +221,7 @@ Do not attempt to validate released-image staging with substituted local images,
 
 ## H2 - Aggregate implementation acceptance
 
-**Gate:** Present compatible aggregate app/infra diffs, full applicable clean suites, both repositories' CI status and actual release/deployment evidence, all acceptance cases and cumulative dispositions. The human verifies the integrated candidate and performs the required local deployment smoke and manual staging operational acceptance (including access, failed rollout diagnosis, recovery, resource observations); record commands, revision pair and actual outcomes separately from agent observations. Any exception must meet the project workflow and be expressly accepted; skipped or pending tests are not green. Accepted corrections are focused implementation phases under the same two-agent gate, with affected checks and renewed acceptance. Obtain human acceptance of implementation behavior and authorization to reconcile authoritative docs before G. No native production acceptance or cutoff of the frozen host is implied.
+**Gate:** Present compatible aggregate app/infra diffs, full applicable clean suites, both repositories' CI status and actual release/deployment evidence, all acceptance cases and cumulative dispositions. The human verifies the integrated candidate and performs the required local deployment smoke and manual staging operational acceptance (including access, failed rollout diagnosis, recovery, resource observations); record commands, revision pair and actual outcomes separately from agent observations. Any exception must meet the project workflow and be expressly accepted; skipped or pending tests are not green. Accepted corrections are focused implementation phases under the same two-agent gate, with affected checks and renewed acceptance. Obtain human acceptance of implementation behavior. G documentation reconciliation is separately authorized. No native production acceptance or cutoff of the frozen host is implied.
 
 ## G - Steady-state documentation reconciliation
 

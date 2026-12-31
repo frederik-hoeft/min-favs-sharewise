@@ -156,7 +156,7 @@ After staging bootstrap and the independent origin waits in the [deployment guid
 3. Import `deploy/.k3d/staging/tls/ca.pem` (or the PEM exported from `configmap/transport-ca` when using the native GitOps runbook).
 4. Open `https://sharewise-staging.hoeft.foo/` and `https://sharewise-staging-grafana.hoeft.foo/login`.
 
-Anonymous Grafana access is off. Print the login (do not paste it into tickets or transcripts):
+Anonymous Grafana access is off. Staging lists Discord alerting, so Grafana also needs Secret `monitoring/grafana-alerting`. Print the login (do not paste it into tickets or transcripts):
 
 ```sh
 kubectl --kubeconfig deploy/.k3d/staging/kubeconfig \
@@ -177,7 +177,7 @@ Tunnel Service URL, SNI and Access applications are configured in the [deploymen
 
 - Curl from the Dev Container still uses `--connect-to` and `--cacert` as in the deployment guide; it does not replace a browser check of cookies and Host.
 - Wrong Host is rejected at Traefik (404). Grafana `/metrics` on the Grafana Host is 404.
-- On staging, a Ready Grafana leaf with a down Grafana Deployment returns 502 until `sharewise-monitoring-stack` and Secret `grafana-admin` exist. Empty ShareWise dashboards before `sharewise-monitoring-config` is Ready mean missing dashboards or PodMonitors, not a scrape failure.
+- On staging, a Ready Grafana leaf with a down Grafana Deployment returns 502 until `sharewise-monitoring-stack` and Secrets `grafana-admin` and `grafana-alerting` exist. Empty ShareWise dashboards before `sharewise-monitoring-config` is Ready mean missing dashboards or PodMonitors, not a scrape failure.
 - If the browser shows a public Cloudflare certificate while you intended the Transport CA, you are on the tunnel path or public DNS, not the MAP profile.
 - If an ordinary profile shows the Transport CA leaf or skips Access, a hosts file or MAP process is still sending those names to `127.0.0.1`.
 
