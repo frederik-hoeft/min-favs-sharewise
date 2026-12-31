@@ -309,7 +309,7 @@ Still open for D1:
 
 - **Reviews:** two independent reviewers examined `78778d70` with `5020815`. Neither found a Critical or High defect or a functional defect. Both found that the recorded smoke had run before the commit. They also found that the outage check did not prove a new attempt, that the lost answer could have been repeated by the HTTP client, that the renewal of the running gateway's certificate was unproven, and that Finance's admission codes were missing from the gateway's logs. All of these are corrected in `2fd4f24b`, with the smaller documentation and tooling findings. One finding needs no change: the pinned Kaniko skips unused build stages by default, so releases do not run the smoke-only build.
 - **Second reviews:** two fresh reviewers examined `f4ea1c41` with `5020815`. Neither found a Critical, High or Medium defect. Their Low findings are corrected in `686585e5` and `3356dca`, which change only the k3d tooling, tests and documentation, so no third round was run. One remains: the gateway compares its deployment with the certificate only at startup, so a later certificate for another deployment would fail every delivery until it is corrected.
-- **Acceptance:** pending.
+- **Acceptance:** dennis.block01 accepted the gateway deployment on 2026-12-31. D1 stays open for the points below.
 
 Still open after the deployment:
 
