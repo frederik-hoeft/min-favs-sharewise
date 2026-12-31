@@ -288,7 +288,7 @@ Still open for D1:
 - **Reviews:** four pairs of independent reviewers examined `140de79b`, `6032b306`, `7adc0c17` and `f8576912`, each against `8dc0629a`. None found a Critical or High defect. The first three pairs led to the next revision. Corrected were batch splitting by the listener container, a hang after an `Error`, messages that the container could not convert, unbounded dead-letter transfers, a routing gateway test that clean builds skipped, and weak or missing tests. The fourth pair found no Medium defect in this gateway's production code. Its missing test for the transfer slots and its documentation findings are resolved after `f8576912` without changing production code, and the remaining findings are listed above.
 - **Acceptance:** the maintainer accepted the gateway increment at `3da4a0d3` on 2026-12-31. D1 stays open for the points listed above.
 
-**D1 record, gateway deployment (2026-12-31):** the candidate builds on `f0617b22` and is paired with infrastructure `5020815` on `6fa48ee`. It deploys the gateway and provides the k3d evidence for T16.
+**D1 record, gateway deployment (2026-12-31):** the candidate builds on `f0617b22` and is paired with infrastructure `5020815` and `3356dca` on `6fa48ee`. It deploys the gateway and provides the k3d evidence for T16.
 
 - **Backend:** an optional second connector serves HTTPS on port 8443 with the reloading `transport-backend` certificate. Port 8080 stays for Traefik and the probes. Without the setting there is no second port.
 - **Infrastructure:** the component `cluster/components/messaging-gateway` holds the workload with a termination grace period of 45 s, its signing Certificate, both NetworkPolicies, the backend's HTTPS port and its inbound verifier for the gateway's principal.
@@ -300,15 +300,16 @@ Still open for D1:
 
 | Check | Command | Outcome |
 | --- | --- | --- |
-| Unit at `78778d70` | `./mvnw -B -ntp -o -Punit-tests -DtestParallelism=4 -pl hosts/modulith -am verify` | 1,440 passed |
+| Unit at `f4ea1c41` | `./mvnw -B -ntp -o -Punit-tests -DtestParallelism=4 clean verify` | 1,441 passed |
 | Integration at `78778d70` | `./mvnw -B -ntp -o -Pintegration-tests -DtestParallelism=4 clean verify` | 152 passed |
-| E2E at `78778d70` | `./mvnw -B -ntp -o -Pe2e-tests -DtestParallelism=4 clean verify` | 370 passed |
-| Gateway module at `2fd4f24b` | the module command of the gateway increment above | 98 passed |
-| k3d smoke, clean checkouts of `2fd4f24b` and `5020815` | `./deploy/scripts/test-k3d.sh` | Passed, including T16 |
-| Deployment contracts, paired infrastructure | `python3 -m unittest discover -s deploy/tests` | 316 run, 4 skipped (no local Nginx), no failures |
+| E2E at `f4ea1c41` | `./mvnw -B -ntp -o -Pe2e-tests -DtestParallelism=4 clean verify` | 370 passed |
+| k3d smoke, clean checkouts of `686585e5` and `3356dca` | `./deploy/scripts/test-k3d.sh` | Passed, including T16 |
+| Deployment contracts, paired infrastructure | `python3 -m unittest discover -s deploy/tests` | 317 run, 4 skipped (no local Nginx), no failures |
 | Infrastructure | `python3 -m unittest discover -s tests` | 36 run, 1 failure: the missing staging broker Secrets |
 
 - **Reviews:** two independent reviewers examined `78778d70` with `5020815`. Neither found a Critical or High defect or a functional defect. Both found that the recorded smoke had run before the commit. They also found that the outage check did not prove a new attempt, that the lost answer could have been repeated by the HTTP client, that the renewal of the running gateway's certificate was unproven, and that Finance's admission codes were missing from the gateway's logs. All of these are corrected in `2fd4f24b`, with the smaller documentation and tooling findings. One finding needs no change: the pinned Kaniko skips unused build stages by default, so releases do not run the smoke-only build.
+- **Second reviews:** two fresh reviewers examined `f4ea1c41` with `5020815`. Neither found a Critical, High or Medium defect. Their Low findings are corrected in `686585e5` and `3356dca`, which change only the k3d tooling, tests and documentation, so no third round was run. One remains: the gateway compares its deployment with the certificate only at startup, so a later certificate for another deployment would fail every delivery until it is corrected.
+- **Acceptance:** pending.
 
 Still open after the deployment:
 
