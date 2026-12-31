@@ -219,6 +219,48 @@ A violation names the modules and types involved, for example `Module 'consumer'
 
 The verification tests also run small fixture applications under `de.hsh.favs.modulithfixtures` in the test sources, one per rule, to prove that each kind of violation is detected. They live outside the application root, so they are never part of the real application's module model or Spring context.
 
+## Compose inter-service HTTP clients
+
+An outbound host imports `InterServiceHttpClientsConfiguration` explicitly. Register one `InterServiceClientDefinition` per client name through an `@InterServiceClient("name")`-annotated `@Bean` method whose qualifier matches the definition name, and contribute the middleware registrations separately. The host supplies its certified `ServiceIdentity`, single resolvable outbound `JwtSignatureService` bean, Transport CA bundle path and clock using the existing [credential infrastructure](architecture/verified-credentials.md). The [HTTP architecture](architecture/inter-service-http.md#middleware-composition) explains the registration SPI and lifetime rules.
+
+For a database-independent service-delivery consumer, the following illustrative configuration assumes the host has already provisioned its signing service, identity, clock and externally configured URI and trust-anchor path. The URI and recipient audience are illustrative; the eventual gateway/provider contract owns the actual values. The delivery client has no user-credential capture and its Finance destination does not permit delegation.
+
+```java
+@Configuration(proxyBeanMethods = false)
+@Import(InterServiceHttpClientsConfiguration.class)
+class DeliveryHttpConfiguration {
+    static final String DELIVERY = "finance-delivery";
+
+    @Bean
+    @InterServiceClient(DELIVERY)
+    InterServiceClientDefinition deliveryClient(
+            ServiceIdentity identity,
+            @Qualifier("financeBaseUri") URI financeBaseUri,
+            @Qualifier("transportTrustAnchor") Path trustAnchor,
+            Clock clock) {
+        return new InterServiceClientDefinition(
+            InterServiceClientName.of(DELIVERY),
+            List.of(HttpDestination.of(new DestinationId("finance"),
+                financeBaseUri, "urn:sharewise:api:finance", false)),
+            identity, trustAnchor, clock, List.of(), false);
+    }
+
+    @Bean
+    MiddlewareContribution deliveryMiddleware() {
+        return HttpMiddlewareTemplates.contribution(
+            HttpMiddlewareTemplates.delivery(InterServiceClientName.of(DELIVERY)));
+    }
+}
+```
+
+Inject `@InterServiceClient(DeliveryHttpConfiguration.DELIVERY) InterServiceHttpClient` in the delivery adapter's constructor or factory method. Send calls with `SERVICE_ONLY` authentication and explicit replay safety. The template permits at most one application attempt, bounded concurrency and no breaker; the adapter still owns the endpoint-specific request, response contract and recovery decision. This example shows shared infrastructure usage, not an implemented Finance Messaging Gateway.
+
+For the existing remote IAM and Group authority configurations, use the qualifier `InterServiceClientName.AUTHORITY`, the name `InterServiceClientName.authority()` and `HttpMiddlewareTemplates.authority(name)`. Supply the required destination IDs and audiences from the respective client-library contracts, permit delegation for those destinations and set `captureUserCredentials` to true. A relational host also supplies its active-transaction execution guard. Do not select an unqualified client by destination ID. The remote port configurations require the qualified authority client and validate their destinations at startup.
+
+Additional middleware can be contributed independently as a typed registration bean, referring to the target name and a registration-specific ID and priority. The factory can be a separately injected bean shared by multiple registrations; it creates destination-local handlers rather than sharing mutable resilience state across clients. Use [the canonical policy and template definitions](architecture/inter-service-http.md#policy-and-configuration) for defaults, overrides and available ordering slots. Invalid or conflicting contributions fail at composition time.
+
+For standalone service-only compositions without Spring assembly, construct the same definition and call `InterServiceHttpClients.create(definition, signatures, HttpMiddlewareTemplates.delivery(definition.name()))`. The caller owns the returned client's closure; Spring manages that lifecycle for assembled singleton clients. In either case establish the required JDK retry properties at JVM launch (see [Build, test and run](#build-test-and-run)).
+
 ## Operation scope usage
 
 The backend provides an [explicit application-operation DI scope](architecture/dependency-injection.md), independent of Spring web request scope and physical transactions. Public contracts live in `de.hsh.favs.sharewise.shared.infra.di`, published to other modules as the named interface `shared::di`; Spring-specific wiring under `shared.infra.di.internal` is not published.

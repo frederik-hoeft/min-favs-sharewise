@@ -8,7 +8,7 @@ The [architecture overview](../architecture-overview.md) describes the system as
 - [Application transaction management](transactions.md): Application-owned transaction segments, commit and rollback semantics.
 - [Persistence foundation](persistence.md): Database ownership, migration roles, persistence adapters and generated metadata.
 - [Cross-context event messaging](messaging.md): Transactional publication, asynchronous delivery, recovery and integration facts.
-- [Inter-service HTTP](inter-service-http.md): Destination composition, authenticated request dispatch, response contracts, timeout, retry and failure isolation.
+- [Inter-service HTTP](inter-service-http.md): Named-client composition, middleware templates, authenticated dispatch, response contracts and failure isolation.
 
 ## Identity and authorization
 

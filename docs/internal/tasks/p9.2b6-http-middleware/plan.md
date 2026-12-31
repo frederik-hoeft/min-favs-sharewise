@@ -1,6 +1,6 @@
 # P9.2b6 - Implementation plan
 
-**Status:** H0 named-client D1/D2 accepted. S1–S3 under autonomous implementation. **Contract:** [Specification](specification.md). **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md) **autonomous implementation extension**.
+**Status:** H0 named-client D1/D2 accepted. Phase C documentation reconciled for maintainer review; H2 pending. **Contract:** [Specification](specification.md). **Workflow:** [AI development workflow](../../../development/ai-development-workflow.md) **autonomous implementation extension**.
 
 Implement on dedicated branch `task/p9.2b6-http-middleware` from accepted main containing P9.2b2/b3 (PR #69, `abc86a82`). Baseline product revision `fe16f133`. This is a standalone preparation for P9.6b, not part of Finance projection implementation. Keep the branch coherent and maintain existing authority behavior at every checkpoint.
 
@@ -162,8 +162,14 @@ Suggested commit: `P9.2b6-S3: Qualify remote ports and isolate named HTTP client
 
 **Prerequisite:** H1 accepted.
 
-- [ ] Reconcile the [inter-service HTTP architecture](../../../architecture/inter-service-http.md), affected DI/host composition and developer guidance with named clients, registration-level ordering, templates, lifetime and security invariants. Describe omitted handlers as absent registrations, not disabled instances. Update usage examples for the service-delivery template with pointers to canonical policy definitions. Preserve implemented versus planned distinctions and reconcile any affected neighboring task contracts.
-- [ ] Check links, terminology, approved scope and test evidence; record the exact revision P9.6b should integrate. Do not introduce planned gateway behavior into steady-state docs as if implemented.
+- [x] Reconcile the [inter-service HTTP architecture](../../../architecture/inter-service-http.md), affected DI/host composition and developer guidance with named clients, registration-level ordering, templates, lifetime and security invariants. Describe omitted handlers as absent registrations, not disabled instances. Update usage examples for the service-delivery template with pointers to canonical policy definitions. Preserve implemented versus planned distinctions and reconcile any affected neighboring task contracts.
+- [x] Check links, terminology, approved scope and test evidence; record the exact revision P9.6b should integrate. Do not introduce planned gateway behavior into steady-state docs as if implemented.
+
+**Integration baseline:** P9.6b should integrate the named-client behavior at PR #73 revision `767a88e3066634b5f83f22213bf58613412e9bfe` plus this documentation reconciliation, subject to H2 and the eventual merged revision. Use the steady-state [HTTP architecture](../../../architecture/inter-service-http.md#middleware-templates) and [developer composition example](../../../development.md#compose-inter-service-http-clients) as the handoff contract. This patch changes documentation only; the S0–S3 suite results above pertain to their recorded revisions, not a new suite execution at this baseline. Full final suites, smoke/manual acceptance and maintainer approval remain H2 evidence.
+
+**Agent checkpoint (C):** Maintainer authorized Phase C on the latest remote baseline above. Reconciled the authoritative HTTP architecture, composition and transaction boundaries, developer examples, test limits, and P9.6b handoff. Two independent adversarial reviews identified only documentation refinements: matching Spring qualifier/definition names and the single signer, registration discovery versus factory construction and continuation rules, transaction guard applicability, at-most-one delivery attempt and illustrative gateway audience. All were addressed; both independent close reviews reported no remaining actionable findings. Relative links and heading targets introduced by the patch resolve; `git diff --check` passed. The documentation-only patch does not change application behavior or tests; no runtime suites or smoke were executed in this increment. Await maintainer documentation review and H2.
+
+Suggested commit: `P9.2b6-C: Reconcile named inter-service HTTP documentation`
 
 **Gate:** Documentation skill, links, diff check; **mandatory two-agent adversarial gate** against accepted behavior and affected documents; maintainer review.
 
