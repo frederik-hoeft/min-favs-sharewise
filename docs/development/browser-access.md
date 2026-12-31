@@ -102,14 +102,14 @@ Developer `localhost` does not need MAP. Start a dedicated profile without `--ho
 
 ### Trust the certificate (Chromium)
 
-In that profile, open `chrome://settings/certificates` (Brave: `brave://settings/certificates`), choose **Authorities**, import the PEM, and enable trust for identifying websites. On Linux this stays in the Chromium profile. On Windows, Chromium typically installs the CA in the Current User Trusted Root store, so Chrome, Brave and Edge for that Windows user all trust it. Firefox on Windows still uses its own profile store.
+In that profile, open `chrome://settings/certificates` (Brave: `brave://settings/certificates`), choose **Authorities**, import the PEM, and enable trust for identifying websites. The dedicated profile isolates browser state and host mapping, not certificate trust. On Linux, Chromium uses a shared per-user NSS certificate database. On Windows, import typically adds the CA to the Current User Trusted Root store, so other browsers for that user may trust it too. Firefox can also trust roots installed in the operating system.
 
 | Cluster | File |
 | --- | --- |
 | Developer / disposable | `deploy/.k3d/assets/tls/fullchain.pem` (self-signed `localhost` certificate; OpenSSL `CA:TRUE`) |
 | Staging direct | `deploy/.k3d/staging/tls/ca.pem` (cluster Transport CA). Native-tool operators export the same bytes from `configmap/transport-ca`. |
 
-A replaced Transport CA or regenerated localhost leaf needs a fresh import. Keep this MAP profile off the public Cloudflare hostnames; it never exercises Access.
+After replacing the Transport CA or regenerating the localhost certificate, import the new certificate and remove the obsolete one from every certificate store into which you imported it. Remove these development trust entries when permanently retiring the corresponding cluster or certificate. Match certificates by their fingerprints to avoid removing unrelated roots. Keep this MAP profile off the public Cloudflare hostnames; it never exercises Access.
 
 ## Firefox
 
@@ -133,7 +133,7 @@ firefox -no-remote -profile "${HOME}/.config/sharewise/firefox-staging"
 
 ### Trust the certificate (Firefox)
 
-Settings → Privacy & Security → Certificates → **View Certificates** → **Authorities** → Import the same PEM as in the Chromium table, and trust it for identifying websites. Both the staging Transport CA and the developer `fullchain.pem` import as authorities (`CA:TRUE`). Importing `fullchain.pem` trusts that key as a CA in the profile.
+Settings → Privacy & Security → Certificates → **View Certificates** → **Authorities** → Import the same PEM as in the Chromium table, and trust it for identifying websites. Both the staging Transport CA and the developer `fullchain.pem` import as authorities (`CA:TRUE`). An explicit Firefox Authorities import adds trust to that profile's certificate store; Firefox may also trust roots from the operating system, independently of the profile. Apply the same certificate replacement and retirement cleanup described above.
 
 Developer Grafana is HTTP on `127.0.0.1`; Firefox does not need a certificate for that origin.
 
@@ -169,7 +169,7 @@ kubectl --kubeconfig deploy/.k3d/staging/kubeconfig \
 
 ## Staging with Cloudflare
 
-When the cloudflared Component is uncommented and the dashboard hostnames are live, use an **ordinary** browser profile with public DNS. Cloudflare presents a publicly trusted certificate and Access in front of Traefik. Trust the public edge, complete the Access login, and do not import the Transport CA into that profile. Do not start a MAP process against those names. Remove any `127.0.0.1` hosts lines for the staging Hosts first; a leftover hosts file sends every profile, including this one, to local Traefik.
+When the cloudflared Component is uncommented and the dashboard hostnames are live, use an **ordinary** browser profile with public DNS. Cloudflare presents a publicly trusted certificate and Access in front of Traefik. Verify the public edge certificate and complete the Access login. No Transport CA import is needed for this path, even if the browser already trusts it through a shared certificate store. Do not start a MAP process against those names. Remove any `127.0.0.1` hosts lines for the staging Hosts first; a leftover hosts file sends every profile, including this one, to local Traefik.
 
 Tunnel Service URL, SNI and Access applications are configured in the [deployment guide](../../deploy/README.md#optional-cloudflare-tunnel). The MAP profile remains the way to reach the origin while Access or the connector is down. Successful Access login does not prove the Transport CA path, and a healthy direct origin does not prove the tunnel.
 
