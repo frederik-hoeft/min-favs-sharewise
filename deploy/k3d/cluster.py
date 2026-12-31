@@ -25,7 +25,7 @@ from appstate import (  # noqa: E402
     _recreate_backend_secret_from_postgres,
     persistence_state,
 )
-from infra import cluster_dir  # noqa: E402
+from infra import cluster_dir, workload_components  # noqa: E402
 from pki import ensure_cert_manager  # noqa: E402
 from launch import (  # noqa: E402
     LaunchError,
@@ -351,7 +351,7 @@ def _bring_up_cluster(
 
 
 def _up(plan: Mapping[str, object], tools: Mapping[str, str], run: Execute, socket_path: Path) -> None:
-    cluster_dir(Path(str(plan["checkout"])))
+    workload_components(cluster_dir(Path(str(plan["checkout"]))))
     state = Path(str(plan["state_dir"]))
     state.mkdir(parents=True, exist_ok=True)
     config_path = state / "k3d.yaml"

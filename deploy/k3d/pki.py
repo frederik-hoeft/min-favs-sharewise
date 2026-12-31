@@ -43,7 +43,6 @@ CERTIFICATE_NAMES = (
     "finance-messaging-gateway-signing",
     "transport-backend",
 )
-SIGNING_CERTIFICATE_NAMES = tuple(name for name in CERTIFICATE_NAMES if name != "transport-backend")
 MOUNTED_LEAVES = {
     "iam-signing": "/run/iam/private/leaf.pem",
     "groups-signing": "/run/groups/private/leaf.pem",

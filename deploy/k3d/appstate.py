@@ -16,7 +16,7 @@ if str(_K3D) not in sys.path:
     sys.path.insert(0, str(_K3D))
 
 from brokerstate import ensure_broker_secrets  # noqa: E402
-from infra import cluster_dir, describe_identity, resolve_infra_checkout, workload_components  # noqa: E402
+from infra import cluster_dir, describe_identity, resolve_infra_checkout  # noqa: E402
 from pki import ensure_namespace_cas, namespace_cas_present, wait_certificates  # noqa: E402
 from runtime import (  # noqa: E402
     ClusterError,
@@ -286,7 +286,6 @@ def _apply_modulith(
     if dest.exists():
         shutil.rmtree(dest)
     progress(f"Using infrastructure {describe_identity(resolve_infra_checkout(checkout))}")
-    workload_components(cluster_dir(checkout))
     shutil.copytree(
         cluster_dir(checkout),
         dest,

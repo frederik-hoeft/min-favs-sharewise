@@ -45,6 +45,7 @@ DEAD_LETTERS = f"{QUEUE}.dead-letter"
 GROUP_CREATED = "groups.group-created.v1"
 # Seconds a message waits in the retry queue (deploy/rabbitmq/topology.json).
 RETRY_DELAY = 30
+UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
 
 Sql = Callable[[str], str]
 
@@ -135,8 +136,6 @@ class Journey:
         self.plan = plan
         self.tools = tools
         self.sql = sql
-        # Every event, group and user of the journey, none of which may appear in the gateway's log.
-        self.identifiers: set[str] = set()
 
     def kubectl(self, *args: str) -> str:
         return _kubectl(self.plan, self.tools, execute, [*args, "-n", DISPOSABLE_NAMESPACE])
@@ -160,7 +159,6 @@ class Journey:
             raise ClusterError(f"Registration failed (HTTP {status})")
         payload = token.split(".")[1]
         claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
-        self.identifiers.add(claims["sub"])
         return Account(claims["sub"], token)
 
     def call(self, account: Account, method: str, path: str, expected: int,
@@ -171,9 +169,7 @@ class Journey:
         return body or {}
 
     def create_group(self, owner: Account, name: str) -> str:
-        group = str(self.call(owner, "POST", "/groups", 201, {"name": name})["id"])
-        self.identifiers.add(group)
-        return group
+        return str(self.call(owner, "POST", "/groups", 201, {"name": name})["id"])
 
     # Databases
 
@@ -238,9 +234,7 @@ class Journey:
     # Workloads and logs
 
     def attempts(self) -> list[Attempt]:
-        attempts = parse_attempts(self.kubectl("logs", f"deployment/{PROXY}", "--tail=-1"))
-        self.identifiers.update(attempt.event for attempt in attempts)
-        return attempts
+        return parse_attempts(self.kubectl("logs", f"deployment/{PROXY}", "--tail=-1"))
 
     def gateway_log(self) -> str:
         return self.kubectl("logs", f"deployment/{GATEWAY}", "--tail=-1")
@@ -267,11 +261,11 @@ class Journey:
             "get", "pods", "-l", f"app.kubernetes.io/name={name}", "-o", "name").split()) == 1)
 
     def require_unreachable(self, host: str, port: int) -> None:
-        """The database pod may connect to neither port; a failed lookup would prove nothing."""
-        probe = (f"getent hosts {host} >/dev/null || exit 9; "
-                 f"if timeout 5 bash -c '</dev/tcp/{host}/{port}' 2>/dev/null; then echo open; else echo closed; fi")
-        if self.exec("statefulset/postgres", "bash", "-c", probe).strip() != "closed":
-            raise ClusterError(f"NetworkPolicy lets an unrelated pod connect to {host}:{port}")
+        """The database pod may not connect; the same probe must reach its own database."""
+        probe = ("probe() { if timeout 5 bash -c \"</dev/tcp/$1/$2\" 2>/dev/null; then echo open; else echo closed; fi; }; "
+                 f"getent hosts {host} >/dev/null || exit 9; probe 127.0.0.1 5432; probe {host} {port}")
+        if self.exec("statefulset/postgres", "bash", "-c", probe).split() != ["open", "closed"]:
+            raise ClusterError(f"NetworkPolicy does not provably keep an unrelated pod from {host}:{port}")
 
 
 def membership_journey(system: Journey, name: str) -> str:
@@ -420,7 +414,7 @@ def broker_journey_checks(plan: dict[str, object], tools: dict[str, str], ca: Pa
     system.rolled_out(GATEWAY)
     wait_origin_health(ca)
     broker_only(system)
-    system.attempts()
     logs.append(system.gateway_log())
-    if any(identifier in log for identifier in system.identifiers for log in logs):
-        raise ClusterError("The gateway logged an event, group or user identifier")
+    # Events, groups and users are all identified by UUIDs.
+    if any(UUID.search(log) for log in logs):
+        raise ClusterError("The gateway logged an identifier")

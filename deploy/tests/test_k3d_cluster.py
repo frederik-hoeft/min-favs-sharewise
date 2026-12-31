@@ -217,6 +217,10 @@ class FailedBuildTests(unittest.TestCase):
             (infra_base / "kustomization.yaml").write_text(
                 "kind: Kustomization\n", encoding="utf-8"
             )
+            for name in ("broker", "messaging-gateway"):
+                component = infra_root / "cluster" / "components" / name
+                component.mkdir(parents=True)
+                (component / "kustomization.yaml").write_text("kind: Component\n", encoding="utf-8")
             calls = directory / "calls"
             calls.write_text("", encoding="utf-8")
             sock_path = directory / "docker.sock"

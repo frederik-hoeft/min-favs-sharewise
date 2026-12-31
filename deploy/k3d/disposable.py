@@ -65,7 +65,7 @@ def compatible_checkout(checkout: Path) -> None:
             + ", ".join(missing)
         )
     try:
-        cluster_dir(checkout)
+        workload_components(cluster_dir(checkout))
     except LaunchError as error:
         raise ClusterError(str(error)) from error
 

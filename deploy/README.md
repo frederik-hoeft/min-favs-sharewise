@@ -260,7 +260,7 @@ Rotating compromised staging tokens: revoke the old GitLab deploy and Cloudflare
 
 Developer data reset is `k3d.sh destroy --yes` then `up`. Staging data reset is `staging-k3d.sh destroy --yes` then `up` and `bootstrap`, with new `openssl rand -hex 32` database passwords if the volume is gone. Those commands delete cluster volumes. `down` keeps them.
 
-Leaf renewal under the same CA is ordinary: cert-manager reissues leaves and `ReloadingJwtSigner` reloads mounted PEM. Namespace CA replacement on the developer cluster is the disposable smoke procedure (`./deploy/scripts/test-k3d.sh`, which calls `replace_namespace_cas`, waits for reissued leaves, and restarts the disposable backend), not an operator `k3d.sh` command. Staging bootstrap refuses implicit root replacement when database Secrets or `sharewise-ready` remain. Restore the CA Secrets from backup or accept a full `destroy --yes`. Withdrawing the public Credential Signing CA from verifiers invalidates issued JWTs; session rows remain and users sign in again after replacement trust is in place.
+Leaf renewal under the same CA is ordinary: cert-manager reissues leaves and `ReloadingJwtSigner` reloads mounted PEM. Namespace CA replacement on the developer cluster is the disposable smoke procedure (`./deploy/scripts/test-k3d.sh`, which calls `replace_namespace_cas`, waits for reissued leaves, and restarts the disposable backend and Finance Messaging Gateway, which read trust anchors only at startup), not an operator `k3d.sh` command. Staging bootstrap refuses implicit root replacement when database Secrets or `sharewise-ready` remain. Restore the CA Secrets from backup or accept a full `destroy --yes`. Withdrawing the public Credential Signing CA from verifiers invalidates issued JWTs; session rows remain and users sign in again after replacement trust is in place.
 
 ## Production overlay
 
@@ -288,13 +288,15 @@ The public ingress is the request-body size enforcement point. Traefik rejects b
 
 The application consumes ordinary PEM files: a Credential Signing CA trust anchor (`ca.pem`), a signing leaf (`leaf.pem`) and an unencrypted PKCS#8 private key (`active.pem`). Those paths are `/run/iam/public/ca.pem`, `/run/iam/private/leaf.pem` and `/run/iam/private/active.pem` (and the matching `/run/groups/...` mounts). IAM and Groups share one Credential Signing CA and use distinct purpose-specific leaves. Keys are **not** in the application image, repository, `.env`, or host fixtures.
 
-**Local k3d** installs pinned cert-manager (`CERT_MANAGER_VERSION` in `deploy/k3d/versions.env`) and bootstraps two long-lived roots per namespace: the Credential Signing CA and the Transport CA. Ordinary `k3d.sh up` does not replace those roots. cert-manager `Certificate` objects issue seven-day IAM and Group signing leaves (`rotationPolicy: Always`, renew 48 hours before expiry) plus representative service and Transport leaves. The backend mounts the leaf Secrets and the public CA ConfigMap as directories; it does not mount CA private keys and does not call the Kubernetes API. Developer (`sharewise`) and disposable (`sharewise-smoke`) namespaces have independent CAs.
+**Local k3d** installs pinned cert-manager (`CERT_MANAGER_VERSION` in `deploy/k3d/versions.env`) and bootstraps two long-lived roots per namespace: the Credential Signing CA and the Transport CA. Ordinary `k3d.sh up` does not replace those roots. cert-manager `Certificate` objects issue seven-day IAM and Group signing leaves (`rotationPolicy: Always`, renew 48 hours before expiry) plus service and Transport leaves. The `messaging-gateway` component adds the gateway's signing leaf. The backend mounts the leaf Secrets and the public CA ConfigMap as directories; it does not mount CA private keys and does not call the Kubernetes API. Developer (`sharewise`) and disposable (`sharewise-smoke`) namespaces have independent CAs.
 
 | Store | Contents | Access |
 | --- | --- | --- |
 | Credential Signing CA private | Kubernetes Secret used by the cert-manager CA Issuer | Ordinary workloads never mount it |
 | Credential Signing CA public | `ca.pem` ConfigMap | Backend verifiers; IAM and Groups share this anchor |
 | IAM / Group signing private | `active.pem`, `leaf.pem` from the leaf Secret | Authority signer only; backend UID/GID `10001` reads through a read-only mount |
+| Finance Messaging Gateway signing private | `active.pem`, `leaf.pem` from its leaf Secret | Gateway only, through a read-only mount |
+| Backend Transport private | `active.pem`, `leaf.pem` from the `transport-backend` Secret | Backend only, where [internal HTTPS](../docs/architecture/deployment.md#internal-https) is enabled |
 
 **Cluster administrators who can read a private store can still extract the key**; a Secret is not an HSM. Back up and protect private material. A partial fixture, invalid key, symlink, or concurrent/interrupted initializer causes failure instead of an implicit rotation. JWTs do not use a `kid` header as a trust input. Externally provisioned private keys must contain exactly one unencrypted PKCS#8 PEM block with **LF line endings**.
 

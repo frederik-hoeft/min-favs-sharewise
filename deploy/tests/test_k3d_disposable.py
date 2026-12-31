@@ -100,6 +100,10 @@ def write_infra_marker(root: Path) -> Path:
     base = checkout / "cluster" / "base"
     base.mkdir(parents=True, exist_ok=True)
     (base / "kustomization.yaml").write_text("kind: Kustomization\n", encoding="utf-8")
+    for name in ("broker", "messaging-gateway"):
+        component = checkout / "cluster" / "components" / name
+        component.mkdir(parents=True, exist_ok=True)
+        (component / "kustomization.yaml").write_text("kind: Component\n", encoding="utf-8")
     return checkout
 
 
@@ -233,10 +237,6 @@ class CompatibilityTests(unittest.TestCase):
             (bootstrap / "postgres-data.yaml").write_text(
                 "kind: PersistentVolumeClaim\n", encoding="utf-8",
             )
-            for name in ("broker", "messaging-gateway"):
-                component = infra_base.parent / "components" / name
-                component.mkdir(parents=True)
-                (component / "kustomization.yaml").write_text("kind: Component\n", encoding="utf-8")
             dest = Path(temp) / "origin"
             with patch.dict(os.environ, {infra.INFRA_ENV: str(infra_root)}):
                 disposable._render_overlay(app, dest, "smoke-test")
@@ -497,6 +497,14 @@ class DisposableOwnershipTests(unittest.TestCase):
             self.assertEqual(document["image_tag"], "smoke-early")
             self.assertTrue((Path(temp) / "runs" / "smoke-early").is_dir())
             self.assertTrue(any("create" in item for item in creates))
+
+    def test_an_infrastructure_checkout_without_the_gateway_is_refused_at_once(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            marker = write_infra_marker(Path(temp))
+            (marker / "cluster" / "components" / "messaging-gateway" / "kustomization.yaml").unlink()
+            with patch.dict(os.environ, {infra.INFRA_ENV: str(marker)}), \
+                    self.assertRaisesRegex(disposable.ClusterError, "messaging-gateway"):
+                disposable.compatible_checkout(ROOT)
 
     def test_origin_plan_records_the_application_checkout(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
