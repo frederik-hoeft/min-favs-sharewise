@@ -112,6 +112,28 @@ class GroupFactCliSimulatorTests {
     }
 
     @Test
+    void forwardsOverflowingIntegerInObjectEnvelopeToDecoderInsteadOfFailingEnvelopeParse() {
+        String jsonLines = """
+                {"type":"groups.member-added.v1","messageId":"01936f8a-7b1c-7d2e-8f3a-012345678903","body":{"eventId":"01936f8a-7b1c-7d2e-8f3a-012345678903","groupId":"01936f8a-7b1c-7d2e-8f3a-0123456789a1","userId":"550e8400-e29b-41d4-a716-446655440000","membershipRevision":9223372036854775808,"occurredAt":"2026-12-25T12:00:00Z"}}
+                """;
+
+        ByteArrayOutputStream outBytes = new ByteArrayOutputStream();
+        ByteArrayOutputStream errBytes = new ByteArrayOutputStream();
+        int exitCode = GroupFactCliSimulator.run(
+                arguments("--fail-on-non-ack"),
+                new ByteArrayInputStream(jsonLines.getBytes(StandardCharsets.UTF_8)),
+                new PrintStream(outBytes, true, StandardCharsets.UTF_8),
+                new PrintStream(errBytes, true, StandardCharsets.UTF_8));
+
+        String output = outBytes.toString(StandardCharsets.UTF_8);
+        assertThat(exitCode).isEqualTo(1);
+        assertThat(errBytes.toString(StandardCharsets.UTF_8)).isEmpty();
+        assertThat(output).doesNotContain("invalid_envelope_json");
+        assertThat(output).contains("decision=DLQ http_status=none reason=invalid_membership_revision");
+        assertThat(output).contains("summary total=1 ack=0 retry=0 dlq=1");
+    }
+
+    @Test
     void returnsUsageErrorWhenTargetUrlMissing() {
         ByteArrayOutputStream outBytes = new ByteArrayOutputStream();
         ByteArrayOutputStream errBytes = new ByteArrayOutputStream();

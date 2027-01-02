@@ -313,10 +313,7 @@ public final class GroupFactCliSimulator {
                 }
             }
             case VALUE_STRING -> generator.writeString(parser.getString());
-            case VALUE_NUMBER_INT -> generator.writeNumber(parser.getNumberValueDeferred() instanceof Long l
-                    ? l
-                    : Long.parseLong(parser.getString()));
-            case VALUE_NUMBER_FLOAT -> generator.writeNumber(parser.getString());
+            case VALUE_NUMBER_INT, VALUE_NUMBER_FLOAT -> generator.writeNumber(parser.getString());
             case VALUE_TRUE -> generator.writeBoolean(true);
             case VALUE_FALSE -> generator.writeBoolean(false);
             case VALUE_NULL -> generator.writeNull();
