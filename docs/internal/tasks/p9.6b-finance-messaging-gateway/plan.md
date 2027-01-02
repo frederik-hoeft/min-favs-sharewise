@@ -81,5 +81,5 @@ P9.3c owns the joint integration (its D6) and implements this phase on `task/p9.
 
 ## Phase E - Documentation and final review (H2)
 
-- [ ] After aggregate acceptance, reconcile steady-state documentation (`docs/architecture.md`, `docs/architecture/messaging.md`, `deploy/README.md`) following the [documentation skill](../../../../.agents/skills/documentation/SKILL.md).
+- [x] After aggregate acceptance, reconcile steady-state documentation (`docs/architecture.md`, `docs/architecture/messaging.md`, `deploy/README.md`) following the [documentation skill](../../../../.agents/skills/documentation/SKILL.md). *(Reconciled 2027-01-02: `docs/architecture.md` already matches implemented composition; `docs/architecture/messaging.md` now includes `FinanceMessagingGatewayRoutingE2E` in its verification suites; `deploy/README.md` distinguishes the locally deployed `finance-messaging-gateway` from the not-yet-wired `finance-routing-gateway`, staging/production and the paired CI release descriptor.)*
 - [ ] **H2:** Independent review, local smoke once the broker-backed topology is deployed, manual acceptance and merge authorization. Mark P9.6b in the backlog only after acceptance.
