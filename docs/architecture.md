@@ -43,6 +43,8 @@ The Maven reactor under `src/backend/sharewise` enforces physical dependency bou
 | `finance` | Financial operations, persistence and inbound adapters. |
 | `test-support` | Reusable test fixtures; test-scoped only. |
 | `hosts/modulith` | Executable host, composition, common runtime configuration, combined migrations and whole-application tests. |
+| `hosts/finance-routing-gateway` | Standalone stateless Spring Cloud Gateway (WebMVC) host owning the radix-16 UUIDv7 suffix map, port-based public/internal route separation and per-shard Resilience4j isolation. Zero internal reactor dependencies. |
+| `hosts/finance-messaging-gateway` | Standalone stateless gateway host translating Group projection events into private Finance HTTP calls without shard awareness or a global circuit breaker. Zero internal reactor dependencies on this branch. |
 
 ```mermaid
 flowchart TD
@@ -65,7 +67,9 @@ flowchart TD
 
 Arrows denote permitted production artifact dependencies, including those available transitively, not runtime calls. Neither client library depends on its authority implementation, and Finance has no authority artifact on its own compile classpath. The host explicitly imports shared infrastructure and the three business configurations, each of which selects its implementation and, where applicable, its client verification configuration. The application root scans only the host's system package. Composition packages publish a host-facing `::composition` named interface, not a business integration API; business modules must not depend on it. This prevents a broad application-root scan from accidentally loading a signing authority, a repository or an unrelated listener into a consumer.
 
-The host binds the published authority ports to local implementations. An independently deployed consumer will need remote implementations of the same contracts; neither those adapters nor standalone production hosts are supplied here. Business operations use the same ports without branching on topology. The [transaction architecture](architecture/transactions.md#architectural-boundaries) defines the call boundary regardless of adapter selection.
+The host binds the published authority ports to local implementations. An independently deployed consumer will need remote implementations of the same contracts; neither those adapters nor standalone business-service hosts are supplied here. Business operations use the same ports without branching on topology. The [transaction architecture](architecture/transactions.md#architectural-boundaries) defines the call boundary regardless of adapter selection.
+
+Two standalone gateway hosts exist alongside the modulith in preparation for Finance sharding: `hosts/finance-routing-gateway` (ports `8080` public, `8443` internal, `8081` management) owns the single authoritative hierarchical radix-16 UUIDv7 suffix map, rejects non-canonical or cross-port paths before routing, and applies per-shard Resilience4j circuit breakers and fail-fast bulkheads with no cross-shard fallback or automatic retries; `hosts/finance-messaging-gateway` provides the transport-neutral event decoder, HTTP delivery client and test-only CLI simulator (broker integration proceeds separately in P9.3c). Neither gateway depends on business modules, persistence or `shared` on this branch, and neither is wired into the default k3d or Compose runtime topology until the extraction and sharding cutovers.
 
 ## Packaging and runtime boundary
 
