@@ -77,6 +77,8 @@ P9.3c owns the joint integration (its D6) and implements this phase on `task/p9.
 
 **Gate:** P96B-T08 passes; no loss window, immediate requeue loop or automatic abandonment.
 
+**Cross-branch status check (2027-01-02, read-only against `origin/task/p9.3c-broker-integration` at `19a3009d`):** That branch merges `task/p9.6-finance-gateways` at `7a200caf` (`ede1746d`) and implements the first two Phase D items: P9.3a/P9.3c alignment with the P9.2b1 signer and P9.2b6 `InterServiceHttpClient`, plus the Spring AMQP listener (`GroupFactConsumer`, `GroupFactConsumerConfiguration`, `GroupFactListenerContainer`, `GroupFactPropertiesConverter`) and `BrokerTlsTests`. The H1 Low note on signer exception handling is covered there by the P9.2b6 client and `GroupFactConsumer.onMessage` catching `Exception | Error`, logging only types and frames without message content, counting `sharewise.messaging.unexpected.failures`, and nacking with `requeue=false`. Remaining after switching to or merging `origin/task/p9.3c-broker-integration` (which also requires a devcontainer rebuild for `rabbitmq:4.2-management` and the updated CLIs): run **P96B-T08** against real RabbitMQ targeting both the modulith and P9.6a, address the remaining H1 Low note in `GroupFactCliSimulator.copyValue` (`VALUE_NUMBER_INT` still uses `Long.parseLong`), refresh the offline Maven handoff, and complete Phase E / H2.
+
 ## Phase E - Documentation and final review (H2)
 
 - [ ] After aggregate acceptance, reconcile steady-state documentation (`docs/architecture.md`, `docs/architecture/messaging.md`, `deploy/README.md`) following the [documentation skill](../../../../.agents/skills/documentation/SKILL.md).

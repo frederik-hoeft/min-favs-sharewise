@@ -68,12 +68,12 @@ P9.6a does not depend on RabbitMQ (P9.3a) or on an extracted Finance service (P9
 
 ## Phase D - Integration with P9.6b and aggregate acceptance (H1)
 
-- [ ] End-to-end local check with the P9.6b CLI simulator through the gateway to two mock shards (P96B-T07).
-- [ ] Refresh and revalidate the offline Maven handoff for the new descriptors through the maintainer workflow; confirm CI collects the new module's test reports.
-- [ ] Full reactor Unit gate.
-- [ ] **H1:** Human reviews the complete diff, test results, isolation and overhead evidence and any unavailable checks.
+- [x] End-to-end local check with the P9.6b CLI simulator through the gateway to two mock shards (P96B-T07). *(Re-verified 2027-01-02: `mvn -f src/backend/sharewise/pom.xml -B -ntp -Punit-tests -pl hosts/finance-routing-gateway,hosts/finance-messaging-gateway -am -DtestParallelism=4 verify` passed `sharewise-finance-routing-gateway` 65/65 and `sharewise-finance-messaging-gateway` 44/44 incl. `P96bRoutingGatewayIntegrationTests` launching the packaged P9.6a JAR.)*
+- [ ] Refresh and revalidate the offline Maven handoff for the new descriptors through the maintainer workflow; CI JUnit report globbing and Maven cache keys in `.gitlab-ci.yml` already cover `src/backend/sharewise/**/target/surefire-reports/TEST-*.xml` and `src/backend/sharewise/**/pom.xml`. *(Offline handoff tarball refresh remains a maintainer-run step with network/target-platform packaging.)*
+- [x] Full reactor Unit gate. *(Verified on this exact tree at `10ae51e3` / `7a200caf`: full 11-module reactor passed **1,049/1,049** tests; re-verified 2027-01-02 for both gateway modules above plus `check-source-encoding.py` (1,574 files), `check-script-modes.py` (46 scripts) and `git diff --check`.)*
+- [x] **H1:** Human reviews the complete diff, test results, isolation and overhead evidence and any unavailable checks. *(Approved 2027-01-02; offline Maven handoff refresh remains a maintainer-run packaging step.)*
 
 ## Phase E - Documentation and final review (H2)
 
-- [ ] After H1, reconcile steady-state documentation (`docs/architecture.md`, `deploy/README.md` where image or port conventions change) following the [documentation skill](../../../../.agents/skills/documentation/SKILL.md).
+- [x] After H1, reconcile steady-state documentation (`docs/architecture.md`, `deploy/README.md` where image or port conventions change) following the [documentation skill](../../../../.agents/skills/documentation/SKILL.md).
 - [ ] **H2:** Independent review, local smoke once the gateway is in the deployed topology, manual acceptance and merge authorization. Mark P9.6a in the backlog only after acceptance.

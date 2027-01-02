@@ -44,7 +44,7 @@ The Maven reactor under `src/backend/sharewise` enforces physical dependency bou
 | `test-support` | Reusable test fixtures; test-scoped only. |
 | `hosts/modulith` | Executable host, composition, common runtime configuration, combined migrations and whole-application tests. |
 | `hosts/finance-messaging-gateway` | Executable stateless host that delivers Group facts from RabbitMQ to Finance over HTTPS. It depends only on `shared`. See the [messaging architecture](architecture/messaging.md#finance-messaging-gateway). |
-| `hosts/finance-routing-gateway` | Executable stateless host that routes Finance requests to the shard of their group. It depends on no other reactor artifact. |
+| `hosts/finance-routing-gateway` | Executable stateless Spring Cloud Gateway (WebMVC) host that routes Finance requests to the shard of their group using a radix-16 UUIDv7 suffix map, port-based public/internal route separation (`8080`/`8443`/`8081`) and per-shard Resilience4j isolation. It depends on no other reactor artifact. |
 
 ```mermaid
 flowchart TD
